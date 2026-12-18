@@ -116,17 +116,63 @@ theorem literalSuffixTables {v : Check.V}
           rw [post,(bindingTables _ _).1,(bindingTables _ _).2]
           exact LiteralCheck.tables first rhs
 
+private theorem LiteralCheck.direct (check : LiteralCheck e) :
+    BodyExpr.Ordinary e ∧ (∀ i, Check.actionCallAt (i+1) e = pure none) ∧
+      ∀ f args, e.k ≠ .call f args := by
+  cases check with
+  | tree literal =>
+    cases literal with
+    | atom leaf _ => cases leaf <;> exact ⟨trivial,(fun _ => rfl),fun _ _ h => by cases h⟩
+    | set | map => exact ⟨trivial,(fun _ => rfl),fun _ _ h => by cases h⟩
+  | member => exact ⟨trivial,(fun _ => rfl),fun _ _ h => by cases h⟩
+
 /-- Action heads for which the checker needs no coercion write. -/
 inductive LiteralStep : SStmt → Prop where
   | guard {test sp} (check : LiteralCheck test) : LiteralStep (.require test sp)
+  | binding {p rhs sp} (check : LiteralCheck rhs) : LiteralStep (.let_ p none rhs sp)
+  | draw {x one : _root_.Surface.Ident} {path pat pos fn arg site sp}
+      (name : one.text = "one_of") (domain : LiteralTree (fun _ => True) arg) :
+      LiteralStep (.let_ (.mk (.path ⟨[x],path⟩) pat) none
+        (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) site) sp)
 
 private theorem LiteralStep.tables {stmt : SStmt} (ok : LiteralStep stmt)
+    (run : (Check.stepStmtAt d stmt).run b = .ok ((),z))
     (head : BodyStmt.Head b z true d stmt) :
     z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
   cases ok with
   | guard check =>
     cases head with
     | guard test => exact check.tables test
+  | binding check =>
+    obtain ⟨_,negative,notCall⟩ := check.direct
+    cases head with
+    | @step j _ _ _ _ _ _ _ _ _ read intro post =>
+      cases read
+      rw [post,(bindingTables _ _).1,(bindingTables _ _).2]
+      cases intro with
+      | value probe rhs =>
+        cases j with
+        | zero => contradiction
+        | succ j =>
+          rw [negative] at probe
+          cases probe
+          exact check.tables rhs
+      | choice draw =>
+        obtain ⟨_,eq⟩ := draw
+        exact False.elim (notCall _ _ eq)
+      | action probe | destruct probe =>
+        cases j with
+        | zero => contradiction
+        | succ j => rw [negative] at probe; cases probe
+  | draw name domain =>
+    cases d with
+    | zero => contradiction
+    | succ j =>
+      obtain ⟨_,_,_,_,_,_,read,expr,_,write⟩ := BodyStmt.choiceRun name run
+      cases read
+      have saved := domain.tables expr
+      cases write
+      exact saved
 
 /-- The same loop as in `BodyStmt.steps`, stopping just before the tail. -/
 def actionHeads (d : Nat) (xs : List SStmt) : Check.M Unit := do
@@ -147,21 +193,12 @@ theorem literalActionPrefix (trace : Suffixes d ret tail z true none b xs)
     cases trace with
     | cons run hd more =>
       obtain ⟨a,loop,last,left,right⟩ := ih more (fun x h => heads x (List.mem_cons_of_mem _ h))
-      obtain ⟨ordinary,mono⟩ := (heads stmt List.mem_cons_self).tables hd
+      obtain ⟨ordinary,mono⟩ := (heads stmt List.mem_cons_self).tables run hd
       refine ⟨a,?_,last,left.trans ordinary,right.trans mono⟩
       change (Check.stepStmtAt d stmt).run b = _ at run
       unfold actionHeads at loop ⊢
       simp only [List.forIn_cons,StateT.run_bind,run,BodyHistory.okBind]
       exact loop
-
-private theorem LiteralCheck.direct (check : LiteralCheck e) :
-    BodyExpr.Ordinary e ∧ ∀ i, Check.actionCallAt (i+1) e = pure none := by
-  cases check with
-  | tree literal =>
-    cases literal with
-    | atom leaf _ => cases leaf <;> exact ⟨trivial,fun _ => rfl⟩
-    | set | map => exact ⟨trivial,fun _ => rfl⟩
-  | member => exact ⟨trivial,fun _ => rfl⟩
 
 private theorem directStep (ordinary : BodyExpr.Ordinary e)
     (direct : ∀ i, Check.actionCallAt (i+1) e = pure none)
@@ -192,7 +229,8 @@ private theorem LiteralReturn.tables (last : LiteralReturn ret b tail)
     z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
   cases last with
   | value check =>
-    obtain ⟨_,_,expr⟩ := directStep check.direct.1 check.direct.2 run
+    obtain ⟨ordinary,negative,_⟩ := check.direct
+    obtain ⟨_,_,expr⟩ := directStep ordinary negative run
     exact check.tables expr
   | receiver same =>
     obtain ⟨_,_,expr⟩ := directStep (by trivial) (fun _ => rfl) run

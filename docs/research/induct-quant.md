@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 63, action bindings and draws
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+extends `LiteralStep` to unannotated literal bindings and single-name
+`one_of` draws over literal trees. The binding proof follows the
+negative action probe and the pattern writes. The draw proof
+uses `BodyStmt.choiceRun` on the actual head, including the checked
+set argument and the element binding.
+
+The [shadowing control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+binds an integer and draws a Boolean at the same name. The binding
+changes while the instance destination and ordinary fallback both
+survive. Annotations remain outside this proof. The audits cover
+346 local and four integration results.
+
 ## Checkpoint 62, literal and receiver action returns
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

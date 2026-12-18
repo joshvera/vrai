@@ -764,6 +764,27 @@ theorem guardLiteralReturn {b z : Check.St} {d : Nat} {ret : Check.Ty}
     exact .guard (.member (.inl probe) domain)
   · exact fun _ _ => .value (.tree value)
 
+/-- A fresh value followed by a draw at the same name changes the
+scope twice. Both checks and the subsequent guard preserve the tables. -/
+theorem drawAfterBinding {b z : Check.St} {d : Nat} {ret : Check.Ty}
+    {x one : _root_.Surface.Ident} {p s a f g h i j : Span} {rhs arg test tail : SExpr}
+    (plain : b.structLets = false) (name : one.text = "one_of")
+    (value : LiteralCheck rhs) (domain : LiteralTree (fun _ => True) arg)
+    (guard : LiteralCheck test) (last : LiteralCheck tail)
+    (run : (BodyStmt.steps d ret [
+      .let_ (.mk (.path ⟨[x],p⟩) p) none rhs s,
+      .let_ (.mk (.path ⟨[x],a⟩) a) none
+        (.mk (.call (.mk (.path ⟨[one],f⟩) g) [.mk none arg]) h) i,
+      .require test j] tail).run b = .ok ((),z)) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  apply literalActionTables (BodyStmt.actionSuffixes plain run) _ (fun _ _ => .value last)
+  intro stmt mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl | rfl
+  · exact .binding value
+  · exact .draw name domain
+  · exact .guard guard
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1781,6 +1802,25 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified action guard and receiver coercions"
 
 #eval show IO Unit from do
+  let b := { ctx.st with
+    units := #[default], cur := 0, record := true, within := some ctx.key, inMono := true
+    wantAt := ctx.st.wantAt.insert (0,3,4) .nat
+    monoWant := ctx.st.monoWant.insert (ctx.key,0,21,25) .bool }
+  let pat := fun (sp : Span) => _root_.Surface.Pattern.mk (.path ⟨[⟨"x",sp⟩],sp⟩) sp
+  let first : SStmt := .let_ (pat ⟨0,1⟩) none (.mk (.int 1) ⟨3,4⟩) ⟨0,4⟩
+  let fn : SExpr := .mk (.path ⟨[⟨"one_of",⟨13,19⟩⟩],⟨13,19⟩⟩) ⟨13,19⟩
+  let domain : SExpr := .mk (.set [.mk (.bool true) ⟨21,25⟩]) ⟨20,26⟩
+  let draw : SStmt := .let_ (pat ⟨9,10⟩) none (.mk (.call fn [.mk none domain]) ⟨13,27⟩) ⟨9,27⟩
+  let (_,mid) ← IO.ofExcept (((actionHeads 24 [first]).run b).mapError (·.msg))
+  let (_,after) ← IO.ofExcept (((actionHeads 24 [first,draw]).run b).mapError (·.msg))
+  unless (BodyBindings.visible mid "x").map Prod.fst == some .int &&
+      (BodyBindings.visible after "x").map Prod.fst == some .bool &&
+      after.wantAt.get? (0,3,4) == some .nat && after.monoWant.get? (ctx.key,0,21,25) == some .bool &&
+      after.monoWant.get? (ctx.key,0,3,4) == none do
+    throw (IO.userError "the draw must shadow x while preserving both destinations")
+  IO.println "Verified action draw shadowing and coercions"
+
+#eval show IO Unit from do
   let pos : Span := ⟨75,76⟩
   let x : SExpr := .mk (.int 7) pos
   let b := { ctx.st with units := #[default], record := true, cur := 0 }
@@ -2212,6 +2252,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``drawAfterBinding,
     ``literalActionTables, ``guardLiteralReturn,
     ``literalActionPrefix, ``repeatedGuardLookup,
     ``LiteralCheck.tables, ``literalSuffixTables, ``literalLetAbsence,
