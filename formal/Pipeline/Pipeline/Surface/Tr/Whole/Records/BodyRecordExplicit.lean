@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 
 /-! F0019, #440. Translate explicit fields in declaration order using
@@ -29,6 +30,27 @@ structure ExplicitSite (d depth k : Nat) (c : Cx) (a m : St)
   passed : ∃ sc : ScanCx, sc.toCx = scanCx c ∧
     (∀ i j job, visit i sc j job = .ok () → Scanned i (scanCx c) j job) ∧
     destination depth sc k g.ty e = .ok ()
+
+/-- Reopen the written occurrence, including any earlier shorthand
+checks and generic instantiation. Its expectation comes from the
+checker's actual lookup, even if the requested declaration differs. -/
+theorem ExplicitSite.indexed (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid) :
+    ∃ u val v, WrittenField d b p args gs base s w u x e g ∧ BodyStmt.Frame u Γ c ∧
+      (Check.exprAt d e (some g.ty)).run u = .ok (val,v) := by
+  obtain ⟨pre,rest,u,v,val,pos,earlier,expr,later⟩ := site.checked
+  have found := List.find?_some site.found
+  have key : x.text = f.name := eq_of_beq found
+  refine ⟨u,val,v,.atEntry here.body ty start decl pos earlier (by rw [key]; exact site.decl)
+    expr later finish,?_,expr⟩
+  obtain ⟨body,within⟩ := earlier.scope (fieldScopes d pre)
+  have stable := body.trans start.scope.1
+  have effect := start.progress.trans earlier.progress
+  have lexical : BodyStmt.Guard.Lexical b u :=
+    ⟨within.trans start.scope.2,effect.cur,effect.record,by rw [stable],by rw [stable],by rw [stable]⟩
+  exact lexical.frame here.frame
 
 theorem ExplicitSite.value (site : ExplicitSite d depth k c a m fs gs f g x e)
     (regular : immediate c e = false) :

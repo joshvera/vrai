@@ -312,4 +312,38 @@ theorem Construction.scope {p args w base}
     exact ⟨last.trans (written.trans (resolved.trans input)),
       within.trans (owner.trans (outer.trans caller))⟩
 
+open BodyHistory.Pass (Progress step)
+
+theorem RowStart.progress {p args a} (start : RowStart d p args b a) : Progress true b a := by
+  rcases start with rfl | ⟨_,_,_,_,_,_,run⟩
+  · exact .refl _
+  · exact ((step d).instGenericAt _ _ _).progress run
+
+theorem RowChecks.progress {fields} (rows : RowChecks d fields b gs z) : Progress true b z := by
+  induction rows with
+  | nil => exact .refl _
+  | cons _ checked _ ih =>
+    cases checked with
+    | explicit expr => exact (((step d).exprAt _ _).progress expr).trans ih
+    | shorthand path _ => exact (((step d).pathExprAt _ _).progress path).trans ih
+
+/-- The selected field is checked at u, after instantiation and the
+written prefix. The suffix and optional spread end at the result of
+the enclosing checker call, before its recording wrappers. -/
+inductive WrittenField (d : Nat) (b : St) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (gs : Entries) (base : Option SExpr) (s : Span) (w : Option Check.Ty)
+    (u : St) (x : Ident) (e : SExpr) (g : Check.Field) : Prop where
+  | atEntry {pre rest a fields val v m mid raw} {id : Nat}
+      (body : (Check.exprBodyAt (d+2) (.mk (.struct p args gs base) s) w).run b = .ok (raw,mid))
+      (ty : raw.ty = .def_ id)
+      (start : RowStart d p args b a)
+      (record : a.types[id]!.kind = .struct fields)
+      (position : gs = pre ++ (x,some e)::rest)
+      (earlier : RowChecks d fields a pre u)
+      (lookup : fields.find? (·.name == x.text) = some g)
+      (expr : (Check.exprAt d e (some g.ty)).run u = .ok (val,v))
+      (later : RowChecks d fields v rest m)
+      (finish : RowFinish d id fields gs m base mid) :
+      WrittenField d b p args gs base s w u x e g
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -689,6 +689,37 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     have deeper : BooleanFields c.deeper gs := values
     exact ⟨term,base,fun _ => values.children names,fun _ => deeper.children names⟩
 
+-- A range override between a shorthand and a spread inherits the
+-- lexical frame at the state reached by checking that shorthand.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {d depth k fuel id : Nat}
+    {raw result : Check.V} {p args s w} {x y : Ident} {e spread : SExpr}
+    {fs : List Check.Field} {lo hi : String}
+    (here : Visit rs (d+2) b (.mk (.struct p args [(y,none),(x,some e)] (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs)
+    (rows : RowChecks d fs a [(y,none),(x,some e)] m)
+    (finish : RowFinish d id fs [(y,none),(x,some e)] m (some spread) mid)
+    (pass : RecordScan depth k c fs [(y,none),(x,some e)] (some spread))
+    (distinct : y.text ≠ x.text)
+    (hit : fs.find? (·.name == x.text) = some ⟨x.text,.range lo hi⟩) :
+    ∃ u val v, WrittenField d b p args [(y,none),(x,some e)] (some spread) s w
+        u x e ⟨x.text,.range lo hi⟩ ∧ BodyStmt.Frame u Γ c ∧
+      (Check.exprAt d e (some (.range lo hi))).run u = .ok (val,v) := by
+  have found : [(y,none),(x,some e)].find? (·.1.text == x.text) = some (x,some e) := by
+    simp [distinct]
+  obtain ⟨pre,rest,u,v,g,sc,pos,first,lookup,check,last,same,child,dest⟩ :=
+    pass.written (f := ⟨x.text,.range lo hi⟩) rows found
+  rw [hit] at lookup
+  cases lookup
+  cases check with
+  | explicit run =>
+    have site : ExplicitSite d depth k c a m fs [(y,none),(x,some e)]
+        ⟨x.text,.range lo hi⟩ ⟨x.text,.range lo hi⟩ x e :=
+      ⟨List.mem_of_find?_eq_some hit,found,hit,⟨pre,rest,u,v,_,pos,first,run,last⟩,sc,same,child,dest⟩
+    exact site.indexed here ty start decl finish
+
 -- A first range field of Self uses the induction at its own
 -- expectation. The value need not be a literal or a path.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1400,6 +1431,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedUnwritten,
     ``destinationValue, ``RecordScan.explicit, ``fieldDestination,
     ``ExplicitSite.value, ``RecordScan.explicitFields,
+    ``RowStart.progress, ``RowChecks.progress, ``ExplicitSite.indexed,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,

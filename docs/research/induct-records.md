@@ -1137,6 +1137,17 @@ including an unrestricted prefix before a shorthand. The audit covers
 281 results in 43 records modules. Indexed field visits and recording
 survival are separate from lexical restoration.
 
+## Checkpoint 50
+
+The prefix and suffix in `ExplicitSite.checked` now give a
+`WrittenField` at the checker's actual input to the selected field.
+`ExplicitSite.indexed` transports the parent frame across generic
+instantiation and the checked prefix. The suffix and optional spread
+end at the enclosing body result. A control takes a range override
+after a shorthand and before a spread. The 284-result audit includes
+the prefix effects. This step supplies the evidence for the path
+edge, with slot protection and the local scan still to connect.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
