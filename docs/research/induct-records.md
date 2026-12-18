@@ -2110,6 +2110,15 @@ the action or checks exactly one unnamed argument with no expectation
 for inferred `Some` or `Option::Some`. The latter alternative also rules
 out every contextual option expectation.
 
+## Checkpoint 155
+
+The first mismatch now gives a successful negative action probe and
+an inferred option call. `inferredAt` preserves the exact state between
+that probe and the payload, then the common exit of the payload and
+call body. `LocalConflict.inferredOnly` eliminates both rational names
+and contextual options. It remains to exclude an inherited resolution
+at the path when the payload is the only child checked.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -923,6 +923,20 @@ example {st b z : Check.St} {p : _root_.Surface.Path} {d loc args w s v key ps t
     exact (absent inner eq).elim
   exact ⟨a,r,ne,note⟩
 
+-- Preserve the payload check's actual end point even if the subsequent
+-- expression recording changes the state again.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
+    (bad : LocalConflict rs name) (hc : Check.checkModel g model true = .ok st)
+    (roots : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ p : _root_.Surface.Path, ∃ loc x s i a w y raw out,
+      Check.pathText p ∈ ["Some","Option::Some"] ∧
+      (Check.exprAt i x none).run a = .ok (y,out) ∧
+      (Check.exprBodyAt (i+2) (.mk (.call (.mk (.path p) loc) [.mk none x]) s) w).run a =
+        .ok (raw,out) := by
+  obtain ⟨_,_,p,loc,x,s,_,_,_,names,_,_,_,_,_,a,w,_,_,i,y,raw,out,_,_,_,payload,_,body⟩ :=
+    bad.inferredOnly hc roots passed
+  exact ⟨p,loc,x,s,i,a,w,y,raw,out,names,payload,body⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2674,6 +2688,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``methodMissAt, ``methodAgreement,
     ``LocalConflict.directOnly,
     ``ValueDispatch.directOrdinary,
+    ``inferredAt, ``LocalConflict.inferredOnly,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

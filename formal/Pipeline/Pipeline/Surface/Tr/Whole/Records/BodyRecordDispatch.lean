@@ -612,4 +612,41 @@ theorem ValueDispatch.directOrdinary {b : St} {v z w loc ps t}
     have _ih := Pass.step d
     direct_writes unique action
 
+/-- A conflicting action read at a direct path pins down the exact
+payload check. Its output is the entry to the enclosing type write. -/
+theorem inferredAt {rs : BodyLimits.RequestRoots sc.st} {ps t b a w v z loc}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) args) s)).run b = .ok (none,a))
+    (expr : (Check.exprAt d (.mk (.call (.mk (.path p) loc) args) s) w).run a = .ok (v,z))
+    (off : a.staticOnly = false)
+    (reg : Region sc b z (.mk (.call (.mk (.path p) loc) args) s) true)
+    (clear : Clear sc p.span) (action : sc.st.callables.get? key = some (.action ps t))
+    (hit : sc.resAtRec sc.unit p.span = some (.fn key))
+    (names : Check.pathText p ∈ ["Some","Option::Some","Rational::new","Rational::from_int"]) :
+    Check.pathText p ∈ ["Some","Option::Some"] ∧ (∀ inner, w ≠ some (.option inner)) ∧
+    ∃ i x y raw out, args = [.mk none x] ∧ (Check.exprAt i x none).run a = .ok (y,out) ∧
+      ValueRun (i+2) a (.mk (.call (.mk (.path p) loc) args) s) w z ∧
+      (Check.exprBodyAt (i+2) (.mk (.call (.mk (.path p) loc) args) s) w).run a = .ok (raw,out) := by
+  have other : Check.pathText p ≠ "maps" ∧ Check.pathText p ≠ "enabled" ∧
+      Check.pathText p ≠ "steps_to" := by
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at names
+    rcases names with eq | eq | eq | eq <;> rw [eq] <;> decide
+  obtain ⟨i,run⟩ := ValueRun.full expr
+  obtain ⟨raw,out,body,post⟩ := run.body
+  have call := body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at call; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at call
+    dsimp only [_root_.Surface.Expr.k] at call
+    cases i with
+    | zero => rw [Check.callExprAt] at call; contradiction
+    | succ i =>
+      have unique := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+      rcases ValueDispatch.directOrdinary unique.order action off other.1 other.2.1 other.2.2
+          call (post.trans reg.tables) with ⟨name,absent,x,y,argsEq,child⟩ | ⟨_,_,pre,ne,note⟩
+      · exact ⟨name,absent,i,x,y,raw,out,argsEq,child,run,body⟩
+      have home := (((Pass.step d).actionCallAt _).run (b := true) test).cur.trans reg.home
+      exact (excludeNote run body home reg.tables (probeRoot test expr reg) clear pre ne note hit).elim
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

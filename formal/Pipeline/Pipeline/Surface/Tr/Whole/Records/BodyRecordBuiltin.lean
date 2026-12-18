@@ -284,4 +284,30 @@ theorem LocalConflict.directOnly {g : Graph} {model : String}
     rw [fail] at scan
     contradiction
 
+/-- Any first mismatch would have to come from inferred option
+construction, and its argument is the only nested value check. -/
+theorem LocalConflict.inferredOnly {g : Graph} {model : String}
+    {rs : BodyLimits.RequestRoots st} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : ScanCx, sc.st = st ∧ ∃ p : _root_.Surface.Path, ∃ loc x s key ps t,
+      Check.pathText p ∈ ["Some","Option::Some"] ∧
+      sc.resAtRec sc.unit p.span = some (.fn key) ∧
+      sc.st.callables.get? key = some (.action ps t) ∧ Clear sc p.span ∧
+      ∃ d b a w v z i y raw out,
+        let e : SExpr := .mk (.call (.mk (.path p) loc) [.mk none x]) s
+        (Check.actionCallAt d e).run b = .ok (none,a) ∧
+        (Check.exprAt d e w).run a = .ok (v,z) ∧ (∀ inner, w ≠ some (.option inner)) ∧
+        (Check.exprAt i x none).run a = .ok (y,out) ∧
+        BodyLayout.ValueRun (i+2) a e w z ∧
+        (Check.exprBodyAt (i+2) e w).run a = .ok (raw,out) := by
+  obtain ⟨sc,state,_,p,loc,args,s,key,ps,t,names,hit,sig,clear,input,_⟩ :=
+    bad.directOnly hc selected passed
+  subst st
+  obtain ⟨_,_,_,_,_,_,test,expr,off,_,reg⟩ := input
+  obtain ⟨name,absent,i,x,y,raw,out,rfl,child,run,body⟩ :=
+    inferredAt selected test expr off reg clear sig hit names
+  exact ⟨sc,rfl,p,loc,x,s,key,ps,t,name,hit,sig,clear,_,_,_,_,_,_,i,y,raw,out,
+    test,expr,absent,child,run,body⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
