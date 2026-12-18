@@ -118,6 +118,15 @@ theorem Homes.push {rows : Array Check.TypeDef} {units : Array Nat} {d u}
     (h : Homes rows units) : Homes (rows.push d) (units.push u) := by
   simpa only [Homes,Array.size_push,Nat.add_right_cancel_iff] using h
 
+/-- Every specialized write has an installed owner, even when its
+text is the empty string. Ordinary checks do not require an owner. -/
+def Owned (s : St) : Prop := (s.inMono || s.synthetic) = true → s.within.isSome = true
+
+theorem Owned.marked {s : St} (eq : s.within.isSome = true) : Owned s := fun _ => eq
+
+theorem Owned.quiet {s : St} (mono : s.inMono = false) (syn : s.synthetic = false) :
+    Owned s := by simp [Owned,mono,syn]
+
 -- Separate the ordinary index fields from the evidence for earlier
 -- writes. This lets a first write retain the index at its own entry.
 structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
@@ -141,6 +150,7 @@ structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   monoTy : Good n s.monoTy
   patTy : Good n s.patTy
   monoPat : Good n s.monoPat
+  owned : Owned s
 
 /-- A type slot can be narrowed after its first write. Preserve the
 address in its own table, without identifying pre- and post-coercion

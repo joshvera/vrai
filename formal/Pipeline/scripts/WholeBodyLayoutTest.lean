@@ -665,9 +665,7 @@ recording itself still exists after both pending queues. -/
 theorem ordinaryEndpointSlot {c key e d b z v}
     (run : EndpointRun c key e d b z v) (ordinary : (z.inMono || z.synthetic) = false) :
     CheckedValue c e ∧ c.st.tyAt.get? (c.unit,e.sp.lo,e.sp.hi) ≠ none := by
-  have stored := run.occupied fun on => nomatch ordinary.symm.trans on
-  rw [ordinary] at stored
-  exact ⟨run.ordinary ordinary,stored⟩
+  exact ⟨run.checkedValue,run.ordinary ordinary⟩
 
 open _root_.Surface in
 /-- A named writer cannot be satisfied by an ordinary slot at the
@@ -680,11 +678,28 @@ theorem specializedEndpointSlot {c : BodyLimits.ScanCx} {g m key u adj e}
     CheckedValue (endpoint c key u) e ∧
       c.st.monoTy.get? (c.st.boundOwner key,u,e.sp.lo,e.sp.hi) ≠ none := by
   obtain ⟨_,_,_,_,run⟩ := endpointRun hc hit nonlit
-  have eq := Prod.mk.inj (PathVisit.exprOwner run.checked)
-  obtain ⟨on,owner⟩ := run.specialized named
-  have stored := run.occupied fun _ => eq.1.trans owner
-  rw [eq.2,on] at stored
-  exact ⟨run.named named,stored⟩
+  exact ⟨run.checkedValue,run.named named⟩
+
+/-- The default text cannot turn an absent owner into an installed
+empty-string key. Check the specialized table directly. -/
+theorem emptyEndpointOwner {c key e d b z v}
+    (run : EndpointRun c key e d b z v)
+    (on : (z.inMono || z.synthetic) = true) (empty : c.key = "") :
+    z.within = some "" ∧ c.st.monoTy.get? ("",c.unit,e.sp.lo,e.sp.hi) ≠ none := by
+  have stored := run.occupied
+  rw [on,empty] at stored
+  exact ⟨(run.owned on).trans (congrArg some empty),stored⟩
+
+open _root_.Surface in
+/-- Selection need not supply a caller key or a separate mode witness
+to enter a failed endpoint. -/
+theorem failedEndpointValue {c : BodyLimits.ScanCx} {g m u adj key i n j leaf err e}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adj))
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j leaf)
+    (gap : Frontier err j leaf) : CheckedValue (endpoint c key u) e := by
+  obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc hit gap
+  exact run.checkedValue
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -838,6 +853,10 @@ theorem specializedEndpointSlot {c : BodyLimits.ScanCx} {g m key u adj e}
     ``BodyExpr.ActiveType.expected, ``BodyHistory.Slots.Write.occupied, ``EndpointRun.occupied,
     ``EndpointRun.present, ``EndpointRun.checkedValue, ``EndpointRun.ordinary, ``EndpointRun.named,
     ``ordinaryEndpointSlot, ``specializedEndpointSlot,
+    ``BodyHistory.Index.Owned.marked, ``BodyHistory.Index.Owned.quiet,
+    ``BodyHistory.Index.initialMode, ``BodyHistory.Index.directIndices,
+    ``BodyHistory.Index.Safe.instanceVisit, ``EndpointRun.owned,
+    ``emptyEndpointOwner, ``failedEndpointValue,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
