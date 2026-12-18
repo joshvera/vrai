@@ -241,9 +241,16 @@ A range in a callable signature can refer to an earlier header.
 endpoint through the end of that range check. `headerCalls` uses
 the registration order and the separation of ordinary and specialized
 keys to carry those entries from a header suffix through both drains.
-The layout test checks that `lo()..=4` retains the declaration of
-`lo` and fails if that declaration comes later. Connecting every
-first writer to its exact checker suffix remains open.
+`Pass.firstBoundCall` recovers the first write from the successful
+checker run and the distinct callable keys established by selection.
+When two intervals share a key, `NewBounds.trans` keeps the earlier
+writer and carries its saved scope, resolutions and signatures through
+the later interval. `endpointCallSnapshot` and `ChildPath.endpointCalls`
+expose these facts at the same expression exit for a failing scan.
+The layout test checks that `lo()..=4` fails if `lo` is declared later
+and that a specialized use of `lo()..=5` retains the first call site,
+owner, resolution and signature. Descent through nested endpoint
+action probes remains open.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to

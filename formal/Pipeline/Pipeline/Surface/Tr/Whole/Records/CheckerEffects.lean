@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyPatternTrail
-import Pipeline.Surface.Tr.Whole.Records.CheckerResolution
+import Pipeline.Surface.Tr.Whole.Records.CheckerBoundCalls
 
 /-! F0019, #440. Effects of a successful checker subcomputation. Read
 the append-only instance log forwards for stability, and backwards for
@@ -108,24 +108,6 @@ def Located (s : St) : Prop :=
   (∀ u j, (u,j) ∈ s.builtinImpls → HasImpl s.units u j) ∧
   (∀ mb ∈ s.pending, HasMethod s.units mb.unit mb.item)
 
-/-- Once a range has a payload, both its value and its saved
-declaration context survive later checks, including equal-key writes. -/
-def BoundFrame (s t : St) : Prop :=
-  ∀ k v, s.boundExprs.get? k = some v →
-    t.boundExprs.get? k = some v ∧ t.boundNames.get? k = s.boundNames.get? k
-
-theorem BoundFrame.same (values : t.boundExprs = s.boundExprs)
-    (owners : t.boundNames = s.boundNames) : BoundFrame s t := by
-  intro k v hit
-  rw [values,owners]
-  exact ⟨hit,rfl⟩
-
-theorem BoundFrame.trans (x : BoundFrame s t) (y : BoundFrame t u) : BoundFrame s u := by
-  intro k v hit
-  obtain ⟨mid,old⟩ := x k v hit
-  obtain ⟨last,owner⟩ := y k v mid
-  exact ⟨last,owner.trans old⟩
-
 /-- Constant lookup and the list traversed by defineConsts are installed
 together. Subsequent declarations must preserve both. -/
 def constantPlan (s : St) := (s.consts,s.constOrder)
@@ -182,23 +164,26 @@ structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t w
   clashes : ClashFrame s t
   getters : GetterFrame s t
   patterns : BodyQuant.PatternTrail s t
+  writers : t.callableOrder.Nodup → NewBounds s t
 
 theorem Progress.constants (h : Progress b s t) : t.consts = s.consts :=
   congrArg Prod.fst h.plan
 
-theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl,.same rfl,.same rfl rfl,.refl _⟩
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl,.same rfl,.same rfl rfl,.refl _,fun _ => .same rfl⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
   ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
     y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds,
     x.resolutions.trans y.resolutions,y.plan.trans x.plan,x.clashes.trans y.clashes,x.getters.trans y.getters y.order,
-    x.patterns.trans y.patterns⟩
+    x.patterns.trans y.patterns,fun nd =>
+      (x.writers (y.order.sublist.nodup nd)).trans (y.writers nd) y.bounds y.record
+        y.order y.resolutions (y.growth nd).read⟩
 
 theorem Progress.mark (p : String × NameSite) :
     Progress b s {s with monoClash := s.monoClash.insert p} := by
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
     .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
-    .same rfl rfl,.same rfl rfl rfl,rfl,?_,.same rfl rfl,.same rfl rfl rfl⟩
+    .same rfl rfl,.same rfl rfl rfl,rfl,?_,.same rfl rfl,.same rfl rfl rfl,fun _ => .same rfl⟩
   intro q hit
   simp [Std.HashSet.contains_insert,hit]
 
@@ -337,7 +322,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
   refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan,e.clashes,⟨e.getters.keep,e.getters.valid⟩,
-    e.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl)⟩
+    e.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl),e.writers⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))

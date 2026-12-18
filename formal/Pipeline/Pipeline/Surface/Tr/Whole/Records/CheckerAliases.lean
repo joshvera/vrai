@@ -12,7 +12,7 @@ variable {s t u : St} {b : Bool} {n : Nat} {k : String} {x : Ident}
 theorem Progress.weaken (h : Progress true s t) : Progress b s t :=
   ⟨⟨h.input,h.cur,h.flags,fun _ => h.names rfl,h.order,h.outside,h.growth⟩,h.clear,h.ledger,h.located,
     (fun _ => h.tables rfl),h.bounds,h.resolutions,h.plan,h.clashes,⟨h.getters.keep,h.getters.valid⟩,
-    h.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl)⟩
+    h.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl),h.writers⟩
 
 theorem uncatch {α : Type} {f : M α} {g : Diag → M α} {v}
     (run : (tryCatch f g).run s = .ok (v,t))
@@ -189,7 +189,7 @@ theorem aliasRun (bare : ∀ a, Safe (Check.bareAliasStepAt n a))
     have e := seen.effect
     refine ⟨⟨e.toEffect.trans (.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl),e.clear,e.ledger,e.located,
       (fun _ => ?_),e.bounds,e.resolutions,e.plan,e.clashes,⟨e.getters.keep,e.getters.valid⟩,
-    e.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl)⟩,seen.owner,seen.body,?_⟩
+    e.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl),e.writers⟩,seen.owner,seen.body,?_⟩
     · have keep := e.tables rfl
       refine ⟨keep.units,keep.names,keep.generic,keep.globals,keep.size,keep.rows,keep.origin,?_⟩
       intro key a h
