@@ -907,6 +907,15 @@ writes, recursive retries and the costs of all fallback paths remains
 to be established along with `checkedCases`.
 The controls sample the tags and do not establish exhaustiveness.
 
+ICR #9 keeps the [observed receiver](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean)
+separate from lexical bindings. A method installs the receiver, blocks
+and branches preserve it, and constants, range bounds and free functions
+start without one. A receiver node reads only that slot. A path named
+`self` looks up a local first. In the map draw controls the two large
+ranges have 1,000 keys and reach `BodyFuel` with either local name.
+The small range has 46 keys, while reading the shadowing local gives one.
+The controls compare the observed counts with translated closed sets.
+
 For an unreachable tag, prove impossibility from the ordinary checker.
 Effect operations, handler discipline, stateless models and unsupported
 requests belong to the outer frame. Missing required checker writes,

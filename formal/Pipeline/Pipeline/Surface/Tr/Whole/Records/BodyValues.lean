@@ -63,15 +63,16 @@ private def declared (c : Cx) (e : Expr) (t : Check.Ty) (v : Fact) : Eval :=
   if (c.wantAtRec c.unit e.sp).isSome then .ok v else convert (typed c e.sp) t v
 
 /-- At the outer site a live local is free. A callee instead sees the
-evaluated arguments. Do not read a branch which the guard skips. -/
-private def observe : Nat → Cx → Env → Expr → Eval
-  | 0, _, _, _ => .error .unknown
-  | n+1, c, env, e => do
-    let go := observe n c env
+evaluated arguments. A lexical self shadows the receiver for paths only. -/
+private def observe : Nat → Cx → Env → Option Fact → Expr → Eval
+  | 0, _, _, _, _ => .error .unknown
+  | n+1, c, env, receiver, e => do
+    let go := observe n c env receiver
     let read (s : Span) : Eval := do
       match resolved c s with
       | some (.local_ x) =>
-        let some v := env.lookup x | throw (.failed s!"free variable {x}")
+        let value := env.lookup x <|> (if x == "self" then receiver else none)
+        let some v := value | throw (.failed s!"free variable {x}")
         return v
       | some (.atom i j) => return .atom i j
       | some (.const k) =>
@@ -79,9 +80,9 @@ private def observe : Nat → Cx → Env → Expr → Eval
         let some v := d.value | throw .unknown
         let some t := c.st.constTys.get? k | throw .unknown
         let own := { c with unit := d.valueUnit }
-        declared own v t (← observe n own [] v)
+        declared own v t (← observe n own [] none v)
       | _ => throw .unknown
-    let block (ctx : Cx) (locals : Env) (b : Block) : Eval := do
+    let block (ctx : Cx) (locals : Env) (self : Option Fact) (b : Block) : Eval := do
       let .mk stmts tail _ := b
       let mut scope := locals
       for stmt in stmts do
@@ -90,14 +91,14 @@ private def observe : Nat → Cx → Env → Expr → Eval
           | .path ⟨[x],_⟩ => pure x.text
           | .wild => pure "_"
           | _ => throw .unknown
-        let x ← observe n ctx scope v
+        let x ← observe n ctx scope self v
         let x ← match ann with
           | none => pure x
           | some te => do
             let .ok (t,_) := (Check.ty te).run { ctx.st with cur := ctx.unit } | throw .unknown
             declared ctx v t x
         scope := (name, x) :: scope
-      observe n ctx scope tail
+      observe n ctx scope self tail
     let invoke (s : Span) (recv : Option Fact) (args : List Arg) : Eval := do
       let actual ← args.mapM fun (.mk _ a) => go a
       let some (.fn k) := resolved c s | aggregate actual
@@ -108,22 +109,22 @@ private def observe : Nat → Cx → Env → Expr → Eval
       if ts.length != args.length || f.params.length != args.length then throw .unknown
       let values ← ((args.zip ts).zip actual).mapM fun ((.mk _ a,t),v) => declared c a t v
       let params := f.params.map fun (.mk x _ _) => x.text
-      let scope := params.zip values ++ recv.toList.map ("self", ·)
+      let scope := params.zip values
       let own := Cx.forCall c.st u k f.name.text c.active
       let .mk _ tail _ := f.body
-      declared own tail result (← block own scope f.body)
+      declared own tail result (← block own scope recv f.body)
     let v ← match e.k with
       | .int i => checked i
       | .bool b => pure (.bool b)
       | .bitVec _ => pure .unquotable
       | .path p | .genericPath p _ _ => read p.span
       | .selfValue =>
-        let some v := env.lookup "self" | throw (.failed "free receiver")
+        let some v := receiver | throw (.failed "free receiver")
         pure v
-      | .block b => block c env b
+      | .block b => block c env receiver b
       | .if_ cond yes (some no) =>
         match ← go cond with
-        | .bool true => block c env yes
+        | .bool true => block c env receiver yes
         | .bool false => go no
         | _ => throw .unknown
       | .unary .neg (.mk (.int i) _) => checked (-i)
@@ -176,7 +177,7 @@ private def observe : Nat → Cx → Env → Expr → Eval
 
 def boundValue (c : Cx) (k : String) : Option Int := do
   let (e,u,dec) ← c.st.boundExprs.get? k
-  let .int v ← (observe 1000 { c with unit := u, key := c.st.boundOwner k } [] e).toOption | none
+  let .int v ← (observe 1000 { c with unit := u, key := c.st.boundOwner k } [] none e).toOption | none
   return if dec then v - 1 else v
 
 inductive Enumeration where
@@ -184,7 +185,7 @@ inductive Enumeration where
   | fallback (reason : String)
 
 def enumeration (c : Cx) (d : Expr) : Except String Enumeration :=
-  match observe 1000 c [] d with
+  match observe 1000 c [] none d with
   | .ok (.count n) => .ok (.closed n)
   | .error (.failed msg) => .ok (.fallback msg)
   | .ok .unquotable => .ok (.fallback "set element cannot be quoted")
