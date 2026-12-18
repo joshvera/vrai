@@ -1,19 +1,41 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtBinaryTerms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtQuantified
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLocalPath
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
+import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. A spread is checked after the explicit entries.
 Its exit is the exit of the struct body, before the two outer writes. -/
-namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyRecords (CheckedSpread ValueSlot)
 
 variable {c : Cx} {Γ : TyEnv} {d n id : Nat} {b z u m st : St} {e x : SExpr}
   {w : Option Check.Ty} {v : V}
+
+/-- The value checker excludes incomplete conditionals and action-only
+syntax. A generic path also needs an actual member to produce a value. -/
+theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
+    ¬ BodyLayout.NonValue e.k ∧ ¬ ∃ p ts, e.k = .genericPath p ts none := by
+  obtain ⟨k,s⟩ := e
+  refine ⟨fun bad => BodyLayout.NonValue.impossible bad run,?_⟩
+  rintro ⟨p,ts,eq⟩
+  change k = .genericPath p ts none at eq
+  subst k
+  obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  have checked := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at checked; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k] at checked
+    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
+    contradiction
+
+namespace Braces
 
 /-- The committed result and the final child share a checker interval,
 but have distinct recorded spans. -/
@@ -242,6 +264,12 @@ still requires the ordinary translation of the whole field. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .quant .all bs block => Parts k Γ c e τ fun mark =>
+      Quantified.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-4) b true bs block e.sp
+  | .quant .exists_ bs block => Parts k Γ c e τ fun mark =>
+      Quantified.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-4) b false bs block e.sp
+  | .match_ x arms => Parts k Γ c e τ fun mark =>
+      MatchRhs.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-3) b x arms e.sp w τ
   | .path p => Parts k Γ c e τ fun mark =>
       Paths.ConstantChild 998 c Γ mark (k - charge c e.sp - 2) p e.sp τ
   | .genericPath _ _ (some _) => Parts k Γ c e τ fun _ => True
@@ -273,9 +301,11 @@ def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
         (k - charge c e.sp - 1)
   | .set (x::xs) => ListWork k d Γ c b false x xs e.sp w τ
   | .seq (x::xs) => ListWork k d Γ c b true x xs e.sp w τ
-  | _ => ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
+  | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
+      ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
 
-theorem fieldTerm {k τ} (space : EntrySpace c)
+theorem fieldTerm {k τ} (space : EntrySpace c) (ms : MatchSpace c)
+    (support : Quantified.Support c) (depth : k+3 ≤ d) (indices : RhsIndices m w)
     (fresh : c.met = none) (frame : BodyExpr.Frame c.st m Γ c)
     (run : (Check.exprAt d e w).run m = .ok (v,u))
     (slot : TypeWrite.Survives c u e.sp)
@@ -287,6 +317,27 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i bs block eq
+    change kind = .quant .all bs block at eq
+    subst kind
+    cases block
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => Quantified.rhsBoolean true support fresh skip run frame indices tables slots seen layout children)
+  · rename_i bs block eq
+    change kind = .quant .exists_ bs block at eq
+    subst kind
+    cases block
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => Quantified.rhsBoolean false support fresh skip run frame indices tables slots seen layout children)
+  · rename_i x arms eq
+    change kind = .match_ x arms at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => MatchRhs.rhsMatch ms.tags fresh ms.scope ⟨ms.unit,depth⟩
+        skip run frame tables indices slots seen (rhsNumericRead run frame slot layout) children)
   · rename_i p eq
     change kind = .path p at eq
     subst kind
@@ -379,7 +430,8 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
     exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
   · rename_i noSet _
     apply fieldReady (rhsNumericRead run frame slot layout)
-    refine ⟨work,?_⟩
+    obtain ⟨value,member⟩ := checkedRhsForm run
+    refine ⟨work value member,?_⟩
     intro ys pos sign width eq _ ne
     cases eq
     cases ys with
@@ -412,38 +464,6 @@ theorem baseAt {y k τ}
       rw [ty] at setTy
       contradiction
 
-/-- The name resolution survives the row even when the enclosing
-expression spends one step on a recorded conversion. -/
-theorem localValue {k τ depth mark s} {p : _root_.Surface.Path}
-    (localPath : BodyRecords.LocalPath m p)
-    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
-    (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
-    (run : (Check.exprAt d (.mk (.path p) s) w).run m = .ok (v,u))
-    (seen : Scanned (depth+1) (scanCx c) k (.value (.mk (.path p) s)))
-    (layout : lay c.st layDepth v.ty = some τ) :
-    ∃ a, tr (k - BodyLimits.Failure.charge c s) .empty Γ { c with met := mark }
-      (.mk (.path p) s) = .ok ⟨τ,a⟩ := by
-  obtain ⟨room,clean⟩ := Paths.scan .plain seen
-  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-  have body := trace.body
-  have intrinsic := trace.intrinsicLayout.trans layout
-  have later := post.body run body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ i =>
-    obtain ⟨x,t,info,seg,visible⟩ := localPath
-    rw [Check.exprBodyAt.eq_def] at body
-    dsimp only [Expr.k] at body
-    obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
-    have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
-    have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
-    have hit := Paths.read later note (eff.record.trans frame.recording)
-      (eff.cur.trans frame.unit) (owner.trans frame.owner) clean
-    rw [ty] at intrinsic
-    obtain ⟨j,eq⟩ : ∃ j, k - BodyLimits.Failure.charge c s = j+2 := ⟨k - BodyLimits.Failure.charge c s - 2,by omega⟩
-    rw [eq,Paths.unwrapped .simple skip]
-    exact Paths.lexical frame intrinsic visible hit
-
 /-- A direct spread reads the frame after the explicit fields. The
 path resolution belongs to the name span, independently of the type
 and conversion slots on the enclosing expression. -/
@@ -457,7 +477,7 @@ theorem directBase {k τ depth}
   cases direct with
   | path loc plain =>
     simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
-      ↓reduceIte,Nat.sub_zero] using localValue (mark := c.met) loc (.inl plain) frame post run seen layout
+      ↓reduceIte,Nat.sub_zero] using Paths.localValue (mark := c.met) loc (.inl plain) frame post run seen rfl layout
   | self plain =>
     obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
     have body := trace.body
@@ -527,7 +547,7 @@ theorem convertedReady {k τ depth}
         subst kind
         change c.wantAtRec c.unit s = some dst at want
         simpa only [Expr.sp,BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
-          localValue (mark := some (c.unit,s.lo,s.hi)) loc (.inr rfl) frame post run seen layout
+          Paths.localValue (mark := some (c.unit,s.lo,s.hi)) loc (.inr rfl) frame post run seen rfl layout
     obtain ⟨src,source,_⟩ := TypeWrite.agreement run frame.recording slot
     obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
     obtain ⟨kind,s⟩ := x
@@ -551,7 +571,8 @@ def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) 
     lay c.st layDepth y.ty = some τ → ¬ Converted m c x τ →
     FieldWork k i Γ c m x (some (.def_ id)) τ
 
-theorem baseTerm {y k τ} (space : EntrySpace c) (fresh : c.met = none)
+theorem baseTerm {y k τ} (space : EntrySpace c) (ms : MatchSpace c)
+    (support : Quantified.Support c) (depth : k+3 ≤ d) (indices : RhsIndices m (some (.def_ id))) (fresh : c.met = none)
     (frame : BodyExpr.Frame c.st m Γ c) (tables : RhsTables c m u)
     (run : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,u))
     (slot : TypeWrite.Survives c u x.sp)
@@ -575,7 +596,7 @@ theorem baseTerm {y k τ} (space : EntrySpace c) (fresh : c.met = none)
   by_cases converted : Converted m c x τ
   · exact (convertedReady converted frame post run slot seen laid).2
   have work := child direct frame post run seen slot read laid converted
-  exact baseAt run (fieldTerm space fresh frame run slot seen laid tables slots work).1
+  exact baseAt run (fieldTerm space ms support depth indices fresh frame run slot seen laid tables slots work).1
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :
@@ -650,4 +671,5 @@ theorem intrinsic {raw mid}
   | none => exact TypeWrite.compatibleSelf _
   | some t => exact TypeWrite.coerced (trace.accepts t rfl)
 
-end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
+end Braces
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

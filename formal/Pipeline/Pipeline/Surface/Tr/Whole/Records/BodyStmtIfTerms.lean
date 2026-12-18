@@ -95,7 +95,8 @@ def TailChildren (h : Schedule d b rows sites last w v z) (c : Cx) (Γ : TyEnv) 
       c.wantAtRec c.unit s = none ∧ Retained c z s ∧
       RowChildren h c Γ σ j i (n-2) ∧ TailChildren h c Γ σ (j+1) (n-2) no i
     | .mk (.block (.mk [] t _)) s =>
-      c.wantAtRec c.unit s = none ∧ Nested.Children d (i-1) h.hint t σ [] h.before Γ c (n-2)
+      c.wantAtRec c.unit s = none ∧
+        Nested.Children (scanCx { c with met := none }) d (i-1) h.hint t σ [] h.before Γ c (n-2)
     | _ =>
       ∀ {q}, BodyExpr.Frame c.st h.before Γ c →
         (Check.exprAt d e h.hint).run h.before = .ok (h.final,h.after) →

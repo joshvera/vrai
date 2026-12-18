@@ -12,13 +12,13 @@ open Front (lay layDepth)
 variable {st b : St} {rs : RequestRoots st} {Γ : TyEnv} {c : Cx} {d n : Nat}
   {σ : Ty}
 
-/-- Binder moves preserve the caller's marker even for destructuring
-and bound actions. No earlier statement can pay this conversion. -/
-theorem StmtPath.unmet {step xs tail} (path : StmtPath rs tail step d b xs n Γ c) :
-    c.met = none := by
+/-- A statement prefix cannot install a recursive call frame, even
+when a binder destructures a result or invokes a bound action. -/
+theorem StmtPath.noRecs {step xs tail} (path : StmtPath rs tail step d b xs n Γ c) :
+    c.recs = [] := by
   induction path with
   | @root r b c _ _ _ entry _ =>
-    have bound : (Cx.forCall st r.unit r.key r.fn.name.text |>.bindState r.fn).met = none := by
+    have bound : (Cx.forCall st r.unit r.key r.fn.name.text |>.bindState r.fn).recs = [] := by
       unfold Cx.bindState
       split <;> rfl
     have req := entry.requested
@@ -28,7 +28,7 @@ theorem StmtPath.unmet {step xs tail} (path : StmtPath rs tail step d b xs n Γ 
       rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
       · rfl
       · exact bound
-  | suffix _ _ move ih => exact (congrArg Cx.met (moveCaller move)).trans ih
+  | suffix _ _ move ih => exact (congrArg Cx.recs (moveCaller move)).trans ih
 
 /-- For a matching conversion, the only recursive translation is the
 marked child. If the recorded target has a different layout, the
@@ -57,7 +57,11 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
   obtain ⟨unit,depth⟩ := here.path.matchBounds history selected
   have bounds : n+5 ≤ d := by split at depth <;> omega
   have space : EntrySpace c := ⟨here.frame.active,here.path.entryFresh⟩
-  have fresh := here.path.unmet
+  have fresh := BodyRecords.ValueScan.unmarkedStatements here.path
+  have support : Quantified.Support c :=
+    ⟨by rw [here.finalState]; exact ⟨rs,selected⟩,
+     by rw [here.finalState]; exact here.scan,here.frame.active,here.path.noRecs,
+     here.path.binderSpace⟩
   have tags : MatchRhs.Tags.Valid c.st := by
     rw [here.finalState]
     exact MatchRhs.Tags.checked hc
@@ -88,7 +92,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     · simpa only [BodyLimits.Failure.charge,want,Option.isSome_none,Bool.false_eq_true,
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
     have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
-    have raw := rhsRaw (mark := c.met) space (here.matchScope tags unit) fresh bounds (.inl want)
+    have raw := rhsRaw (mark := c.met) space (here.matchScope tags unit) support fresh bounds (.inl want)
       run frame seen layout read tables indices slots sites published
       (Braces.unmarked sides sep leaf (fun _ => rfl)) reads (by rw [paid]; exact work leaf empty)
     rw [paid] at raw
@@ -111,7 +115,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
       · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
-      have raw := rhsRaw space (here.matchScope tags unit) fresh bounds (.inr rfl)
+      have raw := rhsRaw space (here.matchScope tags unit) support fresh bounds (.inr rfl)
         run frame seen layout read tables indices slots sites published
         (Braces.unmarked sides sep leaf (by intro eq; rw [want] at eq; contradiction)) reads
         (by rw [paid]; exact work target leaf empty)

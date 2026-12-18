@@ -306,7 +306,8 @@ experimental-whole-batch:
       Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily \
+      Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionUnion
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
     grep -Fxq 'Verified 697 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
@@ -348,6 +349,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked guarded and direct map initializers at five fuel' "$log"
     grep -Fxq 'Checked inclusive and exclusive range initializers at three fuel' "$log"
     grep -Fxq 'Checked incomplete and non-value initializer exclusions' "$log"
+    grep -Fxq 'Checked incomplete and non-value expressions in fields and spread bases' "$log"
     grep -Fxq 'Checked Boolean negation and the bit-vector not limit' "$log"
     grep -Fxq 'Checked nested minus and signed literal magnitudes' "$log"
     grep -Fxq 'Checked mixed tuple projections and a missing component' "$log"
@@ -393,6 +395,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked ordered initializer fuel for wildcards and nested alternatives' "$log"
     grep -Fxq 'Checked flat match field order, skipped constructors, retries and exhaustion' "$log"
     grep -Fxq 'Checked flat payload binding and ordered retry after a successful constructor' "$log"
+    grep -Fxq 'Checked flat and retried matches over a computed match base in both recording modes' "$log"
     grep -Fxq 'Checked reordered flat projections under a source binder named p' "$log"
     grep -Fxq 'Checked that an ordered wildcard skips an unaffordable suffix' "$log"
     grep -Fxq 'Checked ordered alternatives binding ms from different tuple positions' "$log"
@@ -432,7 +435,26 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested projection and index slots across later fields and conflicting spans' "$log"
     grep -Fxq 'Checked unary fields, signed magnitudes and the bit-vector not limit' "$log"
     grep -Fxq 'Checked all six binary field paths including inferred widths and range membership' "$log"
-    grep -Fxq 'Verified 271 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Checked Boolean quantifier initializer scope, fuel and computed spread overrides' "$log"
+    grep -Fxq 'Checked Boolean type domains and tuple binder projections' "$log"
+    grep -Fxq 'Checked nested literal domains after a Boolean binder and conflicting element slots' "$log"
+    grep -Fxq 'Checked repeated Boolean binder pattern slots and conflicting ordinary and instance writes' "$log"
+    grep -Fxq 'Checked successive tuple binders across renamed scopes' "$log"
+    grep -Fxq 'Checked quantified tuple shadowing and replacement of a tuple-named source local' "$log"
+    grep -Fxq 'Checked literal Boolean quantifier tails at the scoped fuel boundary' "$log"
+    grep -Fxq 'Checked quantified local resolution after both scope exits and rejected conflicting path spans' "$log"
+    grep -Fxq 'Checked named and tuple lets in a renamed quantifier scope at twelve fuel' "$log"
+    grep -Fxq 'Checked local set domains through named and tuple binder suffixes and conflicting body reads' "$log"
+    grep -Fxq 'Checked singleton local domains before shadowing and conflicting later domain reads' "$log"
+    grep -Fxq 'Checked local singleton projections and shadowing of source and slot names' "$log"
+    grep -Fxq 'Checked local projection fuel at three and two and conflicting later reads' "$log"
+    grep -Fxq 'Checked unhinted and Nat-hinted projections and preservation of a previous destination' "$log"
+    grep -Fxq 'Checked three union binders with a change of layout at the shadowing binder and fuel 10' "$log"
+    grep -Fxq 'Checked a projected Boolean through two later binders and a shadowing write' "$log"
+    grep -Fxq 'Checked empty projection slots across a later Nat conversion in both recording modes' "$log"
+    grep -Fxq 'Checked projected set lets through same-name rebinding and a second statement' "$log"
+    grep -Fxq 'Checked pattern replay before ordered wildcard selection in both recording modes' "$log"
+    grep -Fxq 'Verified 316 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"

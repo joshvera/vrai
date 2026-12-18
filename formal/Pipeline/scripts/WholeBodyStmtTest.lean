@@ -2197,7 +2197,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Frame.singleBinding, ``complexBinding,
     ``destructRun, ``Frame.retarget, ``Frame.preserve, ``Frame.aliasResult, ``Frame.boundWildcard,
     ``leafTable, ``leafGuard,
-    ``TupleTargets.bind, ``TupleTargets.binding, ``StmtPath.tupleTargets, ``Guard.loopSeen,
+    ``TupleTargets.bind, ``TupleNamespaces.binding, ``StmtPath.tupleTargets, ``Guard.loopSeen,
     ``TupleLet.Valid.append, ``TupleLet.named, ``TupleLet.aliasSlot, ``TupleLet.nestedSlot,
     ``TupleLet.reflexive, ``TupleLet.checked, ``TupleLet.binding, ``coercedPair,
     ``Guard.lookupIndex, ``Guard.payloads, ``Guard.tableOfLookup, ``Guard.variantRun,

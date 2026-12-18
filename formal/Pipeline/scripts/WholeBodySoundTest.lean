@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionUnion
 import Pipeline.Surface.Tr.Whole.Records.Layout
 
 /-! F0019, #440. Exercise the existing layout family and check the
@@ -342,13 +343,34 @@ in a direct signature can name a type parameter in the queued method. -/
   let x : SExpr := .mk (.bool true) pos
   let .ok _ := (Check.exprAt 20 (.mk (.if_ x (.mk [] x pos) (some x)) pos) none).run start
     | throw <| IO.userError "complete conditional did not check"
+  let box := { start with
+    types := #[⟨"Box",.struct [⟨"flag",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := start.names.insert "Box" (.def_ 0) }
+  let path := _root_.Surface.Path.mk [⟨"Box",61,64⟩] ⟨61,64⟩
+  let field := fun rhs => _root_.Surface.Expr.mk
+    (.struct path [] [(⟨"flag",65,69⟩,some rhs)] none) ⟨61,75⟩
+  let spread := fun base => _root_.Surface.Expr.mk
+    (.struct ⟨[⟨"Box",52,55⟩],⟨52,55⟩⟩ [] [] (some base)) ⟨52,80⟩
+  let complete := fun result => _root_.Surface.Expr.mk
+    (.if_ x (.mk [] result ⟨76,77⟩) (some result)) ⟨60,79⟩
+  for good in [field (complete x),spread (complete (field x))] do
+    let .ok _ := (Check.exprAt 20 good none).run box
+      | throw <| IO.userError "a complete conditional failed inside a record"
   let blk := _root_.Surface.Block.mk [] x pos
   for k in [ExprKind.hole, .if_ x blk none, .genericPath ⟨[⟨"G",pos⟩],pos⟩ [] none,
       .any [] (.arms [x]), .random ⟨"pick",pos⟩ x blk, .within 1 blk,
       .closure [] x, .lambda .fn [] none x] do
     let .error _ := (Check.exprAt 20 (.mk k pos) none).run start
       | throw <| IO.userError "an incomplete or non-value initializer checked as a value"
+    for bad in [field (.mk k pos),spread (.mk k pos)] do
+      let .error _ := (Check.exprAt 20 bad none).run box
+        | throw <| IO.userError "a non-value checked inside a record"
+  let .error _ := (Check.exprAt 20 (spread (.mk
+      (.if_ x (.mk [] (field x) ⟨76,77⟩) none) ⟨60,79⟩)) none).run box
+    | throw <| IO.userError "spread accepted an incomplete conditional with a record branch"
   IO.println "Checked incomplete and non-value initializer exclusions"
+  IO.println "Checked incomplete and non-value expressions in fields and spread bases"
 
 #eval show IO Unit from do
   let start : Check.St :=
@@ -590,15 +612,15 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | .binary _ l _ =>
       unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
         throw <| IO.userError "flattened prefix unexpectedly recorded"
-    | .match_ .. =>
+    | .match_ .. | .quant .. | .setOf .. =>
       let .error msg := tr (fuel-1) .empty (fun _ => none) c e
-        | throw <| IO.userError s!"match translated below its expected boundary at {fuel-1}"
+        | throw <| IO.userError s!"initializer translated below its expected boundary at {fuel-1}"
       unless msg == exhausted do
-        throw <| IO.userError s!"match refused for the wrong reason at {fuel-1}: {msg}"
+        throw <| IO.userError s!"initializer refused for the wrong reason at {fuel-1}: {msg}"
     | .if_ .. =>
       let .error _ := tr (fuel-1) .empty (fun _ => none) c e
         | throw <| IO.userError s!"conditional translated below its expected boundary at {fuel-1}"
-    | _ => throw <| IO.userError "expected a binary, conditional or match initializer"
+    | _ => throw <| IO.userError "unexpected initializer for a fuel boundary check"
     let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
       | throw <| IO.userError s!"undercharged initializer at {fuel-1}"
   let .ok () := BodyLimits.Failure.visit 1000 a fuel (.value e)
@@ -772,6 +794,411 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .ok () := BodyLimits.site selected s
     | throw <| IO.userError "unselected ordinary type clash rejected a specialized read"
   IO.println "Checked nested conditional type writes and conflicting sites"
+
+private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Unit := do
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let name := fun (x : String) (s : Span) => _root_.Surface.Path.mk [⟨x,s⟩] s
+  let box := { seed with
+    types := #[⟨"Box",.struct [⟨"n",.int⟩,⟨"flag",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Box" (.def_ 0) }
+  let payload : SExpr := .mk (.struct (name "Box" ⟨3020,3023⟩) []
+    [(⟨"n",3025,3026⟩,some (.mk (.path (name "v" ⟨3028,3029⟩)) ⟨3028,3029⟩)),
+     (⟨"flag",3031,3035⟩,some (.mk (.bool (!value)) ⟨3037,3042⟩))] none) ⟨3020,3043⟩
+  let binder := Pattern.mk (.path (name "v" ⟨3015,3016⟩)) ⟨3015,3016⟩
+  let row := fun pos =>
+    let base : SExpr := .mk (.match_ (.mk (.int 37) pos)
+      [.mk binder payload ⟨3015,3043⟩]) ⟨3000,3045⟩
+    _root_.Surface.Expr.mk (.struct (name "Box" ⟨1811,1814⟩) []
+      [(⟨"flag",1816,1820⟩,some flag)] (some base)) ⟨1811,3046⟩
+  for mono in [false,true] do
+    checkTyped (row ⟨3006,3008⟩) none (.pair (.int 37) (.bool value))
+      (start := { box with inMono := mono })
+  let .error conflict := (Check.exprAt 32 (row source) none).run box
+    | throw <| IO.userError "the base match overwrote a field expression"
+  unless conflict.msg == "check: two expressions at this span have different types" do
+    throw <| IO.userError s!"unexpected field recording conflict {conflict.msg}"
+
+#eval show IO Unit from do
+  let x : SBinder := .mk (.mk (.path ⟨[⟨"x",4,5⟩],⟨4,5⟩⟩) ⟨4,5⟩)
+    (.in_ (.mk (.set [.mk (.bool true) ⟨10,14⟩,.mk (.bool false) ⟨15,20⟩]) ⟨9,21⟩)) ⟨4,21⟩
+  let readX : SExpr := .mk (.path ⟨[⟨"x",29,30⟩],⟨29,30⟩⟩) ⟨29,30⟩
+  let y : SBinder := .mk (.mk (.path ⟨[⟨"y",23,24⟩],⟨23,24⟩⟩) ⟨23,24⟩)
+    (.in_ (.mk (.set [readX]) ⟨28,31⟩)) ⟨23,31⟩
+  let readY : SExpr := .mk (.path ⟨[⟨"y",34,35⟩],⟨34,35⟩⟩) ⟨34,35⟩
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for all in [false,true] do
+    let make := fun bs tail => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) bs (.mk [] tail ⟨33,36⟩)) ⟨0,36⟩
+    checkTyped (make [x] (.mk (.path ⟨[⟨"x",34,35⟩],⟨34,35⟩⟩) ⟨34,35⟩)) none (.bool (!all)) 8
+    checkTyped (make [x,y] readY) (some .bool) (.bool (!all)) 9
+    checkMatchRow (make [x,y] readY) (!all) readY.sp
+    let .error _ := (Check.exprAt 32 (make [y] readY) none).run seed
+      | throw <| IO.userError "second domain read a missing prefix binder"
+    let .error _ := (Check.exprAt 32 (make [x] (.mk (.int 1) ⟨34,35⟩)) none).run seed
+      | throw <| IO.userError "quantifier accepted an integer body"
+    for mono in [false,true] do
+      let start := { seed with inMono := mono }
+      let tail := fun (slot : Span) =>
+        _root_.Surface.Expr.mk (.path ⟨[⟨"y",slot⟩],slot⟩) ⟨33,36⟩
+      let root := make [x,y] (tail readY.sp)
+      checkTyped root none (.bool (!all)) 9 start
+      let .ok (_,after) := (Check.exprAt 32 root none).run start
+        | throw <| IO.userError "quantified local failed to check"
+      let cx := Cx.forCall after 0 "test" "test"
+      unless cx.resAtRec 0 readY.sp == some (.local_ "y") &&
+          (cx.resAtRec 0 (tail readY.sp).sp).isNone do
+        throw <| IO.userError "quantified local lost its inner name span"
+      let conflict := make [x,y] (tail readX.sp)
+      let .ok (_,bad) := (Check.exprAt 32 conflict none).run start
+        | throw <| IO.userError "shared binder name span did not reach the scanner"
+      let scan : BodyLimits.ScanCx :=
+        ⟨BodyStmt.scanCx (Cx.forCall bad 0 "test" "test"),Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .siteConflict,_,_,slot,_⟩ :=
+          BodyLimits.Failure.visit 1000 scan 9 (.value conflict)
+        | throw <| IO.userError "different quantified locals shared a resolution slot"
+      unless slot == readX.sp do
+        throw <| IO.userError "resolution conflict reported at the wrong span"
+  IO.println "Checked quantified local resolution after both scope exits and rejected conflicting path spans"
+  IO.println "Checked Boolean quantifier initializer scope, fuel and computed spread overrides"
+
+#eval show IO Unit from do
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let pairPat := fun x y (k : Nat) =>
+    Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
+  let read := fun (x : String) (s outer : Span) =>
+    _root_.Surface.Expr.mk (.path ⟨[⟨x,s⟩],s⟩) outer
+  let slot : Span := ⟨36,37⟩
+  let domain := read "s" slot ⟨35,38⟩
+  for flag in [true,false] do
+    let pair := fun (k : Nat) => _root_.Surface.Expr.mk (.tuple
+      [.mk (.bool flag) ⟨k+1,k+6⟩,.mk (.bool (!flag)) ⟨k+7,k+12⟩]) ⟨k,k+13⟩
+    for destruct in [true,false] do
+      let el := if destruct then pair 11 else _root_.Surface.Expr.mk (.bool flag) ⟨11,16⟩
+      let first : SBinder := .mk (named "s" ⟨4,5⟩)
+        (.in_ (.mk (.set [.mk (.set [el]) ⟨10,25⟩]) ⟨9,26⟩)) ⟨4,26⟩
+      let second : SBinder := .mk (if destruct then pairPat "x" "y" 28 else named "x" ⟨28,29⟩)
+        (.in_ domain) ⟨28,38⟩
+      let last : SBinder := if destruct then
+          .mk (named "s" ⟨40,41⟩) (.in_ (.mk (.set [.mk (.bool (!flag)) ⟨50,55⟩]) ⟨49,56⟩)) ⟨40,56⟩
+        else .mk (pairPat "z" "s" 40) (.in_ (.mk (.set [pair 50]) ⟨49,64⟩)) ⟨40,64⟩
+      let make := fun x pos => _root_.Surface.Expr.mk
+        (.quant (if destruct then .all else .exists_) [first,second,last]
+          (.mk [] (read x pos ⟨66,69⟩) ⟨65,70⟩)) ⟨0,70⟩
+      for mono in [true,false] do
+        let start : Check.St :=
+          { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+        let root := make "x" ⟨67,68⟩
+        checkTyped root none (.bool flag) (start := start)
+        checkTyped (make "s" ⟨67,68⟩) none (.bool (!flag)) (start := start)
+        let .ok (_,post) := (Check.exprAt 32 root none).run start
+          | throw <| IO.userError "local set domain did not check"
+        let cx := Cx.forCall post 0 "test" "test"
+        unless cx.resAtRec 0 slot == some (.local_ "s") && (cx.resAtRec 0 domain.sp).isNone do
+          throw <| IO.userError "domain resolution lost its inner path span"
+        let bad := make "x" slot
+        let .ok (_,after) := (Check.exprAt 32 bad none).run start
+          | throw <| IO.userError "domain resolution conflict did not reach the scanner"
+        let scan : BodyLimits.ScanCx :=
+          ⟨BodyStmt.scanCx (Cx.forCall after 0 "test" "test"),Thunk.mk fun _ => some start⟩
+        let .error ⟨.limit .siteConflict,_,_,pos,_⟩ := BodyLimits.Failure.visit 1000 scan 16 (.value bad)
+          | throw <| IO.userError "body read replaced the set domain resolution"
+        unless pos == slot do
+          throw <| IO.userError "wrong conflict span for a local set domain"
+  IO.println "Checked local set domains through named and tuple binder suffixes and conflicting body reads"
+
+#eval show IO Unit from do
+  let pat := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let ref := fun (x : String) (pos sp : Span) =>
+    _root_.Surface.Expr.mk (.path ⟨[⟨x,pos⟩],pos⟩) sp
+  let first : SBinder := .mk (pat "x" ⟨4,5⟩)
+    (.type (.mk (.path ⟨[⟨"Bool",8,12⟩],⟨8,12⟩⟩ []) ⟨8,12⟩)) ⟨4,12⟩
+  let item := fun x y (k : Nat) pos => _root_.Surface.Binder.mk (pat x ⟨k,k+1⟩)
+    (.in_ (.mk (.set [ref y pos ⟨k+6,k+9⟩]) ⟨k+5,k+10⟩)) ⟨k,k+10⟩
+  let shared : Span := ⟨21,22⟩
+  for all in [true,false] do
+    let make := fun x pos => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_)
+        [first,item x "x" 14 shared,item "z" x 26 pos]
+        (.mk [] (ref "z" ⟨39,40⟩ ⟨39,40⟩) ⟨38,41⟩)) ⟨0,41⟩
+    for mono in [true,false] do
+      let start : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+      checkTyped (make "x" shared) none (.bool (!all)) (start := start)
+      checkTyped (make "y" ⟨33,34⟩) none (.bool (!all)) (start := start)
+      let conflict := make "y" shared
+      let .ok (_,after) := (Check.exprAt 32 conflict none).run start
+        | throw <| IO.userError "conflicting singleton reads failed before the scan"
+      let scan : BodyLimits.ScanCx :=
+        ⟨BodyStmt.scanCx (Cx.forCall after 0 "test" "test"),Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .siteConflict,_,_,atName,_⟩ :=
+          BodyLimits.Failure.visit 1000 scan 16 (.value conflict)
+        | throw <| IO.userError "conflicting singleton reads passed the scan"
+      unless atName == shared do
+        throw <| IO.userError "singleton conflict reported at the wrong span"
+  IO.println "Checked singleton local domains before shadowing and conflicting later domain reads"
+
+#eval show IO Unit from do
+  for x in ["x","self","(tuple)"] do
+    let item := fun (k : Nat) (flag : Bool) =>
+      let pos : Span := ⟨k,k+x.length⟩
+      _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,pos⟩],pos⟩) pos)
+        (.in_ (.mk (.set [.mk (.bool flag) ⟨k+12,k+17⟩]) ⟨k+11,k+18⟩)) ⟨k,k+18⟩
+    let slot : Span := ⟨2,2+x.length⟩
+    let read : SExpr := .mk (.path ⟨[⟨x,slot⟩],slot⟩) ⟨1,10⟩
+    for mono in [false,true] do
+      let start : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+      for shadow in [false,true] do
+        let bs := if shadow then [item 14 true,item 34 false] else [item 14 true]
+        let e : SExpr := .mk (.setOf read bs none) ⟨0,53⟩
+        checkTyped e none (.set [.bool (!shadow)]) (start := start)
+        let .ok (_,post) := (Check.exprAt 32 e none).run start
+          | throw <| IO.userError "local projection did not check"
+        let cx := Cx.forCall post 0 "test" "test"
+        unless cx.resAtRec 0 slot == some (.local_ x) && (cx.resAtRec 0 read.sp).isNone do
+          throw <| IO.userError "projection lost the binder or recorded at the outer span"
+  IO.println "Checked local singleton projections and shadowing of source and slot names"
+
+#eval show IO Unit from do
+  let slot : Span := ⟨2,3⟩
+  let make := fun (x : String) (k : Nat) =>
+    let pos : Span := ⟨k+7,k+8⟩
+    let pat := Pattern.mk (.path ⟨[⟨x,pos⟩],pos⟩) pos
+    let read := _root_.Surface.Expr.mk (.path ⟨[⟨x,slot⟩],slot⟩) ⟨k+1,k+4⟩
+    let dom : SExpr := .mk (.set [.mk (.bool true) ⟨k+11,k+15⟩]) ⟨k+10,k+16⟩
+    _root_.Surface.Expr.mk (.setOf read [.mk pat (.in_ dom) ⟨k+7,k+16⟩] none) ⟨k,k+17⟩
+  let root := make "x" 0
+  let .setOf read _ _ := root.k | throw <| IO.userError "missing projection"
+  for mono in [true,false] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    let .ok (_,after) := (Check.exprAt 32 root none).run start
+      | throw <| IO.userError "singleton did not check"
+    let cx := Cx.forCall after 0 "test" "test"
+    let scanner := fun (c : Cx) =>
+      BodyLimits.ScanCx.mk (BodyStmt.scanCx c) (Thunk.mk fun _ => some start)
+    let visit := fun n => BodyLimits.Failure.expected 999 (scanner cx) n read
+    let translate := fun n => trAt n .empty (TypedTLA.TyEnv.extend (fun _ => none) (cx.name "x") .bool)
+      (cx.bind "x") .bool read
+    unless (visit 3).isOk && (translate 3).isOk do
+      throw <| IO.userError "local projection needs more than three fuel"
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := visit 2
+      | throw <| IO.userError "projection scan missed the expected-type step"
+    let .error msg := translate 2 | throw <| IO.userError "projection translated at two fuel"
+    unless msg == exhausted do throw <| IO.userError s!"unexpected projection failure {msg}"
+    let bad : SExpr := .mk (.tuple [root,make "y" 20]) ⟨0,38⟩
+    let .ok (_,post) := (Check.exprAt 32 bad none).run start
+      | throw <| IO.userError "projection conflict did not reach the scanner"
+    let .error ⟨.limit .siteConflict,_,_,atName,_⟩ :=
+        BodyLimits.Failure.visit 1000 (scanner (Cx.forCall post 0 "test" "test")) 16 (.value bad)
+      | throw <| IO.userError "conflicting projection resolutions passed the scan"
+    unless atName == slot do throw <| IO.userError "projection conflict lost its path span"
+  IO.println "Checked local projection fuel at three and two and conflicting later reads"
+
+#eval show IO Unit from do
+  let path : _root_.Surface.Path := ⟨[⟨"x",2,3⟩],⟨2,3⟩⟩
+  let value : SExpr := .mk (.path path) ⟨1,4⟩
+  let pat := Pattern.mk (.path ⟨[⟨"x",9,10⟩],⟨9,10⟩⟩) ⟨9,10⟩
+  let dom : SExpr := .mk (.set [.mk (.int 2) ⟨15,16⟩]) ⟨14,17⟩
+  let e : SExpr := .mk (.setOf value [.mk pat (.in_ dom) ⟨9,17⟩] none) ⟨0,18⟩
+  for mono in [true,false] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    let read := fun (st : Check.St) => (Cx.forCall st 0 "test" "test").wantAtRec 0 value.sp
+    let .ok (_,plain) := (Check.exprAt 32 e none).run start
+      | throw <| IO.userError "unhinted projection failed"
+    unless (read plain).isNone do throw <| IO.userError "unhinted projection added a destination"
+    let .ok (_,hinted) := (Check.exprAt 32 e (some (.set .nat))).run start
+      | throw <| IO.userError "Nat projection failed"
+    unless read hinted == some .nat do throw <| IO.userError "projection lost the Nat hint"
+    let replay : SExpr := .mk e.k ⟨0,19⟩
+    let (_,again) ← IO.ofExcept (((Check.exprAt 32 replay none).run hinted).mapError
+      (fun err => s!"unhinted projection replay failed (mono={mono}) {err.msg}"))
+    unless read again == some .nat do throw <| IO.userError "replay erased an earlier destination"
+    let nat : _root_.Surface.TypeExpr := .mk (.path ⟨[⟨"Nat",35,38⟩],⟨35,38⟩⟩ []) ⟨35,38⟩
+    let later : SExpr := .mk (.path ⟨[⟨"i",41,42⟩],⟨41,42⟩⟩) ⟨41,42⟩
+    let block := _root_.Surface.Block.mk
+      [.let_ (.mk (.path ⟨[⟨"set",21,24⟩],⟨21,24⟩⟩) ⟨21,24⟩) none e ⟨0,25⟩,
+       .let_ (.mk (.path ⟨[⟨"i",25,26⟩],⟨25,26⟩⟩) ⟨25,26⟩) none (.mk (.int 4) ⟨27,28⟩) ⟨25,28⟩,
+       .let_ (.mk (.path ⟨[⟨"n",32,33⟩],⟨32,33⟩⟩) ⟨32,33⟩) (some nat) later ⟨28,43⟩]
+      (.mk (.bool true) ⟨44,48⟩) ⟨0,49⟩
+    let .ok (_,post) := (Check.blockAt 32 block (some .bool)).run start
+      | throw <| IO.userError "predicate with a later Nat conversion failed"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless (read post).isNone && (cx.wantAtRec 0 e.sp).isNone &&
+        cx.wantAtRec 0 later.sp == some .nat do
+      throw <| IO.userError s!"wrong projection or later Nat conversion slot (mono={mono})"
+  IO.println "Checked empty projection slots across a later Nat conversion in both recording modes"
+  IO.println "Checked unhinted and Nat-hinted projections and preservation of a previous destination"
+
+#eval show IO Unit from do
+  let bind := fun (x : String) (n : Nat) (values : List SExpr) =>
+    let atName : Span := ⟨n,n+1⟩
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,atName⟩],atName⟩) atName)
+      (.in_ (.mk (.set values) ⟨n+4,n+16⟩)) ⟨n,n+16⟩
+  let bs := [bind "x" 10 [.mk (.bool true) ⟨15,19⟩,.mk (.bool false) ⟨20,25⟩],
+    bind "y" 30 [.mk (.bool false) ⟨35,40⟩],
+    bind "x" 50 [.mk (.int 7) ⟨55,56⟩,.mk (.int 8) ⟨58,59⟩]]
+  let read : SExpr := .mk (.path ⟨[⟨"x",⟨2,3⟩⟩],⟨2,3⟩⟩) ⟨1,4⟩
+  let e : SExpr := .mk (.setOf read bs none) ⟨0,67⟩
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    checkTyped e none (.set [.int 7,.int 8]) 10 start
+  IO.println "Checked three union binders with a change of layout at the shadowing binder and fuel 10"
+
+#eval show IO Unit from do
+  let bind := fun (x : String) (n : Nat) (flag : Bool) =>
+    let atName : Span := ⟨n,n+1⟩
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,atName⟩],atName⟩) atName)
+      (.in_ (.mk (.set [.mk (.bool flag) ⟨n+5,n+10⟩]) ⟨n+4,n+11⟩)) ⟨n,n+11⟩
+  let read : SExpr := .mk (.path ⟨[⟨"x",⟨2,3⟩⟩],⟨2,3⟩⟩) ⟨1,4⟩
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    for shadow in [false,true] do
+      let bs := [bind "x" 10 true,bind (if shadow then "x" else "y") 30 false,bind "z" 50 false]
+      let e : SExpr := .mk (.setOf read bs none) ⟨0,62⟩
+      checkTyped e none (.set [.bool (!shadow)]) (start := start)
+  IO.println "Checked a projected Boolean through two later binders and a shadowing write"
+
+#eval show IO Unit from do
+  let path := fun (x : String) (s : Span) => _root_.Surface.Path.mk [⟨x,s⟩] s
+  let pat := fun x s => Pattern.mk (.path (path x s)) s
+  let read := fun x s => _root_.Surface.Expr.mk (.path (path x s)) s
+  let dom : SExpr := .mk (.set [.mk (.int 7) ⟨21,22⟩]) ⟨20,23⟩
+  let rhs : SExpr := .mk (.setOf (read "x" ⟨11,12⟩)
+    [.mk (pat "x" ⟨15,16⟩) (.in_ dom) ⟨15,23⟩] none) ⟨10,24⟩
+  let ss : List SStmt := [.let_ (pat "x" ⟨5,6⟩) none rhs ⟨1,25⟩,
+    .let_ (pat "y" ⟨30,31⟩) none (read "x" ⟨34,35⟩) ⟨26,36⟩]
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    for hit in [true,false] do
+      let n : SExpr := .mk (.int (if hit then 7 else 8)) ⟨37,38⟩
+      let tail : SExpr := .mk (.binary .in_ n (read "y" ⟨42,43⟩)) ⟨37,43⟩
+      let .ok (_,post) := (Check.blockAt 32 (.mk ss tail ⟨0,44⟩) (some .bool)).run start
+        | throw <| IO.userError "projection let did not check through the second binding"
+      let cx := Cx.forCall post 0 "test" "test"
+      unless cx.tyAtRec 0 ⟨11,12⟩ == some .int && cx.tyAtRec 0 ⟨34,35⟩ == some (.set .int) do
+        throw <| IO.userError "the projected element and the bound set lost their distinct types"
+      let .ok term := trBlock 999 .empty (fun _ => none) cx ss tail
+        | throw <| IO.userError "projected set unavailable in the let suffix"
+      let .ok (.bool result) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+        | throw <| IO.userError "projection suffix did not evaluate to a Boolean"
+      unless result == hit do throw <| IO.userError "membership used the wrong set after rebinding"
+  IO.println "Checked projected set lets through same-name rebinding and a second statement"
+
+#eval show IO Unit from do
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let read : SExpr := .mk (.path ⟨[⟨"x",46,47⟩],⟨46,47⟩⟩) ⟨46,47⟩
+  let typed : SBinder := .mk (named "x" ⟨5,6⟩)
+    (.type (.mk (.path ⟨[⟨"Bool",8,12⟩],⟨8,12⟩⟩ []) ⟨8,12⟩)) ⟨5,12⟩
+  let pat := Pattern.mk (.tuple [named "y" ⟨6,7⟩,named "x" ⟨9,10⟩]) ⟨5,11⟩
+  let pair : SExpr := .mk (.tuple [.mk (.bool false) ⟨17,22⟩,.mk (.bool true) ⟨23,27⟩]) ⟨16,28⟩
+  let tuple := fun item => _root_.Surface.Binder.mk pat
+    (.in_ (.mk (.set [item]) ⟨15,29⟩)) ⟨5,29⟩
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for all in [true,false] do
+    let make := fun binder => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) [binder] (.mk [] read ⟨45,48⟩)) ⟨0,48⟩
+    checkTyped (make typed) none (.bool (!all)) 7
+    checkTyped (make (tuple pair)) none (.bool true)
+    let .error _ := (Check.exprAt 32 (make (tuple (.mk (.bool true) ⟨16,20⟩))) none).run seed
+      | throw <| IO.userError "tuple binder accepted a scalar domain element"
+    for flag in [true,false] do
+      let tail : SExpr := .mk (.bool flag) ⟨46,51⟩
+      let root : SExpr := .mk
+        (.quant (if all then .all else .exists_) [typed] (.mk [] tail ⟨45,52⟩)) ⟨0,52⟩
+      checkTyped root none (.bool flag) 6
+    let path := fun x (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨x,s⟩],s⟩) s
+    let first : SStmt := .let_ (named "u" ⟨36,37⟩) none (path "x" ⟨40,41⟩) ⟨32,42⟩
+    let names := Pattern.mk (.tuple [named "v" ⟨48,49⟩,named "w" ⟨51,52⟩]) ⟨47,53⟩
+    let values : SExpr := .mk (.tuple [path "u" ⟨57,58⟩,path "y" ⟨60,61⟩]) ⟨56,62⟩
+    let second : SStmt := .let_ names none values ⟨43,63⟩
+    let withLets := fun last => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) [tuple pair]
+        (.mk [first,second] (path last ⟨64,65⟩) ⟨31,66⟩)) ⟨0,66⟩
+    checkTyped (withLets "v") none (.bool true) 12
+    checkTyped (withLets "w") none (.bool false) 12
+    let .error _ := (Check.exprAt 32 (withLets "missing") none).run seed
+      | throw <| IO.userError "unbound quantifier tail passed after the tuple let"
+  IO.println "Checked named and tuple lets in a renamed quantifier scope at twelve fuel"
+  IO.println "Checked literal Boolean quantifier tails at the scoped fuel boundary"
+  IO.println "Checked Boolean type domains and tuple binder projections"
+
+#eval show IO Unit from do
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let first : SBinder := .mk (named "x" ⟨4,5⟩)
+    (.in_ (.mk (.set [.mk (.bool true) ⟨10,14⟩]) ⟨9,15⟩)) ⟨4,15⟩
+  let second := fun pos => _root_.Surface.Binder.mk (named "ys" ⟨17,19⟩)
+    (.in_ (.mk (.set [.mk (.set [.mk (.int 1) pos]) ⟨24,27⟩,
+      .mk (.set [.mk (.int 2) ⟨30,31⟩]) ⟨29,32⟩]) ⟨23,33⟩)) ⟨17,33⟩
+  let member : SExpr := .mk (.binary .in_ (.mk (.int 1) ⟨36,37⟩)
+    (.mk (.path ⟨[⟨"ys",41,43⟩],⟨41,43⟩⟩) ⟨41,43⟩)) ⟨36,43⟩
+  for all in [true,false] do
+    let make := fun pos => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) [first,second pos] (.mk [] member ⟨35,44⟩)) ⟨0,44⟩
+    for mono in [true,false] do
+      checkTyped (make ⟨25,26⟩) none (.bool (!all)) (start := { seed with inMono := mono })
+    let .error err := (Check.exprAt 32 (make ⟨10,14⟩) none).run seed
+      | throw <| IO.userError "nested set element replaced a Boolean at the same span"
+    unless err.msg == "check: two expressions at this span have different types" do
+      throw <| IO.userError s!"unexpected binder domain diagnostic {err.msg}"
+  IO.println "Checked nested literal domains after a Boolean binder and conflicting element slots"
+
+#eval show IO Unit from do
+  let pos : Span := ⟨4,5⟩
+  let bind := fun (x : String) (e : SExpr) (s : Span) =>
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨x,pos⟩],pos⟩) pos) (.in_ (.mk (.set [e]) s)) s
+  let first := bind "x" (.mk (.bool false) ⟨10,15⟩) ⟨9,16⟩
+  let make := fun item => _root_.Surface.Expr.mk
+    (.quant .all [first,bind "y" item ⟨23,29⟩]
+      (.mk [] (.mk (.path ⟨[⟨"x",32,33⟩],⟨32,33⟩⟩) ⟨32,33⟩) ⟨31,34⟩)) ⟨0,34⟩
+  for mono in [false,true] do
+    let seed : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    checkTyped (make (.mk (.bool true) ⟨24,28⟩)) none (.bool false) (start := seed)
+    let clash := make (.mk (.int 1) ⟨24,25⟩)
+    let .ok (_,st) := (Check.exprAt 32 clash none).run seed
+      | throw <| IO.userError "pattern conflict did not reach the scanner"
+    let c := Cx.forCall st 0 "test" "test"
+    unless c.patTyRec 0 pos == some (if mono then .bool else .int) do
+      throw <| IO.userError "unexpected surviving binder pattern type"
+    let scan : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some seed⟩
+    let .error ⟨.limit .siteConflict,_,_,_,_⟩ :=
+        BodyLimits.Failure.visit 1000 scan 16 (.value clash)
+      | throw <| IO.userError "conflicting binder pattern escaped the site check"
+  IO.println "Checked repeated Boolean binder pattern slots and conflicting ordinary and instance writes"
+
+#eval show IO Unit from do
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let bind := fun (k : Nat) (x y : String) flag =>
+    let pat := Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
+    let pair : SExpr := .mk (.tuple [.mk (.bool flag) ⟨k+10,k+15⟩,
+      .mk (.bool (!flag)) ⟨k+16,k+21⟩]) ⟨k+9,k+22⟩
+    _root_.Surface.Binder.mk pat (.in_ (.mk (.set [pair]) ⟨k+8,k+23⟩)) ⟨k,k+23⟩
+  let read := fun (x : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let body : SExpr := .mk (.binary .eq (read "x" ⟨58,59⟩) (read "z" ⟨63,64⟩)) ⟨58,64⟩
+  for flag in [true,false] do
+    let binders := [bind 4 "x" "y" true,bind 30 "z" "w" flag]
+    let root : SExpr := .mk (.quant .all binders (.mk [] body ⟨57,65⟩)) ⟨0,65⟩
+    checkTyped root none (.bool flag)
+    let second := bind 30 "x" "z" flag
+    let names := [bind 4 "x" "(tuple)" true,second]
+    let test := fun tail => _root_.Surface.Expr.mk
+      (.quant .exists_ names (.mk [] tail ⟨57,74⟩)) ⟨0,74⟩
+    checkTyped (test (read "x" ⟨58,59⟩)) none (.bool flag)
+    let alias : SExpr := .mk (.component (read "(tuple)" ⟨58,65⟩) 1 ⟨66,67⟩) ⟨58,67⟩
+    checkTyped (test alias) none (.bool (!flag))
+  IO.println "Checked quantified tuple shadowing and replacement of a tuple-named source local"
+  IO.println "Checked successive tuple binders across renamed scopes"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -1607,6 +2034,26 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let .ok () := sites continueMatch | throw <| IO.userError "conditional prefix sites overlap"
   checkTyped continueMatch none (.bool false) 7
   IO.println "Checked that an ordered wildcard skips an unaffordable suffix"
+  let slot : Span := ⟨1790,1794⟩
+  let rows := [_root_.Surface.Arm.mk wild yes ⟨1774,1785⟩,
+    .mk (pat "late" slot) late ⟨1790,1804⟩]
+  let expr : SExpr := .mk (.match_ flag rows) ⟨1750,1806⟩
+  for mono in [false,true] do
+    let initial : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    let .ok (_,st) := (Check.exprAt 32 expr none).run initial
+      | throw <| IO.userError "late pattern did not check after wildcard"
+    let scan := fun (post : Check.St) =>
+      let c := Cx.forCall post 0 "test" "test"
+      BodyLimits.Failure.visit 1000 ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some initial⟩ 4 (.value expr)
+    let .ok () := scan st | throw <| IO.userError "unchanged late pattern failed replay"
+    let owner := if mono then some "test" else none
+    let key := (owner,0,slot.lo,slot.hi)
+    let changed := { st with patternRoles := st.patternRoles.insert key (.bool,.ctor .bool 0) }
+    let .error ⟨.limit .patternReplay,_,_,pos,_⟩ := scan changed
+      | throw <| IO.userError "wildcard hid a later pattern role mismatch"
+    unless pos == slot do throw <| IO.userError "pattern replay reported the wrong site"
+  IO.println "Checked pattern replay before ordered wildcard selection in both recording modes"
   let either := Pattern.mk (.or [
     .mk (.tuple [.mk (.bool true) ⟨2031,2035⟩,pat "ms" ⟨2037,2039⟩]) ⟨2030,2040⟩,
     .mk (.tuple [pat "ms" ⟨2044,2046⟩,.mk (.bool true) ⟨2048,2052⟩]) ⟨2043,2053⟩]) ⟨2030,2053⟩
@@ -1716,7 +2163,9 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       let expr : SExpr := .mk (.match_ opt rows) ⟨1830,1898⟩
       let .ok () := sites expr | throw <| IO.userError "option match sites overlap"
       checkTyped expr none (.bool value)
+      checkMatchRow expr value opt.sp
   IO.println "Checked flat payload binding and ordered retry after a successful constructor"
+  IO.println "Checked flat and retried matches over a computed match base in both recording modes"
   let alternatives := _root_.Surface.Pattern.mk
     (.or [pat "None" ⟨1850,1854⟩,.mk .wild ⟨1857,1858⟩]) ⟨1850,1858⟩
   let zeroRows := [_root_.Surface.Arm.mk alternatives
@@ -2216,7 +2665,7 @@ private def audited : List Lean.Name := [
   ``BodyHistory.Pass.modesAt, ``BodyStmt.headEffect, ``checkedModes, ``noStaticSuffix,
   ``BodyStmt.valueBindings, ``BodyStmt.actionLets, ``BodyStmt.guardCases, ``BodyStmt.remainder,
   ``BodyExpr.parsedMagnitude, ``BodyStmt.rhsNumericRead, ``BodyStmt.rhsLeafReady,
-  ``BodyStmt.RhsLeaf.notSet, ``BodyStmt.markedLeaf, ``BodyStmt.StmtPath.unmet,
+  ``BodyStmt.RhsLeaf.notSet, ``BodyStmt.markedLeaf, ``BodyStmt.StmtPath.noRecs,
   ``BodyStmt.RhsLeaf.allowed, ``BodyStmt.Want.inner, ``BodyStmt.Want.expected,
   ``BodyStmt.Want.beforeExpected, ``BodyStmt.Want.leaf, ``BodyStmt.Want.origin,
   ``BodyStmt.Want.Outside.exclude,
@@ -2318,13 +2767,31 @@ private def audited : List Lean.Name := [
   ``BodyStmt.RhsSuffix.body, ``BodyStmt.Braces.directBase,
   ``BodyStmt.Braces.Short.afterRow, ``BodyStmt.Braces.Short.beforeRow,
   ``BodyStmt.Braces.directReady,
-  ``BodyStmt.Braces.localValue, ``BodyStmt.Braces.convertedReady,
+  ``BodyStmt.Paths.localValue, ``BodyStmt.Braces.convertedReady,
   ``BodyStmt.listValues, ``BodyStmt.Braces.listReady, ``BodyStmt.Braces.fieldTerm,
   ``BodyStmt.Braces.fromParts,
   ``BodyStmt.EntrySpace.deeper,
   ``BodyStmt.Binary.rhsBinary,
   ``BodyStmt.Braces.nestedSlot,
   ``BodyStmt.MatchSpace.deeper, ``BodyStmt.Braces.rowIndices, ``BodyStmt.Braces.RowIndices.after,
+  ``BodyStmt.Quantified.scans, ``BodyStmt.Quantified.rhsBoolean,
+  ``BodyStmt.Quantified.checkedDomains,
+  ``BodyStmt.StmtPath.patterns, ``BodyStmt.BeforeRhs.logMode, ``BodyStmt.Braces.Short.beforeFields, ``BodyStmt.Braces.Short.rowLog,
+  ``BodyStmt.StmtPath.binderSpace, ``BodyStmt.BinderSpace.bindPat,
+  ``BodyStmt.Quantified.prefixSpace, ``BodyStmt.StmtPath.tupleNamespaces,
+  ``BodyStmt.Quantified.scopedBlock,
+  ``BodyStmt.Quantified.beforeLeave, ``BodyStmt.Quantified.afterBinders, ``BodyStmt.Quantified.directTail,
+  ``BodyStmt.Quantified.booleanValues, ``BodyStmt.Quantified.statements,
+  ``BodyStmt.Quantified.domainLog, ``BodyStmt.Quantified.localDomain,
+  ``BodyStmt.Quantified.singletonChildren,
+  ``BodyStmt.Quantified.lastLocal, ``BodyStmt.Quantified.lastTranslated, ``BodyStmt.Quantified.projectionLookup, ``BodyStmt.Quantified.checkedLocalProjection,
+  ``BodyStmt.Quantified.projectionScan, ``BodyStmt.Quantified.projectionResolution, ``BodyStmt.Quantified.projectionVisit, ``BodyStmt.Quantified.projectionTerm, ``BodyStmt.Quantified.checkedProjectionRead,
+  ``BodyStmt.Quantified.projectionBinders, ``BodyStmt.Quantified.projectionWalk, ``BodyStmt.Quantified.projectionInterior,
+  ``BodyStmt.Quantified.projectionRoot, ``BodyStmt.Quantified.projectionAtPrefix, ``BodyStmt.Quantified.localProjectionReady, ``BodyStmt.Quantified.checkedProjectionUnion,
+  ``BodyStmt.Quantified.namedLocal, ``BodyStmt.Quantified.namedTranslated, ``BodyStmt.Quantified.projectionLayout,
+  ``BodyStmt.Quantified.LiteralBinders.inputs, ``BodyStmt.Quantified.projectionPlain,
+  ``BodyStmt.Quantified.readyNameSuffix, ``BodyStmt.Quantified.checkedProjectionSuffix,
+  ``BodyStmt.MatchRhs.replayClear, ``BodyStmt.MatchRhs.replayMember,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

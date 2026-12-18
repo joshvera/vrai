@@ -538,6 +538,139 @@ address gives `siteConflict` under either owner. The gate also checks
 a recursive constant stack, a singleton constructor at index one, and
 a generic constructor at two fuel on the initial and cached instances.
 
+[`Quantified.rhsBoolean`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtQuantified.lean)
+uses `BinderPath.quantified` and `BodyQuant.quantify` for both `all`
+and `exists_`. The statement prefix preserves the empty recursion
+stack. After charging any conversion, the scan supplies room for
+the checked binder prefix and the remaining Boolean block. `checkedDomains`
+selects the scanner entry at the exact prefix length. `BinderScan.domain`
+uses that entry for the checked layout and domain, including Boolean
+type domains. `quantNameBinding` and `tupleBinding` then install the
+locals. `DirectDomain` eliminates the operand hypothesis for Boolean
+type domains, unmarked literal set trees, unmarked local set paths
+and unmarked singleton sets containing a local read.
+`BinderPath.Path.along`
+identifies the value visit after its checked prefix. `RhsSlots` protects
+its nested recordings, which `BodyQuant.DomainIH.literalSet` uses for
+the actual translation environment. The gate checks an integer set of
+sets after a Boolean binder in ordinary and instance modes, and rejects
+an integer element reusing the first binder's Boolean element span.
+
+For a local set, `Quantified.domainLog` follows the checked binder
+prefix and singleton run, then uses that binder's actual accumulator
+for the suffix. `Quantified.localDomain` recovers the whole set layout
+from the scanned type slot and reads the resolution at the path span.
+The gate uses a third binder to shadow the set name after the read.
+It covers both named and tuple binders in both recording modes and
+rejects a body read of a different name at the domain's path span.
+
+For `{x}`, `Quantified.singletonChildren` uses `BodyQuant.ElementCheck`
+to identify the sole operand check. Whether inference checks it early
+or the loop visits it directly, the read starts in the binder prefix
+and ends at the exit of the set body. `BodyQuant.setAtTrace` then
+translates the set. The gate checks a binder reading the previous
+`x` before shadowing it and rejects conflicting local names at one
+path span.
+
+The statement path and preceding record fields preserve the caller's
+recording mode. For an ordinary owner, `Slots.tablesAt` excludes
+specialized pattern entries. `BinderPath.Loop.afterDomain` then
+locates the exact write, so the binder no longer assumes pattern
+history. The gate accepts matching writes at a shared pattern span.
+Conflicting writes retain the last ordinary or the first specialized
+type and the scanner reports `siteConflict` in both cases.
+`StmtPath.binderSpace` tracks tuple alias targets under every function
+prefix. `Quantified.prefixSpace` carries this through each translated
+binder. A tuple consumes the current binder temporary, and `slotDepth`
+distinguishes all deeper ones even if the next binder renames its scope.
+The gate reads both a shadowed name and the second tuple's synthetic
+slot after a source binding named `(tuple)`.
+
+`Quantified.scopedBlock` spends one step on the expected Boolean type
+and one on the empty statement list. With one typed Boolean binder and
+a literal tail, both quantifiers succeed at six fuel and fail at five.
+`Quantified.directTail` also translates a local Boolean path visible
+after the last binder. Both cases require an empty conversion slot.
+The two scope exits preserve the selected resolution history.
+`Paths.localValue` uses that history for both spread bases and
+quantifier tails. The final state, unit and key agree even when the
+translator renames the binder scope. In both recording modes the gate
+checks that the inner path span retains the local name and rejects a
+second name at the same span with `siteConflict`.
+
+`Quantified.statements` reduces a nonempty body to `Nested.Children`
+using the final binder frame and the original scanner context.
+`booleanValues` derives the result layout from the tail check. A tuple
+binder followed by a named let and a tuple let evaluates both
+projections at twelve fuel. The scanner and translator reject eleven.
+The child obligations still include the lets' reads and translations,
+their scope extensions, and the remaining domain and tail expressions.
+
+The one-binder set fixture needs eight fuel.
+The second fixture adds a binder whose domain reads the first and
+needs nine. Both reject one less in the scanner and translator.
+The checker also rejects the second binder alone and a non-Boolean
+body. `fieldTerm` uses the same proof one scanner level deeper.
+The two-binder override on a computed spread evaluates in ordinary
+and instance contexts. Reusing its Boolean tail span for the base
+match's integer scrutinee fails the check.
+
+For a selected predicate whose first let projects the last named
+binder of an unfiltered set comprehension, `checkedLocalProjection`
+uses `BodyQuant.checkedProjectionInputs` for the checked run and
+translated prefix. All domains here are literal set trees. The last
+source write supplies the checker type. The last translation step
+gives a local table hit even for `self`, and the scope relates it
+to the checked layout. The gate evaluates singleton and shadowing
+projections for `x`, `self` and `(tuple)` in both recording modes.
+
+`checkedProjectionRead` uses the committed entry to recover the
+projection visit, including the checker's scope exit and the rest
+of the predicate. The expected-type scan has `996 - bs.length`
+fuel. After spending one step, the value scan still covers the
+conversion charge and two steps for a local read. The resolution
+at the inner path span agrees with the final binder. With an empty
+conversion slot at the outer expression span, `projectionTerm`
+also proves the expected-type translation. The projection alone
+succeeds at three fuel and fails at two. The gate also rejects a later projection recording a
+different name at the same inner span.
+
+`projectionInterior` recovers the projection occurrence and uses
+the shared recording frame through every literal domain, the local
+read and both enclosing recording steps. An unhinted visit preserves
+any old destination. The gate checks an empty slot and a prior Nat
+destination separately. Its replay uses distinct outer spans because
+the two sets have different types. `projectionPlain` uses the shared
+`BodyQuant.firstLetReads` to resume the walk across the remaining
+pattern and statements. A later Nat conversion keeps its own slot
+without marking the set or its projection in either recording mode.
+
+`checkedProjectionUnion` derives both empty destinations and proves
+translation of the whole initializer. The proof uses
+`BodyQuant.setComprehension` and supplies `projectionAtPrefix` for every
+terminal prefix reached by the binder loop. The checked local fixes
+the result layout even if it shadows a binder of a different type.
+The gate binds `x` over both Booleans, `y` over `{false}` and `x`
+again over `{7, 8}`. Projecting `x` yields `{7, 8}` in both recording
+modes. The scanner and translator accept this fixture at ten fuel
+and exhaust at nine.
+
+The projection can name any binder in the list. `namedLocal` follows
+the checker through later domains and writes, allowing the type to
+change on shadowing. `namedTranslated` recovers the corresponding
+table hit once the unprocessed suffix no longer binds the name.
+The gate reads the first Boolean through two later writes, then
+changes the middle binder to shadow the first and checks that the
+result changes from true to false.
+
+`checkedProjectionSuffix` carries the named let into the predicate
+suffix. `readyNameSuffix` identifies the result layout using the
+initializer's surviving type write and advances the actual checker
+run past the let pattern. The remaining statements have 997 fuel
+and see the bound set. The gate binds the result to the projection
+variable's own name, copies that set in a second let and checks
+both successful and unsuccessful membership in both recording modes.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,
@@ -547,6 +680,19 @@ each source arm, including nested recordings. The gate evaluates both
 branches when a later arm binds the scrutinee and supplies the type of
 an earlier empty set. It checks ordinary and instance recordings.
 Both the ordinary and conversion-marked paths use these child results.
+
+`MatchRhs.replayClear` and `replayMember` recover the scanner's replay
+check for every source arm before dispatch, including arms after a
+wildcard. A passing plan requires agreement with recorded pattern
+roles at the sites the scanner checks. This does not require stable
+constructor tables across declarations. The control changes a later
+binding to a constructor in the recording and checks for
+`patternReplay` at that span in both recording modes.
+
+The positional and named field proofs keep the actual checker runs
+and their successive role observations. The lexical `FieldWrites`
+derivation uses the final role table at both ends, so its end state
+is the checked state and its start has the original locals.
 
 `MatchRhs.dispatch` derives the arm plan from the shared constructor
 table, payload layout and flat-name check. `orderedArms` follows the
@@ -820,6 +966,17 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For matches, `MatchRhs.Inputs` uses scan depth 999 for initializer
+children and 998 for children inside fields and spread bases. The
+same depth follows flat probes, ordered retries and arm bodies.
+`RowIndices.after` tracks the owner and declared fields through each
+explicit or shorthand check. `MatchSpace.deeper` keeps the match slot
+fresh when the translator binds a computed base. The checker depth
+bound follows from the callable entry and every suffix transition.
+The gate pairs a flat or retried override with an ordered match base,
+reuses the binder name with different types, and checks that aliasing
+the two scrutinee spans fails. Recursive children remain as above.
+
 For ordinary and generic paths, `Paths.plain` and `Paths.generic`
 use the field's checker state and scan. Only the constant definition's
 value recurses. The gate checks a constant, a nullary constructor and
@@ -892,7 +1049,10 @@ fields. `rhsSpread` carries constructor agreement and the caller context
 through every override to the base's checker input. The gate indexes a
 sequence of records, replaces one field and inherits the other in both
 recording modes. Reusing the override's integer span for the sequence
-fails the checker. Forms outside `FieldWork`'s supported cases still
+fails the checker. The fallback shares `checkedRhsForm` with initializers,
+so it excludes non-values and generic paths without a member. The gate
+checks all eight exclusions inside fields and spreads, with complete
+conditionals as controls. Remaining forms outside `FieldWork` still
 need ordinary translation. Recursive children and incompatible recorded
 destinations remain open.
 

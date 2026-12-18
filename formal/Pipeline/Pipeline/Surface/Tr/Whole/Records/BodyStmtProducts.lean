@@ -1,5 +1,4 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtBraces
-import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Initializer translations by expression form. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -13,25 +12,6 @@ open Front (lay layDepth)
 variable {st b z u : St} {Γ : TyEnv} {c : Cx} {d n i : Nat} {e : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span} {xs : List SExpr}
   {mark : Option (Nat × Nat × Nat)}
-
-/-- The value checker excludes incomplete conditionals and action-only
-syntax. A generic path also needs an actual member to produce a value. -/
-theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
-    ¬ BodyLayout.NonValue e.k ∧ ¬ ∃ p ts, e.k = .genericPath p ts none := by
-  obtain ⟨k,s⟩ := e
-  refine ⟨fun bad => BodyLayout.NonValue.impossible bad run,?_⟩
-  rintro ⟨p,ts,eq⟩
-  change k = .genericPath p ts none at eq
-  subst k
-  obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
-  have checked := trace.body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at checked; contradiction
-  | succ i =>
-    rw [Check.exprBodyAt.eq_def] at checked
-    simp only [_root_.Surface.Expr.k] at checked
-    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
-    contradiction
 
 open scoped Classical in
 /-- Collections, ranges and unary operations pass the budget after the
@@ -58,13 +38,17 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .unary .neg x => MinusOperand 999 { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints 999 { c with met := mark } Γ (n-1) (d-3) b lo hi
   | .match_ x arms => MatchRhs.Inputs 999 { c with met := mark } Γ n (d-3) b x arms e.sp w σ
+  | .quant .all bs block =>
+    Quantified.Inputs 999 { c with met := mark } Γ n (d-4) b true bs block e.sp
+  | .quant .exists_ bs block =>
+    Quantified.Inputs 999 { c with met := mark } Γ n (d-4) b false bs block e.sp
   | .block blk => Nested.Inputs { c with met := mark } Γ (n-1) 998 (d-4) b w blk σ
   | .if_ test yes (some no) =>
     Conditional.Inputs 999 { c with met := mark } Γ n (d-4) b w test yes no e.sp σ
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
-theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c)
+theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c) (support : Quantified.Support c)
     (fresh : c.met = none) (depth : n+5 ≤ d)
     (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi))
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
@@ -91,11 +75,13 @@ theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c)
   · rename_i p args gs h
     change k = .struct p args gs none at h
     subst k
-    exact Braces.rhsStruct space fresh published marker run frame tables indices sites seen read reads work
+    exact Braces.rhsStruct space fresh ms support depth published marker run frame tables indices sites
+      seen read reads work
   · rename_i p args gs x h
     change k = .struct p args gs (some x) at h
     subst k
-    exact Braces.rhsSpread space fresh published marker run frame tables sites seen layout reads work
+    exact Braces.rhsSpread space fresh ms support depth published marker run frame tables indices sites
+      seen layout reads work
   · rename_i xs h
     change k = .tuple xs at h
     subst k
@@ -145,6 +131,16 @@ theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c)
     subst k
     exact MatchRhs.rhsMatch ms.tags fresh ms.scope ⟨ms.unit,by omega⟩ skip run frame tables
       indices slots seen read work
+  · rename_i bs block h
+    change k = .quant .all bs block at h
+    subst k
+    cases block
+    exact Quantified.rhsBoolean true support fresh skip run frame indices tables slots seen layout work
+  · rename_i bs block h
+    change k = .quant .exists_ bs block at h
+    subst k
+    cases block
+    exact Quantified.rhsBoolean false support fresh skip run frame indices tables slots seen layout work
   · rename_i blk h
     change k = .block blk at h
     subst k

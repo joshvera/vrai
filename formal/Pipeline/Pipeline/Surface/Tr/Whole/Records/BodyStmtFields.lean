@@ -53,12 +53,48 @@ theorem BeforeRhs.progress {step p ann}
     exact (Pass.optMap (fun x => visit.tyAt x true b) (.refl b) read).trans
       ((visit.actionCallAt _).progress probe)
 
+/-- An ordinary statement entry leaves this key's specialized pattern
+table empty. The checker returns to the same recording mode after
+each complete statement, annotation and negative action probe. -/
+theorem StmtPath.patterns {rs : BodyLimits.RequestRoots st} {step xs tail g model}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail step d b xs n Γ c) (plain : Log.owner b = none) :
+    ∀ site, c.st.monoPat.get? (c.key,site) = none := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,q,visit,_,_,_,enter,state,_,key⟩ := RhsSlots.selectedEntry history selected entry
+    rw [(Log.Safe.enter.run enter).mode,Log.owner,visit.owner] at plain
+    have off : (q.start.inMono || q.start.synthetic) = false := by
+      apply Bool.eq_false_iff.mpr
+      intro on
+      rw [ite_eq_left on] at plain
+      contradiction
+    rw [state,key]
+    exact (Slots.tablesAt selected visit off).patterns
+  | suffix _ head move ih =>
+    rw [(headLog head).mode] at plain
+    have same := moveCaller move
+    change ∀ site, (caller _).st.monoPat.get? ((caller _).key,site) = none
+    rw [same]
+    exact ih plain
+
+theorem BeforeRhs.logMode {step p ann}
+    (start : BeforeRhs (p := p) step d b ann e w z) : Log.owner z = Log.owner b := by
+  have visit := Log.step d
+  cases step with
+  | false => exact (Log.optMap (fun x => visit.tyAt x true b) (.refl b) start).mode
+  | true =>
+    obtain ⟨_,_,read,probe⟩ := start
+    exact ((Log.optMap (fun x => visit.tyAt x true b) (.refl b) read).trans
+      ((visit.actionCallAt _).run probe)).mode
+
 structure RhsTables (c : Cx) (start u : St) : Prop extends RhsSuffix c u where
   visible : c.st.opaqueTys = []
   methods : MethodKeys c.st
   globals : BodyExpr.GlobalCtors start c.st
   registry : Guard.Registry c.st
   ordinary : Check.ctxIsModelConst start.body.ctx = false
+  patterns : Log.owner start = none → ∀ site, c.st.monoPat.get? (c.key,site) = none
 
 theorem StmtReached.rhsTables {rs : BodyLimits.RequestRoots st} {step p ann xs tail}
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
@@ -75,7 +111,8 @@ theorem StmtReached.rhsTables {rs : BodyLimits.RequestRoots st} {step p ann xs t
     by rw [here.finalState]; exact ((BodyExpr.VisitFacts.atStatement here selected).advance
       start.progress).toGlobalCtors,
     by rw [here.finalState]; exact Guard.registered history selected,
-    by rw [start.preserves.1]; exact here.path.noModelConst⟩
+    by rw [start.preserves.1]; exact here.path.noModelConst,
+    fun off => here.path.patterns history selected (start.logMode.symm.trans off)⟩
 
 /-- Peel the two recording wrappers without requiring the caller's
 declaration tables at the start of a nested expression. -/
@@ -98,7 +135,7 @@ theorem RhsTables.body {raw m}
     (run : (Check.exprAt (d+2) e w).run b = .ok (v,z))
     (body : (Check.exprBodyAt d e w).run b = .ok (raw,m)) :
     RhsTables c b m :=
-  ⟨h.toRhsSuffix.body run body,h.visible,h.methods,h.globals,h.registry,h.ordinary⟩
+  ⟨h.toRhsSuffix.body run body,h.visible,h.methods,h.globals,h.registry,h.ordinary,h.patterns⟩
 
 namespace Fields
 

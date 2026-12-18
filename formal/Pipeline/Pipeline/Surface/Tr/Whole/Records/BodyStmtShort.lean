@@ -34,16 +34,28 @@ theorem afterRow (post : RhsSuffix c mid)
     exact post.before ((Pass.Safe.noteRes _ _).progress (b := true) note).during
       ((Log.Safe.noteRes _ _).run note)
 
-theorem beforeRow (post : RhsSuffix c m) (rows : RowChecks d fs a gs m) :
-    RhsSuffix c a := by
-  refine post.before rows.progress.during ?_
-  clear post
+theorem beforeFields (route : FieldRoute d b p args gs w id base fs a m mid) :
+    Log.owner a = Log.owner b := by
+  have initial {u} (start : BodyRecords.RowStart d p args b u) : Log.owner u = Log.owner b := by
+    rcases start with rfl | ⟨_,_,_,_,_,_,inst⟩
+    · rfl
+    exact (((Log.step d).instGenericAt _ _ _).run inst).mode
+  cases route with
+  | record start => exact initial start
+  | named start ctor =>
+    exact (((Log.step d).resolveCtorAt _ _).run ctor).mode.trans (initial start)
+
+theorem rowLog (rows : RowChecks d fs a gs m) : Log.Progress true a m := by
   induction rows with
   | nil => exact .refl _
   | cons _ check _ ih =>
     cases check with
     | explicit run => exact (((Log.step d).exprAt _ _).run run).trans ih
     | shorthand path _ => exact (((Log.step d).pathExprAt _ _).run path).trans ih
+
+theorem beforeRow (post : RhsSuffix c m) (rows : RowChecks d fs a gs m) :
+    RhsSuffix c a :=
+  post.before rows.progress.during (rowLog rows)
 
 /-- The suffix includes the later entries and any spread or final
 constructor write. The prefix fixes the local scope and registry. -/

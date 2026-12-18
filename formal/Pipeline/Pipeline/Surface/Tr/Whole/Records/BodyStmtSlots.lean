@@ -30,15 +30,16 @@ theorem generatedDepth {role : String} {i j : Nat}
   simp only [quote,String.toList_ofList,digits] at h
   simpa using congrArg (fun xs => Nat.ofDigitChars 10 xs 0) h
 
-private theorem noPayloadDigit (n : Nat) : 'P' ∉ Nat.toDigits 10 n := by
+private theorem outsideDigits {ch : Char} (all : ∀ i : Fin 10, ch ≠ Nat.digitChar i.val)
+    (n : Nat) : ch ∉ Nat.toDigits 10 n := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
     rw [Nat.toDigits_eq_ite (by decide)]
-    have digit : 'P' ≠ Nat.digitChar (n % 10) := by
-      have all : ∀ i : Fin 10, 'P' ≠ Nat.digitChar i.val := by decide
-      exact all ⟨n % 10,Nat.mod_lt n (by decide)⟩
+    have digit := all ⟨n % 10,Nat.mod_lt n (by decide)⟩
+    change ch ≠ Nat.digitChar (n % 10) at digit
     split
-    · simp
+    · rw [Nat.mod_eq_of_lt (by assumption)] at digit
+      simp [digit]
     · simp [ih (n / 10) (by omega),digit]
 
 theorem payload_ne_type (i j : Nat) :
@@ -52,17 +53,32 @@ theorem payload_ne_type (i j : Nat) :
   have present : 'P' ∈ "$".toList ++ "typePayload".toList.flatMap escaped ++ Nat.toDigits 10 i :=
     List.mem_append_left _ (by decide)
   rw [h] at present
-  exact (List.mem_append.mp present).elim (by decide) (noPayloadDigit _)
+  exact (List.mem_append.mp present).elim (by decide) (outsideDigits (by decide) _)
 
-theorem slotDepth {c : Cx} {role : String} {i j : Nat}
-    (eq : slot c role i = slot c role j) : i = j := by
+private theorem depthPrefix (xs ys : List Char) (free : ':' ∉ xs) :
+    (xs ++ ':' :: ys).takeWhile (· != ':') = xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.mem_cons,not_or] at free
+    simp [Ne.symm free.1,ih free.2]
+
+/-- A quantified binder can change the function namespace. The
+decimal depth ends at the first colon in either namespace. -/
+theorem slotDepth {c other : Cx} {role : String} {i j : Nat}
+    (eq : slot c role i = slot other role j) : i = j := by
   let quote := fun (s : String) => String.ofList (s.toList.flatMap escaped)
   change "$" ++ quote role ++ quote (":" ++ toString i ++ ":" ++ c.fn) =
-    "$" ++ quote role ++ quote (":" ++ toString j ++ ":" ++ c.fn) at eq
+    "$" ++ quote role ++ quote (":" ++ toString j ++ ":" ++ other.fn) at eq
   have h := congrArg String.toList ((String.append_right_inj _).mp eq)
   simp only [quote,String.toList_ofList,String.toList_append,List.flatMap_append,digits,
-    List.append_cancel_right_eq,List.append_cancel_left_eq] at h
-  simpa using congrArg (fun xs => Nat.ofDigitChars 10 xs 0) h
+    List.append_assoc,List.append_cancel_left_eq] at h
+  have same := congrArg (fun xs => List.takeWhile (· != ':') xs) h
+  change (Nat.toDigits 10 i ++ ':' :: c.fn.toList.flatMap escaped).takeWhile (· != ':') =
+    (Nat.toDigits 10 j ++ ':' :: other.fn.toList.flatMap escaped).takeWhile (· != ':') at same
+  rw [depthPrefix _ _ (outsideDigits (by decide) _),
+      depthPrefix _ _ (outsideDigits (by decide) _)] at same
+  simpa using congrArg (fun xs => Nat.ofDigitChars 10 xs 0) same
 
 theorem slotRoles {c : Cx} {r s : String} {i j : Nat}
     (left : r = "l" ∨ r = "p") (right : s = "l" ∨ s = "p" ∨ s = "tuple")
