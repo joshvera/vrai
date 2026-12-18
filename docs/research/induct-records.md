@@ -1347,6 +1347,16 @@ interleaved with local shorthands, without requiring a translation
 for any field or spread. The gate audits 301 results. The frozen
 #440 interface is unchanged.
 
+## Checkpoint 69
+
+A written field inherits slot protection from its enclosing checked
+struct, including literals with no recursive value scan.
+`ExplicitSite.immediateType` follows that recording through the actual
+coercion and compatibility checks. It determines the signedness and
+width of the first declaration found by the checker. The control uses
+a negative literal at destination budget two without assuming unique
+declarations or a field type.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

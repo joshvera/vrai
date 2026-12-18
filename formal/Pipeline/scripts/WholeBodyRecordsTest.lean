@@ -123,6 +123,22 @@ example {st b u m : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   obtain ⟨j,q,cost,_,child,passed⟩ := sub.matchScan selected inner
   exact ⟨child,child.baseSpace,j,q,cost,passed⟩
 
+-- Even when a later declaration shares the name, the signed
+-- literal recording determines the declaration the checker used.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty} {d depth id fuel : Nat}
+    {p args gs base s w raw result fs f g x i t u}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (site : ExplicitSite d depth 2 c a m fs gs f g x (.mk (.unary .neg (.mk (.int i) t)) u))
+    (read : c.tyAtRec c.unit u = some (.bv true 8)) : g.ty = .bv true 8 := by
+  obtain ⟨_,_,_,recorded⟩ := site.immediateType here selected ty start decl finish (by
+    simp only [BodyLimits.Failure.immediate,BodyLimits.typed,_root_.Surface.Expr.sp,
+      _root_.Surface.Expr.k,read])
+  exact Option.some.inj (recorded.symm.trans read)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1760,6 +1776,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RowStart.progress, ``RowChecks.progress, ``ExplicitSite.indexed,
     ``ExplicitSite.visit,
     ``ExplicitSite.computedVisit,
+    ``ValuePath.writtenSurvives, ``ExplicitSite.immediateType,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,

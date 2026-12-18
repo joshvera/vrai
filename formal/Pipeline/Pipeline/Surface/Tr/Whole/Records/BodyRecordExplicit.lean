@@ -144,6 +144,48 @@ theorem ExplicitSite.sameDeclaration (site : ExplicitSite d depth k c a m fs gs 
     (unique : (fs.map (·.name)).Nodup) : f = g :=
   Option.some.inj ((firstDeclaration unique site.member).symm.trans site.decl)
 
+private theorem sameBits {t : Check.Ty} {sign width}
+    (ok : Check.compatible (.bv sign width) t = true ∨
+      Check.compatible t (.bv sign width) = true) : t = .bv sign width := by
+  cases ok with
+  | inl left =>
+    rw [Check.compatible.eq_def] at left
+    split at left
+    · exact (eq_of_beq (by assumption : (Check.Ty.bv sign width == t) = true)).symm
+    cases t <;> contradiction
+  | inr right =>
+    rw [Check.compatible.eq_def] at right
+    split at right
+    · exact eq_of_beq (by assumption)
+    cases t <;> contradiction
+
+/-- An immediate scan reads a bitvector recording. Both the raw and
+coerced checker values must agree with it, so the selected declaration
+has exactly the recorded signedness and width. -/
+theorem ExplicitSite.immediateType (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (imm : immediate c e = true) :
+    ∃ sign width, g.ty = .bv sign width ∧ c.tyAtRec c.unit e.sp = some g.ty := by
+  obtain ⟨u,val,v,field,frame,run⟩ := site.indexed here ty start decl finish
+  obtain ⟨t,read,compat,_⟩ := BodyStmt.TypeWrite.agreement run frame.recording
+    (here.path.writtenSurvives selected field run)
+  have bits : ∃ sign width, t = .bv sign width := by
+    simp only [immediate,BodyLimits.typed,read] at imm
+    cases t <;> first | exact ⟨_,_,rfl⟩ | contradiction
+  obtain ⟨sign,width,rfl⟩ := bits
+  have resultTy := sameBits (.inl compat)
+  obtain ⟨i,r,q,_,trace⟩ := BodyExpr.traceExpr run
+  have accept := trace.accepts g.ty rfl
+  have coerced := BodyStmt.TypeWrite.coerced accept
+  rw [trace.resultEq] at resultTy
+  change (Check.coerce r g.ty).ty = .bv sign width at resultTy
+  rw [resultTy] at coerced
+  rw [sameBits (.inr coerced)] at accept
+  exact ⟨_,_,sameBits (.inl accept),by rw [sameBits (.inl accept),read]⟩
+
 def DirectBits (f : Check.Field) (τ : Ty) (e : SExpr) : Prop :=
   (∃ sign width, f.ty = .bv sign width) ∧ BodyExpr.BVLiteral τ e
 

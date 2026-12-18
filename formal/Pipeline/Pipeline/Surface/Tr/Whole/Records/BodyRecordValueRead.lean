@@ -354,4 +354,14 @@ theorem ValuePath.spreadSurvives {p args gs m id v}
     BodyStmt.TypeWrite.Survives c u e.sp :=
   (throughPath selected path trivial ((ValueSlot.here run).spread last)).1
 
+/-- The parent slot also protects a written literal, even when the
+destination scan bypasses its value visit. -/
+theorem ValuePath.writtenSurvives {p args gs base z key g v}
+    (path : ValuePath rs Γ c (d+4) b (.mk (.struct p args gs base) s) w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (field : WrittenField d b p args gs base s w z key e g)
+    (run : (Check.exprAt d e (some g.ty)).run z = .ok (v,u)) :
+    BodyStmt.TypeWrite.Survives c u e.sp :=
+  (throughPath selected path trivial ((ValueSlot.here run).written field)).1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
