@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 199, transport a free slot through named union binders
+
+`UnionPrefix.namedSpace` follows the actual translator steps.
+Named binders install source variables and preserve the temporary
+depth, even when they shadow earlier names. `middleUnionSpace`
+applies this fact to `unionPreserves` in the middle of three
+identical binders. The only freshness input is at the root of
+the prefix. The integration audit verified 97 reports.
+
 ## Checkpoint 198, pay for expression probes from the translated prefix
 
 `UnionScan.expressionProbe` matches the type from `binderDom`

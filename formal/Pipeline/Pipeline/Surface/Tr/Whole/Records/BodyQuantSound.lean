@@ -531,6 +531,25 @@ theorem UnionScan.expressionProbe {value : SExpr} {typed : Bool}
     obtain ⟨_,size⟩ := unionSizeAtPrefix entries cost later hit closed
     exact scannedClosedCost size
 
+/-- A named union step adds a source variable and keeps the temporary
+depth. The initial free slot therefore survives every such prefix,
+including shadowing and repeated use of the mapDomain slot. -/
+theorem UnionPrefix.namedSpace (role : String)
+    (path : UnionPrefix Φ Γ c bs budget k Δ target rest)
+    (names : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ x loc name, p = .mk (.path ⟨[x],loc⟩) name)
+    (free : c.temp role ∉ c.live) : target.temp role ∉ target.live := by
+  suffices rest ⊆ bs ∧ target.temp role ∉ target.live from this.2
+  induction path with
+  | start => exact ⟨fun _ h => h,free⟩
+  | @step n Δ before p dom pos rest t σ typed x ls next u prior read paid bind ready sep ih =>
+    obtain ⟨y,_,_,rfl⟩ := names (ih.1 List.mem_cons_self)
+    rw [bindPat] at bind
+    cases bind
+    refine ⟨fun _ h => ih.1 (List.mem_cons_of_mem _ h),?_⟩
+    change before.temp role ∉ before.name y.text :: before.live
+    exact fun mem => (List.mem_cons.mp mem).elim (before.temp_ne_name before role _) ih.2
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.

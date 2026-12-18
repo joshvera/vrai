@@ -417,6 +417,24 @@ private theorem paidUnionStep {st : St} {rs : RequestRoots st}
   have paid := scan.expressionProbe suffix translation read (by simp)
   exact (closedBudget closed).2 (paid closed)
 
+/-- The union environment is allowed to shadow an earlier mapDomain
+temporary. It must preserve every source variable still in scope. -/
+private theorem middleUnionSpace {Φ : FnTyEnv} {Γ Δ : TyEnv}
+    {c target : Cx} {x : _root_.Surface.Ident} {budget k : Nat}
+    {path name item pos loc : Span} {t : Check.Ty} {σ : Ty}
+    (step : UnionPrefix Φ Γ c (List.replicate 3 (boolBinder x path name item pos loc))
+      budget (k+1) Δ target [boolBinder x path name item pos loc,boolBinder x path name item pos loc])
+    (free : c.temp "mapDomain" ∉ c.live) :
+    BodyStmt.Preserves target Δ (unionBase (k+1) Φ Δ target t σ false
+      [boolBinder x path name item pos loc]) := by
+  apply unionPreserves
+  intro _ _ _ _
+  apply step.namedSpace _ _ free
+  intro p dom site mem
+  have eq := (List.mem_replicate.mp mem).2
+  cases eq
+  exact ⟨_,_,_,rfl⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -449,6 +467,7 @@ private theorem paidUnionStep {st : St} {rs : RequestRoots st}
     ``projectionBinderInputs, ``projectedBinder,
     ``singleProjectionInputs, ``singleUnionChildren,
     ``UnionScan.expressionProbe, ``paidUnionStep,
+    ``UnionPrefix.namedSpace, ``middleUnionSpace,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
