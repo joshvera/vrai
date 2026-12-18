@@ -180,6 +180,14 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+3) b (.mk (.range l r incl) sp) w n)
       (pos : (x = l ∧ a = b) ∨ (x = r ∧ ∃ y, (Check.exprAt d l (some .int)).run b = .ok (y,a))) :
       DirectParent rs c d a x (some .int)
+  | logicRight {op l r sp w n b j a}
+      (parent : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
+      (kind : Logical op) (ordinary : op = .implies → j = d)
+      (left : Spine op d j b l a) : DirectParent rs c d a r (some .bool)
+  | arithRight {op l r sp w n b j a t v}
+      (parent : ValuePath rs c (d+4) b (.mk (.binary op l r) sp) w n)
+      (kind : Arithmetic op) (chain : sameLeft op l = true)
+      (left : ArithSpine op d t j b l v a) : DirectParent rs c d a r (some t)
   | paired {outer b op l r sp w n left a e t}
       (parent : ValuePath rs outer (d+6) b (.mk (.binary op l r) sp) w n)
       (kind : UsesPair op l w) (pos : PairPosition d b l r left a e t)
@@ -1928,6 +1936,41 @@ theorem Anchored.logicRight
     cases left.sameExit prev ordinary regular
     exact ⟨_,run⟩
 
+/-- The first operand fixes the scalar type for every right check.
+Consequently a replay of the same prefix agrees on both type and exit. -/
+theorem ArithSpine.sameExit {t t' y} (left : ArithSpine op d t i b e v a)
+    (other : ArithSpine op d t' j b e y z) : t = t' ∧ a = z := by
+  induction left generalizing j y z t' with
+  | leaf atomic run ty =>
+    cases other with
+    | leaf _ seen same =>
+      rw [run] at seen
+      cases seen
+      exact ⟨Option.some.inj (ty.symm.trans same),rfl⟩
+    | branch => exact (atomic (by cases op <;> rfl)).elim
+  | branch left right _ _ ih =>
+    cases other with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch prev last =>
+      obtain ⟨rfl,rfl⟩ := ih prev
+      rw [right] at last
+      cases last
+      exact ⟨rfl,rfl⟩
+
+theorem Anchored.arithRight {t}
+    (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (kind : Arithmetic op) (chain : sameLeft op l = true)
+    (left : ArithSpine op d t j b l v a) : Enclosed rs c d a r (some t) := by
+  apply parent.foldRight (.arithmetic left)
+  intro _ _ body
+  obtain ⟨_,_,pair | ⟨_,_,depth,tree⟩⟩ := arithmeticRun kind body
+  · exact (pair.1 chain).elim
+  cases depth
+  cases tree with
+  | branch prev run =>
+    obtain ⟨rfl,rfl⟩ := left.sameExit prev
+    exact ⟨_,run⟩
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1942,6 +1985,10 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
   | indexKey parent base dom =>
     exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
   | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
+  | logicRight parent kind ordinary left =>
+    exact gap.missing ((gap.parents (by omega) parent).logicRight kind ordinary left).anchored
+  | arithRight parent kind chain left =>
+    exact gap.missing ((gap.parents (by omega) parent).arithRight kind chain left).anchored
   | paired parent kind pos same =>
     exact gap.missing (((gap.parents (by omega) parent).paired kind pos).scope same)
   | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
