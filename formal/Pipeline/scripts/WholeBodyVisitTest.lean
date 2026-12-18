@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1302,6 +1302,79 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
     | throw <| IO.userError "scanner rejected ordinary integer membership"
   IO.println "Checked intrinsic bitvector recording under an Int probe"
 
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let y := name "y" 5
+  let check := fun (t u : Check.Ty) (op : BinaryOp) l want => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind x"
+    let .ok (_,start) := (Check.bind "y" u).run a
+      | throw <| IO.userError "failed to bind y"
+    let root := Expr.mk (.binary op l y) ⟨0,6⟩
+    let .ok (_,st) := (Check.exprAt 48 root want).run start
+      | throw <| IO.userError "binary operands did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx l.sp == some t && BodyLimits.typed cx.toCx y.sp == some u &&
+        st.resAt.get? (0,5,6) == some (.local_ "y") do
+      throw <| IO.userError "lost an operand type or the right resolution"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "binary operand scan failed"
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,5,6) } }
+    let .error ⟨.missingRecord,0,_,⟨5,6⟩,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "scanner lost the missing right operand"
+    return (start,st)
+  let (start,st) ← check (.option .int) (.option .nat) .eq x none
+  let .ok (v,replay) := (Check.exprAt 44 y (some (.option .int))).run start
+    | throw <| IO.userError "expected-type replay did not check"
+  unless st.wantAt.get? (0,5,6) == none && v.ty == .option .int &&
+      replay.wantAt.get? (0,5,6) == some (.option .int) do
+    throw <| IO.userError "pairRhs must retain the intrinsic Option Nat without replaying expectedV"
+  let _ ← check (.bv false 8) (.bv false 8) .eq (.mk (.int 0) ⟨0,1⟩) none
+  let _ ← check (.seq .bool) (.seq .bool) .eq (.mk (.seq []) ⟨0,2⟩) none
+  let _ ← check (.set .bool) (.set .bool) .union (.mk (.set []) ⟨0,2⟩) (some (.set .bool))
+  IO.println "Checked intrinsic RHS, right-first inference and expected collection operands"
+
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let y := name "y" 4
+  let z := name "z" 8
+  let check := fun (t : Check.Ty) (op : BinaryOp) want => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind x"
+    let .ok (_,b) := (Check.bind "y" t).run a
+      | throw <| IO.userError "failed to bind y"
+    let .ok (_,start) := (Check.bind "z" t).run b
+      | throw <| IO.userError "failed to bind z"
+    let left := Expr.mk (.binary op x y) ⟨0,5⟩
+    let root := Expr.mk (.binary op left z) ⟨0,9⟩
+    let .ok (_,st) := (Check.exprAt 48 root want).run start
+      | throw <| IO.userError "typed chain did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx left.sp == none do
+      throw <| IO.userError "the chain no longer skips the prefix recording"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "typed chain scan failed"
+    for off in [4,8] do
+      let span := Span.mk off (off+1)
+      unless BodyLimits.typed cx.toCx span == some t do
+        throw <| IO.userError "lost a typed chain operand"
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,site,_⟩ := visit 24 broken 32 (.value root)
+        | throw <| IO.userError "scanner missed a deleted chain resolution"
+      unless site == span do
+        throw <| IO.userError "scanner reported the wrong chain operand"
+  check .int .sub none
+  for (op,t) in [(.union,Check.Ty.set .bool),(.intersect,.set .bool),(.concat,.seq .bool)] do
+    check t op none
+    check t op (some t)
+  IO.println "Checked flattened typed chains and missing operand resolutions"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1348,11 +1421,18 @@ end Bindings
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,
     ``PathVisit.afterConst, ``PathVisit.Form.committed, ``PathVisit.selected,
     ``PathVisit.Form.noClash,
+    ``NonValue.bodyImpossible, ``ValueRun.full, ``ValueRun.body, ``ValueRun.finish,
+    ``PathVisit.Form.innerWrites,
     ``PathVisit.plainWrites, ``PathVisit.genericWrites, ``PathVisit.Form.writes,
     ``Operand.interval, ``Operand.Pair.chain, ``Operand.Pair.left, ``Operand.Pair.right,
     ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
     ``Operand.clear, ``Operand.edgeOf, ``Operand.twoStep, ``Operand.expected, ``Operand.binaryStep, ``Operand.intervalSpine,
     ``Operand.throughSpine, ``ValueRecording.logical,
+    ``Operand.Region.reverse, ``Operand.Region.afterContext, ``Operand.Region.before,
+    ``Operand.Region.rightFirst, ``Operand.Region.sibling, ``Operand.Region.pair,
+    ``Operand.Region.kept, ``Operand.Region.defaultPair, ``Operand.Region.direct,
+    ``Operand.Chain.descend, ``Operand.Chain.throughChain,
+    ``Operand.Direct.other, ``ValueRecording.binary,
     ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,

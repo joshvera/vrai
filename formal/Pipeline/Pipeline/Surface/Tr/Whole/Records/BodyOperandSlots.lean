@@ -96,23 +96,13 @@ theorem Pair.right (pair : Pair l r e) (first : Interval b a l)
     have pre := first.safe (child.expr (d := m) fun _ => away.none growsVisit) h
     exact site.protect pre (first.progress.record.trans active) focus
 
-theorem wrap (run : (Check.exprAt (d+2) e want).run b = .ok (v,z))
+theorem wrap (run : ValueRun d b e want z)
     (body : (Check.exprBodyAt d e want).run b = .ok (raw,a))
     (site : InsideValue b a e x u) (proper : Proper e x) : InsideValue b z e x u := by
   refine ⟨site.cost,?_⟩
   intro mode n k h active room
   obtain ⟨held,snap⟩ := site.protect h active room
-  rw [Check.exprAt] at run
-  obtain ⟨_,_,inner,last⟩ := bindRun run
-  have checked := inner
-  rw [Check.exprInnerAt.eq_def] at checked
-  dsimp -zeta only at checked
-  obtain ⟨_,_,hit,_⟩ := bindRun checked
-  rw [body] at hit
-  cases hit
-  have clear : (save k u).clear e.sp := fun _ => proper _ room
-  have mid := MatchSlot.wrapInner inner body held clear
-  exact ⟨(Slots.Safe.expectedV _ _ _ clear mid last).1,snap⟩
+  exact ⟨run.finish body held (fun _ => proper n room),snap⟩
 
 /-- A checker interval restricted to a subexpression. At a flattened
 branch only the proper descendants have recordings. -/
@@ -127,12 +117,11 @@ structure Region (c : ScanCx) (b z : St) (e : Expr) (full : Bool) : Prop where
 theorem Region.body (ok : ValueRecording c e) :
     ∃ d b w raw a, (Check.exprBodyAt (d+1) e w).run b = .ok (raw,a) ∧
       Index.Good (Index.extent b) w ∧ Region c b a e false := by
-  obtain ⟨_,_,_,_,_,run,valid,dest,home,tables,keep⟩ := ok.visit
-  obtain ⟨d,_,_,rfl,t⟩ := BodyExpr.traceExpr run
+  obtain ⟨d,_,_,_,run,valid,dest,home,tables,keep⟩ := ok.visit
+  obtain ⟨_,_,expr,post⟩ := run.body
   cases d with
-  | zero => have bad := t.body; rw [Check.exprBodyAt] at bad; contradiction
+  | zero => rw [Check.exprBodyAt] at expr; contradiction
   | succ d =>
-    obtain ⟨_,_,expr,post⟩ := expressionInterval run
     exact ⟨_,_,_,_,_,expr,dest,ok.registry,ok.ready,valid,home,post.trans tables,
       fun site proper => keep (wrap run expr site (proper rfl))⟩
 
@@ -152,8 +141,9 @@ theorem Region.split {full} (reg : Region c b z e full) (pair : Pair l r e)
 
 theorem Region.checked (reg : Region c b z e true)
     (run : (Check.exprAt d e want).run b = .ok (v,z))
-    (expect : Index.Good (Index.extent b) want) : ValueRecording c e :=
-  ⟨reg.registry,reg.ready,_,_,_,_,_,run,reg.valid,expect,reg.home,reg.tables,
+    (expect : Index.Good (Index.extent b) want) : ValueRecording c e := by
+  obtain ⟨_,hit⟩ := ValueRun.full run
+  exact ⟨reg.registry,reg.ready,_,_,_,_,hit,reg.valid,expect,reg.home,reg.tables,
     fun site => reg.keep site (by simp)⟩
 
 end Operand
