@@ -2678,6 +2678,15 @@ affect the variable lookup. A stored declaration rules out the
 derived branch, leaving no child translation obligation. The
 control exercises the Nat destination on a declared stored field.
 
+## Checkpoint 244
+
+The induction routes converted fields through `Visit.markedField`.
+The generic marked callback can take a field only with a derived
+checker run. The receiver callback takes the smaller projection
+base with its exact scan and state. It excludes self, which is
+translated from scope, and receives the proof that the nominal
+receiver has no conversion. Other receiver translations remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

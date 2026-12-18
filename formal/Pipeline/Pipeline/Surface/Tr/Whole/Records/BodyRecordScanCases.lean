@@ -336,10 +336,18 @@ theorem Visit.scannedStruct {p args gs base}
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
   frames : StructFrames st
+  receiver : ∀ {Γ c d b x field s w r m v z f τ depth n dst y σ id},
+    Visit rs (d+1) b (.mk (.field x field) s) w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value (.mk (.field x field) s)) →
+    c.wantAtRec c.unit s = some dst → x.k ≠ .selfValue →
+    ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .def_ id →
+    c.wantAtRec c.unit x.sp = none → SmallerValues rs Φ Γ c d →
+    ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term
   marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
     Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
+    (∀ x field, e.k = .field x field → DerivedRun d b x field r m) →
     SmallerValues rs Φ Γ c d →
     ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
@@ -389,8 +397,21 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     by_cases form : Enclosing kind
     · obtain ⟨dst,hit⟩ := Option.ne_none_iff_exists'.mp plain
       obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom test).2)
-      exact visit.converted selected form laws.frames hit
-        (laws.marked visit room test hit form record go)
+      apply visit.converted selected form laws.frames hit
+      by_cases field : ∃ x f, kind = .field x f
+      · obtain ⟨x,f,rfl⟩ := field
+        refine (visit.markedField (Φ := Φ) selected test hit ?_).elim (fun call => ?_) id
+        · intro v τ id base ty
+          have free := visit.receiverPlain selected laws.frames base ty
+          by_cases self : x.k = .selfValue
+          · obtain ⟨xk,xs⟩ := x
+            cases self
+            exact (base.selfValue (Φ := Φ) (mark := some (c.unit,sp.lo,sp.hi))
+              visit.frame.scope free).2
+          exact laws.receiver visit room test hit self base ty free go
+        exact laws.marked visit room test hit form record (by rintro _ _ eq; cases eq; exact call) go
+      exact laws.marked visit room test hit form record
+        (fun x f eq => (field ⟨x,f,eq⟩).elim) go
     exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)

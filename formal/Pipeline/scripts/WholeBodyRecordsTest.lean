@@ -2019,7 +2019,8 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       (.value (.mk (.component e i pos) s)))
     (go : SmallerValues rs Φ Γ c d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
-  have inner := laws.marked here fits scan hit trivial (by rintro ⟨_,_,_,_,eq⟩; contradiction) go
+  have inner := laws.marked here fits scan hit trivial (by rintro ⟨_,_,_,_,eq⟩; contradiction)
+    (by intros; contradiction) go
   exact (here.converted (Φ := Φ) roots trivial laws.frames hit inner).2
 
 -- A converted stored field spends three units before the receiver.
