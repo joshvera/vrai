@@ -166,6 +166,17 @@ example {c : Cx} {e : SExpr} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : 
     ∃ a, trDest (k+2) Φ Γ c (.option .nat) (.sum .bool .int) e = .ok a :=
   nestedDestination rfl plain read ready PartsAt.same
 
+-- Under a map lookup, a set of optional range values needs a
+-- sign check only at the payload of a present option.
+example {c : Cx} {e : SExpr} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat}
+    {lo hi : String} (plain : c.wantAtRec c.unit e.sp = none)
+    (read : c.tyAtRec c.unit e.sp = some (.map .bool (.set (.option (.range lo hi)))))
+    (ready : BodyExpr.Ready k Φ Γ c e (.map .bool (.set (.sum .bool .int)))) :
+    ∃ a, trDest (k+2) Φ Γ c (.map .bool (.set (.option .nat)))
+      (.map .bool (.set (.sum .bool .int))) e = .ok a :=
+  nestedDestination rfl plain read ready
+    (PartsAt.map (PartsAt.set (PartsAt.option (PartsAt.narrow (.inr ⟨_,_,rfl⟩)))))
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1810,6 +1821,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValuePath.writtenSurvives, ``ExplicitSite.immediateType,
     ``ExplicitSite.nestedScan,
     ``PartsAt.same, ``PartsAt.meet, ``nestedDestination,
+    ``PartsAt.narrow, ``PartsAt.option, ``PartsAt.set, ``PartsAt.map,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,

@@ -1396,6 +1396,15 @@ that test construction. Identical types close by `PartsAt.same`,
 exercised on an option of Nat. Different types still need the
 induction from the conversion scan.
 
+## Checkpoint 74
+
+The recursive Nat test now lifts through options, sets and map
+values. `PartsAt.map` proves that the generated key name cannot hide
+the map used to read a value. `PartsAt.narrow` handles Int and range
+sources at a Nat leaf. A translator control composes these results
+on a map of sets of optional range values. The control tests term
+construction independently of checker reachability.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
