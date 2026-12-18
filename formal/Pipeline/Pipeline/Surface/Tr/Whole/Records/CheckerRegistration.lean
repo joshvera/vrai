@@ -66,7 +66,7 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     all.bounds.trans (.same values owners),all.resolutions.trans resolutions,plan.trans all.plan,
     all.clashes.trans (.same marks),all.getters.trans
       ⟨by rw [rows]; exact List.Subset.refl _,fun nd h => h.transfer rows (growth nd).read⟩
-      (by rw [order]; exact List.suffix_cons _ _),all.patterns.trans patterns⟩
+      (by rw [order]; exact List.suffix_cons _ _),all.patterns.trans patterns,?_⟩
   · intro k hk
     have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
     rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
@@ -86,6 +86,10 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     · cases List.mem_singleton.mp h
       rw [show z.units = r.units from congrArg BodyLimits.Cache.Source.units all.input]
       exact valid loc
+  · intro nd
+    have log : z.callableOrder <:+ t.callableOrder := by rw [order]; exact List.suffix_cons _ _
+    exact (all.writers (log.sublist.nodup nd)).trans (.same values) (.same values owners)
+      (congrArg Prod.fst flags) log resolutions (growth nd).read
 
 private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
     {r : St} (base : Progress b r s) (valid : Located r → HasMethod r.units u f)

@@ -122,9 +122,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       (Check.exprAt n a (some .int))) :=
     Safe.withBody Good.fresh fun _ _ => ih.exprAt _ _ (Good.some (Nominal.scalar True.intro))
   obtain ⟨le,valid,_⟩ := child small ok checked
-  have frame : Pass.Progress true post t := by
-    apply Pass.boundWrite (p := Check.boundPayload a post.cur b) (name := name) (k := key) (y := post)
-    rw [write]; rfl
+  have frame : Pass.Progress true post t := Pass.boundWrite run checked rfl write
   have slots : occupied t = occupied post ∧ cells t = cells post ∧
       resHistory t = resHistory post := by
     unfold Check.recordBound at write

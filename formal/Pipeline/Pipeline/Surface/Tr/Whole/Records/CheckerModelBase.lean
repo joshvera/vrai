@@ -23,7 +23,7 @@ theorem Safe.pushType a : Safe (Check.pushType a) := by
   cases h
   apply pre.trans
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,id,
-    (fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
+    (fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl,fun _ => .same rfl⟩
   · simp
   · intro i h
     exact (Array.getElem?_push_lt h).trans (Array.getElem?_eq_getElem h).symm
@@ -127,7 +127,7 @@ theorem Safe.declareDerived : Safe (Check.declareDerived) := by
   apply pre.trans
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,id,
     (fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,
-    ⟨List.subset_append_left _ _,?_⟩,.same rfl rfl rfl⟩
+    ⟨List.subset_append_left _ _,?_⟩,.same rfl rfl rfl,fun _ => .same rfl⟩
   intro _ known o n k t mem
   rcases List.mem_append.mp mem with old | added
   · exact known old
