@@ -544,6 +544,51 @@ example {d depth k id : Nat} {m z : Check.St} {c : Cx} {fields gs}
   obtain ⟨_,_,bad,_⟩ := scan.inherited finish mem miss
   contradiction
 
+-- An empty declaration needs neither a layout nor a child term
+-- from the caller, even for an instantiated record.
+example {st b a after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel id : Nat} {raw result : Check.V} {p args s w}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args [] none) s) w raw a result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args [] none) s)))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct []) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] none) s) τ := by
+  refine scannedUnwritten here selected plain scan ty start decl
+    (.whole (by intro f mem; contradiction)) ?_
+  intro e v k eq
+  contradiction
+
+-- For an update with no overrides, inversion determines the struct
+-- and the scope at the base. No assumptions on inherited slots.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w e}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args [] (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args [] (some e)) s)))
+    (child : ∀ {a : Check.St} {id v k}, n = k+2 → a.body = b.body → a.within = b.within →
+      (Check.exprAt d e (some (.def_ id))).run a = .ok (v,mid) →
+      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (k+1) e →
+      ∃ term, trAt (k+1) Φ Γ c τ e = .ok term) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
+  have run := here.body
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  cases (structChecks run).1 with
+  | record start decl rows finish =>
+    cases rows
+    refine scannedUnwritten here selected plain scan rfl start decl finish ?_
+    intro x v k eq
+    cases eq
+    exact child
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1099,6 +1144,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,
     ``RecordScan.written, ``RecordScan.inherited,
+    ``scannedUnwritten,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

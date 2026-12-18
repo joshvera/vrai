@@ -201,4 +201,34 @@ theorem RecordScan.inherited
     exact False.elim ((List.find?_eq_none.mp missing r entry) (beq_iff_eq.mpr eq))
   | update expr => exact ⟨_,_,rfl,expr,scan.2 _ rfl⟩
 
+/-- With no overrides the only possible recursive translation is
+the actual spread. A computed spread still uses the deeper context
+for every inherited projection. -/
+theorem scannedUnwritten {n : Nat}
+    (here : Visit rs (d+2) b (.mk (.struct p args [] base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args [] base) s)))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fields)
+    (finish : RowFinish d id fields [] a base mid)
+    (spread : ∀ {e v k}, base = some e → n = k+2 →
+      a.body = b.body → a.within = b.within →
+      (Check.exprAt d e (some (.def_ id))).run a = .ok (v,mid) →
+      AtTypeScan (depth-1) (scanCx c) (k+1) e →
+      ∃ term, trAt (k+1) Φ Γ c τ e = .ok term) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] base) s) τ := by
+  obtain ⟨_,ts,rfl,layout,_⟩ := here.structLayout selected plain ty decl .nil finish
+  obtain ⟨k,rfl,pass⟩ := structBudget layout scan
+  apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+  refine BodyExpr.rowTerm layout ?_ p args
+  cases finish with
+  | whole complete =>
+    intro f mem
+    have bad := complete _ mem
+    contradiction
+  | update check =>
+    obtain ⟨term,child⟩ := spread rfl rfl start.scope.1 start.scope.2 check (pass.2 _ rfl)
+    exact ⟨term,child,fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

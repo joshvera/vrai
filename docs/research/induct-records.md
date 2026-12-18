@@ -982,6 +982,19 @@ an arbitrary prefix and exclude omitted fields without a spread.
 The audit covers 253 results in 42 modules. Building the row term
 and integrating construction into the value induction remain open.
 
+## Checkpoint 39
+
+`scannedUnwritten` proves both value and expected-layout translation
+for an unconverted struct with no written entries. The empty record
+uses completeness to exclude all field obligations. An update
+requires just the spread term at the recovered budget and under
+the actual checked expectation. Both variable and computed spreads
+get all inherited projections from the layout.
+
+The controls exercise an empty declaration after owner resolution
+and invert an arbitrary override-free update. The latter still needs
+the smaller spread translation. The audit covers 254 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
