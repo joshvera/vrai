@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyValueBranch
+import Pipeline.Surface.Tr.Whole.Records.BodyCollection
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
 /-! F0019, #440. Follow the failing job across action calls, argument
@@ -22,6 +22,8 @@ inductive ChildEdge : Nat → Child → Nat → Child → Prop where
       ChildEdge (d+1) (.job c (n+1) (.action e)) d child
   | branch (edge : BranchChild c (valueBudget c n s) k child) :
       ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
+  | entry {a : CollectionLiteral} (edge : CollectionLiteral.Entry c (valueBudget c n s) a child) :
+      ChildEdge (d+1) (.job c n (.value (.mk a.kind s))) d child
   | returned {e : Expr} (plain : directValue e.k = true) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
@@ -41,6 +43,8 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
   | value {c : ScanCx} (why : ValueLimit c n e t) : ChildFault (d+1) (.job c n (.value e)) c e.sp t
   | branch (why : BranchIssue c (valueBudget c n s) k z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
+  | literal {a : CollectionLiteral} (why : CollectionLiteral.Issue c s (valueBudget c n s) a (.limit t)) :
+      ChildFault (d+1) (.job c n (.value (.mk a.kind s))) c s t
   | conversion {c : ScanCx} {e : Expr} (nested : natNested ty = true)
       (raw : (c.wantAtRec c.unit e.sp).isNone = true)
       (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
@@ -60,7 +64,11 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
   | missing {cx : ScanCx} (kind : err.kind = .missingRecord) (loc : Located cx z err)
       (why : BranchIssue cx (valueBudget cx fuel s) k z .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
-  | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (other : ¬ ValueBranch x.k) :
+  | emptyType {cx : ScanCx} {a : CollectionLiteral} (kind : err.kind = .missingRecord)
+      (loc : Located cx s err) (why : CollectionLiteral.Issue cx s (valueBudget cx fuel s) a .missingRecord) :
+      Frontier err (i+1) (.job cx fuel (.value (.mk a.kind s)))
+  | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (other : ¬ ValueBranch x.k)
+      (notLiteral : ¬ ∃ a : CollectionLiteral, x.k = a.kind) :
       Frontier err (i+1) (.job cx fuel (.value x))
   | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
@@ -106,6 +114,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
   | call edge => exact edge.passes ok
   | control edge => exact edge.passes ok
   | branch edge => exact edge.passes ok
+  | entry edge => exact edge.passes ok
   | returned plain =>
     simp only [Child.run,BodyLimits.Failure.direct plain] at ok
     exact ok
@@ -120,6 +129,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
 theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.state := by
   cases edge with
   | call edge => exact edge.state
+  | entry edge => exact edge.state
   | branch edge => cases edge <;> rfl
   | control edge =>
     cases edge <;> try rfl
@@ -138,6 +148,7 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
     exact nomatch (ok.symm.trans BodyLimits.Failure.actionZero.choose_spec)
   | control why => exact why.rejects ok
   | branch why => exact why.rejects ok
+  | literal why => exact why.rejects ok
   | dispatch why => exact why.rejects ok
   | value why => exact why.rejects ok
   | conversion nested raw read why =>
@@ -244,7 +255,20 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
         exact localFault loc eq (.branch why)
       have step := ChildEdge.branch (d := d) edge
       exact .up step (go _ step.state err)
-    exact .inr ⟨_,_,.here,.value more form,bad⟩
+    by_cases literal : ∃ a : CollectionLiteral, x.k = a.kind
+    · obtain ⟨k,s⟩ := x
+      change ∃ a : CollectionLiteral, k = a.kind at literal
+      obtain ⟨a,rfl⟩ := literal
+      have run := (CollectionLiteral.valueRun (s := s) (a := a) more.clean more.room).symm.trans bad
+      rcases CollectionLiteral.failure run with ⟨loc,why⟩ | ⟨_,edge,err⟩
+      · rcases why.kinds with miss | ⟨tag,eq⟩
+        · rw [miss] at why
+          exact .inr ⟨_,_,.here,.emptyType miss loc why,bad⟩
+        rw [eq] at why
+        exact localFault loc eq (.literal why)
+      have step := ChildEdge.entry (d := d) edge
+      exact .up step (go _ step.state err)
+    exact .inr ⟨_,_,.here,.value more form literal,bad⟩
   | action x =>
     cases n with
     | zero =>

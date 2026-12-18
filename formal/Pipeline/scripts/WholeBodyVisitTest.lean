@@ -495,6 +495,41 @@ theorem valueMatchLimit {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr}
     | throw <| IO.userError "the block expression must pay for entering the value block"
   IO.println "Checked match conversion, expected arm and conditional value budgets"
 
+/-- With four units, the second sequence item reaches its expected
+type with just one unit left. Its value then has none. -/
+theorem secondLiteralEntry {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr} {s : Span}
+    (plain : charge c s = 0) (slow : immediate c y = false) :
+    ChildLimit (d+2) (.job c 4 (.value (.mk (.seq [x,y]) s))) c y.sp .bodyFuel := by
+  refine ⟨_,_,.down (.entry (a := .values .seq [x,y]) (child := .expected c 1 y) ?_)
+    (.down (.expected slow) .here),.value (.spent (Nat.zero_le _))⟩
+  rw [valueBudget,plain]
+  exact .item (i := 1) (x := y) (.tail _ (.head _))
+
+#eval show IO Unit from do
+  let x := Expr.mk (.bool true) ⟨2,6⟩
+  let y := Expr.mk (.bool false) ⟨9,14⟩
+  let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,16⟩))
+  let start := emptyContext.st
+  let typed := fun t => { start with tyAt := start.tyAt.insert (0,0,16) t }
+  for (k,n,lo) in [(ExprKind.tuple [x,y],3,9),(.seq [x,y],4,9),(.set [x,y],4,9),
+      (.map [(x,y)],3,2),(.tuple [],1,0),(.map [],1,0)] do
+    let .error ⟨.limit .bodyFuel,_,_,sp,_⟩ := run start n k
+      | throw <| IO.userError "literal should exhaust at its entry or list terminator"
+    unless sp.lo == lo do throw <| IO.userError "incorrect literal fuel failure site"
+    let .ok () := run start (n+1) k
+      | throw <| IO.userError "literal should fit one unit above its fuel boundary"
+  let wrapped := Expr.mk (.seq [x,.mk (.try_ y) ⟨8,15⟩]) ⟨7,16⟩
+  let .error ⟨.limit .resultTry,_,_,⟨8,15⟩,_⟩ := run start 8 (.map [(x,wrapped)])
+    | throw <| IO.userError "map value should retain the nested sequence item's refusal"
+  for (k,t) in [(ExprKind.seq [],Check.Ty.seq .bool),(.set [],.set .bool),(.set [],.map .bool .bool)] do
+    let .error ⟨.missingRecord,_,_,⟨0,16⟩,_⟩ := run start 2 k
+      | throw <| IO.userError "empty literal needs a type record"
+    let .error ⟨.limit .emptyLiteralType,_,_,⟨0,16⟩,_⟩ := run (typed .bool) 2 k
+      | throw <| IO.userError "Boolean layout should refuse an empty literal"
+    let .ok () := run (typed t) 2 k
+      | throw <| IO.userError "empty literal should fit its recorded layout"
+  IO.println "Checked literal entry budgets, nested map values and empty layouts"
+
 /-- A later predicate occurrence still supplies a real refusal at its
 own tail, without requiring successful scans of earlier occurrences. -/
 theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
@@ -598,6 +633,9 @@ end Bindings
     ``ArmPlan.Reaches.passes, ``ArmPlan.failure, ``ArmPlan.passed, ``orderedLimit,
     ``ValueBranch.run, ``BranchIssue.kinds, ``BranchIssue.rejects,
     ``BranchChild.passes, ``branchFailure, ``valueMatchLimit,
+    ``CollectionLiteral.valueRun, ``CollectionLiteral.failure, ``CollectionLiteral.Issue.kinds,
+    ``CollectionLiteral.Issue.rejects, ``CollectionLiteral.Entry.passes, ``CollectionLiteral.Entry.state,
+    ``secondLiteralEntry,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
