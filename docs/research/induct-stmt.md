@@ -711,6 +711,14 @@ specialized write. Repeating the check after adding the key leaves the
 original role in the same mode. Switching modes selects the specialized
 role, whichever check produced it.
 
+`Guard.Observed.shortWrite` extracts the actual bare probe, role write
+and checked pattern result. Given an initially empty slot, its survival
+to replay and the checker mode, `shortBinding` recovers `Guard.Lookups`
+for a short path that bound a name. The control fills an empty variant
+with constructors A and B. Replay accepts the local named `local` and
+rejects the old binding of `A`. For a constructor hit, `shortLookups`
+also needs payload agreement at that index.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

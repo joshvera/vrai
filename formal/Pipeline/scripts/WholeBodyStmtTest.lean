@@ -1144,6 +1144,16 @@ theorem changedGlobal : ¬ BodyHistory.Pass.Tables noGlobal leafState := by
       | throw <| IO.userError "cross-mode pattern check failed"
     unless replay opposite == (if mono then some joinedA.span else none) do
       throw <| IO.userError "pattern replay lost specialized precedence"
+    let early := { noGlobal with inMono := mono, types := #[default,⟨"leaf::V",.variant []⟩] }
+    for (x,changes) in [("local",false),("A",true)] do
+      let q := Pattern.mk (.path ⟨[⟨x,joinedA.span⟩],joinedA.span⟩) joinedA.span
+      let .ok (.bind,out) := (Check.patternAt 9 q ty none).run early
+        | throw <| IO.userError "empty variant did not admit a local"
+      let later := { out with types := leafState.types, ctors := leafState.ctors }
+      let expected := if changes then some joinedA.span else none
+      unless BodyLimits.replayPattern (ctx later) 9 ty q == expected do
+        throw <| IO.userError s!"wrong replay for {x} after completing the variant"
+  IO.println "Checked binding replay before and after filling an empty variant"
   IO.println "Checked first pattern writes and specialized shadowing of ordinary roles"
   IO.println "Checked recorded path roles under changed global constructors in both recording modes"
 
@@ -2235,6 +2245,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.tableOfResolution, ``Guard.preferredTable,
     ``Guard.Observed.roleAt, ``Guard.Observed.path, ``Guard.Observed.binding, ``Guard.Observed.constructor,
     ``Guard.Observed.first, ``Guard.Observed.retains, ``Guard.Observed.selected,
+    ``Guard.Observed.shortWrite, ``Guard.Observed.shortLookups, ``Guard.Observed.shortBinding,
     ``Guard.bareHit, ``Guard.bareMiss, ``Guard.ShortTables.transfer, ``Guard.probeThen,
     ``Guard.ShortTables.lookups, ``laterAllocation,
     ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,
