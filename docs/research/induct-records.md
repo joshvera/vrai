@@ -3300,6 +3300,14 @@ child lookup. The earlier fixed destination on a Boolean result was
 too strong. An enclosing marker can be inherited even when the
 match itself needs no conversion.
 
+## Checkpoint 332
+
+Visit.booleanMatchPlain follows the first checked row, using its
+accepted hint for an explicit expectation or its sibling join for
+inference. The result cannot have a recorded destination. The wildcard
+translation control now requires only selection and the checked visit.
+An empty arm list is excluded because it supplies no result witness.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -945,11 +945,9 @@ theorem ValueChain.payloadFrame {caller : Cx} {mark xs v u cs pts env ctor p res
   rw [name]
   exact ⟨pat,a,m,hint,row,ready,out.frame installed,back,same.trans state⟩
 
-/-- A literal keeps its Boolean type whether the arm determines the
-result or is checked against another arm's inferred type. -/
-theorem booleanLiteralResult {x : Bool}
+private theorem booleanLiteralCheck {x : Bool}
     (run : (Check.exprAt d (.mk (.bool x) s) w).run b = .ok (result,after)) :
-    result.ty = .bool := by
+    result.ty = .bool ∧ (∀ t, w = some t → t = .bool) := by
   obtain ⟨i,v,z,_,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
   cases i with
@@ -960,11 +958,20 @@ theorem booleanLiteralResult {x : Bool}
     cases body
     rw [trace.resultEq]
     cases w with
-    | none => rfl
+    | none => exact ⟨rfl,by simp⟩
     | some t =>
       have ok : Check.compatible .bool t = true := trace.accepts t rfl
       rw [Check.compatible.eq_def] at ok
-      cases t <;> first | rfl | contradiction
+      have eq : t = .bool := by cases t <;> first | rfl | contradiction
+      subst t
+      exact ⟨rfl,by simp⟩
+
+/-- A literal keeps its Boolean type whether the arm determines the
+result or is checked against another arm's inferred type. -/
+theorem booleanLiteralResult {x : Bool}
+    (run : (Check.exprAt d (.mk (.bool x) s) w).run b = .ok (result,after)) :
+    result.ty = .bool :=
+  (booleanLiteralCheck run).1
 
 /-- A selected row's child pays both recording wrappers. Retain
 the same layout before and after its own expected-type conversion. -/
@@ -1358,6 +1365,37 @@ theorem Visit.booleanArms {caller : Cx} {mark xs}
   apply branch.atExpected passed
   exact here.closeArm selected context expr row frame
     ((BodyStmt.patternCaller Φ k).1 c.deeper _ _ _ _ _ hit) same passed (solve row)
+
+/-- For a nonempty Boolean literal match the first checked arm fixes
+the result. The checker's sibling join cannot introduce a conversion. -/
+theorem Visit.booleanMatchPlain {xs}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (nonempty : xs ≠ [])
+    (all : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
+      ∃ y q, body = .mk (.bool y) q) :
+    c.wantAtRec c.unit s = none := by
+  suffices boolean : result.ty = .bool from
+    (here.booleanSlot selected trivial (.here here.effective) here.effective
+      here.frame.recording boolean here.site).2
+  obtain ⟨_,_,_,_,_,_,_,order,runs,_,join,_⟩ := valueMatch here
+  obtain ⟨_,_,check⟩ := here.recorded
+  rw [(BodyExpr.expectedResult check).2]
+  cases runs with
+  | done => exact False.elim (nonempty (by simpa using order.perm.length_eq.symm))
+  | cons source _ _ child _ _ =>
+    obtain ⟨x,q,rfl⟩ := all source
+    obtain ⟨first,hint⟩ := booleanLiteralCheck child
+    cases w with
+    | none =>
+      simp only [joined,seed,List.head?_cons,Option.isNone_none,↓reduceIte,
+        Option.map_some,Option.orElse_some,first,Check.joinSiblings] at join
+      split at join <;> simpa [Check.siblingTy] using (Option.some.inj join).symm
+    | some t =>
+      have eq := hint t rfl
+      subst t
+      have ty : raw.ty = .bool := (Option.some.inj join).symm
+      simp only [Check.coerce,ty,Check.needsCoerce.eq_def,beq_self_eq_true,↓reduceIte,
+        Bool.not_false]
 
 /-- Match a Boolean literal with Boolean literal bodies. The smaller
 scrutinee visit and the arm rows supply all child lookups. -/

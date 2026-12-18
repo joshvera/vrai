@@ -4370,20 +4370,22 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d n : Nat} {raw result : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool)
-    (plain : c.wantAtRec c.unit ⟨0,25⟩ = none) :
+    (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool) :
     ∃ j m, (n = m ∨ n = m+2) ∧
       BodyLimits.Scanned j (ValueScan.scanCx c) m (.value boolWildcard) ∧
       ∃ y, tr m Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
   unfold boolWildcard at here ⊢
+  have all : ∀ {i : Nat} {pat body pos},
+      ([_root_.Surface.Arm.mk (.mk .wild ⟨13,14⟩) (.mk (.bool false) ⟨18,23⟩) ⟨13,23⟩])[i]? =
+        some (.mk pat body pos) → ∃ y q, body = .mk (.bool y) q := by
+    intro i p body pos source
+    have mem := List.mem_of_getElem? source
+    rw [List.mem_singleton] at mem
+    cases mem
+    exact ⟨_,_,rfl⟩
+  have plain := here.booleanMatchPlain selected (by simp) all
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨j+1,m+2,cost,scan,?_⟩
-  refine (here.booleanMatch (Φ := Φ) selected (.plain plain) (by omega) scan ?_).1
-  intro i p body pos source
-  have mem := List.mem_of_getElem? source
-  rw [List.mem_singleton] at mem
-  cases mem
-  exact ⟨_,_,rfl⟩
+  exact ⟨j+1,m+2,cost,scan,(here.booleanMatch selected (.plain plain) (by omega) scan all).1⟩
 
 -- An ordinary value can resolve a bare global name without an expected
 -- type. The checker's partial read cannot use the default constructor.
@@ -4829,6 +4831,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.armBoolean,
     ``Visit.booleanArms,
     ``Visit.booleanMatch,
+    ``Visit.booleanMatchPlain,
     ``ArmTrace.pending,
     ``armPathScan,
     ``armSelfScan,
