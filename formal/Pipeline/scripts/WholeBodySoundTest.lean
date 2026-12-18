@@ -3933,6 +3933,40 @@ open BodyHistory.Slots in
         [5126,5156].all (fun i => z.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding)) do
       throw <| IO.userError "temporal scope leaked or an operand lost its pattern"
   IO.println "Checked both temporal operands and scope exit through a quantified predicate"
+  let goal := closure 5250
+  let wrap := fun (op : String) (args : List _root_.Surface.Arg) =>
+    _root_.Surface.Expr.mk (.call (name op ⟨5230,5240⟩) args) ⟨5230,5275⟩
+  let eventually := wrap "eventually" [.mk none goal]
+  for op in ["almost_surely","positively_all","positively_exists"] do
+    let call := fun args => _root_.Surface.Expr.mk (.call (name op ⟨5200,5217⟩) args) ⟨5200,5276⟩
+    let prob := call [.mk none eventually]
+    let .ok (.prob,z) := (Check.temporal prob .bool 0 false none).run seed
+      | throw <| IO.userError s!"{op} failed to select the inner predicate"
+    unless z.patternRoles.size == 1 && z.patternRoles.get? (none,0,5266,5267) == some (.bool,.binding) do
+      throw <| IO.userError s!"{op} skipped the selected predicate's match"
+    let named := wrap "eventually" [.mk (some ⟨"p",5242,5243⟩) goal]
+    let extra := wrap "eventually" [.mk none goal,.mk none goal]
+    for (bad,changes,msg) in [
+        (prob,some 1,"within(k) does not bound probability properties"),
+        (call [],none,"a probability property takes one `eventually(P)` argument"),
+        (call [.mk none (wrap "always" [.mk none goal])],none,"a probability property needs `eventually(P)`"),
+        (call [.mk none named],none,"eventually(P) takes one state predicate"),
+        (call [.mk none extra],none,"eventually(P) takes one state predicate"),
+        (call [.mk none (wrap "eventually" [.mk none eventually])],none,
+          "probability reachability needs a closed predicate of one state")] do
+      let .error diag := (Check.temporal bad .bool 0 false changes).run seed
+        | throw <| IO.userError s!"{op} accepted an invalid probability call"
+      unless diag.msg == msg do throw <| IO.userError s!"wrong {op} rejection: {diag.msg}"
+    let ty := TypeExpr.mk (.path ⟨[⟨"Temporal",5280,5288⟩],5280,5288⟩ []) ⟨5280,5288⟩
+    let fn : _root_.Surface.FnItem := ⟨false,.fn,⟨op,5290,5307⟩,none,[],ty,
+      .mk [] goal ⟨5248,5275⟩,⟨5248,5307⟩,[]⟩
+    let registered := { seed with callables := seed.callables.insert op (.formula fn false 1) }
+    let .ok (.state true,post) := (Check.temporal (call []) .bool 0 false none).run registered
+      | throw <| IO.userError s!"{op}() did not dispatch to its registered formula"
+    unless post.cur == 0 && post.patternRoles.size == 1 &&
+        post.patternRoles.get? (none,1,5266,5267) == some (.bool,.binding) do
+      throw <| IO.userError s!"{op}() checked the formula in the wrong unit"
+  IO.println "Checked probability argument selection and same-name imported formula dispatch"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4547,6 +4581,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.modelInterval,
   ``BodyStmt.Guard.Observed.Model.Walk.scope,
   ``BodyStmt.Guard.Observed.Model.temporal,
+  ``BodyStmt.Guard.Observed.Model.temporalCall,
+  ``BodyStmt.Guard.Observed.Model.temporalAt,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

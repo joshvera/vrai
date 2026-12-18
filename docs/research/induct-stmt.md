@@ -1317,6 +1317,14 @@ until that walk is proved.
 The gate checks two predicate closures under universal and existential
 quantification and verifies the caller's scope depth.
 
+`Model.temporalCall` discharges `TemporalCall`. Arithmetic on formula
+fuel follows the checker. Probability operators descend directly to
+the single positional predicate inside `eventually`. An empty call
+can instead enter a registered formula at its own unit. The gate
+checks all three probability operators, the selected match write,
+same-name registered formulas, invalid arguments, and bounded calls.
+`Model.temporalAt` now requires only the final declaration support.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.
