@@ -782,4 +782,390 @@ theorem IntervalGap.argument {i m} (gap : IntervalGap rs d a e t)
   | set pos _ => exact gap.setElement parent pos
   | member order _ pos => exact gap.memberElement parent order pos
 
+theorem ArmSteps.interval {arms input target is rows}
+    (steps : ArmSteps d arms input target b is w z rows) : Pass.During b z := by
+  induction steps with
+  | nil => exact .refl _
+  | cons enter pat run leave _ _ ih =>
+    exact (intervalOf enter Pass.Safe.enter).trans
+      ((intervalOf pat ((Pass.step d).patternAt _ _ _)).trans
+        ((intervalOf run ((Pass.step d).exprAt _ _)).trans
+          ((intervalOf leave Pass.Safe.leave).trans ih)))
+
+theorem IntervalGap.arm {p arms y m target} (gap : IntervalGap rs d u e hint)
+    (parent : ValuePath rs c (d+3) b (.mk (.match_ x arms) sp) w n)
+    (first : (Check.exprAt d x none).run b = .ok (y,m))
+    (row : RowAt d arms y.ty target m w p e a u hint) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,scrut,plan⟩ := matchRun body
+  rw [first] at scrut
+  cases scrut
+  obtain ⟨_,_,checked,_⟩ := row.body
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,leave,later,finish⟩ := row.suffix plan checked
+  exact gap.missing (.ofFull checked ((intervalOf leave Pass.Safe.leave).trans
+    (later.interval.trans ((intervalOf finish (Pass.Safe.exhaustive _ _ _)).trans post))))
+
+/-- In a left-first pair the right operand stops at intrinsic typing.
+A right-first pair checks both operands with the full wrapper. -/
+theorem PairOrder.exitInterval {p q left} (pair : PairOrder d b l r p q z)
+    (pos : PairPosition d b l r left a e t) (post : Pass.During z st) :
+    ExitInterval st d a e t := by
+  cases pos with
+  | lhs order =>
+    obtain ⟨_,_,lhs,rhs⟩ := pair.leftRuns order
+    exact .ofFull lhs ((intervalOf rhs ((Pass.step d).pairRhsAt _ _)).trans post)
+  | sibling order lhs =>
+    obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+    obtain ⟨_,_,first,rhs⟩ := pair.leftRuns order
+    rw [lhs] at first
+    cases first
+    rw [Check.pairRhsAt.eq_def] at rhs
+    obtain ⟨_,_,inner,join⟩ := bindRun rhs
+    cases joinedState join
+    exact .ofInner inner post
+  | inferred order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact .ofFull lhs post
+  | rhs order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact .ofFull rhs ((intervalOf lhs ((Pass.step d).exprAt _ _)).trans post)
+
+theorem IntervalGap.paired {op left} (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : UsesPair op l w) (pos : PairPosition d b l r left a e t) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,pair,finish⟩ := kind.body body
+  have tail := intervalOf finish ((Pass.step (d+1)).binaryValuesAt _ _ _ _)
+  exact gap.missing ((pairOrder pair).exitInterval pos (tail.trans post))
+
+section Flat
+variable {op : BinaryOp} {actual : Bool}
+
+theorem Spine.prefixInterval (tree : Spine op d j b e z)
+    (flat : op ≠ .implies) (pos : ArithPrefix op x e) (post : Pass.During z st) :
+    ∃ i a, Spine op d i b x a ∧ Pass.During a st := by
+  induction pos generalizing j z with
+  | here => exact ⟨_,_,tree,post⟩
+  | left _ ih =>
+    cases tree with
+    | leaf atomic => exact ((atomic.resolve_left flat) _ _ _ rfl).elim
+    | branch _ prev right =>
+      exact ih prev ((intervalOf right ((Pass.step d).exprAt _ _)).trans post)
+
+theorem ArithSpine.prefixInterval {ty} (tree : ArithSpine op d ty j b e v z)
+    (pos : ArithPrefix op x e) (post : Pass.During z st) :
+    ∃ i y a, ArithSpine op d ty i b x y a ∧ Pass.During a st := by
+  induction pos generalizing j v z with
+  | here => exact ⟨_,_,_,tree,post⟩
+  | left _ ih =>
+    cases tree with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch prev right =>
+      exact ih prev ((intervalOf right ((Pass.step d).exprAt _ _)).trans post)
+
+/-- A skipped logical prefix runs at the same checker depth as the
+actual ancestor. Its continuation includes every remaining operand. -/
+theorem VisitPath.logicalInterval
+    (path : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m →
+      ExitInterval st (d+4) b e t) :
+    ∃ z, Spine op d (d+4) b (.mk (.binary op l r) sp) z ∧ Pass.During z st := by
+  cases actual with
+  | true =>
+    obtain ⟨_,_,body,post⟩ := (parents path).body path
+    obtain ⟨_,same,_,tree⟩ := logicRun kind body
+    cases same
+    exact ⟨_,tree,post⟩
+  | false =>
+    have flat := path.logicalFlat kind
+    obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inr flat)
+      (ArithPrefix.here (by cases op <;> rfl))
+    cases depth
+    obtain ⟨_,_,body,post⟩ := (parents parent).body parent
+    obtain ⟨_,same,_,tree⟩ := logicRun kind body
+    cases same
+    have ne : op ≠ .implies := by rcases flat with rfl | rfl <;> decide
+    obtain ⟨_,_,target,after⟩ := tree.prefixInterval ne (.left pos) post
+    cases target with
+    | leaf atomic => exact ((atomic.resolve_left ne) _ _ _ rfl).elim
+    | branch rule left last => exact ⟨_,.branch rule left last,after⟩
+
+theorem VisitPath.arithmeticInterval
+    (path : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m → ExitInterval st (d+4) b e t) :
+    ∃ t y z, ArithSpine op d t (d+4) b (.mk (.binary op l r) sp) y z ∧ Pass.During z st := by
+  cases actual with
+  | true =>
+    obtain ⟨_,_,body,post⟩ := (parents path).body path
+    obtain ⟨_,_,pair | ⟨_,_,same,tree⟩⟩ := arithmeticRun kind body
+    · exact (pair.1 (chain rfl)).elim
+    cases same
+    exact ⟨_,_,_,tree,post⟩
+  | false =>
+    obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inl kind)
+      (ArithPrefix.here (by cases op <;> rfl))
+    cases depth
+    obtain ⟨_,_,body,post⟩ := (parents parent).body parent
+    obtain ⟨_,_,pair | ⟨_,_,same,tree⟩⟩ := arithmeticRun kind body
+    · exact (pair.1 pos.same).elim
+    cases same
+    obtain ⟨_,_,_,target,after⟩ := tree.prefixInterval (.left pos) post
+    cases target with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch left last ty join => exact ⟨_,_,_,.branch left last ty join,after⟩
+
+theorem IntervalGap.logicLeft (gap : IntervalGap rs d b l (some .bool))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (left : Spine op d d b l a) : False := by
+  obtain ⟨_,tree,post⟩ := parent.logicalInterval kind (gap.parents (by omega))
+  cases tree with
+  | branch regular prev run =>
+    cases left.sameExit prev (fun _ => rfl) regular
+    cases left with
+    | leaf _ lhs =>
+      exact gap.missing (.ofFull lhs ((intervalOf run ((Pass.step d).exprAt _ _)).trans post))
+
+theorem IntervalGap.logicRight (gap : IntervalGap rs d a r (some .bool))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (ordinary : op = .implies → j = d)
+    (left : Spine op d j b l a) : False := by
+  obtain ⟨_,tree,post⟩ := parent.logicalInterval kind (gap.parents (by omega))
+  cases tree with
+  | branch regular prev run =>
+    cases left.sameExit prev ordinary regular
+    exact gap.missing (.ofFull run post)
+
+theorem IntervalGap.arithLeft {ty} (gap : IntervalGap rs d b l none)
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (left : ArithSpine op d ty d b l v a) : False := by
+  obtain ⟨_,_,_,tree,post⟩ := parent.arithmeticInterval kind chain (gap.parents (by omega))
+  cases tree with
+  | branch prev run =>
+    obtain ⟨rfl,rfl⟩ := left.sameExit prev
+    cases left with
+    | leaf _ lhs =>
+      exact gap.missing (.ofFull lhs ((intervalOf run ((Pass.step d).exprAt _ _)).trans post))
+
+theorem IntervalGap.arithRight {ty} (gap : IntervalGap rs d a r (some ty))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (left : ArithSpine op d ty j b l v a) : False := by
+  obtain ⟨_,_,_,tree,post⟩ := parent.arithmeticInterval kind chain (gap.parents (by omega))
+  cases tree with
+  | branch prev run =>
+    obtain ⟨rfl,rfl⟩ := left.sameExit prev
+    exact gap.missing (.ofFull run post)
+
+end Flat
+
+section Typed
+variable {op : BinaryOp} {actual : Bool} {i : Nat}
+
+theorem TypedOp.Spine.prefixInterval (tree : TypedOp.Spine op d w b e v z)
+    (pos : ArithPrefix op x e) (post : Pass.During z st) :
+    ∃ y a, TypedOp.Spine op d w b x y a ∧ Pass.During a st := by
+  induction pos generalizing v z with
+  | here => exact ⟨_,_,tree,post⟩
+  | left inside ih =>
+    cases tree with
+    | start atomic => exact (atomic inside.same).elim
+    | extend prev pair combine =>
+      have _ih := Pass.step d
+      have later := intervalOf combine (_ih.binaryValuesAt _ _ _ _)
+      exact ih prev ((intervalOf pair (by unfold TypedOp.next; checker_effect)).trans
+        (later.trans post))
+
+/-- Recover the actual typed accumulator even when translation
+walks the prefix without a second checker call. -/
+theorem VisitPath.typedInterval
+    (path : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (parents : ∀ {e m}, ValuePath rs c (d+5) b e w m →
+      ExitInterval st (d+5) b e w) :
+    ∃ y z, TypedOp.Spine op d w b (.mk (.binary op l r) sp) y z ∧ Pass.During z st := by
+  cases actual with
+  | true =>
+    obtain ⟨_,_,body,post⟩ := (parents path).body path
+    obtain ⟨_,same,tree⟩ := TypedOp.recover kind body
+    cases same
+    exact ⟨_,_,tree,post⟩
+  | false =>
+    obtain ⟨_,_,_,_,_,depth,parent,pos⟩ := path.typedAncestor rfl kind
+      (ArithPrefix.here (by cases op <;> rfl))
+    cases depth
+    obtain ⟨_,_,body,post⟩ := (parents parent).body parent
+    obtain ⟨_,same,tree⟩ := TypedOp.recover kind body
+    cases same
+    exact tree.prefixInterval (.left pos) post
+
+theorem IntervalGap.typedLeft (gap : IntervalGap rs d b l (w.map (Check.operandTy op)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (atomic : sameLeft op l ≠ true) : False := by
+  obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,ite_eq_left keep] at pair
+    obtain ⟨_,_,lhs,rest⟩ := bindRun pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun rest
+    cases done
+    exact gap.missing (.ofFull lhs ((intervalOf rhs ((Pass.step d).exprAt _ _)).trans post))
+
+theorem IntervalGap.typedRight (gap : IntervalGap rs d a r (some (Check.operandTy op v.ty)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (prev : (sameLeft op l ≠ true ∧
+      (Check.exprAt d l (w.map (Check.operandTy op))).run b = .ok (v,a)) ∨
+      TypedOp.Spine op d w b l v a) : False := by
+  obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+  cases tree with
+  | start atomic pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨_,lhs⟩ | left
+    · rw [TypedOp.first,ite_eq_left keep] at pair
+      obtain ⟨_,_,first,rest⟩ := bindRun pair
+      rw [lhs] at first
+      cases first
+      obtain ⟨_,_,rhs,done⟩ := bindRun rest
+      cases done
+      exact gap.missing (.ofFull rhs post)
+    · exact atomic (spineSame left)
+  | extend other pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨atomic,_⟩ | left
+    · exact atomic (spineSame other)
+    obtain ⟨rfl,rfl⟩ := left.sameExit other
+    rw [TypedOp.next,ite_eq_left keep] at pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun pair
+    cases done
+    exact gap.missing (.ofFull rhs post)
+
+theorem IntervalGap.typedOrder {left t} (gap : IntervalGap rs d a e t)
+    (parent : VisitPath rs c actual (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (atomic : sameLeft op l ≠ true) (pos : PairPosition d b l r left a e t) : False := by
+  obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,ite_eq_right infer] at pair
+    exact gap.missing ((pairOrder pair).exitInterval pos post)
+
+theorem IntervalGap.typedSibling (gap : IntervalGap rs (d+2) a r (some (Check.siblingTy v.ty)))
+    (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (prev : TypedOp.Sibling op w b l r i (d+2) v a) : False := by
+  cases prev with
+  | head atomic infer order lhs =>
+    exact gap.typedOrder parent kind infer atomic (.sibling order lhs)
+  | later infer left =>
+    obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+    cases tree with
+    | start atomic => exact atomic (spineSame left)
+    | extend other pair combine =>
+      cases (TypedOp.values kind combine).1
+      obtain ⟨rfl,rfl⟩ := left.sameExit other
+      rw [TypedOp.next,ite_eq_right infer] at pair
+      rw [Check.pairRhsAt.eq_def] at pair
+      obtain ⟨_,_,inner,join⟩ := bindRun pair
+      cases joinedState join
+      exact gap.missing (.ofInner inner post)
+
+end Typed
+
+theorem IntervalGap.boundary (gap : IntervalGap rs d b e w)
+    (selected : BodyLimits.roots st = .ok rs)
+    (checked : Check.checkModel g model true = .ok st)
+    (root : Boundary rs c d b e w) : False := by
+  obtain ⟨_,_,run,post⟩ := root.followed checked selected
+  exact gap.missing (.ofFull run post)
+
+set_option maxHeartbeats 1600000 in
+/-- Every first missing interval contradicts either the committed
+statement suffix or the continuation of an enclosing value check. -/
+theorem IntervalGap.impossible (gap : IntervalGap rs (d+2) b e w)
+    (selected : BodyLimits.roots st = .ok rs) (path : ValuePath rs c (d+2) b e w n) : False := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  unfold ValuePath at path
+  generalize actual : true = use at path
+  cases path with
+  | root run entry pos => exact gap.boundary selected run (pos.boundary run entry)
+  | predicate site => exact gap.boundary selected checked (Boundary.predicate site.path)
+  | guard site => exact gap.boundary selected checked (Boundary.action (.guard site.path))
+  | guardLet site => exact gap.boundary selected checked (Boundary.matching site.path)
+  | returned site ordinary miss =>
+    exact gap.boundary selected checked (Boundary.action (.returned site.path ordinary miss))
+  | seqFilter parent _ enter => exact gap.seqFilter parent enter
+  | seqValue parent _ enter guard => exact gap.seqValue parent enter guard
+  | ifGuard parent _ start check => exact gap.ifGuard parent start check
+  | ifElseTail parent _ _ first pos =>
+    exact IntervalGap.terminalElse gap parent first (by intro _ _ _ eq; cases eq) pos
+  | ifThen parent _ depth first enter pos =>
+    cases depth
+    exact gap.ifThen parent first enter pos
+  | blockChild parent _ enter pos => exact gap.blockChild parent enter pos
+  | stored parent => exact gap.field parent
+  | item parent _ pos => exact gap.item parent pos
+  | argument parent _ pos => exact gap.argument parent pos
+  | heldField parent _ pos => exact gap.argument parent pos
+  | guarded parent _ pos => exact gap.mapElement parent pos
+  | component parent => exact gap.single parent .component (by intro _ eq; cases eq)
+  | scrutinee parent => exact gap.scrutinee parent
+  | indexed parent => exact gap.indexed parent
+  | indexKey parent _ check dom => exact gap.indexKey parent check dom
+  | endpoint parent _ pos =>
+    obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+    exact gap.missing (.endpoint body post pos)
+  | negated parent => exact gap.single parent .unary (by intro _ eq; cases eq)
+  | minus parent _ _ nonliteral =>
+    apply gap.single parent .unary
+    intro i eq
+    exact nonliteral i (congrArg _root_.Surface.Expr.k (ExprKind.unary.inj eq).2)
+  | operand parent kind _ _ pos => exact gap.paired parent (.inl kind) pos
+  | compared parent kind _ _ pos => exact gap.paired parent (.inr (.inl kind)) pos
+  | subset parent _ _ pos => exact gap.paired parent (.inr (.inl (.inr rfl))) pos
+  | probe parent _ order => exact gap.probe parent order
+  | container parent _ order => exact gap.container parent order
+  | memberBound parent _ order pos => exact gap.memberBound parent order pos
+  | typedPrefix => contradiction
+  | typedLeft parent kind _ keep atomic => exact gap.typedLeft parent kind keep atomic
+  | typedRight parent kind _ keep prev => exact gap.typedRight parent kind keep prev
+  | typedOrder parent kind _ infer atomic _ pos => exact gap.typedOrder parent kind infer atomic pos
+  | typedSibling parent kind _ prev => exact gap.typedSibling parent kind prev
+  | arithLeft parent kind chain _ left =>
+    simp at actual
+    cases actual
+    exact gap.arithLeft parent kind chain left
+  | arithRight parent kind chain _ left => exact gap.arithRight parent kind chain left
+  | logicLeft parent kind _ _ left =>
+    simp at actual
+    cases actual
+    exact gap.logicLeft parent kind left
+  | logicRight parent kind _ ordinary left => exact gap.logicRight parent kind ordinary left
+  | arm parent _ first _ _ _ row => exact gap.arm parent first row
+
+theorem VisitPath.afterExit (path : ValuePath rs c (d+2) b e w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (body : (Check.exprBodyAt d e w).run b = .ok (v,z)) : Pass.During z st :=
+  (path.intervalOfGaps selected (fun visit gap => gap.impossible selected visit)).after rfl body
+
+theorem pathRecorded (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) (scan : ScanTrace rs c) : PathRecording rs c := by
+  intro p kind sp d b w n raw z form path body
+  apply path.resolution selected scan form body
+  rw [state]
+  exact (path.afterExit selected body).resolutions
+
+/-- Unlisted owners can be allocated during a generic path check.
+Use their actual row bound at the body exit, without requiring any
+global registration before the call. -/
+theorem ctorPayload (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) : CtorRecording rs c := by
+  intro p kind sp d b w n raw z cs i _ path body _ _ id _ _ bound
+  rw [state]
+  exact (path.afterExit selected body).toTables.rows id bound
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

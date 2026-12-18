@@ -2129,6 +2129,32 @@ theorem FoldSite.arithmeticPrefix {t} (site : FoldSite rs c b z e)
     | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
     | branch prev right => exact ih (site.left (FoldStep.full right)) prev
 
+theorem VisitPath.logicalFlat {hint}
+    (path : VisitPath rs c false (d+4) b (.mk (.binary op l r) sp) hint n)
+    (kind : Logical op) : op = .and ∨ op = .or := by
+  rcases kind with h | h | h
+  · exact .inl h
+  · exact .inr h
+  subst op
+  generalize eq : false = actual at path
+  cases path <;> try contradiction
+  case typedPrefix =>
+    rename_i prev _
+    cases prev <;> cases (by assumption : TypedOp .implies)
+  case arithLeft =>
+    rename_i left
+    cases left with
+    | leaf => simp at eq
+    | branch => cases (by assumption : Arithmetic .implies)
+  case logicLeft =>
+    rename_i left
+    cases left with
+    | leaf => simp at eq
+    | branch =>
+      have bad : BinaryOp.implies = .implies → d + 4 = d := by assumption
+      have := bad rfl
+      omega
+
 /-- The ancestor has the same checker depth as the skipped node.
 Recover its checked left prefix at that depth, not at translation fuel. -/
 theorem VisitPath.logicalSite {hint}
@@ -2137,29 +2163,7 @@ theorem VisitPath.logicalSite {hint}
       Anchored rs c (d+4) b e t) :
     ∃ z, Spine op d (d+4) b (.mk (.binary op l r) sp) z ∧
       FoldSite rs c b z (.mk (.binary op l r) sp) := by
-  have flat : op = .and ∨ op = .or := by
-    rcases kind with h | h | h
-    · exact .inl h
-    · exact .inr h
-    subst op
-    generalize eq : false = actual at path
-    cases path <;> try contradiction
-    case typedPrefix =>
-      rename_i prev _
-      cases prev <;> cases (by assumption : TypedOp .implies)
-    case arithLeft =>
-      rename_i left
-      cases left with
-      | leaf => simp at eq
-      | branch => cases (by assumption : Arithmetic .implies)
-    case logicLeft =>
-      rename_i left
-      cases left with
-      | leaf => simp at eq
-      | branch =>
-        have bad : BinaryOp.implies = .implies → d + 4 = d := by assumption
-        have := bad rfl
-        omega
+  have flat := path.logicalFlat kind
   obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inr flat)
     (ArithPrefix.here (by cases op <;> rfl))
   cases depth
