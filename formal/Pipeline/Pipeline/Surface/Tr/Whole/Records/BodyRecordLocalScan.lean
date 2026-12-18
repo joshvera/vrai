@@ -311,29 +311,41 @@ private theorem writtenValue {owner args fs base} {f : Ident}
     simp [valueBudget,BodyLimits.Failure.charge,no] at eq
     exact ⟨k,by omega,(job _ _ _).mp child⟩
 
-theorem tupleBudget {xs : List SExpr}
-    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none) :
-    xs.length + 1 < n ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
-      ∃ k, n = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
+theorem tupleRemaining {xs : List SExpr}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s))) :
+    let budget := n - BodyLimits.Failure.charge c s
+    xs.length + 1 < budget ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
+      ∃ k, budget = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
   obtain ⟨_,_,passed⟩ := splitRun rest
-  have no : a.wantAtRec a.unit s = none := by rw [same]; exact plain
-  simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp,no,Option.isSome_none,
-    Bool.false_eq_true,↓reduceIte,Nat.sub_zero,Bool.not_true,Bool.and_false] at passed
+  simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp,Bool.not_true,Bool.and_false,
+    Bool.false_eq_true,↓reduceIte] at passed
+  have charge : BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s := by rw [same]; rfl
+  dsimp only
+  rw [← charge]
+  let budget := n - BodyLimits.Failure.charge a s
   obtain ⟨_,loop,last⟩ := splitRun passed
-  have fits : n-1-xs.length ≠ 0 := by
+  change BodyLimits.budget a s (budget-1-xs.length) "literal list" = .ok () at last
+  change xs.length + 1 < budget ∧ _
+  have fits : budget-1-xs.length ≠ 0 := by
     intro h
     rw [h] at last
     contradiction
   refine ⟨by omega,?_⟩
   intro e i mem
   have child := BodyLimits.eachScan
-    (f := fun x : SExpr × Nat => visit d a (n-1-1-x.2) (.value x.1)) loop _ mem
+    (f := fun x : SExpr × Nat => visit d a (budget-1-1-x.2) (.value x.1)) loop _ mem
   have idx := (List.getElem?_eq_some_iff.mp (List.mk_mem_zipIdx_iff_getElem?.mp mem)).choose
-  exact ⟨n-1-1-i,by omega,(job _ _ _).mp child⟩
+  exact ⟨budget-1-1-i,by omega,(job _ _ _).mp child⟩
+
+theorem tupleBudget {xs : List SExpr}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
+    (plain : c.wantAtRec c.unit s = none) :
+    xs.length + 1 < n ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
+      ∃ k, n = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
+  simpa [BodyLimits.Failure.charge,plain] using tupleRemaining scan
 
 theorem tuplePosition {xs : List SExpr} {w a : Option Check.Ty}
     {pre rest : List (SExpr × Option Check.Ty)}

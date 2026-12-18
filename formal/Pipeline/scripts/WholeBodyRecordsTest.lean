@@ -2490,6 +2490,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   (base.fromPath (mark := some (c.unit,s.lo,s.hi)) here
     (.markedField (n := k+2) here.path hit stored) (by omega) go).2
 
+-- The second tuple element pays for the previous element as well
+-- as the tuple, list dispatch and recorded conversion.
+example {d n c s x y dst}
+    (scan : BodyLimits.Scanned (d+1) (ValueScan.scanCx c) (n+4)
+      (.value (.mk (.tuple [x,y]) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyLimits.Scanned d (ValueScan.scanCx c) n (.value y) := by
+  obtain ⟨k,paid,child⟩ := (tupleRemaining scan).2 (e := y) (i := 1)
+    (List.mk_mem_zipIdx_iff_getElem?.mpr rfl)
+  simp [BodyLimits.Failure.charge,hit] at paid
+  rwa [show n = k by omega]
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4143,6 +4155,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedSiteLayout, ``Visit.scrutinee,
     ``Visit.operandRead, ``Visit.operand, ``Visit.rawLayout, ``scannedComponent,
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
+    ``tupleRemaining,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,

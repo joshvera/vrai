@@ -2951,6 +2951,10 @@ Visit.componentProjection takes the expected-layout result of the smaller visit 
 
 Both computed getter branches now use ScanCases.inlineGetter. The recorded destination determines the caller marker and the remaining budget. The existing plain and marked getter controls exercise both reductions. Inlining on the exact returned receiver is still open.
 
+## Checkpoint 281
+
+tupleRemaining recovers the budget after any recorded conversion and proves the exact scan at each index. For the second element of a converted pair the control spends four units, including the outer conversion.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
