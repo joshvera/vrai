@@ -569,6 +569,7 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``NamedDispatch.PartSlice.binder, ``NamedDispatch.ChildVisit.binder, ``NamedDispatch.Framed.quantified,
     ``NamedDispatch.Framed.binderPath, ``NamedDispatch.Framed.binders,
     ``filteredSlots, ``tupleMapSlots, ``sumSlots,
+    ``NamedDispatch.Framed.noMethod, ``NamedDispatch.Framed.fieldGetter,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
