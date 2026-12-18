@@ -3525,7 +3525,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (items : ∀ e ∈ xs, ∃ p q arms r, e = .mk (.match_ (.mk (.path p) q) arms) r ∧
       c.wantAtRec c.unit r = none ∧ c.wantAtRec c.unit q = none ∧ ¬PendingPath c p ∧
       ∀ {i : Nat} {pat body pos}, arms[i]? = some (.mk pat body pos) →
-        ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+        ∃ x sp, body = .mk (.bool x) sp) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
   refine scannedTuple here fits scan plain (closePrefix ?_) ?_
   · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
@@ -3535,15 +3535,14 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     apply other
     apply ScopeValue.match_ .path
     intro j pat body sp hit
-    obtain ⟨_,_,rfl,_⟩ := arms hit
+    obtain ⟨_,_,rfl⟩ := arms hit
     exact .bool
   · intro i a e t p m v y σ k f mem _ _ room visit test
     obtain ⟨_,_,_,_,rfl,free,scrutinee,paths,arms⟩ := items _ mem
     cases i with
     | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
     | succ i =>
-      refine scannedValueMatch (c := c) selected visit (.plain free) rfl room test ?_
-        (booleanArms arms).1 (booleanArms arms).2
+      refine (visit.literalMatch (Φ := Φ) selected (.plain free) room test arms ?_).1
       intro _ j x u r b' ty _ sub passed
       cases j with
       | zero => have bad := sub.body; rw [Check.exprBodyAt] at bad; contradiction
@@ -4442,12 +4441,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (plain : c.wantAtRec c.unit s = none)
     (base : c.wantAtRec c.unit q = none)
     (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
-      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+      ∃ x sp, body = .mk (.bool x) sp) :
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.path p) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
-    (booleanArms arms).1 (booleanArms arms).2⟩
+  refine ⟨_,cost,(here.literalMatch (Φ := Φ) selected (.plain plain) (by omega) scan arms ?_).1⟩
   intro _ i a z v u σ eq sub test
   exact (scannedLocal selected sub seen test base).1
 
@@ -4462,12 +4460,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (plain : c.wantAtRec c.unit s = none)
     (base : c.wantAtRec c.unit q = none)
     (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
-      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+      ∃ x sp, body = .mk (.bool x) sp) :
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.genericPath p args member) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
-    (booleanArms arms).1 (booleanArms arms).2⟩
+  refine ⟨_,cost,(here.literalMatch (Φ := Φ) selected (.plain plain) (by omega) scan arms ?_).1⟩
   intro _ i a z v u σ eq sub test
   cases i with
   | zero =>
@@ -4495,7 +4492,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   · intro _ i r m v σ eq sub test
     exact child (by omega) sub (by omega) test
 
--- Match a stored receiver field. A source declaration and unconverted
+-- Match a stored receiver field. A source declaration and Boolean
 -- literals suffice, with no receiver variable, field index, layout,
 -- local scan or translation supplied for any of the subexpressions.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -4512,12 +4509,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (field : c.wantAtRec c.unit q = none)
     (receiver : c.wantAtRec c.unit p = none)
     (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
-      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+      ∃ x sp, body = .mk (.bool x) sp) :
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.field (.mk .selfValue p) f) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
-    (booleanArms arms).1 (booleanArms arms).2⟩
+  refine ⟨_,cost,(here.literalMatch (Φ := Φ) selected (.plain plain) (by omega) scan arms ?_).1⟩
   intro _ i a z v u σ eq sub test
   cases i with
   | zero =>
@@ -4832,6 +4828,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.booleanArms,
     ``Visit.booleanMatch,
     ``Visit.booleanMatchPlain,
+    ``Visit.literalMatch,
     ``ArmTrace.pending,
     ``armPathScan,
     ``armSelfScan,

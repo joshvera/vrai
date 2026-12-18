@@ -3308,6 +3308,13 @@ inference. The result cannot have a recorded destination. The wildcard
 translation control now requires only selection and the checked visit.
 An empty arm list is excluded because it supplies no result witness.
 
+## Checkpoint 333
+
+Visit.literalMatch handles every scrutinee through its smaller visit.
+The local path, generic path, stored receiver field and nested tuple
+controls no longer assume unconverted literal bodies. The Boolean
+scrutinee proof uses this same rule.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

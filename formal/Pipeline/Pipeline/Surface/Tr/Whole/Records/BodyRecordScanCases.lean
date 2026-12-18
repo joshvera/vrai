@@ -1397,6 +1397,28 @@ theorem Visit.booleanMatchPlain {xs}
       simp only [Check.coerce,ty,Check.needsCoerce.eq_def,beq_self_eq_true,↓reduceIte,
         Bool.not_false]
 
+/-- The caller only translates the scrutinee at its smaller budget.
+The source shape suffices for every Boolean literal arm. -/
+theorem Visit.literalMatch {xs mark fee}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (entry : ValueEntry c s mark fee)
+    (fits : n+fee ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.match_ e xs) s)))
+    (all : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
+      ∃ y q, body = .mk (.bool y) q)
+    (child : n-1 < n → ∀ {i p m v u σ}, d = i+2 →
+      Visit rs i b e none p m v u (fuel-(1+fee)) Γ {c with met := mark} σ →
+      Scanned (depth-1) (scanCx c) (n-1) (.value e) →
+      ∃ x : Tm Φ Γ σ, tr (n-1) Φ Γ {c with met := mark} e = .ok ⟨σ,x⟩) :
+    BodyExpr.Ready (n+fee) Φ Γ c (.mk (.match_ e xs) s) τ := by
+  obtain ⟨_,_,_,budget,_⟩ := entry.matchStart scan
+  obtain ⟨payload,ordered⟩ := here.booleanArms (Φ := Φ) (depth := depth) (n := n)
+    (mark := mark) selected rfl (by omega) all
+  have term := scannedValueMatch selected here entry rfl fits scan child payload ordered
+  cases entry with
+  | plain => exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) term
+  | marked hit => exact here.converted selected trivial hit term
+
 /-- Match a Boolean literal with Boolean literal bodies. The smaller
 scrutinee visit and the arm rows supply all child lookups. -/
 theorem Visit.booleanMatch {x p xs mark fee}
@@ -1409,22 +1431,14 @@ theorem Visit.booleanMatch {x p xs mark fee}
     (all : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
       ∃ y q, body = .mk (.bool y) q) :
     BodyExpr.Ready (n+fee) Φ Γ c (.mk (.match_ (.mk (.bool x) p) xs) s) τ := by
-  obtain ⟨_,_,_,budget,_⟩ := entry.matchStart scan
-  obtain ⟨payload,ordered⟩ := here.booleanArms (Φ := Φ) (depth := depth) (n := n)
-    (mark := mark) selected rfl (by omega) all
-  have term : ∃ y, tr n Φ Γ {c with met := mark} (.mk (.match_ (.mk (.bool x) p) xs) s) =
-      .ok ⟨τ,y⟩ := by
-    refine scannedValueMatch selected here entry rfl fits scan ?_ payload ordered
-    intro _ i a z v u σ eq sub test
-    subst d
-    obtain ⟨_,same,jobs,_⟩ := contextOf (scanCx c)
-    have site := scannedValueSite same ((jobs _ _ _).mpr test)
-    have plain := (here.booleanSlot selected trivial (ValueSlot.here sub.effective).scrutinee
-      sub.effective sub.frame.recording (booleanLiteralResult sub.effective) site).2
-    exact (scannedBool sub test plain).1
-  cases entry with
-  | plain => exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) term
-  | marked hit => exact here.converted selected trivial hit term
+  apply here.literalMatch selected entry fits scan all
+  intro _ i a z v u σ eq sub test
+  subst d
+  obtain ⟨_,same,jobs,_⟩ := contextOf (scanCx c)
+  have site := scannedValueSite same ((jobs _ _ _).mpr test)
+  have plain := (here.booleanSlot selected trivial (ValueSlot.here sub.effective).scrutinee
+    sub.effective sub.frame.recording (booleanLiteralResult sub.effective) site).2
+  exact (scannedBool sub test plain).1
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
