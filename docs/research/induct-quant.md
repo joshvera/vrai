@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 179, follow domain writes past distinct parent exits
+
+`savedInRuns` protects one snapshot through the intrinsic and full
+visits separately. The original `savedAtExit` follows when both visits
+end in the same state. `sliceWrites` completes a checked slice at each
+exit, including an expected-type write on the parent. The public
+`quantifiedWrites` and `collectionWrites` use the prefix paths to
+recover every enclosed write and the domain's recording flag.
+
+`singleDomainWrites` also accepts an expression check before
+determining the type of the domain. The `sumKeep` control supplies
+the full `SumChildren.keep` obligation without excluding a sequence
+in advance. Entry index validity remains explicit. The focused
+integration audit verified 29 reports.
+
 ## Checkpoint 178, derive both binder paths from checker entry
 
 `BodyLayout.NamedDispatch.BinderPath.quantified` and

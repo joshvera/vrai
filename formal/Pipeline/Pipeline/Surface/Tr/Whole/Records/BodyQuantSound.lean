@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
 
 /-! F0019, #440. Assemble the quantified action children at the
 statement family's reached tails and draws. -/
@@ -37,6 +38,78 @@ theorem membershipProbeRecording {l r x : SExpr} {sp : Span} {d n : Nat} {c : Cx
   obtain ⟨_,_,_,_,slice,want,hit⟩ := path.value run valid good
   have site := hit.choose_spec.elim (fun h => InsideValue.here h) (fun h => InsideValue.intrinsic h)
   exact ⟨_,_,_,_,hit,want,slice,membershipSavedAtVisit here (slice.inside site)⟩
+
+variable {root e : SExpr} {d n : Nat} {c : Cx} {b mid z a u start : St}
+    {w : Option Check.Ty} {raw result : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {seq : Bool} {bs prior rest : List SBinder} {pat : _root_.Surface.Pattern}
+    {loc sp : Span} {acc : BodyQuant.History} {t : Check.Ty}
+
+/-- Finish a slice at each possible parent exit. In particular, a
+coercion on the parent does not need to be absent or to be replayed
+at the domain. -/
+theorem sliceWrites
+    (here : BodyExpr.ExprReached rs d b root w raw mid result z n Φ Γ c τ)
+    (quiet : ∀ {i a u}, (Check.actionCallAt i root).run a = .ok (none,u) → u = a)
+    (slice : NameSlice b mid root a u e) :
+    a.record = true ∧ WritesInside c a u e := by
+  refine ⟨slice.types.pre.record.trans here.recording,?_⟩
+  intro x post child
+  exact (savedInRuns here quiet (fun run => (slice.finish run here.body).inside child)
+    (Thunk.mk fun _ => none)).stable
+
+theorem domainWrites {xs}
+    (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
+    (quiet : ∀ {i a u}, (Check.actionCallAt i root).run a = .ok (none,u) → u = a)
+    (path : BinderPath.Path d seq bs b mid root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (pre : (bindersFrom d seq ([],[]) prior).run start = .ok (acc,a))
+    (hit : (Check.valueDomainAt d e none seq).run a = .ok (t,u)) :
+    a.record = true ∧ WritesInside c a u e :=
+  sliceWrites here quiet (BinderPath.namesAt (path.along split pre hit))
+
+theorem quantifiedWrites {q : _root_.Surface.Quant} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (pre : (bindersFrom d (BinderPath.sequence q) ([],[]) prior).run start =
+      .ok (acc,a))
+    (hit : (Check.valueDomainAt d e none (BinderPath.sequence q)).run a =
+      .ok (t,u)) :
+    a.record = true ∧ WritesInside c a u e :=
+  domainWrites here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    (BinderPath.quantified valid enter here.body) split pre hit
+
+theorem collectionWrites {value : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (BinderVisit.collect seq value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
+    (enter : Check.enter.run b = .ok ((),start))
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (pre : (bindersFrom d seq ([],[]) prior).run start = .ok (acc,a))
+    (hit : (Check.valueDomainAt d e none seq).run a = .ok (t,u)) :
+    a.record = true ∧ WritesInside c a u e :=
+  domainWrites here (by cases seq <;> rintro (_|i) a u miss <;> cases miss <;> rfl)
+    (BinderPath.collection valid dest enter here.body) split pre hit
+
+/-- This is the write needed by SumChildren.keep. The shape of the
+domain result is still unknown here. In particular the proof can
+justify excluding a sequence without first assuming a set. -/
+theorem singleDomainWrites {q : _root_.Surface.Quant} {body : SBlock}
+    {dom : _root_.Surface.Domain} {i : Nat} {v : Check.V}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q [.mk pat dom loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (kind : dom = .in_ e) (depth : d = i+1)
+    (run : (Check.exprAt i e none).run start = .ok (v,u)) :
+    start.record = true ∧ WritesInside c start u e := by
+  subst dom d
+  have path := BinderPath.quantified valid enter here.body
+  exact sliceWrites here (by rintro (_|j) a z miss <;> cases miss <;> rfl)
+    (path.atValue (prior := []) (rest := []) (pat := pat) (loc := loc)
+      (acc := ([],[])) rfl rfl run)
 
 end
 

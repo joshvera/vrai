@@ -94,6 +94,20 @@ private theorem sumPath {d : Nat} {b start z : St} {v w} {bs : List SBinder} {s 
     BinderPath.Path d true bs b z (.mk (.quant .sum bs body) s) start [.block body] :=
   BinderPath.quantified valid enter run
 
+open BodyHistory in
+/-- The scanner can now exclude a sequence using just the surviving
+domain write, even if the enclosing sum was coerced. -/
+private theorem sumKeep {st : St} {rs : RequestRoots st} {d n : Nat} {c : Cx}
+    {b mid z : St} {w raw result Φ Γ τ} {body : SBlock} {sp loc : Span}
+    {pat : _root_.Surface.Pattern} {dom : _root_.Surface.Domain}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant .sum [.mk pat dom loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b) :
+    ∀ s e i a u, Check.enter.run b = .ok ((),s) → dom = .in_ e → d = i+1 →
+      (Check.exprAt i e none).run s = .ok (a,u) → BodyStmt.TypeWrite.Survives c u e.sp := by
+  intro s e i a u enter kind depth checked
+  exact (singleDomainWrites here valid enter kind depth checked).2 (.here checked)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -101,6 +115,8 @@ private theorem sumPath {d : Nat} {b start z : St} {v w} {bs : List SBinder} {s 
     ``bindersAppend, ``BinderPath.Path.atDomain, ``BinderPath.Path.along,
     ``BinderPath.namesAt, ``secondDomain,
     ``BinderPath.quantified, ``BinderPath.collection, ``filteredCall, ``sumPath,
+    ``savedInRuns, ``sliceWrites, ``domainWrites, ``quantifiedWrites, ``collectionWrites,
+    ``BinderPath.Path.atValue, ``singleDomainWrites, ``sumKeep,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

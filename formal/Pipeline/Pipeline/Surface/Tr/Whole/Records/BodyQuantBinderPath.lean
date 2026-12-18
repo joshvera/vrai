@@ -146,12 +146,16 @@ private theorem scopePath {f : BodyQuant.History → M V}
   exact ⟨enter,ok,⟨res,a,binders,(tail res a _ (Index.Extent.trans le later) good rest).finish
     (quiet Pass.Safe.leave (fun {_ _} => Safe.leave) leave)⟩,order⟩
 
+def sequence : Quant → Bool
+  | .sum => true
+  | _ => false
+
 /-- All quantified blocks, including choose and sum, share the same
 binder entry. Only a successful return can supply the final visits. -/
 theorem quantified (valid : Index.State (Index.extent b) b)
     (enter : Check.enter.run b = .ok ((),start))
     (run : (Check.exprBodyAt (d+2) (.mk (.quant q bs body) s) w).run b = .ok (v,z)) :
-    Path d (match q with | .sum => true | _ => false) bs b z (.mk (.quant q bs body) s) start [.block body] := by
+    Path d (sequence q) bs b z (.mk (.quant q bs body) s) start [.block body] := by
   cases q <;> rw [Check.exprBodyAt.eq_def] at run <;> dsimp only [Expr.k] at run
   all_goals
     apply scopePath valid enter run
@@ -200,6 +204,31 @@ theorem collection (valid : Index.State (Index.extent b) b)
     cases last
     refine .cons (.part (d := d+1) (x := .expr e) item good ?_) .nil
     split <;> checker_index
+
+/-- Sum allows both sequence and set domains. Locate the expression
+write before the scanner has ruled out a sequence. -/
+theorem Path.atValue {i : Nat}
+    (path : Path (i+1) seq bs b z root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (pre : (bindersFrom (i+1) seq ([],[]) prior).run start = .ok (acc,a))
+    (checked : (Check.exprAt i e none).run a = .ok (v,u)) :
+    NameSlice b z root a u e := by
+  subst bs
+  obtain ⟨_,_,_,_,first,domain,part⟩ := path.atDomain
+  rw [pre] at first
+  cases first
+  rw [Check.valueDomainAt.eq_def] at domain
+  obtain ⟨_,_,hit,last⟩ := bindRun domain
+  have same : (if seq then none else (none : Option Check.Ty).map Check.Ty.set) = none := by
+    cases seq <;> rfl
+  rw [same,checked] at hit
+  cases hit
+  split at last
+  · cases last; exact namesAt part
+  · split at last
+    · cases last; exact namesAt part
+    · obtain ⟨_,_,_,bad⟩ := bindRun last; contradiction
+  · obtain ⟨_,_,_,bad⟩ := bindRun last; contradiction
 
 end BinderPath
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch

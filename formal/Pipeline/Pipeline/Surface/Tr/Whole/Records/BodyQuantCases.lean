@@ -1014,28 +1014,26 @@ theorem visitSurvives {v : Check.V}
     exact statementPath history selected site.path (.guard run (.here run))
 
 open BodyHistory.Slots in
-/-- If both wrappers finish at the same state, every protected
-recording lifts through either kind of enclosing visit. Recover the
-typed write at its own post-state from the actual input and room. -/
-theorem savedAtExit {raw mid result Φ Γ τ}
+/-- An enclosed recording can survive both ways out of its parent
+even when expectedV changes the parent's state. The two protections
+must agree on the exact child snapshot. -/
+theorem savedInRuns {raw mid result Φ Γ τ} {x : SExpr} {post : St}
     (here : ExprReached rs d b e w raw mid result z n Φ Γ c τ)
-    (inner : (Check.exprInnerAt (d+1) e w).run b = .ok (raw,z))
-    (quiet : ∀ {i a u}, (Check.actionCallAt i e).run a = .ok (none,u) → u = a) :
-    ∀ {x post}, InsideValue b z e x post →
-      ∀ source, BodyLayout.Saved ⟨c,source⟩ post x.sp := by
-  intro x post child
+    (quiet : ∀ {i a u}, (Check.actionCallAt i e).run a = .ok (none,u) → u = a)
+    (inside : ∀ {u}, BodyLayout.ValueRun d b e w u → InsideValue b u e x post) :
+    ∀ source, BodyLayout.Saved ⟨c,source⟩ post x.sp := by
   obtain ⟨_,_,_,run⟩ := here.continuation
+  have child := inside ⟨_,.inl run⟩
   have site := here.path.anchored.site
   have slot (full : Bool) : BodyExpr.During b e
       (if full then Check.exprAt (d+2) e w else Check.exprInnerAt (d+1) e w) x post := by
     refine ⟨fun _ h miss => (quiet miss).symm ▸ h,child.cost,?_⟩
     intro i m v u h active room checked
-    have eq : u = z := by
-      cases full <;> simp only [Bool.false_eq_true,↓reduceIte] at checked
-      · rw [inner] at checked; cases checked; rfl
-      · rw [run] at checked; cases checked; rfl
-    subst u
-    obtain ⟨held,snap⟩ := child.protect h active room
+    have value : BodyLayout.ValueRun d b e w u := by
+      cases full
+      · exact ⟨v,.inr checked⟩
+      · exact ⟨v,.inl checked⟩
+    obtain ⟨held,snap⟩ := (inside value).protect h active room
     exact ⟨held,snap.atNode,snap.checked.active⟩
   obtain ⟨start,i,room⟩ := site.input here.selected here.path (slot true)
   obtain ⟨_,snap⟩ := child.protect start here.recording room
@@ -1055,6 +1053,26 @@ theorem savedAtExit {raw mid result Φ Γ τ}
   change c.st.monoRes.get? (c.key,p) = none
   rw [state,owner]
   exact saved.noShadow off p
+
+/-- If both wrappers finish at the same state, every protected
+recording lifts through either kind of enclosing visit. Recover the
+typed write at its own post-state from the actual input and room. -/
+theorem savedAtExit {raw mid result Φ Γ τ}
+    (here : ExprReached rs d b e w raw mid result z n Φ Γ c τ)
+    (inner : (Check.exprInnerAt (d+1) e w).run b = .ok (raw,z))
+    (quiet : ∀ {i a u}, (Check.actionCallAt i e).run a = .ok (none,u) → u = a) :
+    ∀ {x post}, InsideValue b z e x post →
+      ∀ source, BodyLayout.Saved ⟨c,source⟩ post x.sp := by
+  intro x post child
+  apply savedInRuns here quiet
+  rintro u ⟨_,checked | checked⟩
+  · obtain ⟨_,_,_,run⟩ := here.continuation
+    rw [run] at checked
+    cases checked
+    exact child
+  rw [inner] at checked
+  cases checked
+  exact child
 
 theorem writesAtExit {raw mid result Φ Γ τ}
     (here : ExprReached rs d b e w raw mid result z n Φ Γ c τ)
