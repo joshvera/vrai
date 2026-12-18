@@ -829,17 +829,24 @@ private theorem fairnessItemsGood {settings : List (String × SExpr)}
     Good ((ordinaryName u sp).home j) (((settings.lookup "fairness").map Check.listOf).getD []) :=
   Good.getD (Good.optionMap (Good.lookup src) (fun _ good => Good.listOf good)) Good.nil
 
+private theorem fairnessLoopCheck {settings : List (String × SExpr)}
+    (src : Good ((ordinaryName u sp).home j) settings) (ty) :
+    ModelCheck u sp j (forIn ((settings.lookup "fairness").map Check.listOf |>.getD [])
+      PUnit.unit fun e _ => do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
+        pure (.yield PUnit.unit)) := by
+  apply ModelCheck.members
+  intro e mem _
+  apply ModelCheck.bind (modelFairnessBody (fairnessItemsGood src e mem) ty)
+  intro _
+  exact modelPure _
+
 theorem modelFairnessList {settings : List (String × SExpr)}
     (src : Good ((ordinaryName u sp).home j) settings) (ty) :
     ModelCheck u sp j (do
       for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) := by
-  apply ModelCheck.bind
-  · apply ModelCheck.members
-    intro e mem _
-    apply ModelCheck.bind (modelFairnessBody (fairnessItemsGood src e mem) ty)
-    intro _
-    exact modelPure _
+  apply ModelCheck.bind (fairnessLoopCheck src ty)
   intro _
   exact modelPure _
 
@@ -1034,5 +1041,48 @@ theorem modelFinish (rs ty info) (settings : List (String × SExpr)) (noSt) :
     intro _
     exact modelPure _
   exact modelPure _
+
+abbrev SpecChoice := Option (Slots.Entries × Nat × SpecItem)
+
+/-- Property checking uses the model unit. Only the selected spec's
+fairness list moves to its declared unit before refinement processing. -/
+def modelSuffix (settings : Slots.Entries) (choice : SpecChoice) (rs : List Refinement)
+    (ty : Check.Ty) (noSt : Bool) (initial : Check.ModelInfo) : M Check.ModelInfo := do
+  let mut info := initial
+  if let some v := settings.lookup "properties" then
+    info ← propertyLoop v ty info
+  match choice with
+  | some (ss, unit, _) => Check.inUnit unit do
+      for e in ((ss.lookup "fairness").map Check.listOf).getD [] do
+        Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
+  | none =>
+    for e in ((settings.lookup "fairness").map Check.listOf).getD [] do
+      Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
+  info ← refinementLoop rs ty info
+  if let some v := settings.lookup "expect" then
+    let x ← Check.expectSetting v info noSt
+    modify fun s => { s with expect := x }
+  pure info
+
+theorem modelChecks {settings : Slots.Entries} {choice : SpecChoice}
+    (src : Good ((ordinaryName u sp).home j) settings)
+    (selected : Good ((ordinaryName u sp).home j) choice) (rs ty noSt info) :
+    ModelCheck u sp j (modelSuffix settings choice rs ty noSt info) := by
+  unfold modelSuffix
+  dsimp only
+  split
+  case' h_1 v found =>
+    apply ModelCheck.bind (modelProperties (Good.lookup src v found) ty info)
+    intro next
+  all_goals
+    split
+    · rename_i ss unit item
+      have values : Good ((ordinaryName u sp).home unit) ss := selected.unsome.1
+      apply ModelCheck.bind (modelSpecFairness values ty)
+      intro _
+      exact modelFinish rs ty _ settings noSt
+    · apply ModelCheck.bind (fairnessLoopCheck src ty)
+      intro _
+      exact modelFinish rs ty _ settings noSt
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

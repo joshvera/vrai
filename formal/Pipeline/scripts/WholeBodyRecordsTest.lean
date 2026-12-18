@@ -1470,6 +1470,20 @@ example {u j sp a b ty v out} {info : Check.ModelInfo} {s t : Check.St}
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   ((modelFinish [a,b] ty info [("expect",v)] false).preserve run nd h).initial.protectedSite
 
+-- Use the imported settings directly after their actual checker lookup.
+open BodyHistory.Slots in
+example {u j sp p item unit settings ss a b rs ty noSt info out} {s t : Check.St}
+    (h : ModelInputs u sp s j) (src : Good ((ordinaryName u sp).home j) (settings : BodyHistory.Slots.Entries))
+    (find : (Check.findSpec p).run s = .ok ((item,unit),a))
+    (read : (Check.specSettings item unit).run a = .ok (ss,b))
+    (run : (modelSuffix settings (some (ss,unit,item)) rs ty noSt info).run b = .ok (out,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  obtain ⟨rfl,spec⟩ := modelFindSpec h find
+  obtain ⟨rfl,values⟩ := modelSpecSettings spec read
+  have chosen : Good ((ordinaryName u sp).home j) (some (ss,unit,item)) :=
+    Good.some ⟨values,spec⟩
+  exact ((modelChecks src chosen rs ty noSt info).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3265,6 +3279,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelFindSpec, ``modelSpecSettings,
     ``modelRefinement,
     ``modelRefinements, ``modelFinish,
+    ``modelChecks,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

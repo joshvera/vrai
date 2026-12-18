@@ -2389,6 +2389,10 @@ modelRefinement obtains the spec and settings from the successful calls. It chec
 
 Each successful refinement appends the generated property and step labels to the current model information. The optional expectation check sees that accumulated result. The refinement and expectation writes share a local proof that their updates preserve registration and resolution fields by definition. The control expands the checker loop before applying the result.
 
+## Checkpoint 199
+
+modelChecks connects the property list to both fairness sources and then the refinement and expectation checks. It gets imported settings from the selected spec and uses the same iteration for inline settings. The control composes a successful lookup and spec read directly with this suffix, without a new assumption on the imported entries.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
