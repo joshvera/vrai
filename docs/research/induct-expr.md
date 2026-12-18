@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 295
+# F0019 expression induction, #440 checkpoint 296
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,25 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 296, all interior projection conversions
+
+`ReplayOperand` now needs only the self or local leaf and the absence
+of a function resolution for each stored field. The induction handles
+mixed named and positional steps with no premise on any destination.
+`Enclosed.nominalPlain` excludes conversions on nominal bases and
+discharges the getter argument check. Tuple bases can have a genuine
+conversion. The induction uses the recorded pair in that case.
+
+`BodyUse.replayComputed` reaches the committed receiver through its
+field parent, including the resolution write after the child. It works
+under any incoming marker at the retry budget. The sketch uses this
+proof for recursive retries. Other receiver forms and getter bodies
+remain in `derivedField`. 15 obligations remain.
+
+The audit covers all public theorems in `BodyExprReplay`. The three
+plain-only cases have been replaced by the direct, component and stored
+projection proofs. The final gate reports 1,010 expression declarations.
 
 ### Checkpoint 295, replay tuple projections with a conversion marker
 

@@ -668,25 +668,25 @@ theorem BodyUse.replayGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
     exact here.directGetter child note (by rw [ty]; exact site.layout) scan (direct.receiver plain)
   exact rest direct
 
-/-- Use the first scan to locate the checked receiver, then replay
-its projections at the retry budget under the extended environment. -/
-theorem BodyUse.replayComputed {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
-    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+/-- The field encloses the original receiver check. Its resolution
+write connects the child exit to the enclosing post-state, even for
+a converted parent. Replay uses the retry's scan and marker. -/
+theorem BodyUse.replayComputed {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
+    {τ ρ σ ret : Ty} {mark : Option (Nat × Nat × Nat)}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
     (site : GetterSite c d b x f v z n id key ρ)
-    (history : TypeHistory rs c) (scans : ScanTrace rs c)
-    (plain : c.wantAtRec c.unit s = none) (free : c.wantAtRec c.unit x.sp = none)
     (scan : BodyLimits.Scanned j c (n-1) (.value x))
     (rest : ¬ ReplayOperand b c x →
-      ∃ t, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,t⟩) :
-    ∃ t, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,t⟩ := by
+      ∃ t, tr (n-1) (Φ.extend key σ ret) Γ {c with met := mark} x = .ok ⟨ρ,t⟩) :
+    ∃ t, tr (n-1) (Φ.extend key σ ret) Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
   by_cases chain : ReplayOperand b c x
-  · obtain ⟨y,a,child,ty,_⟩ := site.child
-    obtain ⟨_,_,_,first,_⟩ := site.scanned
-    have path := VisitPath.getterReceiver here.path plain site.resolved first
-    have layout := site.layout
-    rw [here.finalState] at layout
-    exact (chain.ready (Φ := Φ.extend key ρ τ) here.selected here.toFrame scans history
-      path child (ρ := ρ) (by rw [ty]; exact layout) free scan).1
+  · obtain ⟨y,a,child,ty,note⟩ := site.child
+    obtain ⟨_,_,checked⟩ := here.path.checkedModel
+    have post := ((Pass.Safe.noteRes _ _).progress (b := true) note).during
+    have later := post.trans (here.path.afterExit here.selected here.finish.body)
+    exact (chain.ready (Φ := Φ.extend key σ ret) checked here.selected here.toFrame
+      (here.path.facts here.selected) (mark := mark) here.path.anchored.field child later
+      (ρ := ρ) (by rw [ty]; exact site.layout) scan (Nat.le_refl _)).1
   exact rest chain
 
 /-- Inlining consumes the exact translated receiver. The remaining
@@ -703,7 +703,8 @@ theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent
     ∃ recv, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,recv⟩ ∧
       ∃ t, inlineFn n Φ Γ {c with met := mark} key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩ := by
   obtain ⟨y,a,child,ty,note⟩ := base
-  have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  have plain := here.path.anchored.field.nominalPlain checked here.selected here.toFrame child ty scan
   have rest := rest plain
   have value : ∃ recv, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,recv⟩ := by
     by_cases direct : BodyRecords.DirectOperand b x
