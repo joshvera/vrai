@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointResidual
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointRoute
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -113,6 +113,25 @@ theorem requestResidual {problem} (v : Valid frame g m p) (input : InputFor p rs
       Residual g m p.st i j leaf problem := by
   obtain ⟨_,_,_,_,source,failed,path,gap,stop,whereAt⟩ := requestLocalized v input selected bad miss
   exact ⟨_,_,_,_,source,failed,path,gap,stop,whereAt.residual v.checked selected gap stop⟩
+
+/-- A remaining recording obligation belongs to the same request and
+diagnostic. No premise asks a caller to classify a descendant or supply
+a checker visit for a stored range. -/
+theorem requestRoutes (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) :
+    (∃ S, Covered (checkedBodies Source) { p with S }) ∨
+      ∃ problem, BodyLimits.scan p.st = .error problem ∧
+        (Named rs problem ∨ ∃ i start j leaf,
+          VisitStart rs problem i start ∧ start.run i = .error problem ∧
+          ChildPath i start j leaf ∧ Frontier problem j leaf ∧ leaf.run j = .error problem ∧
+          RemainingSite g m p.st j leaf problem) := by
+  rcases requestCases v input selected with covered | ⟨problem,bad,why⟩
+  · exact .inl covered
+  refine .inr ⟨problem,bad,why.imp_right ?_⟩
+  intro pending
+  obtain ⟨_,_,_,_,source,failed,path,gap,stop,whereAt⟩ :=
+    requestLocalized v input selected bad pending.missingRecord
+  exact ⟨_,_,_,_,source,failed,path,gap,stop,whereAt.route v.checked selected gap stop⟩
 
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)

@@ -1474,6 +1474,22 @@ theorem choicePatternType {c : BodyLimits.ScanCx} {s pos : Span}
     (pat := pat) (dom := dom) (loc := pos) split pre domain clean⟩
 
 open _root_.Surface in
+/-- An action under a bound can be reached through a nested probe.
+It cannot be a value leaf in the original writer's interval. -/
+theorem endpointActionBoundary {g : Graph} {model : String} {c a : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {key e u adj} {err : BodyLimits.Problem}
+    {n i j f : Nat} {action : _root_.Surface.Expr}
+    (hc : Check.checkModel g model true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (stored : c.st.boundExprs.get? key = some (e,u,adj))
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j (.job a f (.action action)))
+    (gap : Frontier err j (.job a f (.action action))) :
+    NameBoundary g model (endpoint c key u) i j (.job a f (.action action)) := by
+  obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc stored gap
+  rcases (run.selectedValue selected).route hc selected path gap with ⟨_,_,eq,_⟩ | out
+  · cases eq
+  exact out
+
+open _root_.Surface in
 /-- A repeated receiver supplies just its final root slot. An action
 probe can visit this map twice without a frame for its children. -/
 theorem repeatedMapLookup {g : Graph} {model : String} {c : BodyLimits.ScanCx}
@@ -2708,6 +2724,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.BinderPath.Entry.checkedMap, ``repeatedMapLookup,
     ``UnsignedRead.notSeparate, ``DispatchSite.unsigned, ``Inherited.outside,
     ``ChildPath.dispatchFailure, ``CompoundLookup.dispatch, ``RecursiveSite.residual,
+    ``MemberChild.next, ``EndpointValue.binderStep, ``EndpointValue.advance, ``EndpointValue.route,
+    ``EndpointGap.noRoot, ``EndpointValue.localFailure, ``RecursiveSite.route,
+    ``requestRoutes, ``endpointActionBoundary,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
     ``PatternFields.run, ``PatternIssue.rejects, ``patternFailure, ``PatternIssue.kinds,
