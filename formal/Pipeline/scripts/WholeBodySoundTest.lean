@@ -1505,6 +1505,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.UsesOrdered.excludesCovered,
   ``BodyStmt.MatchRhs.Leading.checked,
   ``BodyStmt.MatchRhs.Sibling.types, ``BodyStmt.MatchRhs.Sibling.agreement, ``BodyStmt.MatchRhs.Sibling.visits,
+  ``BodyStmt.Guard.underPush, ``BodyStmt.MatchRhs.Sibling.installed,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

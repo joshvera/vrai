@@ -634,6 +634,14 @@ supplies the converse. Together they give equality of lookup for
 every name, including absent names. The gate swaps two bindings and
 checks both reads, then rejects an omitted name and a type change.
 
+`Guard.Effect.postAt` proves the effect of pattern bindings with a
+chosen outer scope stack. The usual `post` keeps the original stack.
+[`Sibling.installed`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmScope.lean)
+uses the arm caller's stack under the sibling's own innermost scope.
+This removes the first alternative's locals from the input frame
+and transports the result to the shared body by lookup agreement.
+All checker runs and constructor lookups retain their actual states.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

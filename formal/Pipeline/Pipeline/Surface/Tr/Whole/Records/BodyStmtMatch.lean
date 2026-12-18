@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmExports
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmScope
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
@@ -206,9 +206,10 @@ def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
 exports of the original row. Direct and leading heads use the actual run. -/
 def AlternativeReplay (q : ScanCx) (u z : St) (original p : _root_.Surface.Pattern)
     (t : Check.Ty) (n k : Nat) : Prop :=
-  ¬ Leading p k n original → ∃ j start pat last, BodyExpr.Preserves u start ∧
+  ¬ Leading p k n original → ∃ j start pat last,
+    Sibling.header start = Sibling.header u ∧ Sibling.locals start = [] ∧
     (Check.patternAt j p t none).run start = .ok (pat,last) ∧
-    Guard.Lookups q.toCx j start p t ∧ BodyExpr.Exports last z
+    Guard.Lookups q.toCx j start p t ∧ Sibling.Agrees last z
 
 /-- Only a reached, scanned head requests a replay or a child term.
 The body sees the pattern's actual bindings and checker input. -/
@@ -246,27 +247,31 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
   obtain ⟨replay,child⟩ := work reached single scan expected mem choice row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   have start := (after.transport pre.restore).entered entered
-  have checked : ∃ j b pat last, BodyExpr.Preserves u b ∧
+  obtain ⟨_,run⟩ := row.pattern
+  have empty : Sibling.locals u = [] := by cases entered; rfl
+  have checked : ∃ j b pat last, Sibling.header b = Sibling.header u ∧ Sibling.locals b = [] ∧
       (Check.patternAt j p t none).run b = .ok (pat,last) ∧
-      Guard.Lookups q.toCx j b p t ∧ BodyExpr.Exports last z := by
+      Guard.Lookups q.toCx j b p t ∧ Sibling.Agrees last z := by
     by_cases path : Leading p k n original
-    · obtain ⟨_,run⟩ := row.pattern
-      obtain ⟨j,pat,last,check,look,lex,cur,owner,record,_⟩ :=
+    · obtain ⟨j,pat,last,check,look,lex,_⟩ :=
         path.checked (c := q.toCx) run depth valid.state valid.input
           (by rw [same]; exact start.unit) (by rw [same]; exact valid.tables)
           (by rw [same]; exact registry) (by rw [same]; exact unit) (by rw [same]; exact clear) scan
-      refine ⟨j,u,pat,last,⟨rfl,rfl,rfl,rfl,rfl⟩,check,look,
-        cur,owner,record,by rw [lex],by rw [lex],?_⟩
-      intro x ty info hit
-      exact ⟨info,by rw [← lex]; exact hit⟩
+      refine ⟨j,u,pat,last,rfl,empty,check,look,?_⟩
+      unfold Sibling.Agrees Sibling.locals
+      rw [lex]
+      exact fun _ => rfl
     exact replay path
-  obtain ⟨j,b,pat,last,preserve,test,look,exported⟩ := checked
+  obtain ⟨j,b,pat,last,home,clearScope,test,look,agree⟩ := checked
+  obtain ⟨initial,exported⟩ := Sibling.installed run home clearScope empty
+    ((Sibling.patternFrame test).1.trans (home.trans (Sibling.patternFrame run).1.symm)) agree
   let v : Open .empty σ := fun _ => varAt (c.temp "ms") σ
   obtain ⟨r,hit,ok⟩ := Guard.checked q.toCx j test look (c := c.deeper) (v := v)
     (by rw [same]; rfl) (by rw [same]; rfl) (by rw [same]; exact layout)
     (BodyExpr.msProtected c) Guard.variableRead scan
   have read : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
-  obtain ⟨post,_⟩ := ok.post ((start.transport preserve).matchScope (σ := σ) fresh)
+  obtain ⟨post,_⟩ := ok.postAt (some u.body.scopes.tail)
+    (initial.frame (start.matchScope (σ := σ) fresh))
     fresh.separate fresh.spare.deeper
   have out := exported.frame post
   obtain ⟨y,lastBody,run,aligned⟩ := row.body
