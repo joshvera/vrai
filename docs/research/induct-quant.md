@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 72, registration inputs
+
+[BodyRecordingSupport](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSupport.lean)
+uses the three registry premises at the actual registration boundary
+and committed block entries. `ordinarySources` recovers signature and
+formula body support for the filtered headers. It ties the registration
+state to the four preceding calls in `declarations`. The signature
+premise for an arbitrary impl still omits its method bodies.
+
+For a guard, `selectedHeaders` uses the existing occurrence budget.
+The keyed slot needs no ordinary occurrence charge. An ordinary slot
+using this route still needs that charge. The
+[controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exclude a formula-shaped method with overlapping body from the list
+read during registration and exercise a keyed guard without a charge.
+The audits cover 400 local and four integration results.
+`GuardSite.outside` and `OrdinaryFrame` still need the checker traversal
+and composition of the schedule around the selected visit.
+
 ## Checkpoint 71, same-span generated recordings
 
 [BodyRecordingFrame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingFrame.lean)

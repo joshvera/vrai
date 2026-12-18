@@ -10,6 +10,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1062,6 +1063,37 @@ theorem directSameSpanRejected {b : Check.St} {sp : Span} {v : Check.V}
     contradiction
 
 end GeneratedFrame
+
+section RegistrationFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The protected method may have a formula-shaped return and a
+body touching the observed slot. Its omission must be reflected in
+the actual list read during declaration, even after earlier headers. -/
+theorem omittedHeader {g : Graph} {m : String} {st a s t : Check.St}
+    {w : BodyHistory.History g m st} {k : Focus} {f : FnItem} {hs : List Header}
+    (p : Phases w) (sig : RecordingFrame.Entries k st) (bodies : FormulaHeaders k st)
+    (early : registrationInput.run w.source = .ok ((),a))
+    (earlier : Pass.Env a s) (read : Check.fnItems.run s = .ok (hs,t))
+    (form : Pass.formulaClass f ≠ none) (touch : ¬ Good (k.home s.cur) f.body) :
+    f ∉ hs.map (·.2.2) := by
+  obtain ⟨_,_,run,_,_,support⟩ := registration p (headers sig bodies)
+  rw [early] at run
+  cases run
+  have items := ((support.after earlier).read read).1
+  intro mem
+  obtain ⟨h,listed,rfl⟩ := List.mem_map.mp mem
+  exact touch ((items h listed).2.2.2.2 form)
+
+/-- A guard's specialized destination needs no charge against any
+ordinary function body when entering the declaration loop. -/
+theorem keyedRegistration {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {g : Graph} {m : String} {w : BodyHistory.History g m st} (p : Phases w)
+    (selected : BodyLimits.roots st = .ok rs) (c : Cx) (sp : Span) :
+    AtRegistration (quiet (wantAddress c sp (some c.key))) w.source st :=
+  selectedHeaders (k := quiet (wantAddress c sp (some c.key))) p selected rfl (by intro h; contradiction)
+
+end RegistrationFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2589,7 +2621,13 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
-    ``BodyHistory.RecordingFrame.specializedStamp, ``BodyHistory.RecordingFrame.specializedExpected, ``BodyHistory.RecordingFrame.ordinaryClear, ``BodyHistory.RecordingFrame.ordinaryBody, ``wantClear, ``queuedBodySupport, ``generatedSameSpan, ``directSameSpanRejected,
+    ``BodyHistory.RecordingFrame.headers, ``BodyHistory.RecordingFrame.Headers.before,
+    ``BodyHistory.RecordingFrame.Headers.read, ``BodyHistory.RecordingFrame.Headers.after,
+    ``BodyHistory.RecordingFrame.registration, ``BodyHistory.RecordingFrame.ordinarySources,
+    ``BodyHistory.RecordingFrame.selectedHeaders, ``omittedHeader, ``keyedRegistration,
+    ``BodyHistory.RecordingFrame.specializedStamp, ``BodyHistory.RecordingFrame.specializedExpected,
+    ``BodyHistory.RecordingFrame.ordinaryClear, ``BodyHistory.RecordingFrame.ordinaryBody, ``wantClear,
+    ``queuedBodySupport, ``generatedSameSpan, ``directSameSpanRejected,
     ``omittedMethodSupport,
     ``expectedWant, ``wantFrame, ``directWant, ``guardInterval, ``guardPlain,
     ``guardChildren, ``framedGuardReady, ``narrowingGuardChildren, ``overlappingGuardRejected,
