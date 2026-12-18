@@ -204,9 +204,10 @@ experimental-whole-batch:
     grep -Fxq 'Verified set inference past empty braces' "$log"
     grep -Fxq 'Verified membership scan branches' "$log"
     grep -Fxq 'Verified range probe writes' "$log"
+    grep -Fxq 'Verified fixed-width membership arguments' "$log"
     grep -Fxq 'Verified quantifier and projection dispatch' "$log"
     grep -Fxq 'Verified map projection dispatch' "$log"
-    grep -Fxq 'Verified 188 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 191 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
     grep -Fxq 'Verified 5 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json

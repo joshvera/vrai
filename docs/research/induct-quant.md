@@ -1,5 +1,33 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 13, range and key probes
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+now derives the range dispatch. `rangeVisit` excludes both the literal
+set and contextual orders. It recovers the range check, the two
+consecutive endpoint checks three depth levels below it and the integer
+probe starting after the range write. `RangeVisit.noBits` uses
+`TypeWrite.agreement` for that write and the final probe write. The
+range has type `Set<Int>` and the effective probe layout is integer,
+including after coercion. Both surviving writes and the three smaller
+translations are still obligations.
+
+[BodyQuantCalls](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCalls.lean)
+derives the receiver layout from its scan and surviving type write.
+`probeLayout` gives the checked key's layout when `probeTy` widens
+`Nat` or a set of `Nat`. In both membership and `contains_key`,
+`probeArgument` pays for a directly encoded fixed-width integer or
+its negation without a recursive value visit. Other keys use the
+positional check after the receiver and the resulting key layout.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check both range bounds conventions, all four operand writes and
+rejection of an independently valid fixed-width probe. They also check
+zero and one unit of fuel for positive and negative literals, then
+check and translate both membership and map lookup at signed width
+eight. The local audit covers 191 results. The five integration checks
+and the general `checkedSound` application remain separate.
+
 ## Checkpoint 12, collection calls
 
 [BodyQuantMethods](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantMethods.lean)
@@ -89,8 +117,7 @@ operand budget. `probeBits_eq` proves that testing both recorded layouts
 selects the same branch as the translator's first available bit width.
 
 * A range supplies separate scans for the lower and upper endpoints.
-  Agreement that the two recorded operands select the ordinary branch
-  remains a lookup obligation.
+  Checkpoint 13 derives ordinary dispatch from the two surviving writes.
 * With a fixed bit width, a nonempty set is translated directly from
   indexed elements. `bitSetTerm` recovers positive element fuel and
   supplies unsuffixed integers and their negations. `literalChildren`

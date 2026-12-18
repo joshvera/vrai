@@ -136,6 +136,41 @@ theorem scannedMaps
     keyTy valTy ls rs'
   exact mapsValue plain absent first last
 
+/-- The value scan paid for the site check before dispatch. A surviving
+type write therefore supplies a layout for the receiver. -/
+theorem scannedLayout {e : SExpr} {t : Check.Ty} (visit : Scanned j cx k (.value e))
+    (read : cx.tyAtRec cx.unit e.sp = some t) :
+    ∃ σ, Front.lay cx.st Front.layDepth t = some σ := by
+  cases j with
+  | zero => contradiction
+  | succ _ =>
+    unfold Scanned at visit
+    obtain ⟨_,site,_⟩ := BodyLimits.splitRun visit
+    exact BodyExpr.siteLayout site read
+
+/-- Probing a Nat key, including a set of Nat, widens the source
+expectation to Int. The translated key layout stays the same. -/
+theorem probeLayout {e : SExpr} {x : Check.Ty} {a : V}
+    (run : (Check.exprAt d e (some (Check.probeTy x))).run before = .ok (a,after))
+    (layout : Front.lay st Front.layDepth x = some kt) :
+    Front.lay st Front.layDepth a.ty = some kt := by
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  apply trace.expectedLayout.trans
+  apply Eq.trans _ layout
+  rw [Check.probeTy.eq_def]
+  split <;> rfl
+
+/-- A directly encoded fixed-width literal spends the expected-type
+charge but never visits the child as a value. -/
+theorem probeArgument {e : SExpr} (scan : AtTypeScan j cx k e)
+    (child : ¬ BodyExpr.BVLiteral τ e → ∃ a, trAt k Φ Γ cx τ e = .ok a) :
+    ∃ a, trAt k Φ Γ cx τ e = .ok a := by
+  by_cases lit : BodyExpr.BVLiteral τ e
+  · cases k with
+    | zero => contradiction
+    | succ _ => exact lit.argument
+  · exact child lit
+
 /-- Retain the exact receiver write and term across dispatch. The
 declaration induction only sees a resolved call. The builtin argument
 only sees the positional key, checked after this receiver. -/
@@ -144,7 +179,7 @@ def ContainsChildren (st : St) (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : C
     (τ : Ty) : Prop :=
   ∀ u mid, (Check.exprAt d r none).run before = .ok (u,mid) → Scanned j cx k (.value r) →
     BodyStmt.TypeWrite.Survives cx mid r.sp ∧
-    ∃ σ, ∃ t : Tm Φ Γ σ, Front.lay st Front.layDepth u.ty = some σ ∧
+    ∀ σ, Front.lay st Front.layDepth u.ty = some σ → ∃ t : Tm Φ Γ σ,
       tr k Φ Γ cx r = .ok ⟨σ,t⟩ ∧
       (∀ decl, cx.resAtRec cx.unit m.span = some (.fn decl) →
         readsHandler cx u.ty = .ok () ∧
@@ -152,7 +187,8 @@ def ContainsChildren (st : St) (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : C
       ∀ key x y i a kt, cx.resAtRec cx.unit m.span = none → m.text = "contains_key" →
         args = [.mk none key] → u.ty = .map x y → d = i+1 →
         (Check.exprAt i key (some (Check.probeTy x))).run mid = .ok (a,after) →
-        Front.lay st Front.layDepth x = some kt → AtTypeScan j cx k key →
+        Front.lay st Front.layDepth a.ty = some kt →
+        AtTypeScan j cx k key → ¬ BodyExpr.BVLiteral kt key →
         ∃ b, trAt k Φ Γ cx kt key = .ok b
 
 theorem scannedContains
@@ -174,8 +210,11 @@ theorem scannedContains
     contradiction)
   obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show k ≠ 0 by omega)
   obtain ⟨u,mid,recv⟩ := methodReceiver check
-  obtain ⟨keep,σ,t,layout,term,invoke,probe⟩ := children i rfl u mid recv visit
+  obtain ⟨keep,translate⟩ := children i rfl u mid recv visit
   obtain ⟨a,hit,_,same⟩ := BodyStmt.TypeWrite.agreement recv here.recording keep
+  obtain ⟨σ,layout⟩ := scannedLayout visit hit
+  rw [here.finalState,same rfl] at layout
+  obtain ⟨t,term,invoke,probe⟩ := translate σ layout
   have read : cx.checkTy r.sp = .ok u.ty := by rw [Cx.checkTy,hit,same rfl]; rfl
   rcases route with ⟨decl,found⟩ | ⟨none,eq,⟨x,y,record⟩,label,key,rfl,arg⟩
   · obtain ⟨allowed,call⟩ := invoke decl found
@@ -195,6 +234,7 @@ theorem scannedContains
     rw [shape] at layout read
     obtain ⟨kt,vt,rfl,keyTy,_⟩ := mapLayout layout
     exact containsKey plain read none ⟨t,term⟩
-      (probe key x y q w kt none rfl rfl shape depth checked keyTy arg)
+      (probeArgument arg (probe key x y q w kt none rfl rfl shape depth checked
+        (probeLayout checked keyTy) arg))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

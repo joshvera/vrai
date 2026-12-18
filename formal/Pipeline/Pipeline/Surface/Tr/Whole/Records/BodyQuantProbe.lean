@@ -286,7 +286,8 @@ def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
   | _ =>
     match bvAt cx l.sp <|> bvAt cx r.sp with
     | some (s,w) =>
-        (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx (.bv s w) l = .ok u) ∧
+        (BodyLimits.AtTypeScan j cx k l → ¬ BodyExpr.BVLiteral (.bv s w) l →
+          ∃ u, trAt k Φ Γ cx (.bv s w) l = .ok u) ∧
         (Check.literalSet r ≠ true → BitChildren j k Φ Γ cx (.bv s w) r)
     | none => ∃ σ,
         (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx σ l = .ok u) ∧
@@ -315,7 +316,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
       | some pair =>
         obtain ⟨s,w⟩ := pair
         rw [hit] at children right
-        refine ⟨children.1 left,bitSetTerm right ?_⟩
+        refine ⟨probeArgument left (children.1 left),bitSetTerm right ?_⟩
         by_cases literal : Check.literalSet r = true
         · exact literalChildren literal
         · exact children.2 literal

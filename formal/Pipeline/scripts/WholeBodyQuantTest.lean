@@ -206,7 +206,7 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
   IO.println "Verified membership scan branches"
 
 #eval show IO Unit from do
-  let st := { ctx.st with record := true }
+  let st := { ctx.st with units := #[default], record := true }
   let lo : SExpr := .mk (.int 1) ⟨36,37⟩
   let hi : SExpr := .mk (.int 3) ⟨41,42⟩
   let probe : SExpr := .mk (.int 2) ⟨30,31⟩
@@ -229,6 +229,35 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
     let .error _ := check bits
       | throw (IO.userError "integer range accepted a fixed-width probe")
   IO.println "Verified range probe writes"
+
+#eval show IO Unit from do
+  let start := { ctx.st with units := #[default], record := true }
+  let byte := Ty.bv .signed .w8
+  let Γ : TyEnv := fun _ => none
+  let one : SExpr := .mk (.int 1) ⟨31,32⟩
+  let neg : SExpr := .mk (.unary .neg one) ⟨30,32⟩
+  let fixed : SExpr := .mk (.bitVec "2i8") ⟨37,40⟩
+  let keys : SExpr := .mk (.set [fixed]) ⟨36,41⟩
+  let index : SExpr := .mk (.bitVec "2i8") ⟨2,5⟩
+  let table : SExpr := .mk (.map [(index,.mk (.bool true) ⟨8,12⟩)]) ⟨1,13⟩
+  for x in [one,neg] do
+    let .error msg := trAt 0 .empty Γ ctx byte x
+      | throw (IO.userError "bit-vector argument skipped the expected-type charge")
+    unless msg == exhausted do throw (IO.userError msg)
+    let _ ← IO.ofExcept (trAt 1 .empty Γ ctx byte x)
+    let .error short := trAt 1 .empty Γ ctx .int x
+      | throw (IO.userError "ordinary integer argument skipped the value charge")
+    unless short == exhausted do throw (IO.userError short)
+    let member : SExpr := .mk (.binary .in_ x keys) ⟨30,41⟩
+    let lookup : SExpr := .mk (.method table ⟨"contains_key",14,26⟩ [.mk none x]) ⟨1,33⟩
+    for e in [member,lookup] do
+      let (v,z) ← IO.ofExcept (((Check.exprAt 32 e none).run start).mapError (·.msg))
+      let c := { ctx with st := z }
+      unless v.ty == .bool && c.tyAtRec c.unit x.sp == some (.bv true 8) do
+        throw (IO.userError "probe failed to take its signed key type")
+      let result ← IO.ofExcept (tr 12 .empty Γ c e)
+      unless result.ty == .bool do throw (IO.userError "wrong translated probe type")
+  IO.println "Verified fixed-width membership arguments"
 
 #eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
@@ -614,7 +643,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
-    ``rangeVisit, ``RangeVisit.noBits,
+    ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
     ``scannedMembership, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
