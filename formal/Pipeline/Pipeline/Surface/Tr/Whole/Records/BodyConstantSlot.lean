@@ -69,28 +69,26 @@ theorem Visit.ordinaryStable (v : Visit st p.declared k row x)
   exact v.otherValues inj assigned (site.cost checkDepth) v.suffixChecks
     (Pass.intervals p).total.constants (v.once selected).2 ready
 
-theorem Visit.survives {j q} (v : Visit st p.declared k row x)
+theorem Visit.survives (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
     (site : InsideValue (entering v.before row) v.after x y u)
-    (caller : At w j q) {c : Cx} (state : c.st = st) (owner : c.key = q.key)
-    (unit : c.unit = row.valueUnit) :
+    {c : Cx} (state : c.st = st) (unit : c.unit = row.valueUnit) :
     u.record = true ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
   obtain ⟨stable,node⟩ := v.ordinaryStable selected assigned site
   have h := node.atNode
   have off : (u.inMono || u.synthetic) = false := by
     rw [h.instance_,h.synthetic]; rfl
   refine ⟨node.checked.active,fun on => by rw [off] at on; contradiction,?_⟩
-  rw [unit,v.finalLookup selected assigned caller state owner site.cost,
+  rw [unit,v.finalLookup selected assigned state site.cost,
     BodyStmt.TypeWrite.slot,off,ite_eq_right (by decide),show u.cur = row.valueUnit from h.cur]
   exact stable
 
-theorem Visit.finalTyped {j q} (v : Visit st p.declared k row x)
+theorem Visit.finalTyped (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (caller : At w j q) {c : Cx} (state : c.st = st) (owner : c.key = q.key)
-    (unit : c.unit = row.valueUnit) :
+    {c : Cx} (state : c.st = st) (unit : c.unit = row.valueUnit) :
     ∃ t, BodyLimits.typed c x.sp = some t ∧ Check.compatible t v.result.ty = true := by
   have flag := ((Pass.step checkDepth).exprAt _ _).progress (b := true) v.run
-  obtain ⟨_,stable⟩ := v.survives selected assigned (.here v.run) caller state owner unit
+  obtain ⟨_,stable⟩ := v.survives selected assigned (.here v.run) state unit
   obtain ⟨t,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement v.run (flag.record.symm.trans v.active) stable
   exact ⟨t,hit,ok⟩
 
@@ -104,10 +102,9 @@ theorem Visit.toDeclared (v : Visit st p.declared k row x)
 
 /-- The single disjointness check at the end of declarations covers
 all nested snapshots, including the ones taken before later siblings. -/
-theorem Visit.recordingOfDeclared {j q} (v : Visit st p.declared k row x)
+theorem Visit.recordingOfDeclared (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (caller : At w j q) {c : BodyLimits.ScanCx} (state : c.st = st)
-    (owner : c.key = q.key) (unit : c.unit = row.valueUnit)
+    {c : BodyLimits.ScanCx} (state : c.st = st) (unit : c.unit = row.valueUnit)
     (free : NoOverlap c p.declared) : ValueRecording c x := by
   obtain ⟨_,run⟩ := ValueRun.full v.run
   obtain ⟨valid,want⟩ := v.indices
@@ -116,7 +113,7 @@ theorem Visit.recordingOfDeclared {j q} (v : Visit st p.declared k row x)
   · rw [state,unit]; exact ⟨(v.location assigned).1,Pass.noOpaque w⟩
   · rw [state]; exact v.later
   · intro y u site
-    obtain ⟨active,stable⟩ := v.survives selected assigned site caller (c := c.toCx) state owner unit
+    obtain ⟨active,stable⟩ := v.survives selected assigned site (c := c.toCx) state unit
     refine ⟨active,stable,?_,fun _ => .inl (v.afterValue selected assigned site).2.atNode.within⟩
     exact fun _ => free.earlier (v.toDeclared site)
 
@@ -137,10 +134,9 @@ theorem declaredNames {c : BodyLimits.ScanCx} (p : Phases w)
     (write.headers (sp := ⟨lo,hi⟩) line hit inj))
 
 /-- The assignment remains ordinary under a specialized caller. -/
-theorem Visit.recording {j q} (v : Visit st p.declared k row x)
+theorem Visit.recording (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (caller : At w j q) {c : BodyLimits.ScanCx} (state : c.st = st)
-    (owner : c.key = q.key) (unit : c.unit = row.valueUnit) : ValueRecording c x :=
-  v.recordingOfDeclared selected assigned caller state owner unit (declaredNames p selected state)
+    {c : BodyLimits.ScanCx} (state : c.st = st) (unit : c.unit = row.valueUnit) : ValueRecording c x :=
+  v.recordingOfDeclared selected assigned state unit (declaredNames p selected state)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows

@@ -6,6 +6,40 @@ import Pipeline.Surface.Tr.Whole.Records.BodyTailSlot
 specialization. Recover that mode and its resolution interval directly
 from the declaration prefix, assignment and suffix. This snapshot precedes
 callable checking and the final model pass. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
+open _root_.Surface
+
+variable {g : Graph} {m : String} {st : Check.St} {w : History g m st}
+
+/-- Before the first body visit, even a lazily instantiated header
+checks its types in declaration scope. Reserve any future owner. -/
+theorem declarationSlots (p : Phases w) (key : String) (u : Nat) (sp : Span) :
+    Rest {reserve key with unit := u, span := sp} p.declared := by
+  let r : Address := {reserve key with unit := u, span := sp}
+  refine BodyLayout.ConstantRows.setupAway (a := quiet r) p ?_ ?_
+  · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+    refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),rfl,?_,.plain rfl,?_⟩
+    · exact ⟨by simp [BodyEntry.recordingStart]; rfl,by simp [BodyEntry.recordingStart]⟩
+    · intro name h watch _
+      cases watch <;> simp [Watch.empty,BodyEntry.recordingStart]
+  · intro _ _ _ _ _
+    exact Or.inr fun h => nomatch h.2
+
+/-- Either a checked block has this key, or no visit could have
+written a specialization under it. The second case includes bounds
+checked outside any callable, without assuming their key is empty. -/
+theorem ownerCases (p : Phases w) (key : String) (u : Nat) (sp : Span) :
+    (∃ j ∈ w.visits, ∃ q, blockAt j = some q ∧ key = q.key) ∨
+    (st.monoTy.get? (key,u,sp.lo,sp.hi) = none ∧ Vacant (some (key,none)) st) := by
+  by_cases outside : ∃ j ∈ w.visits, ∃ q, blockAt j = some q ∧ key = q.key
+  · exact .inl outside
+  have post := (sequence p).vacantAt (key := key) (u := u) (pos := sp)
+    (fun j mem => ⟨w.completed j mem,fun q hit live =>
+      outside ⟨j,mem,q,hit,(forcedKey live).symm⟩⟩) (declarationSlots p key u sp)
+  exact .inr ⟨post.stored.1,post.vacant⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
+
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows
 open _root_.Surface
 open _root_.Surface.Check (St)
@@ -241,15 +275,17 @@ theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
 
 /-- The final scanner reads the ordinary slot at the assignment unit
 for every nested expression, even inside a specialized caller. -/
-theorem Visit.finalLookup {rs : BodyLimits.RequestRoots st} {j q}
+theorem Visit.finalLookup {rs : BodyLimits.RequestRoots st}
     (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (caller : At w j q) {c : Cx} (state : c.st = st) (owner : c.key = q.key)
+    {c : Cx} (state : c.st = st)
     {sp : Span} (cost : ∀ n, Cost sp (BodyLimits.Occurrence.visit n (.expr x)) 1) :
     c.tyAtRec row.valueUnit sp = st.tyAt.get? (row.valueUnit,sp.lo,sp.hi) := by
-  obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
-  have empty := v.valueLookup selected assigned cost (List.mem_of_getElem? pos) hit
-  rw [Cx.tyAtRec,state,owner,empty]
+  have empty : st.monoTy.get? (c.key,row.valueUnit,sp.lo,sp.hi) = none := by
+    rcases ownerCases p c.key row.valueUnit sp with ⟨_,mem,_,hit,key⟩ | ⟨empty,_⟩
+    · rw [key]; exact v.valueLookup selected assigned cost mem hit
+    exact empty
+  rw [Cx.tyAtRec,state,empty]
   rfl
 
 open BodyLimits (ScanCx)

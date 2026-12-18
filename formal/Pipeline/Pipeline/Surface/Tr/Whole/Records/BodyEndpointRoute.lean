@@ -169,13 +169,6 @@ inductive RemainingSite (g : Graph) (m : String) (st : Check.St)
       (state : a.st = st) (stored : st.boundExprs.get? key = some (x,u,adj))
       (same : leaf = .job (endpoint a key u) f (.value (.mk kind s))) (site : DispatchSite kind pos)
       (failure : Inherited (endpoint a key u) key x pos err) : RemainingSite g m st j leaf err
-  | constant {a : ScanCx} {k key row x f code root d b z v} {hist : History g m a.st} {phase : Phases hist}
-      (state : a.st = st) (writer : EndpointRun a code root d b z v)
-      (outside : ∀ {idx q}, At hist idx q → a.key ≠ q.key)
-      (found : a.st.consts.get? key = some row) (assigned : row.value = some x)
-      (visit : ConstantRows.Visit a.st phase.declared key row x)
-      (path : ChildPath k (.job (PathVisit.home a key row) f (.value x)) j leaf) :
-      RemainingSite g m st j leaf err
 
 theorem RecursiveSite.route {st : Check.St} {chosen : RequestRoots st}
     (site : RecursiveSite g m st i j leaf err)
@@ -195,19 +188,15 @@ theorem RecursiveSite.route {st : Check.St} {chosen : RequestRoots st}
         | @callee depth child lt target tail =>
           have next := (target.follow hc selected (Nat.lt_succ_self _) tail gap bad).site hc selected gap bad
           exact ih depth (Nat.lt_of_lt_of_le lt le) next
-        | @constant depth _ name row _ hist phase lt found assigned visit tail =>
-          by_cases live : ∃ idx q, At hist idx q ∧ (endpoint a code u).key = q.key
-          · obtain ⟨_,_,caller,owner⟩ := live
-            let home := PathVisit.home (endpoint a code u) name row
-            have framed := constantFrame (c := home) visit selected assigned caller rfl owner rfl
-            have less := Nat.lt_of_lt_of_le lt le
-            rcases framed.exit hc selected caller owner (visit.location assigned).1 tail gap bad with
-              ⟨_,_,down,target,rest⟩ | ⟨_,_,_,_,_,_,_,down,state,_,hit,run,rest⟩
-            · have next := (target.follow hc selected (Nat.lt_succ_self _) rest gap bad).site hc selected gap bad
-              exact ih _ (Nat.lt_trans down less) next
-            · exact ih _ (Nat.lt_trans down less) (.bound (Nat.le_refl _) state hit run rest)
-          exact .constant (phase := phase) rfl writer
-            (fun atQ eq => live ⟨_,_,atQ,eq⟩) found assigned visit tail
+        | @constant depth _ name row _ _ _ lt _ assigned visit tail =>
+          let home := PathVisit.home (endpoint a code u) name row
+          have framed := constantFrame (c := home) visit selected assigned rfl rfl
+          have less := Nat.lt_of_lt_of_le lt le
+          rcases framed.exit hc selected (visit.location assigned).1 tail gap bad with
+            ⟨_,_,down,target,rest⟩ | ⟨_,_,_,_,_,_,_,down,state,_,hit,run,rest⟩
+          · have next := (target.follow hc selected (Nat.lt_succ_self _) rest gap bad).site hc selected gap bad
+            exact ih _ (Nat.lt_trans down less) next
+          · exact ih _ (Nat.lt_trans down less) (.bound (Nat.le_refl _) state hit run rest)
         | bound lt hit _ tail =>
           exact ih _ (Nat.lt_of_lt_of_le lt le)
             (.bound (Nat.le_refl _) rfl hit (tail.boundSource hc hit gap) tail)

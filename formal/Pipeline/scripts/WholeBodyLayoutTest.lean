@@ -1275,13 +1275,12 @@ theorem stepsToInputs {c : BodyLimits.ScanCx} {p : _root_.Surface.Path} {f : Ide
 
 open _root_.Surface NamedDispatch BodyHistory in
 /-- A call under two projections in a constant can be supplied by
-another file. Resolve it there with the original caller's key. -/
+another file. Resolve it there even when no callable owns the key. -/
 theorem suppliedReceiver {c : BodyLimits.ScanCx} {callee : _root_.Surface.Path}
     {row : Check.ConstDef} {key : String} {outer inner : Ident}
     {a b loc sp : Span} {args : List _root_.Surface.Arg}
     {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.st} {n i err}
-    {hist : History g m c.st} {phase : Phases hist} {idx q}
-    (caller : At hist idx q) (owner : c.key = q.key)
+    {hist : History g m c.st} {phase : Phases hist}
     (visit : ConstantRows.Visit c.st phase.declared key row
       (.mk (.field (.mk (.field (.mk (.call (.mk (.path callee) sp) args) loc) inner) b) outer) a))
     (assigned : row.value = some
@@ -1293,7 +1292,7 @@ theorem suppliedReceiver {c : BodyLimits.ScanCx} {callee : _root_.Surface.Path}
     (bad : Child.run i (.job (PathVisit.home c key row) n
       (.value (.mk (.call (.mk (.path callee) sp) args) loc))) = .error err) :
     False := by
-  have seen := constantFrame (c := PathVisit.home c key row) visit selected assigned caller rfl owner rfl
+  have seen := constantFrame (c := PathVisit.home c key row) visit selected assigned rfl rfl
   exact Framed.noCall (seen.child (ChildVisit.trans ChildVisit.field ChildVisit.field))
     hc selected lookup gap bad
 
@@ -2441,6 +2440,21 @@ theorem endpointNestedPredicate {c key d b z v p a args pos yes no s ss blk loc 
   | last final => exact False.elim (final _ _ _ rfl)
   | more guard _ _ => exact guard.predicatePath hc selected (.predicate (.inr st)) path gap
 
+open BodyHistory in
+/-- A bound cannot inherit an unsigned specialization, even if the
+same expression is later read inside a method. Recover both ends of
+the model-lowering interval for the name in the diagnostic. -/
+theorem ordinaryInheritedName {g m} {c : BodyLimits.ScanCx} {pos key x err}
+    {hist : History g m c.st} {rs : BodyLimits.RequestRoots c.st}
+    (p : Phases hist) (selected : BodyLimits.roots c.st = .ok rs)
+    (miss : Inherited c key x pos err) :
+    let site := (c.unit,pos.lo,pos.hi)
+    p.defined.resAt.get? site = none ∧
+      ∃ name, p.lowered.resAt.get? site = some (.fn name) ∧
+        c.st.resAt.get? site = some (.fn name) ∧ signature (c.st.callables.get? name) = none := by
+  obtain ⟨name,missing,_,_,hit,empty,created⟩ := miss.read.origin p selected
+  exact ⟨empty,name,created,hit,missing⟩
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -2734,6 +2748,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.BinderPath.Entry.comprehensionPath, ``NamedDispatch.BinderPath.Entry.quantifierPath,
     ``NamedDispatch.BinderPath.Entry.checkedMap, ``repeatedMapLookup,
     ``UnsignedRead.notSeparate, ``DispatchSite.unsigned, ``Inherited.outside,
+    ``UnsignedRead.origin, ``ordinaryInheritedName,
+    ``NamedDispatch.HeaderName.Lookup.gettersBetween, ``NamedDispatch.HeaderName.Lookup.beforeOwner,
+    ``NamedDispatch.HeaderName.Lookup.specializedSignature,
     ``ChildPath.dispatchFailure, ``CompoundLookup.dispatch, ``RecursiveSite.residual,
     ``MemberChild.next, ``EndpointValue.binderStep, ``EndpointValue.advance, ``EndpointValue.route,
     ``EndpointGap.noRoot, ``EndpointValue.localFailure, ``RecursiveSite.route,
@@ -2790,7 +2807,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.Vacant.upper, ``NamedDispatch.VacantType.annotation, ``NamedDispatch.annotationVisit,
     ``BodyHistory.Index.firstPayload, ``NamedDispatch.boundOrigin, ``NamedDispatch.ClearEndpoint.absent,
     ``NamedDispatch.ClearEndpoint.reused, ``NamedDispatch.ClearEndpoint.memberAtWriter,
-    ``BodyHistory.Slots.declarationSlots, ``NamedDispatch.prefixOwner, ``NamedDispatch.checkedBounds,
+    ``BodyHistory.Slots.declarationSlots, ``BodyHistory.Slots.ownerCases,
+    ``NamedDispatch.prefixOwner, ``NamedDispatch.checkedBounds,
     ``NamedDispatch.declarationNames, ``NamedDispatch.declarationWriter, ``NamedDispatch.declarationRead,
     ``NamedDispatch.assignmentAnnotation, ``NamedDispatch.assignmentBounds, ``assignedRangeMembers,
     ``NamedDispatch.HeaderName.sites, ``NamedDispatch.HeaderName.ofType,

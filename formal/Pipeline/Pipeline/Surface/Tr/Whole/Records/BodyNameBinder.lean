@@ -101,21 +101,21 @@ inductive BinderEnd (st : St) (owner : String) (cap j : Nat) (leaf : Child)
       (path : ChildPath k (.job (endpoint c code unit) fuel (.value y)) j leaf) :
       BinderEnd st owner cap j leaf err
 
-theorem Framed.binders {idx q} (seen : Framed c root)
+theorem Framed.binders {source : String} (seen : Framed c root)
     (hc : Check.checkModel g model true = .ok st) (selected : BodyLimits.roots st = .ok rs)
-    (caller : At hist idx q) (state : c.st = st) (owner : c.key = q.key)
+    (history : History g model st) (state : c.st = st) (owner : c.key = source)
     (valid : c.unit < st.units.size) (path : ChildPath i (.job c n (.value root)) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
-    BinderEnd st q.key i j leaf err := by
-  suffices follow : ∀ {t a y fuel}, Framed a y → a.st = st → a.key = q.key →
+    BinderEnd st source i j leaf err := by
+  suffices follow : ∀ {t a y fuel}, Framed a y → a.st = st → a.key = source →
       a.unit < st.units.size → ChildPath t (.job a fuel (.value y)) j leaf →
-      t ≤ i → BinderEnd st q.key i j leaf err from
+      t ≤ i → BinderEnd st source i j leaf err from
     follow seen state owner valid path (Nat.le_refl _)
   clear seen state owner valid path
   intro t a y fuel input eq key unit trail limit
   induction t using Nat.strongRecOn generalizing a y fuel with
   | ind t ih =>
-    cases input.fields hc selected caller eq key unit trail gap bad with
+    cases input.fields hc selected history eq key unit trail gap bad with
     | callee lt target rest => exact .callee (Nat.lt_of_lt_of_le lt limit) target rest
     | lookup state owner valid hit atSite other issue =>
       exact .lookup state owner valid hit atSite other issue
