@@ -113,4 +113,54 @@ theorem RecordScan.readVar {name : String} {v : Var}
       cases ty <;> first | rfl | exact (nat rfl).elim
     exact ⟨term,by simp [no,read,Bind.bind,Except.bind]; rfl⟩
 
+private theorem shortCompatible {a m : St} {t info}
+    (rows : RowChecks d fs a gs m) (same : a.body = b.body) (mem : (x,none) ∈ gs)
+    (first : fs.find? (·.name == x.text) = some f)
+    (seen : BodyBindings.visible b x.text = some (t,info)) : Check.compatible t f.ty = true := by
+  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+  obtain ⟨_,_,_,before,decl,check,_⟩ := rows.atField
+  rw [first] at decl
+  cases decl
+  unfold BodyBindings.visible at seen
+  rw [← (before.scope (fieldScopes d pre)).1.trans same] at seen
+  cases check with
+  | shorthand path accepted =>
+    obtain ⟨ty,_⟩ := localPathRun (x := x) rfl seen path
+    rwa [ty] at accepted
+
+/-- Use the variable actually selected by the scope. A local named
+self has priority over the receiver. Fallback requires the committed
+local resolution at the field identifier. -/
+theorem Visit.visibleShort {a m : St} {t info id σ}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs base)
+    (route : FieldRoute d b p args gs w id base fs a m mid)
+    (rows : RowChecks d fs a gs m)
+    (first : fs.find? (·.name == f.name) = some f)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (seen : BodyBindings.visible b f.name = some (t,info))
+    (layout : c.lay f.ty = .ok σ) :
+    ∃ v term, (c.locals.lookup f.name = some v ∨
+      (c.locals.lookup f.name = none ∧ c.resAtRec c.unit x.span = some (.local_ f.name) ∧
+        c.receiverFor f.name = some v)) ∧
+      shortRead Φ Γ c x f σ v = .ok ⟨σ,term⟩ := by
+  have test := List.find?_some found
+  have name : x.text = f.name := eq_of_beq test
+  have mem := List.mem_of_find?_eq_some found
+  rw [← name] at first
+  have hit := here.shortLocal selected scan route rows mem (t := t) (info := info)
+    (by rw [name]; exact seen)
+  have ok := shortCompatible rows route.before.2.1 mem first (t := t) (info := info)
+    (by rw [name]; exact seen)
+  obtain ⟨v,υ,which,lay,bound⟩ := here.frame.scope.visible _ _ _ seen
+  rw [BodyExpr.compatibleLayout ok] at lay
+  have eq : υ = σ := by rw [Cx.lay,lay] at layout; cases layout; rfl
+  subst υ
+  obtain ⟨term,read⟩ := scan.readVar (Φ := Φ) mem first hit layout bound
+  refine ⟨v,term,?_,read⟩
+  rcases which with shadow | ⟨miss,self,receiver⟩
+  · exact .inl shadow
+  exact .inr ⟨miss,by rw [name] at hit; exact hit,by simp [Cx.receiverFor,self,receiver]⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

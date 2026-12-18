@@ -1682,6 +1682,27 @@ example {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat} {c : Cx}
   rw [read]
   rfl
 
+-- The receiver branch requires both a miss and the local resolution.
+example {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat} {c : Cx}
+    {x : Ident} {f : Check.Field} {τ v a}
+    (name : x.text = f.name) (miss : c.locals.lookup f.name = none)
+    (hit : c.resAtRec c.unit x.span = some (.local_ f.name))
+    (receiver : c.receiverFor f.name = some v)
+    (read : shortRead Φ Γ c x f τ v = .ok ⟨τ,a⟩) :
+    trFields (k+1) Φ Γ c [f] [τ] [(x,none)] none = .ok [⟨τ,a⟩] := by
+  rw [trFields]
+  simp only [List.zip_cons_cons,List.zip_nil_left,List.zipIdx_cons,List.zipIdx_nil,
+    List.mapM_cons,List.mapM_nil,List.find?_cons,name,beq_self_eq_true,miss,hit,receiver]
+  have eq : (some (Check.Res.local_ f.name) == some (Check.Res.local_ f.name)) = true := by
+    change (f.name == f.name) = true
+    simp
+  rw [eq,ite_eq_left rfl]
+  change (shortRead Φ Γ c x f τ v >>= fun item => do
+    let rest ← pure []
+    pure (item :: rest)) = _
+  rw [read]
+  rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3493,6 +3514,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.uncoveredShort,
     ``RecordScan.shortParts,
     ``RecordScan.readVar,
+    ``Visit.visibleShort,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

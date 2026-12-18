@@ -2453,6 +2453,10 @@ RecordScan.shortParts reads the source type at the exact shorthand identifier. T
 
 RecordScan.readVar translates a visible variable at the declared layout, including top-level Nat checks and nested Nat conversions. The control reduces an actual singleton trFields call to this read with the source identifier's span.
 
+## Checkpoint 215
+
+Visit.visibleShort recovers compatibility after the actual preceding fields and follows the saved local resolution. It gives priority to a shadowing local, then uses receiverFor on a miss. The same proof handles plain, Nat and nested Nat destinations.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
