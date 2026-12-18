@@ -1148,6 +1148,15 @@ after a shorthand and before a spread. The 284-result audit includes
 the prefix effects. This step supplies the evidence for the path
 edge, with slot protection and the local scan still to connect.
 
+## Checkpoint 51
+
+`ValueSlot.written` splits the occurrence walk at the selected
+field. It protects the input across type arguments and earlier
+fields and protects the saved slot through later fields, the spread
+and the enclosing recording wrappers. The control carries a match
+scrutinee through an update with fields on both sides. The audit
+covers 285 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -59,6 +59,18 @@ example {d : Nat} {b z u : Check.St} {x a : SExpr} {xs : Arms} {s p : Span}
     ValueSlot x u (d+6) b (.mk (.tuple [a,.mk (.match_ x xs) s]) p) none :=
   ValueSlot.element (rest := []) (ValueSlot.here checked).scrutinee rfl first
 
+-- The protected scrutinee is inside a field between a shorthand and
+-- a later override. The computed spread is checked after both.
+example {d : Nat} {b z u : Check.St} {x e spread : SExpr} {xs : Arms} {s t : Span}
+    {p args w} {a key h : Ident} {g : Check.Field} {v : Check.V}
+    (field : WrittenField (d+3) b p args
+      [(a,none),(key,some (.mk (.match_ x xs) s)),(h,some e)] (some spread) t w z key
+      (.mk (.match_ x xs) s) g)
+    (checked : (Check.exprAt d x none).run z = .ok (v,u)) :
+    ValueSlot x u (d+7) b (.mk (.struct p args
+      [(a,none),(key,some (.mk (.match_ x xs) s)),(h,some e)] (some spread)) t) w :=
+  (ValueSlot.here checked).scrutinee.written field
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1457,6 +1469,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``expectedValueStart,
     ``tupleElementRun, ``firstFieldRun,
     ``ValueSlot.here, ``ValueSlot.scrutinee, ``ValueSlot.field, ``ValueSlot.component, ``ValueSlot.element, ``ValueSlot.firstField,
+    ``ValueSlot.written,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

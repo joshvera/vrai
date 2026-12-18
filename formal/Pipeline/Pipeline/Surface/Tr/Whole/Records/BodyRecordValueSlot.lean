@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStorage
 
 /-! F0019, #440. Save the checker slot of a selected subexpression.
@@ -315,5 +316,78 @@ theorem ValueSlot.firstField {owner : _root_.Surface.Path} {f : Ident}
   obtain ⟨_,_,_,expr,tail,_,safe⟩ := firstFieldRun record resolved lookup run
   obtain ⟨h,saved⟩ := slot.protect initial active one expr
   exact ⟨keepTail h tail (safe good),saved⟩
+
+private theorem otherFields {fs gs} (rows : RowChecks d fs b gs z)
+    (apart : Apart k.key.span (gs.forM (rowSites n))) (initial : State k b) : State k z := by
+  induction rows with
+  | nil => exact initial
+  | @cons b x rhs f m rest z _ checked _ ih =>
+    obtain ⟨head,tail⟩ := apart.seq (rowGrowth (x,rhs)) (growsList rowGrowth)
+    apply ih tail
+    cases checked with
+    | explicit expr =>
+      exact ((step d).exprAt _ _ (child.expr (d := n) (fun _ => head)) initial expr).1
+    | shorthand path _ => exact ((step d).pathExprAt _ _ initial path).1
+
+/-- The occurrence walk charges one visit for the selected expression.
+Earlier fields protect its input. Later fields and the optional spread
+protect its recorded result, including through instantiation. -/
+theorem ValueSlot.written {p args gs base key g}
+    (slot : ValueSlot x u d z e (some g.ty))
+    (field : WrittenField d b p args gs base s w z key e g) :
+    ValueSlot x u (d+4) b (.mk (.struct p args gs base) s) w := by
+  obtain @⟨pre,rest,a,fs,val,v,m,mid,raw,id,body,_,start,_,rfl,earlier,_,expr,later,finish⟩ := field
+  refine enclose (d := d+2) (sites := fun n => do
+    add .resolution p.span
+    args.forM fun t => visit n (.ty t)
+    pre.forM (rowSites n)
+    visit n (.expr e)
+    rest.forM (rowSites n)
+    base.forM fun e => visit n (.expr e)) ?_ (fun n =>
+      Cost.seq growsAdd (Cost.seq (growsList fun _ => growsVisit)
+        (Cost.seq (growsList rowGrowth) (Cost.seq (slot.cost n)
+          (Grows.seq (growsList rowGrowth) (growsOpt fun _ => growsVisit)))))) ?_
+  · intro n
+    rw [visit.eq_def]
+    dsimp only
+    rw [loop (g := rowSites n) (by rintro ⟨i,_|a⟩ <;> simp only [rowSites,bind_assoc])]
+    have splitRows : List.forM (pre ++ (key,some e)::rest) (rowSites n) = (do
+        pre.forM (rowSites n)
+        visit n (.expr e)
+        rest.forM (rowSites n)) :=
+      List.forM_append (l₁ := pre) (l₂ := (key,some e)::rest) (f := rowSites n)
+    rw [splitRows]
+    simp only [bind_assoc]
+  intro mode n result y k initial active room run
+  rw [body] at run
+  cases run
+  have tail := growsList (sp := x.sp) (l := rest) (f := rowSites n) rowGrowth
+  have spread := growsOpt (sp := x.sp) (o := base) (f := fun a => visit n (.expr a))
+    (fun _ => growsVisit)
+  have cost := Cost.seq (slot.cost n) (Grows.seq tail spread)
+  have front := growsList (sp := x.sp) (l := pre) (f := rowSites n) rowGrowth
+  have types := growsList (sp := x.sp) (l := args) (f := fun t => visit n (.ty t))
+    (fun _ => growsVisit)
+  have more := (room.split growsAdd (Cost.seq types (Cost.seq front cost))).2
+  obtain ⟨params,fields⟩ := more.split types (Cost.seq front cost)
+  obtain ⟨prior,fields⟩ := fields.split front cost
+  obtain ⟨one,post⟩ := fields.split (slot.cost n) (Grows.seq tail spread)
+  have atRow : State k a := by
+    rcases start with rfl | ⟨_,_,_,_,_,_,inst⟩
+    · exact initial
+    have good : Good k args := fun t mem => child.ty (d := n) (fun _ =>
+      (params.none types).each (fun _ => growsVisit) t mem)
+    exact ((step d).instGenericAt _ _ _ good initial inst).1
+  have first := otherFields earlier (prior.none front) atRow
+  have record := (start.progress.trans earlier.progress).record.trans active
+  obtain ⟨h,saved⟩ := slot.protect first record one expr
+  obtain ⟨last,baseRoom⟩ := post.split tail spread
+  have after := otherFields later (last.none tail) h
+  refine ⟨?_,saved⟩
+  cases finish with
+  | whole => exact after
+  | update check =>
+    exact ((step d).exprAt _ _ (child.expr (d := n) (fun _ =>
+      (baseRoom.none spread).opt _ rfl)) after check).1
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
