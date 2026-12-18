@@ -661,6 +661,71 @@ theorem scrutinee
     Nat.sub_zero,Nat.add_sub_cancel] at base
   exact .value base
 
+/-- Empty sequence domains consume one step. The filter and the body
+share the remaining budget, even though checking visits the filter first. -/
+theorem seqScans {filter}
+    (seen : VisitScan c (n+3) (.mk (.seqOf x [] filter) s))
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ j, AtTypeScan j c.deeper (n+1) x ∧
+      ∀ e, filter = some e → AtTypeScan j c.deeper (n+1) e := by
+  obtain ⟨j,scan⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨_,_,flow⟩ := splitRun scan
+  obtain ⟨_,_,tail⟩ := splitRun flow
+  simp only [_root_.Surface.Expr.k,List.isEmpty_nil,Bool.not_true,Bool.false_and,
+    Bool.false_eq_true,↓reduceIte] at tail
+  obtain ⟨_,reached,body⟩ := splitRun tail
+  cases reached
+  change ((budget c x.sp (n+3 - Failure.charge c s - 1 - 1) "expected type" >>= _) >>= _) =
+    Except.ok () at body
+  obtain ⟨_,check,rest⟩ := splitRun body
+  have shift {e} (ok : AtTypeScan j c (n+3 - Failure.charge c s - 1 - 1) e) :
+      AtTypeScan j c.deeper (n+1) e := by
+    rw [show n+3 - Failure.charge c s - 1 - 1 = n+1 by simp [Failure.charge,plain]] at ok
+    have pass := canonicalExpected.mpr ok
+    rw [show scanCx c = scanCx c.deeper from rfl] at pass
+    exact canonicalExpected.mp pass
+  refine ⟨j,shift check,?_⟩
+  rintro e rfl
+  exact shift rest
+
+theorem seqFilter (selected : roots st = .ok rs)
+    (path : ValuePath rs c (i+3) b (.mk (.seqOf x [] (some e)) s) w (n+3))
+    (seen : VisitScan c (n+3) (.mk (.seqOf x [] (some e)) s))
+    (plain : c.wantAtRec c.unit s = none) (enter : Check.enter.run b = .ok ((),a)) :
+    VisitScan c.deeper n e := by
+  obtain ⟨_,_,arg⟩ := seen.seqScans plain
+  have enclosed := path.anchored.seqFilter enter
+  obtain ⟨_,_,run⟩ := enclosed.checked
+  obtain ⟨_,_,_,_,saved⟩ := traceExpr run
+  exact checkedChild selected (.seqFilter path plain enter) enclosed run
+    (τ := .bool) (saved.expectedLayout.trans rfl) (by intro lit; cases lit) (arg e rfl)
+
+theorem seqValue {filter u} (selected : roots st = .ok rs)
+    (path : ValuePath rs c (i+3) b (.mk (.seqOf x [] filter) s) w (n+3))
+    (seen : VisitScan c (n+3) (.mk (.seqOf x [] filter) s))
+    (plain : c.wantAtRec c.unit s = none) (enter : Check.enter.run b = .ok ((),a))
+    (guard : FilterRun i a filter u)
+    (run : (Check.exprAt i x (seqWant w)).run u = .ok (y,z))
+    (layout : Front.lay st Front.layDepth y.ty = some τ) (visit : ¬ BVLiteral τ x) :
+    VisitScan c.deeper n x := by
+  obtain ⟨_,arg,_⟩ := seen.seqScans plain
+  exact checkedChild selected (.seqValue path plain enter guard run layout visit)
+    (path.anchored.seqValue enter guard) run layout visit arg
+
+theorem ifGuard {yes other hint} (selected : roots st = .ok rs)
+    (path : ValuePath rs c (i+4) b (.mk (.if_ x yes (some other)) s) w (n+2))
+    (seen : VisitScan c (n+2) (.mk (.if_ x yes (some other)) s))
+    (plain : c.wantAtRec c.unit s = none)
+    (start : IfPrefix i b w x yes other a hint)
+    (run : (Check.exprAt i x (some .bool)).run a = .ok (y,z)) :
+    VisitScan c n x := by
+  obtain ⟨_,scan⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨_,_,branch⟩ := ScanTrace.valueBranches scan
+  obtain ⟨_,_,_,_,saved⟩ := traceExpr run
+  exact checkedChild selected (.ifGuard path plain start run)
+    (path.anchored.ifGuard start run) run (τ := .bool) (saved.expectedLayout.trans rfl)
+    (by intro lit; cases lit) (branch plain).guard
+
 end Edges
 
 end VisitScan

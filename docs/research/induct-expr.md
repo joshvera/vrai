@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 430
+# F0019 expression induction, #440 checkpoint 431
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 431, sequence and conditional expected scans
+
+`VisitScan.seqScans` projects both expected-type scans with the same
+remaining fuel into the deeper sequence scope. `seqFilter`, `seqValue`
+and `ifGuard` use the enclosed checks to exclude immediate emission
+at each value visit. The gate checks 1,327 expression axiom reports.
+All 13 named obligations remain, including `scanVisits`.
 
 ### Checkpoint 430, indices and scrutinees at the parent budget
 
