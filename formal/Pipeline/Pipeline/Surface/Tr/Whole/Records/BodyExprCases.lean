@@ -3363,6 +3363,58 @@ theorem selectSpec {settings : Slots.Entries} {spec : Option _root_.Surface.Path
   · rw [pure_bind] at run
     exact ⟨none,Good.none,run⟩
 
+/-- A stateless model may allocate an empty state type, even when
+a non-struct named State is already present. -/
+theorem stateless (ok : Passive pol) (xs rs) :
+    Walks pol k (Check.noStates xs rs) := by
+  unfold Check.noStates
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · apply Walks.loop
+    intro key _ _
+    split
+    · exact Walks.failure _
+    · exact Walks.pure _
+  intro _
+  split
+  · exact Walks.failure _
+  apply Walks.read
+  intro _ _
+  split
+  · unfold Check.defOf
+    apply Walks.bind
+    · apply Walks.read; intro _ _; exact Walks.pure _
+    intro d
+    split
+    · exact Walks.pure _
+    · exact Walks.bind (allocate ok) (fun _ => Walks.pure _)
+  · exact Walks.bind (allocate ok) (fun _ => Walks.pure _)
+
+theorem behaviorActions {xs : Slots.Entries} {owner name} (src : Good k xs)
+    (call : ∀ e key, Good k e → Walks pol k (Check.callable e key)) :
+    Walks pol k (Check.behavior xs owner name) := by
+  unfold Check.behavior
+  split
+  · rename_i init first
+    apply Walks.bind (call init "init" (Good.lookup src _ first))
+    intro v
+    split
+    · split
+      · rename_i next second
+        split
+        · apply Walks.bind (call next "next" (Good.lookup src _ second))
+          intro w
+          split
+          · split
+            · intro s x t run; contradiction
+            · exact Walks.pure _
+          · exact Walks.failure _
+        · intro s x t run; contradiction
+      · split <;> intro s x t run <;> contradiction
+    · exact Walks.failure _
+  · exact Walks.failure _
+
 open Check (behavior noStates) in
 /-- Dispatch to a spec at its own unit, or to one of the two local
 model branches. Preserve the actual continuation after behavior. -/
@@ -3370,9 +3422,7 @@ theorem behaviorStep {settings : Slots.Entries} {rs : List Refinement} {name : I
     {choice : Option (Slots.Entries × Nat × SpecItem)} {noSt : Bool}
     {next : String × String × Check.Ty → M ModelInfo} {info}
     (ok : Passive pol) (model : Good (quiet a) settings) (spec : Good (quiet a) choice)
-    (action : ∀ u xs kind name, Good (quiet a u) xs →
-      Walks pol (quiet a u) (Check.behavior xs kind name))
-    (empty : ∀ xs rs, Good (quiet a) xs → Walks pol (quiet a) (Check.noStates xs rs))
+    (call : ∀ u e key, Good (quiet a u) e → Walks pol (quiet a u) (Check.callable e key))
     (run : (match choice with
       | some (ss,u,item) => Check.inUnit u (behavior ss "spec" item.name) >>= next
       | none => if noSt then noStates settings rs >>= next
@@ -3383,14 +3433,14 @@ theorem behaviorStep {settings : Slots.Entries} {rs : List Refinement} {name : I
     obtain ⟨xs,u,item⟩ := value
     obtain ⟨x,c,first,tail⟩ := bindRun run
     have good := Good.unpack (spec _ rfl)
-    exact ⟨x,c,Walks.inUnit ok (action u xs _ _ good.1) first,tail⟩
+    exact ⟨x,c,Walks.inUnit ok (behaviorActions good.1 (call u)) first,tail⟩
   | none =>
     dsimp only at run
     split at run
     · obtain ⟨x,c,first,tail⟩ := bindRun run
-      exact ⟨x,c,empty _ _ model first,tail⟩
+      exact ⟨x,c,stateless ok _ _ first,tail⟩
     · obtain ⟨x,c,first,tail⟩ := bindRun run
-      exact ⟨x,c,action 0 _ _ _ model first,tail⟩
+      exact ⟨x,c,behaviorActions model (call 0) first,tail⟩
 
 open Check (err settingKeys) in
 /-- The regular checker rejects contracts before resolving them, so

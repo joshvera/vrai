@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 127
+# F0019 expression induction, #440 checkpoint 128
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 128, behavior settings and stateless models
+
+`Ordinary.stateless` covers the settings and refinement restrictions,
+existing State structs and allocation of an empty State. The latter
+also covers a State name whose definition is not a struct.
+`Ordinary.behaviorActions` obtains support for init and next from the
+two successful settings lookups. `behaviorStep` now uses both proofs
+directly and needs only the supported callable interval. The generic
+callable path can still instantiate types and register methods.
+There are 22 open obligations.
 
 ### Checkpoint 127, model settings and spec selection
 
