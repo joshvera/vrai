@@ -2476,6 +2476,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   have sub := ValuePath.field (i := d) (n := n) child b' stored
   exact sub.scanned (c := {c with met := some (c.unit,s.lo,s.hi)}) roots regular free
 
+-- At a stored projection the receiver can retain two units of
+-- path slack. Its translation uses exactly the smaller scan budget.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after Γ c τ depth k y σ dst}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (k+5) Γ c τ)
+    (hit : c.wantAtRec c.unit s = some dst) (stored : c.resAtRec c.unit f.span = none)
+    (base : ProjectionBase c d b x y mid depth k σ)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ term, trAt (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term :=
+  (base.fromPath (mark := some (c.unit,s.lo,s.hi)) here
+    (.markedField (n := k+2) here.path hit stored) (by omega) go).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4318,6 +4331,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``componentBudget, ``fieldBudget,
     ``Visit.fieldBranch,
     ``Visit.projectStored, ``projectionBase, ``Visit.markedField,
+    ``ProjectionBase.fromPath,
     ``ValuePath.slotOverlap, ``Visit.slotPair, ``Visit.receiverPlain,
     ``ProjectionBase.selfValue, ``Visit.convertedSelfField,
     ``Visit.localBase, ``Visit.directBase,

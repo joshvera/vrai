@@ -2935,6 +2935,10 @@ A getter with a recorded destination descends with the caller's marker and two f
 
 Both stored fields and tuple components descend through conversion, projection and trAt. The control projects a component of a stored tuple field. The marked component and plain field spend five units together and reuse the original statement scan.
 
+## Checkpoint 277
+
+ProjectionBase.fromPath supplies tr and trAt from the same checked receiver run and the path-specific marker. It keeps the scanner budget separate from the expression path budget, including two units of slack at a let.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

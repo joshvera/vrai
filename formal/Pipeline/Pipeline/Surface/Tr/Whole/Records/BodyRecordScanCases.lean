@@ -231,6 +231,21 @@ theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
     c.wantAtRec c.unit x.sp = none := by
   exact nominalReceiver here selected base.run base.scan (by rw [Cx.checkTy,base.read,ty]; rfl)
 
+/-- Both projection forms check the base with no expected type.
+Use its recorded layout and keep the marker from the path for trAt. -/
+theorem ProjectionBase.fromPath {x v σ k mark}
+    (base : ProjectionBase c d b x v mid depth n σ)
+    (here : Visit rs (d+1) b e w raw mid result after fuel Γ c τ)
+    (path : ValuePath rs Γ {c with met := mark} d b x none k)
+    (fits : n ≤ k) (go : SmallerValues rs Φ Γ {c with met := mark} d) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} x σ := by
+  obtain ⟨i,p,m,ρ,dep,sub⟩ := here.operand (mark := mark) path base.run
+    (by rw [Cx.checkTy,base.read]; rfl) base.scan
+  have layout := base.layout
+  rw [here.finalState,sub.layout] at layout
+  cases layout
+  exact go (by omega) sub fits base.scan
+
 /-- The checker obtains self from the receiver slot, independent
 of the conversion marker at the enclosing projection. -/
 theorem ProjectionBase.selfInner {v σ mark}
