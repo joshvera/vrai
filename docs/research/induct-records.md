@@ -1477,6 +1477,15 @@ the row. The ordinary control proves agreement after later allocations.
 Recovering this origin for every selected row from whole-model history
 remains open.
 
+## Checkpoint 83
+
+`instGenericOrigin` follows the type-argument traversal and checks
+the instance cache in its output state. A miss discharges the origin
+from the current instantiation. A hit requires the origin of exactly
+the saved index at that state. The cache control uses an earlier
+successful instantiation, allowing its source span and depth to
+differ. A general account of cache origins is still needed.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

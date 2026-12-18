@@ -250,6 +250,24 @@ example {b m a z u v : Check.St} {id d depth k : Nat} {c : Cx}
   have published : FieldOrigin a id := .ordinary slot checked posted (.refl _)
   exact site.sameDeclaration ((published.later later).names decl)
 
+-- A specialization can be allocated while lowering the arguments.
+-- A hit at that point uses the row published by that earlier run.
+example {b z : Check.St} {id d : Nat} {key args sp item unit fs}
+    (found : b.genericStructs.get? key = some (item,unit))
+    (run : (Check.instGenericAt (d+2) key args sp).run b = .ok (.def_ id,z))
+    (prior : ∀ {tys m}, (args.mapM (Check.tyAt (d+1))).run b = .ok (tys,m) →
+      m.monoTypes.lookup (key,tys) = some (.def_ id) →
+      ∃ a k u priorSpan, a.monoTypes.lookup (key,tys) = none ∧
+        a.genericStructs.get? key = some (item,unit) ∧
+        (Check.instTysAt (k+1) key tys priorSpan).run a = .ok (.def_ id,u) ∧
+        BodyHistory.Pass.Tables u m)
+    (decl : z.types[id]!.kind = .struct fs) : (fs.map (·.name)).Nodup := by
+  apply FieldOrigin.names _ decl
+  apply instGenericOrigin found run
+  intro tys m lowered hit
+  obtain ⟨a,k,u,_,miss,source,checked,tables⟩ := prior lowered hit
+  exact .generic miss source checked tables
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1886,6 +1904,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``declarationRun, ``genericFieldNames,
     ``freshStructNames,
     ``FieldOrigin.names, ``FieldOrigin.later,
+    ``instStructOrigin, ``instGenericOrigin,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

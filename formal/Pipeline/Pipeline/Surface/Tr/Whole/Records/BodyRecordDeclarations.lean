@@ -179,4 +179,44 @@ theorem FieldOrigin.later {a : St} (origin : FieldOrigin b id) (tables : Tables 
   | ordinary slot checked posted later => exact .ordinary slot checked posted (later.trans tables)
   | generic miss found checked later => exact .generic miss found checked (later.trans tables)
 
+/-- A cache hit returns its saved index without touching the table.
+Only this branch needs the origin for a previously allocated row. -/
+theorem instStructOrigin {key : String} {tys : List Check.Ty} {sp : Span} {item unit}
+    (found : b.genericStructs.get? key = some (item,unit))
+    (run : (Check.instTysAt (d+1) key tys sp).run b = .ok (.def_ id,z))
+    (cached : b.monoTypes.lookup (key,tys) = some (.def_ id) → FieldOrigin b id) :
+    FieldOrigin z id := by
+  cases hit : b.monoTypes.lookup (key,tys) with
+  | none => exact .generic hit found run (.refl _)
+  | some t =>
+    rw [Check.instTysAt.eq_def] at run
+    dsimp only at run
+    obtain ⟨_,_,before,rest⟩ := bindRun run
+    cases before
+    simp only [hit] at rest
+    cases rest
+    exact cached hit
+
+/-- Lowering the written arguments can allocate a specialization
+before the outer request. Inspect the cache in the state returned by
+that very traversal. -/
+theorem instGenericOrigin {key : String} {args : List TypeExpr} {sp : Span} {item unit}
+    (found : b.genericStructs.get? key = some (item,unit))
+    (run : (Check.instGenericAt (d+2) key args sp).run b = .ok (.def_ id,z))
+    (cached : ∀ {tys m}, (args.mapM (Check.tyAt (d+1))).run b = .ok (tys,m) →
+      m.monoTypes.lookup (key,tys) = some (.def_ id) → FieldOrigin m id) :
+    FieldOrigin z id := by
+  rw [Check.instGenericAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨_,_,get,rest⟩ := bindRun run
+  cases get
+  simp only [found,pure_bind] at rest
+  split at rest
+  · contradiction
+  obtain ⟨tys,m,lowered,inst⟩ := bindRun rest
+  have safe : BodyHistory.Pass.Safe (args.mapM (Check.tyAt (d+1))) :=
+    fun lock r => BodyHistory.Pass.listMap fun t _ => (step (d+1)).tyAt t lock r
+  have same := ((safe.run (b := true) lowered).names rfl).2
+  exact instStructOrigin (same.symm ▸ found) inst (cached lowered)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
