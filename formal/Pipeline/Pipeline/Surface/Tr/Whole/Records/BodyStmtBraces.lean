@@ -265,6 +265,26 @@ theorem immediateField {a m : St} {x : Ident} {e : SExpr} {f : Check.Field}
   have dest := (compatibleBits accepted).mp source
   exact BodyRecords.DirectBits.ofImmediate site dest layout (by rw [dest,read,eq]) imm
 
+/-- When no conversion is recorded, the destination translator uses
+the field's source slot. The destination scan checks this exact pair. -/
+theorem nestedField {a m : St} {x : Ident} {e : SExpr} {f : Check.Field} {j}
+    (site : BodyRecords.ExplicitSite d 999 (j+2) c a m fs gs f f x e)
+    (layout : lay c.st layDepth f.ty = some σ)
+    (run : (Check.exprAt d e (some f.ty)).run b = .ok (v,z))
+    (record : b.record = true) (keep : TypeWrite.Survives c z e.sp)
+    (nested : natNested f.ty = true) (plain : c.wantAtRec c.unit e.sp = none)
+    (child : BodyExpr.Ready j .empty Γ c e σ) :
+    BodyRecords.Destination .empty Γ c (j+2) f f σ e := by
+  obtain ⟨src,read,_⟩ := TypeWrite.agreement run record keep
+  obtain ⟨sc,same,_,passed⟩ := site.passed
+  have typed : BodyLimits.typed sc e.sp = some src := by rw [same]; exact read
+  have empty : (sc.wantAtRec sc.unit e.sp).isNone = true := by
+    rw [same]; exact congrArg Option.isNone plain
+  simp only [BodyLimits.Failure.destinationRun,nested,empty,typed,Bool.and_self,↓reduceIte] at passed
+  obtain ⟨⟨⟩,checked,_⟩ := BodyLimits.splitRun passed
+  exact BodyRecords.nestedDestination nested plain read child
+    (BodyRecords.PartsAt.ofScan checked layout)
+
 /-- The selected explicit field uses its actual checker input, including
 all earlier row entries. Both name lookups pick the same declaration. -/
 def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Field)
@@ -275,7 +295,9 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     RowChecks i fs a pre u → BodyExpr.Frame c.st u Γ c →
     (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
     RowChecks i fs z rest m → TypeWrite.Survives c z e.sp → lay c.st layDepth val.ty = some τ →
-    BodyLimits.Failure.immediate c e = false → BodyRecords.PendingField .empty Γ c 999 k f f τ e
+    BodyLimits.Failure.immediate c e = false → ¬ BodyRecords.DirectBits f τ e →
+    (∀ v s, e = .mk (.bool v) s → c.wantAtRec c.unit s ≠ none) →
+    ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) → BodyExpr.Ready j .empty Γ c e τ
 
 theorem fieldValues {a m mid : St}
     (frame : BodyExpr.Frame st b Γ c)
@@ -304,11 +326,21 @@ theorem fieldValues {a m mid : St}
     intro _ pending
     exact (pending (immediateField site layout run child.recording keep imm)).elim
   | false =>
-    refine work bools site layout pos earlier child run later keep ?_ imm
-    rw [trace.expectedLayout]
-    rw [Cx.lay] at layout
-    split at layout <;> cases layout
-    assumption
+    intro leaf pending
+    have laid : lay c.st layDepth f.ty = some τ := by
+      rw [Cx.lay] at layout
+      split at layout <;> cases layout
+      assumption
+    have ready := work bools site layout pos earlier child run later keep
+      (trace.expectedLayout.trans laid) imm pending (fun v s eq plain => leaf v s eq plain rfl)
+    rw [imm,Bool.false_or]
+    split
+    · rename_i active
+      obtain ⟨nested,plain⟩ := Bool.and_eq_true_iff.mp active
+      obtain ⟨j,rfl,scan⟩ := site.value imm
+      exact nestedField site laid run child.recording keep nested
+        (Option.isNone_iff_eq_none.mp plain) (ready j rfl scan)
+    · exact ready
 
 theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
     (scan : RecordScan 999 k c fs gs base)

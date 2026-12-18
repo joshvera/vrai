@@ -1606,6 +1606,30 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       (.bv .unsigned .w16 (BitVec.ofNat 16 65535))) do
     throw <| IO.userError s!"immediate field sign, width or value changed {repr value}"
   IO.println "Checked signed and unsigned immediate fields at four fuel and rejected three"
+  let dest := Check.Ty.tuple [.nat,.int]
+  let natural := { pairSeed with
+    types := #[⟨"Pair",.variant [⟨"A",[]⟩,⟨"B",[⟨"ns",dest⟩,⟨"a",.bool⟩]⟩]⟩] }
+  let ns := read "ns" ⟨2290,2292⟩
+  let row := choice "B" [(⟨"ns",2286,2288⟩,some ns),first]
+  for (src,want) in [(Check.Ty.tuple [.nat,.nat],none),(.tuple [.int,.nat],some dest)] do
+    let .ok (_,input) := (Check.bind "ns" src).run natural
+      | throw <| IO.userError "could not bind the tuple field input"
+    let .ok (_,post) := (Check.exprAt 32 row none).run input
+      | throw <| IO.userError "tuple field with nested Nat failed to check"
+    let cx := (Cx.forCall post 0 "test" "test").bind "ns"
+    unless cx.tyAtRec 0 ns.sp == some src && cx.wantAtRec 0 ns.sp == want do
+      throw <| IO.userError "tuple field lost the distinction between widening and narrowing"
+    let .ok () := BodyLimits.Failure.visit 1000
+        ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some input⟩ 16 (.value row)
+      | throw <| IO.userError "nested Nat field failed to scan"
+    let env : TypedTLA.TyEnv := fun _ => none
+    let .ok term := tr 16 .empty (env.extend (cx.name "ns") (Front.tupTy [.int,.int])) cx row
+      | throw <| IO.userError "nested Nat field failed to translate"
+    let val := fun y => if y == cx.name "ns" then some (TypedTLA.Val.pair (.int 7) (.int 11)) else none
+    let .ok (.inr (.pair (.pair (.int 7) (.int 11)) (.bool false))) :=
+        TypedTLA.evalM elabCfg .empty val term.tm.e
+      | throw <| IO.userError "nested Nat field changed its tuple components"
+  IO.println "Checked named tuple fields with and without a recorded Nat conversion"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1858,6 +1882,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.fieldValues,
   ``BodyStmt.Braces.fieldSlots,
   ``BodyStmt.Braces.immediateField,
+  ``BodyStmt.Braces.nestedField,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

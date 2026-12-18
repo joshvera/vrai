@@ -789,7 +789,14 @@ two distinct field slots against a conflicting same-span pair.
 the bit-vector destination with the recorded sign and width. The records
 proof then builds the literal directly. A reversed named payload with
 signed −128 and unsigned 65535 takes four fuel and fails at three.
-Recursive base and non-immediate field translations remain open.
+
+For a nested `Nat` field without a recorded conversion, `nestedField`
+recovers the source type from the surviving write. The destination
+scan supplies the conversion for that source and declaration. The gate
+checks tuple widening without a conversion marker and narrowing with
+one. `Overrides` now asks only for smaller value translations, with
+both the ordinary and expected-type results in `BodyExpr.Ready`.
+The spread base still requires a recursive translation.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
