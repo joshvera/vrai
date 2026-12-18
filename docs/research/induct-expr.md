@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 293
+# F0019 expression induction, #440 checkpoint 294
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 294, replay marked projection leaves
+
+`ProjectionReplay` accepts the actual checker exit and a nested
+check from the same committed root. `directProjection` handles
+both self and local leaves for any incoming conversion marker and
+any retry budget covering the scan. `replayName` ties the resolution
+to the saved owner across the body and its finishing writes.
+15 obligations remain.
 
 ### Checkpoint 293, pay the actual interior conversion charge
 

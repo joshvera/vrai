@@ -257,4 +257,135 @@ theorem Enclosed.replayValue {g model kind} {mark : Option (Nat × Nat × Nat)}
     refine parts.convert source hit lay (bne_iff_ne.mpr same) ?_
     exact raw _ p (by simp [charge,hit]; omega) (.inr rfl)
 
+open BodyHistory.Pass (ResFrame)
+
+/-- A local path and a derived-field miss both finish their body
+with noteRes. The post-body recording protects the same owner. -/
+theorem Enclosed.replayName {g model d v z u sp r}
+    (atSite : Enclosed rs c (d+2) b x none)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (facts : VisitFacts b st c.unit)
+    (trace : Trace d b x none v z y a)
+    (later : BodyHistory.Pass.During z st)
+    (site : BodyLimits.site c x.sp = .ok ())
+    (note : (Check.noteRes sp r).run u = .ok ((),z))
+    (clean : ScanTrace.CleanName c sp) :
+    c.resAtRec c.unit sp = some r := by
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  obtain ⟨_,_,free⟩ := atSite.replayRead checked selected frame run site
+  have value : BodyLayout.ValueRun d b x none a := ⟨_,.inl run⟩
+  have same := (Prod.mk.inj (value.afterBody trace.body).2).2
+  have post := (facts.body trace.body).recording
+  have key := (((Lexical.step d).exprBodyAt _ _).run trace.body).2.trans frame.owner
+  have owner := Prod.mk.inj (BodyLayout.PathVisit.resOwner note)
+  have pre := (BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note
+  have active := pre.record.symm.trans post.1
+  have write : ResFrame.Wrote u z (if z.inMono || z.synthetic then some c.key else none)
+      (c.unit,sp.lo,sp.hi) r := by
+    rw [owner.2,← post.2,pre.cur]
+    split
+    · exact ResFrame.specialized note active (by assumption) (owner.1.symm.trans key)
+    · exact ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))
+  have recorded := ResolutionAt.ofWrite write (by rw [frame.finalState]; exact later.resolutions)
+    (fun plain => free (same.trans plain) _) clean
+  exact recorded.read ⟨post,key⟩ note
+
+/-- Fuel can exceed the scan by a step when a conversion marker
+already matches. Keep the actual checker exit for resolution writes. -/
+def ProjectionReplay (rs : BodyLimits.RequestRoots st) (b : St) (c : Cx)
+    (Γ : TyEnv) (Φ : FnTyEnv) (x : SExpr) : Prop :=
+  ∀ {i y a ρ j n k mark}, Enclosed rs c i b x none →
+    (Check.exprAt i x none).run b = .ok (y,a) → BodyHistory.Pass.During a st →
+    Front.lay c.st Front.layDepth y.ty = some ρ → Scanned j c n (.value x) → n ≤ k →
+    Ready k Φ Γ {c with met := mark} x ρ
+
+private theorem replayBound {v : Var} (bound : Γ v = some ρ) :
+    ∃ t, Tm.var (Φ := Φ) (Γ := Γ) v = .ok ⟨ρ,t⟩ := by
+  unfold Tm.var
+  split <;> rename_i h <;> rw [bound] at h <;> cases h
+  exact ⟨_,rfl⟩
+
+theorem ReplayOperand.directProjection {g model}
+    (direct : BodyRecords.DirectOperand b x)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (facts : VisitFacts b st c.unit) : ProjectionReplay rs b c Γ Φ x := by
+  cases direct with
+  | @self s =>
+    intro i y a ρ j n k mark atSite run later layout scan room
+    apply readyOfValue (by simp [_root_.Surface.Expr.k])
+    apply atSite.replayValue checked selected frame run layout scan room
+    intro m fuel enough skip
+    obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+    have raw := trace.body
+    cases d with
+    | zero => rw [Check.exprBodyAt] at raw; contradiction
+    | succ d =>
+      obtain ⟨v,σ,name,lay,bound⟩ := frame.selfPresent (Δ := Γ) raw (fun _ _ h => h)
+      rw [frame.finalState,trace.resultEq] at layout
+      cases lay.symm.trans layout
+      obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
+      obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
+      have paid := (BodyLimits.Failure.valueSite ok).2
+      rw [eq] at paid
+      change charge c s < n at paid
+      obtain ⟨l,rfl⟩ : ∃ l, fuel = l+1 := ⟨fuel-1,by omega⟩
+      rcases skip with plain | rfl
+      · exact ⟨_,receiver (cx := {c with met := m}) plain name bound⟩
+      let cx := {c with met := some (c.unit,s.lo,s.hi)}
+      have same : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+      change cx.self = some v at name
+      change ∃ t, tr (l+1) Φ Γ cx _ = .ok ⟨_,t⟩
+      rw [tr]
+      simp only [same,Bool.false_eq_true,↓reduceIte,name]
+      split <;> exact replayBound bound
+  | @path p s seen =>
+    intro i y a ρ j n k mark atSite run later layout scan room
+    apply readyOfValue (by simp [_root_.Surface.Expr.k])
+    apply atSite.replayValue checked selected frame run layout scan room
+    intro m fuel enough skip
+    obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+    obtain ⟨name,t,info,seg,hit⟩ := seen
+    have raw := trace.body
+    have step : r.ty = t ∧ (Check.noteRes p.span (.local_ name.text)).run b = .ok ((),z) := by
+      cases d with
+      | zero => rw [Check.exprBodyAt] at raw; contradiction
+      | succ d =>
+        rw [Check.exprBodyAt.eq_def] at raw
+        exact BodyRecords.localPathRun seg hit raw
+    obtain ⟨paid,clean⟩ := PathForm.paid (.simple (p := p)) scan
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
+    obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
+    have site := (BodyLimits.Failure.valueSite ok).1
+    rw [eq] at site
+    have res := atSite.replayName checked selected frame facts trace
+      ((BodyRecords.bodyInterval trace).trans later) site step.2 clean
+    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
+    obtain ⟨v,σ,read,lay,bound⟩ := frame.scope.visible _ _ _ hit
+    rw [trace.resultEq] at layout
+    rw [← step.1] at lay
+    cases lay.symm.trans layout
+    let cx := {c with met := m}
+    have path : tr (l+2) Φ Γ cx (.mk (.path p) s) = trPath (l+1) Φ Γ cx p.span s := by
+      rw [tr]
+      rcases skip with plain | rfl
+      · change cx.wantAtRec cx.unit s = none at plain
+        rw [plain]
+      have same : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+      simp only [same,Bool.false_eq_true,↓reduceIte]
+      split <;> rfl
+    change cx.resAtRec cx.unit p.span = some (.local_ name.text) at res
+    change ∃ t, tr (l+2) Φ Γ cx _ = .ok ⟨_,t⟩
+    rw [path,trPath]
+    simp only [Cx.res,res,Bind.bind,Except.bind,Pure.pure,Except.pure]
+    rcases read with found | ⟨miss,eq,self⟩
+    · change cx.locals.lookup name.text = some v at found
+      rw [found]; exact replayBound bound
+    change cx.locals.lookup name.text = none at miss
+    change cx.self = some v at self
+    rw [miss]
+    simp only [Cx.receiverFor,eq,beq_self_eq_true,↓reduceIte,self]
+    exact replayBound bound
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
