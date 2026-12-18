@@ -65,7 +65,7 @@ theorem Walks.mapOfAt {key value : SExpr}
     case' h_1 =>
       split
       · apply Walks.scope ok
-        apply Walks.bind (domain _ _ (groups _ (.head _)).takeBinder_mk)
+        apply Walks.bind (domain _ _ (groups _ (.head _)).takeBinder_mk.2)
         intro t
         apply Walks.bind (Walks.notePat ok _ t)
         intro _

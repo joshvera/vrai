@@ -99,7 +99,7 @@ theorem Walks.bindersAt (ok : Passive policy) (src : Good k bs)
   apply Walks.bind
   · apply Walks.loop
     rintro ⟨pat,dom,pos⟩ mem ⟨tys,parts⟩
-    have input := (src _ mem).takeBinder_mk
+    have input := (src _ mem).takeBinder_mk.2
     cases dom <;> dsimp only
     case' in_ e => apply Walks.bind (value e input.takeDomain_in_)
     case' type t => apply Walks.bind (listed t input.takeDomain_type)
