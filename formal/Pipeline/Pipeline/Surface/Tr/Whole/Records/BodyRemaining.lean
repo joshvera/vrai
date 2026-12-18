@@ -9,14 +9,14 @@ open _root_.Surface
 open BodyLimits (ScanCx Problem budget site)
 open BodyLimits.Failure (visit charge)
 
-inductive PendingForm : ExprKind → Prop where
-  | call : PendingForm (.call f args)
-  | method : PendingForm (.method x m args)
-  | field : PendingForm (.field x f)
-  | setOf : PendingForm (.setOf x bs filter)
-  | seqOf : PendingForm (.seqOf x bs filter)
-  | mapOf : PendingForm (.mapOf key value bs)
-  | quant : PendingForm (.quant q bs body)
+inductive CompoundForm : ExprKind → Prop where
+  | call : CompoundForm (.call f args)
+  | method : CompoundForm (.method x m args)
+  | field : CompoundForm (.field x f)
+  | setOf : CompoundForm (.setOf x bs filter)
+  | seqOf : CompoundForm (.seqOf x bs filter)
+  | mapOf : CompoundForm (.mapOf key value bs)
+  | quant : CompoundForm (.quant q bs body)
 
 inductive NonValue : ExprKind → Prop where
   | if_ : NonValue (.if_ x b none)
@@ -47,7 +47,7 @@ theorem remainingValue {k : ExprKind} (more : ∀ t, ¬ BodyLimits.Failure.Leaf 
     (member : ¬ ∃ a b, k = .binary .in_ a b)
     (path : ¬ ∃ pos, PathVisit.Form k pos)
     (record : ¬ ∃ p ts fs b, k = .struct p ts fs b) :
-    PendingForm k ∨ NonValue k := by
+    CompoundForm k ∨ NonValue k := by
   cases k with
   | bool => exact False.elim (more _ .boolean)
   | int => exact False.elim (more _ .integer)

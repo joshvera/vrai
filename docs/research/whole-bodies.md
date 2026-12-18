@@ -463,12 +463,27 @@ exhausts its budget. At five the failure moves to the spread base.
 [remainingValue](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRemaining.lean)
 exhausts the expression syntax. After the common site and budget
 checks, seven forms used outside their value context give a missing
-record. The recursive value cases still to classify are calls, methods,
-field access, set, sequence and map comprehensions, and quantifiers.
+record. The other cases all have rules for their local failures and
+recursive visits.
+
+[Requirements](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRequirements.lean)
+describes possible local results, reasons for refusal and required
+children using the source and its recordings. A child can be required
+without running it. [valueAccounts](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCompound.lean)
+proves that a successful scan excludes every local issue and visits
+each required child successfully. A failure identifies a local issue
+or a child with the same error and the same checked state.
+
+Fields, calls and methods follow resolution at the name span. A first
+recursive call still needs the body, while an installed signature
+checks the packed argument and result layouts. Set, sequence and map
+comprehensions and quantifiers share the binder traversal. Its type
+probes retain range endpoint owners. An empty sequence stops the
+fold before the next binder, projection or filter.
 
 `OpenVisit` keeps the failed leaf of each such path with its original
-diagnostic. The remaining leaves are the seven pending value forms,
-missing records and the first failing statement of a nested block.
+diagnostic. The remaining leaves are missing records and the first
+failing statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRemaining
+import Pipeline.Surface.Tr.Whole.Records.BodyCompound
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
 /-! F0019, #440. Follow the failing job across action calls, argument
@@ -33,6 +33,9 @@ inductive ChildEdge : Nat → Child → Nat → Child → Prop where
       ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
   | record (edge : RecordVisit.Edge c (valueBudget c n s) s path rows base child) :
       ChildEdge (d+1) (.job c n (.value (.mk (.struct path args rows base) s))) d child
+  | compound (form : CompoundForm k) (need : (Requirements.forValue c n s k).needs child)
+      (same : child.state = c.st) :
+      ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
   | returned {e : Expr} (plain : directValue e.k = true) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
@@ -63,6 +66,9 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
   | record (why : RecordVisit.Issue c (valueBudget c n s) s path rows z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk (.struct path args rows base) s))) c z t
+  | compound {c : ScanCx} (form : CompoundForm k)
+      (why : (Requirements.forValue c n s k).issue z (.limit t)) :
+      ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
   | conversion {c : ScanCx} {e : Expr} (nested : natNested ty = true)
       (raw : (c.wantAtRec c.unit e.sp).isNone = true)
       (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
@@ -93,8 +99,9 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
       Frontier err (i+1) (.job cx fuel (.value (.mk (.struct path args rows base) s)))
   | nonValue {cx : ScanCx} (form : NonValue k) (kind : err.kind = .missingRecord)
       (loc : Located cx s err) : Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
-  | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (pending : PendingForm x.k) :
-      Frontier err (i+1) (.job cx fuel (.value x))
+  | compound {cx : ScanCx} (form : CompoundForm k) (kind : err.kind = .missingRecord)
+      (loc : Located cx z err) (why : (Requirements.forValue cx fuel s k).issue z .missingRecord) :
+      Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
   | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
   | statement (prior : Cleared i cx (fuel+1) mode before)
@@ -142,6 +149,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
   | entry edge => exact edge.passes ok
   | member edge => exact edge.passes ok
   | record edge => exact edge.passes ok
+  | compound form need _ => exact (Requirements.passed form ok).2 _ need
   | path form edge => exact edge.passes form ok
   | operand form edge => exact edge.passes form ok
   | returned plain =>
@@ -161,6 +169,7 @@ theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.s
   | entry edge => exact edge.state
   | member edge => exact edge.state
   | record edge => exact edge.state
+  | compound _ _ same => exact same
   | path _ edge => exact edge.state
   | operand _ edge => exact edge.state
   | branch edge => cases edge <;> rfl
@@ -184,6 +193,7 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | literal why => exact why.rejects ok
   | member why => exact why.rejects ok
   | record why => exact why.rejects ok
+  | compound form why => exact (Requirements.passed form ok).1 _ _ why
   | path form why => exact why.rejects form ok
   | operand form why => exact why.rejects form ok
   | dispatch why => exact why.rejects ok
@@ -345,8 +355,17 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
         rw [eq] at why
         exact localFault loc eq (.record why)
       exact .up (.record edge) (go _ edge.state err)
-    rcases remainingValue more.more form literal operand member path record with pending | nonValue
-    · exact .inr ⟨_,_,.here,.value more pending,bad⟩
+    rcases remainingValue more.more form literal operand member path record with compound | nonValue
+    · obtain ⟨k,s⟩ := x
+      change CompoundForm k at compound
+      have a := Requirements.valueAccounts (d := d) (s := s) compound more.clean more.room
+      rcases a.bad bad with ⟨_,loc,why,kind⟩ | ⟨_,edge,st,err⟩
+      · rcases kind with miss | ⟨_,eq⟩
+        · rw [miss] at why
+          exact .inr ⟨_,_,.here,.compound compound miss loc why,bad⟩
+        rw [eq] at why
+        exact localFault loc eq (.compound compound why)
+      exact .up (.compound compound edge st) (go _ st err)
     obtain ⟨k,s⟩ := x
     change NonValue k at nonValue
     obtain ⟨loc,miss⟩ := nonValue.missing more.clean more.room bad
