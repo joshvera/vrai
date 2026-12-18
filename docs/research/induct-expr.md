@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 386
+# F0019 expression induction, #440 checkpoint 387
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 387, terminal atom translation at an atom row
+
+`ConstantPath.atomReady` combines the two slot proofs with the
+paid name lookup, absence of opaque types and `atomTerm`. It proves
+both value and typed translation given the final atom declaration.
+Deriving that row from the checker table remains inside `constReplay`.
+There are 13 open obligations.
 
 ### Checkpoint 386, nominal assignment slots
 

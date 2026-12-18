@@ -1286,6 +1286,41 @@ open BodyLayout.ConstantRows
 open BodyLayout.PathVisit (home)
 open BodyLimits.Failure (charge)
 
+/-- At an atom row the recorded slot has precisely the literal's
+layout. The name and expression spans are paid separately. -/
+theorem atomReady {g : Graph} {model key : String} {h : History g model st}
+    {phase : Phases h} {item : Check.ConstDef} {q : BodyLimits.ScanCx}
+    {i job mark tid idx label labels} {raw : V}
+    (visit : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (ty : raw.ty = .def_ tid)
+    (note : (Check.noteRes p.span (.atom tid idx)).run (entering visit.before item) = .ok ((),z))
+    (source : ConstantSource q s visit.result.ty) (read : RecordedLayout q s τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ())
+    (row : st.types[tid]? = some ⟨label,.atoms labels⟩) :
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.path p) s) τ := by
+  have hit := atomRead visit selected assigned caller state name unit trace note scan
+  obtain ⟨stored,plain⟩ := source.nominal trace ty (BodyLimits.Failure.valueSite scan).1
+  have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
+    (BodyLayout.PathVisit.Issue.spent h).rejects .plain scan
+  change n - charge q s - 1 ≠ 0 at room
+  simp [charge,plain] at room
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  let cx := {q.toCx with met := mark, locals := [], self := none}
+  have visible : st.opaqueTys.contains tid = false := by rw [Pass.noOpaque h]; rfl
+  obtain ⟨layout,term⟩ := atomTerm (cx := cx) (p := p) (sp := s) (k := k)
+    (Φ := Φ) (Γ := Γ) plain hit visible row
+  unfold RecordedLayout at read
+  rw [stored] at read
+  change Front.lay q.st Front.layDepth (.def_ tid) = some τ at read
+  rw [state,layout] at read
+  cases read
+  exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,term⟩
+
 /-- Replay a direct alias in the assignment environment. The only
 remaining translation is the target's smaller destination scan. Its
 committed type has the layout of the alias, even across a conversion. -/
