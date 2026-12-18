@@ -736,6 +736,17 @@ example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
     rw [name]; rfl
   all_goals rw [name]; decide
 
+-- A fallback may have a different key from the primary method.
+example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {key k ps t d r f args s v}
+    (selected : BodyLimits.roots st = .ok rs)
+    (action : st.callables.get? key = some (.action ps t))
+    (run : (Check.selfCallAt d r f k args s).run b = .ok (some v,z))
+    (later : BodyHistory.Pass.During z st) : k ≠ key := by
+  have unique := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  obtain ⟨_,_,ne,_⟩ := ValueDispatch.selfCall unique.order action run later
+  exact fun eq => ne (congrArg Check.Res.fn eq)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2474,6 +2485,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueDispatch.exclude, ``genericAgreement,
     ``LocalConflict.remaining,
     ``ValueDispatch.direct, ``directAgreement,
+    ``ValueDispatch.selfCall,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

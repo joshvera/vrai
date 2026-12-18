@@ -2003,6 +2003,14 @@ steps_to. It leaves Some, Option::Some and both Rational constructors
 open because the value checker can return without a resolution write
 at those spellings. The method case is separate.
 
+## Checkpoint 142
+
+`ValueDispatch.selfCall` follows the fallback method’s own callable
+read through argument checking and the reference edge to the exact
+member note. The selected action cannot have that key. The continuation
+lemma keeps this write when the method checker returns the fallback
+value and rejects a missing fallback.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

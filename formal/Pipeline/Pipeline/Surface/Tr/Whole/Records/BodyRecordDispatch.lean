@@ -233,4 +233,50 @@ theorem directAgreement {rs : BodyLimits.RequestRoots sc.st} {loc ps t}
     exact ValueDispatch.direct (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order
       action maps enabled steps someName option rational fromInt
 
+/-- Fallback method selection consults a second key. A successful
+self-call reads that key as a function before checking the arguments. -/
+theorem ValueDispatch.selfCall {r : V} {f : Ident} {k : String} {ps t}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    {b v z} (run : (Check.selfCallAt d r f k args s).run b = .ok (some v,z))
+    (later : During z st) :
+    ∃ a, Progress true b a ∧ Res.fn k ≠ .fn key ∧
+      (Check.noteRes f.span (.fn k)).run a = .ok ((),z) := by
+  cases d with
+  | zero => rw [Check.selfCallAt] at run; contradiction
+  | succ d =>
+    have frame := (((Pass.step (d+1)).selfCallAt _ _ _ _ _).progress
+      (b := true) run).during.calls.trans later.calls
+    rw [Check.selfCallAt.eq_def] at run
+    obtain ⟨_,_,start,rest⟩ := bindRun run
+    cases start
+    split at rest
+    case h_2 => cases rest
+    rename_i params ret hit
+    split at rest
+    · cases rest
+    obtain ⟨_,_,actuals,post⟩ := bindRun rest
+    obtain ⟨_,_,ref,next⟩ := bindRun post
+    obtain ⟨_,_,note,done⟩ := bindRun next
+    cases done
+    have first := ((Pass.step d).callArgsAt _ _ _ _).progress (b := true) actuals
+    exact ⟨_,first.trans ((Pass.Safe.addRef _).progress ref),
+      distinct frame unique action hit,note⟩
+
+private theorem viaSelf {r : V} {f : Ident} {k : String} {ps t} {next : Option V → M V}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (missing : ∀ {b z v}, (next none).run b ≠ .ok (v,z))
+    (found : ∀ x, next (some x) = pure x) :
+    Writes st key f.span (Check.selfCallAt d r f k args s >>= next) := by
+  intro b v z run later
+  obtain ⟨out,_,test,rest⟩ := bindRun run
+  cases out with
+  | none => exact (missing rest).elim
+  | some x =>
+    rw [found] at rest
+    cases rest
+    obtain ⟨_,pre,ne,note⟩ := ValueDispatch.selfCall unique action test later
+    exact ⟨_,_,pre,ne,note⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
