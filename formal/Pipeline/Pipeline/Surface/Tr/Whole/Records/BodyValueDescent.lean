@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyActionPredicate
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeInputs
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -166,9 +166,9 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
       (notPredicate : ¬ ActionPredicate.Form kind)
       (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
       Remaining c cap j leaf
-  | probe {e k n child} (lt : k < cap) (origin : ActionPredicate.Origin c e)
-      (run : ActionPredicate.Probe c e) (edge : DispatchChild c n e child)
-      (path : ChildPath k child j leaf) : Remaining c cap j leaf
+  | probe {e k n} (lt : k < cap) (origin : ActionPredicate.Origin c e)
+      (run : ActionPredicate.Probe c e) (miss : BodyLimits.Failure.boundKey c e = none)
+      (path : ChildPath k (.job c n (.value e)) j leaf) : Remaining c cap j leaf
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
       (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
@@ -246,7 +246,12 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
     · obtain ⟨_,_,_,lt,step⟩ := ActionPredicate.reduce predicate ok path gap
       rcases step with ⟨origin,run,tail⟩ | ⟨hit,tail⟩
       · obtain ⟨_,_,_,rfl,rfl,edge,rest⟩ := run.dispatch tail gap
-        exact .probe (Nat.lt_of_succ_le (Nat.le_trans (Nat.le_of_lt lt) le)) origin run edge rest
+        have smaller := Nat.lt_of_succ_lt lt
+        have below := Nat.lt_of_lt_of_le smaller le
+        rcases run.follow edge rest gap with ⟨miss,more⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
+        · exact .probe below origin run miss more
+        · exact next smaller val more
+        exact .callee below target more
       exact next lt hit tail
     cases path with
     | here => exact .lookup ok rfl length predicate (ok.lookup hc gap bad)
