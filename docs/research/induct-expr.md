@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 167
+# F0019 expression induction, #440 checkpoint 170
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,31 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 170, set and sequence visit coverage
+
+`VisitGap.noDirect` excludes the sequence and set cases of
+`VisitPath.argument`, including `Slot.member` when translation
+jumps to a set entry. `Anchored.memberElement` recovers the
+intermediate container from the checker order before applying the
+set element proof. There are 19 open obligations.
+
+### Checkpoint 169, sequence and set elements
+
+`Anchored.elements` uses the shared collection walk to take a
+descendant through either parent exit. The sequence and set cases
+recover the actual schedule from the checker body. The position
+excludes an empty list and `VisitPath.argument` supplies the
+successful child check. There are 19 open obligations.
+
+### Checkpoint 168, collection seed preservation
+
+`ListPosition.keep` compares the recorded position with the successful
+schedule. The seed's descendants survive the entire loop because a
+fresh check cannot use the cached index. For a later element, the
+seed must be at a different index, so its check preserves the input
+slot and recording flag. Conflicting seed choices contradict the
+same search result. There are 19 open obligations.
 
 ### Checkpoint 167, collection loop preservation
 

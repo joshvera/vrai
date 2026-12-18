@@ -186,6 +186,22 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
       (order : MemberOrder d b l r j a t u hint) :
       DirectParent rs c d u r hint
+  | seqElement {xs b sp w n j a t v z}
+      (parent : ValuePath rs c (d+4) b (.mk (.seq xs) sp) w n)
+      (pos : ListPosition d xs b (seqWant w) j a t)
+      (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+      DirectParent rs c d a xs[j]! t
+  | setElement {xs b sp w n j a t v z}
+      (parent : ValuePath rs c (d+4) b (.mk (.set xs) sp) w n)
+      (pos : ListPosition d xs b (setWant w) j a t)
+      (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+      DirectParent rs c d a xs[j]! t
+  | memberElement {l xs p b sp w n i s q u hint j a t v z}
+      (parent : ValuePath rs c (d+4+4) b (.mk (.binary .in_ l (.mk (.set xs) p)) sp) w n)
+      (order : MemberOrder (d+4) b l (.mk (.set xs) p) i s q u hint)
+      (pos : ListPosition d xs u (setWant hint) j a t)
+      (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+      DirectParent rs c d a xs[j]! t
 
 section Membership
 open BodyHistory
@@ -336,23 +352,6 @@ theorem Anchored.memberContainer
 
 end Membership
 
-theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
-  intro edge
-  cases edge with
-  | single parent form scan => exact gap.single parent form scan
-  | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
-  | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
-  | indexKey parent base dom =>
-    exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
-  | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
-  | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
-  | memberBound parent order pos =>
-    exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
-  | probe parent order =>
-    exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
-  | container parent order =>
-    exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
-
 section Lists
 open BodyHistory BodyHistory.Slots BodyLayout.Operand
 variable {xs : List SExpr} {pre : Option (Nat × V)} {is : List Nat} {i j : Nat}
@@ -444,6 +443,130 @@ theorem StepPosition.keep {n m post} (pos : StepPosition d xs pre b is w j a t)
       cases same
       exact ih rest (List.nodup_cons.mp unique).2 slot room (fun _ mem => apart _ (List.mem_cons_of_mem _ mem)) h active
 
+/-- A contextual collection has no seed. Without a context, the
+deterministic search cannot both fail and select an index. -/
+private theorem NoSeed.excludes (order : NoSeed xs none b)
+    (pick : (seedIndex xs (List.range xs.length)).run b = .ok (some i,b)) : False := by
+  rcases order with bad | empty
+  · exact bad rfl
+  rw [pick] at empty
+  cases empty
+
+theorem ListPosition.keep {n m post} (pos : ListPosition d xs b w j a t)
+    (plan : Schedule d xs b ty z w) (slot : Nested d a xs[j]! t x post)
+    (room : Room x.sp (xs.forM fun e => BodyLimits.Occurrence.visit n (.expr e)) 1)
+    (h : State (focus m x.sp) b) (active : b.record = true) :
+    State (save (focus m x.sp) post) z ∧ Snapshot (focus m x.sp) post := by
+  obtain ⟨here,apart⟩ := (pos.isolate slot).2 room
+  cases pos with
+  | direct order loop =>
+    cases plan with
+    | seed pick => exact (order.excludes pick).elim
+    | direct _ steps => exact loop.keep steps List.nodup_range slot here apart h active
+  | first pick =>
+    cases plan with
+    | direct order => exact (order.excludes pick).elim
+    | seed other seed _ steps =>
+      rw [pick] at other
+      cases other
+      obtain ⟨saved,snap⟩ := slot.keep h active here seed
+      refine ⟨steps.preserve ?_ saved,snap⟩
+      intro i mem fresh
+      exact child.expr (d := n) fun _ => apart i mem (Ne.symm (fresh _ _ rfl))
+  | later pick seed loop =>
+    cases plan with
+    | direct order => exact (order.excludes pick).elim
+    | seed other first _ steps =>
+      rw [pick] at other
+      cases other
+      rw [seed] at first
+      cases first
+      refine loop.keep steps List.nodup_range slot here apart ?_
+        ((((Pass.step d).exprAt _ _).run (b := true) seed).record.trans active)
+      refine ((Slots.step d).exprAt _ _ ?_ h seed).1
+      exact child.expr (d := n) fun _ => apart _ ((seedIndexRun pick).2 _ rfl)
+        (loop.freshAt.2 _ _ rfl)
+
+/-- The parent check determines the inference schedule. The child
+visit supplies its own successful run, as in VisitPath.argument. -/
+theorem Anchored.elements {kind want}
+    (parent : Anchored rs c (d+4) b (.mk kind sp) w)
+    (form : Elements kind xs) (pos : ListPosition d xs b want j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z))
+    (schedule : ∀ {y u}, (Check.exprBodyAt (d+2) (.mk kind sp) w).run b = .ok (y,u) →
+      ∃ ty, Schedule d xs b ty u want) :
+    Enclosed rs c d a xs[j]! t := by
+  refine parent.descend (fun _ => ⟨_,_,checked⟩) ?_
+  intro full f post slot
+  apply encloseEither full
+    (sites := fun n => xs.forM fun e => BodyLimits.Occurrence.visit n (.expr e))
+    (by cases form <;> (rintro (_|i) s out miss <;> cases miss <;> rfl))
+    (fun n => form.walks n) (fun n => (pos.isolate (n := n) slot).1)
+  intro n m y u h active room body
+  obtain ⟨_,plan⟩ := schedule body
+  exact pos.keep plan slot room h active
+
+theorem Anchored.seqElement
+    (parent : Anchored rs c (d+4) b (.mk (.seq xs) sp) w)
+    (pos : ListPosition d xs b (seqWant w) j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+    Enclosed rs c d a xs[j]! t := by
+  refine parent.elements .seq pos checked ?_
+  intro y u body
+  cases xs with
+  | nil => have := pos.index; simp at this
+  | cons x xs =>
+    obtain ⟨_,_,eq,_,plan⟩ := seqRun body
+    cases eq
+    exact ⟨_,plan⟩
+
+theorem Anchored.setElement
+    (parent : Anchored rs c (d+4) b (.mk (.set xs) sp) w)
+    (pos : ListPosition d xs b (setWant w) j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+    Enclosed rs c d a xs[j]! t := by
+  refine parent.elements .set pos checked ?_
+  intro y u body
+  cases xs with
+  | nil => have := pos.index; simp at this
+  | cons x xs =>
+    obtain ⟨_,_,eq,_,plan⟩ := setRun body
+    cases eq
+    exact ⟨_,plan⟩
+
+/-- A bit-vector membership translation can jump directly to a set
+entry. The checker still runs the complete set literal. -/
+theorem Anchored.memberElement {l p i s q hint}
+    (parent : Anchored rs c (d+4+4) b (.mk (.binary .in_ l (.mk (.set xs) p)) sp) w)
+    (order : MemberOrder (d+4) b l (.mk (.set xs) p) i s q u hint)
+    (pos : ListPosition d xs u (setWant hint) j a t)
+    (checked : (Check.exprAt d xs[j]! t).run a = .ok (v,z)) :
+    Enclosed rs c d a xs[j]! t :=
+  (parent.memberContainer order).anchored.setElement pos checked
+
 end Lists
+
+theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
+  intro edge
+  cases edge with
+  | single parent form scan => exact gap.single parent form scan
+  | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
+  | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
+  | indexKey parent base dom =>
+    exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
+  | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
+  | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
+  | memberBound parent order pos =>
+    exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
+  | probe parent order =>
+    exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
+  | container parent order =>
+    exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
+  | seqElement parent pos checked =>
+    exact gap.missing ((gap.parents (by omega) parent).seqElement pos checked).anchored
+  | setElement parent pos checked =>
+    exact gap.missing ((gap.parents (by omega) parent).setElement pos checked).anchored
+  | memberElement parent order pos checked =>
+    exact gap.missing ((gap.parents (by omega) parent).memberElement order pos checked).anchored
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
