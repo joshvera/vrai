@@ -3761,6 +3761,30 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
   IO.println "Checked that require-let observes None and an action let only binds the name"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "act" }
+  let arm := fun (i : Nat) =>
+    let s : Span := ⟨i,i+1⟩
+    let p := Pattern.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+    let result := _root_.Surface.Expr.mk (.path ⟨[⟨"x",i+5,i+6⟩],i+5,i+6⟩) ⟨i+5,i+6⟩
+    _root_.Surface.Expr.mk (.match_ (.mk (.bool false) ⟨i-8,i-3⟩)
+      [.mk p result ⟨i,i+6⟩]) ⟨i-14,i+8⟩
+  let tail : SExpr := .mk (.if_ (.mk (.bool true) ⟨4450,4454⟩)
+    (.mk [] (arm 4471) ⟨4456,4480⟩) (some (arm 4500))) ⟨4447,4508⟩
+  let body := _root_.Surface.Block.mk [] tail ⟨4446,4509⟩
+  let .ok ((),first) := (Check.stepBlock body .bool).run start
+    | throw <| IO.userError "conditional action failed"
+  let .ok ((),second) := (Check.stepBlock body .bool).run
+      { first with within := some "inst", inMono := true }
+    | throw <| IO.userError "specialized conditional action failed"
+  for i in [4471,4500] do
+    unless first.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding) &&
+        second.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding) &&
+        second.patternRoles.get? (some "inst",0,i,i+1) == some (.bool,.binding) do
+      throw <| IO.userError s!"lost action branch or owner at {i}"
+  IO.println "Checked both action branches and their pattern owners under repeated syntax"
+
+#eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
   let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
@@ -4333,6 +4357,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.LocalChecks.probe,
   ``BodyStmt.Guard.Observed.LocalChecks.actionLine,
   ``BodyStmt.Guard.Observed.LocalChecks.actionBlock,
+  ``BodyStmt.Guard.Observed.LocalChecks.stepMatch,
+  ``BodyStmt.Guard.Observed.LocalChecks.actionTail,
+  ``BodyStmt.Guard.Observed.LocalChecks.action,
+  ``BodyStmt.Guard.Observed.ordinaryBlock,
+  ``BodyStmt.Guard.Observed.aroundOrdinary,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

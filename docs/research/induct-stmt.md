@@ -1180,7 +1180,12 @@ list and the terminal step. `actionLine` retains the guard pattern visit
 for `require let`, visits only the argument for `one_of`, and keeps the
 probe effects on both the action and value paths. With the same `None`
 pattern on an Option argument, the guard records a constructor and an
-ordinary let binds a local name. The terminal step remains a child call.
+ordinary let binds a local name. `LocalChecks.actionTail` derives the
+terminal step by induction on checker depth, including choice bodies,
+conditionals and every scoped match arm. `aroundOrdinary` now needs
+only `Specialized` for the other jobs, in addition to final table support
+and the setup and lowering intervals. The control checks both sides of
+a constant conditional and repeats their syntax under a new owner.
 
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
