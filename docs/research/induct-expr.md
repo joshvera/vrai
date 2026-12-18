@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 138
+# F0019 expression induction, #440 checkpoint 139
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 139, ordinary recording from recursive checks
+
+`BodyExprRecording` joins the temporal and fairness traversal to
+`RecordingFrame.Rules.ofChecks`. The same `Intrinsic` hypothesis covers
+integer endpoints, constant initializers, block expressions, formula
+operands and type annotations. Its fuel bound accounts for both
+outer expression checks. `FairBranches` is the full-depth action
+entry used by a lifted fairness closure.
+
+`fallbackWrites` proves `SkippedWrites` and `BooleanFallback` together
+from those two inputs under selection. Both inputs still need proofs.
+The sketch retains all 22 named obligations until the inputs are
+discharged.
 
 ### Checkpoint 138, temporal calls and syntax
 
