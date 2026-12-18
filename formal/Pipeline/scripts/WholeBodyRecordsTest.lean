@@ -2265,6 +2265,15 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   intro _ ps sig
   exact ⟨fun absent => (absent direct).elim,invoke sig⟩
 
+-- A getter uses tr on its receiver, so no trAt charge intervenes.
+example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key}
+    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (hit : c.resAtRec c.unit f.span = some (.fn key)) :
+    BodyLimits.Scanned d (BodyStmt.scanCx c) n (.value e) :=
+  ((fieldResolution scan).2.1 plain hit).1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3920,6 +3929,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
+    ``fieldResolution,
     ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
     ``booleanArms,
     ``valueRoom, ``scannedSelf,

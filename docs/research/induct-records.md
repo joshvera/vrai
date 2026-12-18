@@ -2824,6 +2824,13 @@ frame argument rules out a conversion there too. Stored and
 derived projections now exclude the same scope-bound operands.
 For a direct getter receiver only inlining remains.
 
+## Checkpoint 261
+
+Moved the existing field resolution split and `fieldCallScan` into
+`BodyRecordLocalScan` so path descent can use the same recorded key as
+field dispatch. A control extracts the receiver scan at one less unit
+without assuming the receiver is a direct read.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
