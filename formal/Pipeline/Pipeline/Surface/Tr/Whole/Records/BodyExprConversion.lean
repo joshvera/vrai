@@ -79,4 +79,51 @@ theorem VisitPath.receiverPlain {f id j}
       key site read want
     exact (BodyRecords.nominalSource pair.source).elim
 
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {result : V} {out : St} {τ : Ty}
+
+/-- Both finishing rules have a committed address, including an inner
+visit that skips the outer expected-value check. -/
+theorem BodyUse.conversion
+    (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
+    (read : c.checkTy x.sp = .ok src) (want : c.wantAtRec c.unit x.sp = some dst) :
+    BodyRecords.ConversionPair src dst := by
+  have path := here.path
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := checkedHistory checked
+  obtain ⟨full,⟨y,post,run⟩,_,_,_,_,root,lift⟩ := path.anchored
+  have value : BodyLayout.ValueRun d b x w post := by
+    cases full
+    · exact ⟨_,.inr run⟩
+    · exact ⟨_,.inl run⟩
+  have nested : During b x
+      (if full then Check.exprAt (d+2) x w else Check.exprInnerAt (d+2-1) x w) x post := by
+    cases full
+    · exact InnerNested.here run
+    · exact Nested.here run
+  obtain ⟨state,_,q,_,saved⟩ := root.committed h here.selected (lift nested)
+  obtain ⟨effect,same⟩ := value.afterBody here.finish.body
+  obtain ⟨⟨_,unit⟩,owner⟩ := path.bodyRecording here.selected here.finish.body
+  have key : c.key = q.key := Option.some.inj
+    (((Prod.mk.inj same).1.trans owner).symm.trans saved.owner)
+  exact saved.conversion h here.selected state (effect.cur.trans unit) key here.site read want
+
+/-- The destination shares the observed layout. After a Nat rewrite
+the final type is Nat too, but Int still witnesses the conversion. -/
+theorem BodyUse.meetInputs
+    (here : BodyUse rs d b x w v z result out (n+1) Φ Γ c τ)
+    (read : RecordedLayout c x.sp τ) (want : c.wantAtRec c.unit x.sp = some dst)
+    (raw : ∃ a, tr n Φ Γ { c with met := some (c.unit,x.sp.lo,x.sp.hi) } x = .ok ⟨τ,a⟩) :
+    MeetInputs n Φ Γ c x τ dst := by
+  unfold RecordedLayout at read
+  cases hit : c.tyAtRec c.unit x.sp with
+  | none => simp [hit] at read
+  | some src =>
+    rw [hit] at read
+    change Front.lay c.st Front.layDepth src = some τ at read
+    have pair := here.conversion (src := src) (by rw [Cx.checkTy,hit]; rfl) want
+    refine ⟨(compatibleLayout pair.compatible).symm.trans read,raw,?_⟩
+    rcases pair with ⟨_,rfl⟩ | ⟨needs,_⟩
+    · exact ⟨.int,by decide⟩
+    exact ⟨_,needs⟩
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

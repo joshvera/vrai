@@ -46,7 +46,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
     have inputs : MeetInputs n Φ Γ c (.mk kind s) target dst := by
-      sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
+      refine reached.meetInputs read want ?_
+      sorry -- [effectiveMeet] translate the marked expression at the remaining budget
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
