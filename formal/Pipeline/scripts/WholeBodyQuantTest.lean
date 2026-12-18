@@ -1477,6 +1477,22 @@ theorem widthProbeNoTrace {d : Nat} {b u z : Check.St} {r v : Check.V} {e : SExp
   have accepts := trace.accepts _ rfl
   cases ty : r.ty <;> rw [ty] at width accepts <;> contradiction
 
+/-- A nested membership in a comparison need not have a Boolean
+hint in the statement path. Recover both the actual operand schedule
+and the full exit from the body induction at arbitrary depth. -/
+theorem memberProbeAndExit {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv} {raw v : Check.V}
+    {l domain : SExpr} {sp : Span} {w : Option Check.Ty}
+    (here : BodyExpr.BodyUse rs (d+2) b (.mk (.binary .in_ l domain) sp) w raw mid v out n Φ Γ c τ) :
+    ProbeRun d b l domain mid ∧
+      (Check.exprAt (d+4) (.mk (.binary .in_ l domain) sp) w).run b = .ok (v,out) := by
+  have visit := membershipReached here
+  obtain ⟨_,_,_,run⟩ := visit.continuation
+  have body := visit.body
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  exact ⟨(probeRun (d := d) (l := l) (r := domain) (sp := sp) (want := w) body).2,run⟩
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3857,6 +3873,7 @@ theorem tupleValueContexts :
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
     ``visitSurvives, ``matchingCollectionLayout, ``returnedCollectionWrite, ``pendingCollectionWrites,
+    ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``widthProbeNoTrace,
     ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,

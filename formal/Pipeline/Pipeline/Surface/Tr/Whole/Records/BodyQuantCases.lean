@@ -1487,6 +1487,41 @@ theorem booleanReached {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ 
   rw [boolean] at cause
   exact noBooleanInner cause
 
+/-- Membership always computes a Boolean, including the branch
+whose left operand was only probed. The parent therefore has its
+full trace under any hint and at any reached depth. -/
+theorem membershipReached {l domain : SExpr} {sp : Span} {u : St} {r v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs d b (.mk (.binary .in_ l domain) sp) w r u v z n Φ Γ c τ) :
+    ExprReached rs d b (.mk (.binary .in_ l domain) sp) w r u v z n Φ Γ c τ := by
+  apply booleanReached here
+  have body := here.finish.body
+  cases d with
+  | zero => rw [Check.exprBodyAt.eq_def] at body; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    cases i with
+    | zero => rw [Check.binaryAt.eq_1] at body; contradiction
+    | succ j => exact (probeRun (d := j) (sp := sp) (l := l) (r := domain) (want := w) body).1
+
+/-- Both the full-visit and body-use inductions discharge the same
+membership obligation. Nested visits still need the actual scan,
+the parent lookup and the probe-order children. -/
+theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
+    {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs (i+1) b (.mk (.binary .in_ l domain) sp) w r u v z (k+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (j+1) c (k+1) (.value (.mk (.binary .in_ l domain) sp)))
+    (children : ∀ d, i = d+1 → ProbeRun d b l domain u →
+      ProbeChildren d j (k-1) Φ Γ c b u l domain (PendingWrite (i+3)) (NeedsChildren c (i+3))) :
+    Ready (k+1) Φ Γ c (.mk (.binary .in_ l domain) sp) τ := by
+  have visit := membershipReached here
+  apply scannedMembership visit plain scan
+  intro d eq run
+  subst i
+  exact probeChildrenAtVisit visit (children d rfl run)
+
 /-- At the remaining expression cases, pass the induction hypothesis on
 exactly as the shared induction supplies it. The collection cases take
 scan and lookup evidence and the smaller operand obligations. -/
@@ -1506,12 +1541,13 @@ structure ValueInputsAt (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
     RowWork u n c s r.ty τ gs base
-  /-- A sibling or probe can end at the bare stamp. Only pending
-  syntax without a full trace needs a separate translation here. -/
+  /-- Only nested coercing joins and width probes can still need
+  an intrinsic translation. The checker finish supplies both facts. -/
   inner : ∀ {i b e w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
-    ¬ BodyExpr.Trace (i+1) b e w r u v z → Ready (n+1) Φ Γ c e τ
+    ¬ BodyExpr.Trace (i+1) b e w r u v z → i+6 < checkDepth → InnerCause r.ty w →
+    Ready (n+1) Φ Γ c e τ
   remaining : ∀ {i b e w r u v z n Φ Γ τ},
     ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
@@ -1571,11 +1607,13 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
   meet := inputs.meet
   row := inputs.row
   remaining := by
-    intro i b e w r u v z n Φ Γ τ here go plain pending
+    intro i b e w r u v z n Φ Γ τ use go plain pending
     by_cases trace : BodyExpr.Trace (i+1) b e w r u v z
-    case neg => exact inputs.inner here go plain pending trace
+    case neg =>
+      exact inputs.inner use go plain pending trace (innerDepth use.finish trace)
+        (innerCause use.finish trace)
     have here : ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ :=
-      ⟨trace,here.toFrame,here.selected,here.scan,here.path,here.functions,here.site,here.layout⟩
+      ⟨trace,use.toFrame,use.selected,use.scan,use.path,use.functions,use.site,use.layout⟩
     have children := inputs.remaining here go plain pending
     split at children
     · obtain ⟨j,scan,inputs⟩ := children
@@ -1603,10 +1641,7 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
       exact scannedMapLiteral here plain (collectionWrite here keep) scan
         (mapChildrenAtVisit here (pairs need))
     · obtain ⟨j,scan,operands⟩ := children
-      apply scannedMembership here plain scan
-      intro d eq run
-      subst i
-      exact probeChildrenAtVisit here (operands d rfl run)
+      exact membershipAtUse use plain scan operands
     · split at children
       · rename_i name
         obtain ⟨j,scan,operands⟩ := children

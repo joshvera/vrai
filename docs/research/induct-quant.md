@@ -1,5 +1,31 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 144, discharge the intrinsic membership case
+
+[membershipReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+recovers the Boolean result from the actual binary dispatch. At any
+depth, a membership parent therefore has the full trace, even when
+the left operand only supplied a width. `membershipAtUse` consumes the
+body induction, scan, parent lookup and probe-order children. The new
+control recovers the actual probe schedule and full exit for arbitrary
+hint, domain and depth.
+
+The lane-local `ValueInputsAt.inner` now asks for a translation only
+at a proven nested depth with an `InnerCause`. Its caller derives
+both facts from the finish. The remaining cases are coercing joins
+and width probes. The shared expression rule is unchanged.
+
+The focused controls verified 635 quantifier axiom reports, 53 output
+checks, seven integration reports and both method checks. Fuzz run
+50255472113 at `a7c5b982` had no unknown disagreement across 400 main
+and 400 binder programs.
+
+Still open are the remaining inner cases, nested and nonliteral
+membership inputs, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations and
+`checkedSound`. The stronger standalone interval lemmas still take
+registry inputs.
+
 ## Checkpoint 143, classify intrinsic finishes without a full trace
 
 [innerCause](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
