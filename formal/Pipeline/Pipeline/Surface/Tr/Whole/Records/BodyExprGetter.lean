@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
 
 /-! F0012, #440. Reconcile the field-name recording used by the
 scanner with the qualified getter key computed by translation. -/
@@ -166,5 +166,63 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
       rw [here.finalState,path.noOpaque]; rfl
     exact BodyStmt.Fields.derivedTerm (.inl plain) read visible decl layout miss method
       translated done
+
+open BodyHistory.Pass (ResFrame)
+open BodyLayout.PathVisit (resOwner innerOwner expectedOwner)
+
+/-- The receiver scan checks the path span even when the name and
+the full field expression have different source positions. -/
+theorem cleanReceiverPath {p : _root_.Surface.Path} {j}
+    (scan : BodyLimits.Scanned j c n (.value (.mk (.path p) s))) :
+    1 < n ∧ BodyLimits.Failure.resolutionClash c p.span = false := by
+  obtain ⟨q,same,ok,_⟩ := BodyRecords.openScan scan
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite ok
+    have form : BodyLayout.PathVisit.Form (.path p) p.span := .plain
+    rw [form.run (s := s) site room,BodyLayout.PathVisit.run,BodyLayout.PathVisit.resolutionRun] at ok
+    obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun ok
+    obtain ⟨_,read,_⟩ := BodyLimits.splitRun rest
+    split at read
+    · contradiction
+    rename_i clean
+    refine ⟨?_,by rw [← same]; exact Bool.eq_false_iff.mpr clean⟩
+    apply Nat.lt_of_not_ge
+    intro short
+    have empty : BodyLayout.valueBudget q n s = 0 := by
+      unfold BodyLayout.valueBudget
+      omega
+    rw [empty] at paid
+    contradiction
+
+/-- Carry the receiver's lookup through the receiver wrappers and
+the getter's subsequent resolution write at the field name. -/
+theorem VisitPath.receiverName {p : _root_.Surface.Path} {pos j name}
+    (path : ValuePath rs c (d+3) b (.mk (.field (.mk (.path p) pos) f) s) w (n+1))
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st)
+    (body : (Check.exprBodyAt (d+1) (.mk (.field (.mk (.path p) pos) f) s) w).run b =
+      .ok (v,z))
+    (write : (Check.noteRes p.span (.local_ name)).run b = .ok ((),a))
+    (later : Pass.During a z) (same : BodyLayout.PathVisit.owner z = BodyLayout.PathVisit.owner a)
+    (scan : BodyLimits.Scanned j c n (.value (.mk (.path p) pos))) :
+    1 < n ∧ c.resAtRec c.unit p.span = some (.local_ name) := by
+  obtain ⟨room,clean⟩ := cleanReceiverPath scan
+  have post : Pass.During a c.st := by
+    rw [finalState]
+    exact later.trans (path.afterExit selected body)
+  have active := (path.facts selected).recording.1
+  have wrote : ResFrame.Wrote b c.st (if b.inMono || b.synthetic then some c.key else none)
+      (c.unit,p.span.lo,p.span.hi) (.local_ name) := by
+    rw [← (path.facts selected).caller]
+    split
+    · exact (ResFrame.specialized write active (by assumption) path.owner).later post.resolutions
+    exact (ResFrame.ordinary write active (Bool.eq_false_iff.mpr (by assumption))).later
+      post.resolutions
+  refine ⟨room,BodyLayout.PathVisit.selected (c := ⟨c,Thunk.mk fun _ => some b⟩)
+    (sp := p.span) (a := b) wrote ?_ clean⟩
+  intro off
+  exact path.anchored.noShadow path selected body
+    ((Prod.mk.inj (same.trans (resOwner write))).2.trans off) _
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

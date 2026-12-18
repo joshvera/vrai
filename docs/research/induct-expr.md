@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 242
+# F0019 expression induction, #440 checkpoint 243
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 243, resolution of a local getter receiver
+
+`cleanReceiverPath` recovers the path budget and clash check from
+the actual receiver scan. `VisitPath.receiverName` uses the local
+write at that path, keeps it through the getter write, and excludes
+a shadowing specialization via the committed parent. The local name
+and field name need not share a span.
+
+The records merge includes the marked receiver proofs at 6e9a1d90.
+The predicate let proof now passes the arguments of this branch's
+`RhsChildren.translate`. Its separate lookup law still provides the
+destructuring read. There are 15 open obligations.
 
 ### Checkpoint 242, dispatch a resolved field
 

@@ -543,6 +543,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``getterKey, ``VisitPath.getter,
     ``ScanTrace.fieldValue, ``VisitPath.fieldBase, ``ScanTrace.resolvedField,
     ``BodyUse.getterTerm,
+    ``cleanReceiverPath, ``VisitPath.receiverName,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
