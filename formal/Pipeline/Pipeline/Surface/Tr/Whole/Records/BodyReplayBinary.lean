@@ -88,40 +88,64 @@ theorem sibling {out} (valid : Index.State (Index.extent b) b)
       (interval lhs Index.Good.none) (intrinsicInterval inner dest)
     exact ⟨.full one lhs Index.Good.none,.inner two inner dest⟩
 
-theorem pair {out} (valid : Index.State (Index.extent b) b)
-    (run : (Check.pairAt d l r).run b = .ok (out,z)) : Pieces b z op l r s := by
+/-- Keep the actual pair traversal for both replayed type slots and
+resolution slots. In the right-first case only one branch checks the
+pair after the two full expression visits. -/
+inductive Order (l r : Expr) : St → St → Prop where
+  | context {b a z : St} {x : Expr} {test : Bool} (probe : (Check.needsContext x).run b = .ok (test,a))
+      (rest : Order l r a z) : Order l r b z
+  | reversed {d : Nat} {b a z : St} {v p : V} {w : Option Check.Ty}
+      (rhs : (Check.exprAt d r none).run b = .ok (v,a))
+      (lhs : (Check.exprAt d l w).run a = .ok (p,z))
+      (dest : w = none ∨ w = some v.ty) : Order l r b z
+  | checked {b a z : St} {v p : V} {sp : Span} {out : V × V} (inputs : Order l r b a)
+      (post : (Check.pairCheckedV v p sp).run a = .ok (out,z)) : Order l r b z
+  | sibling {d : Nat} {b a z : St} {v : V} {out : V × V} (lhs : (Check.exprAt d l none).run b = .ok (v,a))
+      (rhs : (Check.pairRhsAt d v r).run a = .ok (out,z)) : Order l r b z
+
+theorem orderOf {out} (run : (Check.pairAt d l r).run b = .ok (out,z)) : Order l r b z := by
   cases d with
   | zero => rw [Check.pairAt] at run; contradiction
   | succ i =>
     rw [Check.pairAt.eq_def] at run
     dsimp only at run
     obtain ⟨_,_,first,h⟩ := bindRun run
-    obtain ⟨mid,back⟩ := context (op := op) (s := s) (l := l) (r := r) (z := z) valid first
-    apply back
+    apply Order.context first
     split at h
     · obtain ⟨_,_,rhs,h⟩ := bindRun h
       split at h
       · obtain ⟨_,_,lhs,done⟩ := bindRun h
         cases done
-        exact reversed mid rhs lhs (.inr rfl)
+        exact .reversed rhs lhs (.inr rfl)
       · obtain ⟨_,_,lhs,post⟩ := bindRun h
-        exact before (reversed mid rhs lhs (.inl rfl))
-          (Arguments.frame (Pass.Safe.pairCheckedV _ _ _) (fun {_} => Slots.Safe.pairCheckedV _ _ _) post)
+        exact .checked (.reversed rhs lhs (.inl rfl)) post
     · obtain ⟨_,_,x,h⟩ := bindRun h
       obtain ⟨_,_,y,h⟩ := bindRun h
-      obtain ⟨next,left⟩ := context (op := op) (s := s) (l := l) (r := r) (z := z) mid x
-      obtain ⟨ready,right⟩ := context (op := op) (s := s) (l := l) (r := r) (z := z) next y
-      apply left
-      apply right
+      apply Order.context x
+      apply Order.context y
       split at h
       · obtain ⟨_,_,rhs,h⟩ := bindRun h
         obtain ⟨_,_,lhs,done⟩ := bindRun h
         cases done
-        exact reversed ready rhs lhs (.inr rfl)
+        exact .reversed rhs lhs (.inr rfl)
       · obtain ⟨_,_,lhs,rest⟩ := bindRun h
-        exact sibling ready lhs rest
+        exact .sibling lhs rest
 
-private theorem branch {p : Prop} [Decidable p] {f g : Check.M V}
+theorem pair {out} (valid : Index.State (Index.extent b) b)
+    (run : (Check.pairAt d l r).run b = .ok (out,z)) : Pieces b z op l r s := by
+  have trace := orderOf run
+  clear run
+  induction trace with
+  | context probe _ ih =>
+    obtain ⟨mid,back⟩ := context (op := op) (s := s) (l := l) (r := r) valid probe
+    exact back (ih mid)
+  | reversed rhs lhs dest => exact reversed valid rhs lhs dest
+  | checked _ post ih =>
+    exact before (ih valid)
+      (Arguments.frame (Pass.Safe.pairCheckedV _ _ _) (fun {_} => Slots.Safe.pairCheckedV _ _ _) post)
+  | sibling lhs rhs => exact sibling valid lhs rhs
+
+theorem branch {p : Prop} [Decidable p] {f g : Check.M V}
     (run : (if p then f else g).run b = .ok (v,z)) :
     f.run b = .ok (v,z) ∨ g.run b = .ok (v,z) := by split at run <;> simp [run]
 
