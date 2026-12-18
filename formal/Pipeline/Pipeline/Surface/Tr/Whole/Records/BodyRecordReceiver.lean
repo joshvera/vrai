@@ -19,6 +19,26 @@ def LocalPath (b : St) (p : _root_.Surface.Path) : Prop :=
   ∃ x t info, p.segments = [x] ∧
     (b.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info)
 
+/-- Both an ordinary path and a shorthand use the single-segment
+lookup before any constructor probe. -/
+theorem localPathRun {x : Ident} {t info} (seg : p.segments = [x])
+    (hit : (b.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info))
+    (run : (Check.pathExprAt d p w).run b = .ok (raw,mid)) :
+    raw.ty = t ∧ (Check.noteRes p.span (.local_ x.text)).run b = .ok ((),mid) := by
+  cases d with
+  | zero => rw [Check.pathExprAt] at run; contradiction
+  | succ d =>
+    rw [Check.pathExprAt.eq_def] at run
+    simp only [seg,Check.lookup,StateT.run_bind,StateT.run_get,StateT.run_pure,
+      pure_bind,hit] at run
+    cases note : (Check.noteRes p.span (.local_ x.text)).run b with
+    | error diag => rw [note] at run; contradiction
+    | ok pair =>
+      obtain ⟨_,z⟩ := pair
+      rw [note] at run
+      cases run
+      exact ⟨rfl,rfl⟩
+
 private theorem localRun (seen : LocalPath b p)
     (run : (Check.exprBodyAt d (.mk (.path p) s) w).run b = .ok (raw,mid)) :
     ∃ name info, (b.body.scopes.findSome? fun sc => sc.lookup name) = some (raw.ty,info) ∧
@@ -29,19 +49,8 @@ private theorem localRun (seen : LocalPath b p)
   | succ d =>
     rw [Check.exprBodyAt.eq_def] at run
     dsimp only [Expr.k] at run
-    cases d with
-    | zero => rw [Check.pathExprAt] at run; contradiction
-    | succ d =>
-      rw [Check.pathExprAt.eq_def] at run
-      simp only [seg,Check.lookup,StateT.run_bind,StateT.run_get,StateT.run_pure,
-        pure_bind,hit] at run
-      cases note : (Check.noteRes p.span (.local_ x.text)).run b with
-      | error diag => rw [note] at run; contradiction
-      | ok pair =>
-        obtain ⟨_,z⟩ := pair
-        rw [note] at run
-        cases run
-        exact ⟨_,_,hit,note⟩
+    obtain ⟨ty,note⟩ := localPathRun seg hit run
+    exact ⟨_,_,by rw [ty]; exact hit,note⟩
 
 private theorem pathResolution {kind : ExprKind} {pos : Span} {a₀ : St} {r : Check.Res}
     (form : BodyLayout.PathVisit.Form kind pos)

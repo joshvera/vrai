@@ -1,3 +1,5 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardTerms
 
@@ -97,5 +99,49 @@ theorem suppliedRow (scope : BodyEntry.Scope b Γ c)
             obtain ⟨_,hit⟩ := child
             exact ⟨_,.cons (.explicit found hit) row⟩
   exact go fs ts 0 length (fun i f τ h t => ⟨by simpa using t,children i f τ h t⟩)
+
+variable {a m : Check.St} {d : Nat} {x : Ident} {f : Check.Field} {τ : Ty}
+
+/-- A direct local shorthand reads the checker spelling. Receiver
+fallback and Nat conversion are different translator branches. -/
+def LocalShort (b : Check.St) (f : Check.Field) : Prop :=
+  (∃ t info, (b.body.scopes.findSome? fun sc => sc.lookup f.name) = some (t,info)) ∧
+  f.name ≠ "self" ∧ natNested f.ty = false ∧ natDest f.ty = .ok false
+
+/-- A shorthand has a path check at its own identifier span. Recover
+the local's type from that path before using the compatibility check. -/
+theorem FieldCheck.localShort
+    (check : FieldCheck d a x f.ty none m)
+    (same : a.body = b.body) (name : x.text = f.name)
+    (layout : c.lay f.ty = .ok τ) (direct : LocalShort b f) :
+    Short b c x f τ := by
+  obtain ⟨⟨t,info,seen⟩,ordinary,simple,plain⟩ := direct
+  have visible : (a.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info) := by
+    rw [same,name]; exact seen
+  cases check with
+  | shorthand path accepted =>
+    obtain ⟨ty,_⟩ := localPathRun (x := x) rfl visible path
+    rw [ty] at accepted
+    refine .localName seen ordinary accepted ?_ simple plain
+    rw [Cx.lay] at layout
+    split at layout <;> cases layout
+    assumption
+
+/-- Earlier supplied values may have changed the checker recording.
+Lookup uses the scope at the actual shorthand transition. -/
+theorem RowChecks.localShort (rows : RowChecks d fs a gs m) (same : a.body = b.body)
+    (values : FieldScopes d gs)
+    (first : fs.find? (·.name == f.name) = some f)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (layout : c.lay f.ty = .ok τ) (direct : LocalShort b f) :
+    Short b c x f τ := by
+  have key := List.find?_some found
+  have name : x.text = f.name := eq_of_beq key
+  obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp (List.mem_of_find?_eq_some found)
+  obtain ⟨u,g,v,before,decl,check,_⟩ := rows.atField
+  rw [name,first] at decl
+  cases decl
+  have body := (before.scope (fun mem => values (List.mem_append_left _ mem))).1
+  exact check.localShort (body.trans same) name layout direct
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

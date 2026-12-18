@@ -775,6 +775,17 @@ example {a m : Check.St} {c : Cx} {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
     Destination Φ Γ c k f g τ e :=
   site.bits (DirectBits.ofImmediate ty layout immediate)
 
+-- A local at a range shorthand can have a different source type.
+-- Compatibility comes from the actual path check, even after a prefix.
+example {a b m : Check.St} {d : Nat} {c : Cx} {x : Ident} {gs fs lo hi}
+    (rows : RowChecks d (⟨x.text,.range lo hi⟩::fs) a gs m)
+    (body : a.body = b.body) (values : FieldScopes d gs)
+    (found : gs.find? (·.1.text == x.text) = some (x,none))
+    (seen : ∃ t info, (b.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info))
+    (ordinary : x.text ≠ "self") :
+    Short b c x ⟨x.text,.range lo hi⟩ .int :=
+  rows.localShort body values (by simp) found rfl ⟨seen,ordinary,rfl,rfl⟩
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1338,6 +1349,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.firstEntry, ``closeFirstEntry,
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
+    ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

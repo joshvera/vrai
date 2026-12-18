@@ -1096,6 +1096,19 @@ The controls cover a negated signed eight-bit literal at exactly
 two units and the general immediate case. Neither uses a smaller
 value translation. The audit covers 272 results.
 
+## Checkpoint 47
+
+`localPathRun` now serves an enclosing path and a field identifier
+directly. `RowChecks.localShort` uses the actual check after the
+written prefix. It gets compatibility from the shorthand transition
+and reuses `RowChecks.scope` for earlier entries. The target name
+comes from the checker spelling, including when the source type
+differs from the declared field type.
+
+The control uses a range field with arbitrary endpoint identities
+and a visible ordinary local. It requires only the existence of a
+binding and derives compatibility. The audit covers 275 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
