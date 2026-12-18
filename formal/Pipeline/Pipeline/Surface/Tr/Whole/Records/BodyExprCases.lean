@@ -2787,12 +2787,151 @@ theorem preliminaryTypes (ok : Passive pol) : Walks pol k Check.declareTypes := 
 
 end
 
+section
+variable {k : Focus} {pol : Policy}
+
+private theorem constantsInUnit (live : Active k b) (u : Nat) :
+    Good (quiet k.key u) (Check.constItems b.units[u]!.file) := by
+  intro a mem
+  obtain ⟨i,atFile,eq⟩ := List.mem_filterMap.mp mem
+  cases i <;> cases eq
+  exact live.sources.files u _ atFile
+
+private theorem importedValue {name x} (live : Active k b)
+    (run : (Check.givenConst name).run b = .ok (x,z)) :
+    z = b ∧ Good (k.home x.2) x.1 := by
+  unfold Check.givenConst at run
+  simp only [Check.unit,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
+  split at run
+  · obtain ⟨y,t,loop,last⟩ := bindRun run
+    rename_i imp parent used
+    have source := Good.givens (Good.fromUse (live.sources.used b.cur _ used))
+    have saved : t = b ∧ ∀ r, y.1 = some r → Good (k.home r.2) r.1 := by
+      refine readLoop loop (fun y => ∀ r, y.1 = some r → Good (k.home r.2) r.1) (by simp) ?_
+      intro g mem a v s _ step
+      cases g with
+      | type => cases step; exact ⟨rfl,by simp⟩
+      | const =>
+        dsimp only at step
+        split at step
+        · cases step
+          refine ⟨rfl,?_⟩
+          intro r eq
+          cases eq
+          exact Good.valGiven (source _ mem)
+        · cases step; exact ⟨rfl,by simp⟩
+    split at last
+    · cases last; exact ⟨saved.1,saved.2 _ (by assumption)⟩
+    · contradiction
+  · contradiction
+
+set_option maxHeartbeats 1800000 in
+/-- Each constant keeps the unit of its declared type and the possibly
+different unit of its assignment. Sorting the dependencies changes
+neither source, and installing the rows preserves the recording. -/
+theorem preliminaryConsts (ok : Passive pol) :
+    Walks pol k (Check.declareConsts false) := by
+  intro s x t run live
+  cases x
+  unfold Check.declareConsts at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨given,a,inputs,rest⟩ := bindRun run
+  have model : a = s ∧ Good (quiet k.key) given := by
+    refine readLoop inputs (Good (quiet k.key)) Good.nil ?_
+    intro entry mem _ _ _ old one
+    dsimp only at one
+    split at one
+    · split at one <;> try contradiction
+      split at one <;> try contradiction
+      split at one <;> try contradiction
+      cases one
+      exact ⟨rfl,Good.append old (Good.cons ⟨trivial,live.sources.model _ mem⟩ Good.nil)⟩
+    · cases one; exact ⟨rfl,old⟩
+  obtain ⟨eq,model⟩ := model
+  subst a
+  obtain ⟨defs,b,rows,rest⟩ := bindRun rest
+  have collected : b = s ∧ Good (quiet k.key) defs := by
+    refine readLoop rows (Good (quiet k.key)) Good.emptyArray ?_
+    intro u _ xs y v old run
+    obtain ⟨ds,f,localRun,last⟩ := bindRun run
+    obtain ⟨z,items,rfl⟩ := Pass.inUnitEffect localRun
+    cases last
+    obtain ⟨_,_,unit,items⟩ := bindRun items
+    cases unit
+    obtain ⟨pairs,endUnit,push,done⟩ := bindRun items
+    cases done
+    have added : z = {s with cur := u} ∧ Good (quiet k.key) pairs.1 := by
+      refine readLoop push (fun p => Good (quiet k.key) p.1) Good.emptyArray ?_
+      intro item decl pair val v prev one
+      have source := constantsInUnit live u item decl
+      dsimp only at one
+      split at one
+      · contradiction
+      split at one
+      case' h_2 =>
+        split at one
+        case' isTrue =>
+          obtain ⟨_,inner,imported,rest⟩ := bindRun one
+          have atUnit : Active {k with mode.cur := u} {s with cur := u} := by
+            refine ⟨live.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩
+            change {Mode.ofState s with cur := u} = _
+            rw [live.mode]
+          obtain ⟨same,parent⟩ := importedValue atUnit imported
+          subst inner
+          clear one
+          have one := rest
+        case' isFalse =>
+          have zero : u = 0 := by simpa using (show ¬(u != 0) = true from by assumption)
+          split at one
+          case h_2 =>
+            obtain ⟨_,_,_,rest⟩ := bindRun one
+            obtain ⟨_,_,_,err⟩ := bindRun rest
+            split at err <;> contradiction
+      all_goals
+        cases one
+        refine ⟨rfl,Good.arrayPush prev ⟨trivial,Good.putConst source (Good.some ?_)⟩⟩
+        first
+        | exact Good.defined source _ (by assumption)
+        | exact parent
+        | rw [zero]; exact Good.lookup model _ (by assumption)
+    obtain ⟨rfl,filled⟩ := added
+    exact ⟨rfl,Good.appendArray old filled⟩
+  obtain ⟨rfl,defsGood⟩ := collected
+  -- With experimental lookup disabled, dependency calculation and
+  -- ordering are pure. The final loop can install only supported rows.
+  refine Walks.bind ?_ ?_ rest live
+  · simp only [Bool.false_eq_true,↓reduceIte]
+    apply toWalk
+    intro b
+    walk_type_path
+  intro deps
+  apply Walks.bind
+  · apply toWalk
+    intro b
+    walk_type_path
+  intro result
+  apply Walks.bind
+  · apply Walks.arrayLoop
+    intro i _ _
+    dsimp only
+    apply Walks.bind
+    · apply Walks.edit ok
+      · exact fun _ => ⟨rfl,rfl,rfl⟩
+      intro state active
+      have src := active.sources
+      have row := Good.arrayBang (i := i) defsGood ⟨trivial,Good.emptyDef⟩
+      exact ⟨⟨src.names,Good.insert src.consts row.2,src.structs,src.types,src.impls,src.builtin,
+        src.model,src.specs,src.calls,src.files,src.used⟩,active.mode⟩
+    intro _; exact Walks.pure _
+  intro _; exact Walks.pure _
+
+end
+
 /-- Replay the committed declaration stages at their actual inputs.
 The callables pass receives headers only after type definitions. -/
 theorem setupActive {g m} {w : History g m st} (p : Phases w)
     (sig : Registry.SignatureSupport (quiet a) st)
     (plain : a.owner = none) (registration : AtRegistration (quiet a) w.source st)
-    (consts : Walks (policy a.unit a.span) (quiet a) (Check.declareConsts false))
     (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
       Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt d e (some .int)))
     (calls : ∀ {s t}, Pass.Env s st → Headers (quiet a) s →
@@ -2803,7 +2942,7 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
       CommittedInterval (policy a.unit a.span) w.source p.declared := by
   obtain ⟨r,h,pre,reg,env,headers⟩ := registration
   obtain ⟨_,_,_,fields,spec,last⟩ := afterRegistration p pre reg
-  have prefixRun := registrationPrefix (preliminaryTypes passive) consts
+  have prefixRun := registrationPrefix (preliminaryTypes passive) (preliminaryConsts passive)
     (definitionBodies passive (pairValues plain) body) pre
   apply prefixRun.trans ((calls env headers reg).trans ((derived passive fields).trans
     ((specs passive spec).trans (finish last))))

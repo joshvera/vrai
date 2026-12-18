@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 120
+# F0019 expression induction, #440 checkpoint 121
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 121, preliminary constant declarations
+
+`Ordinary.preliminaryConsts` preserves the recording and establishes
+support for both fields of each constant row. The type belongs to the
+declaring file. An inline value belongs to that same file, a model
+assignment to unit zero and an imported assignment to the importing
+unit. The proof follows the successful assignment search, then uses
+the shared traversal for dependency calculation and sorting. The
+installation loop preserves support at every selected index.
+
+`Ordinary.setupActive` no longer takes a preliminary declaration
+premise. Intrinsic range checks, callable registration and constant
+definitions remain as inputs. There are 22 open obligations.
 
 ### Checkpoint 120, preliminary type declarations
 
