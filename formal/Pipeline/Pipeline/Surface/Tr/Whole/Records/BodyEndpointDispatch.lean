@@ -74,20 +74,21 @@ theorem specializedGap {ts mem}
     | zero => rw [Check.callExprAt] at body; contradiction
     | succ => exact Specialized.localWrite body reg.valid
 
+end EndpointValue
+
+namespace EndpointRegion
+
 /-- Only an implicit builtin can leave a function resolution without
 a matching signature. Retain its exact visit for the absence proof. -/
-theorem namedGap
-    (seen : EndpointValue c c.st (.mk (.call (.mk (.path p) sp) args) s))
+theorem namedGap (reg : EndpointRegion c c.st b z)
+    (run : ValueRun d b (.mk (.call (.mk (.path p) sp) args) s) w z)
+    (good : Index.Good (Index.extent b) w) (ok : BodyLimits.site c s = .ok ())
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (bad : (Requirements.forValue c n s (.call (.mk (.path p) sp) args)).issue loc .missingRecord) :
     EndpointTagGap c p.span ∨
-    ∃ d b w z v a, ValueRun (d+2) b (.mk (.call (.mk (.path p) sp) args) s) w z ∧
-      EndpointRegion c c.st b z ∧
-      (Check.callExprAt (d+1) (.mk (.path p) sp) args w s).run b = .ok (v,a) ∧
-      Implicit p args w s d b a := by
+      Vacant (.mk (.call (.mk (.path p) sp) args) s) p.span b z := by
   obtain ⟨clean,plain,gap⟩ := Requirements.callReady (p := p)
     (x := .mk (.path p) sp) (.inl ⟨_,rfl⟩) bad
-  obtain ⟨d,b,w,z,run,good,reg⟩ := seen
   obtain ⟨v,a,body,_⟩ := run.body
   have call := body
   cases d with
@@ -99,19 +100,19 @@ theorem namedGap
     | zero => rw [Check.callExprAt] at call; contradiction
     | succ =>
       rcases classifyAt call reg.valid good plain with builtin | write
-      · exact .inr ⟨_,_,_,_,_,_,run,reg,call,builtin⟩
+      · refine .inr (builtin.inferredWith ok run ?_ call).vacant
+        intro rat _
+        have agree := reg.agreement run hc ok body
+        rw [rat] at agree
+        exact Or.resolve_right agree fun h => by cases h.1
       exact .inl (reg.callGap run body hc selected clean write gap)
 
-/-- Both direct and fallback self calls have a signature. A remaining
-lookup failure is confined to a method whose checker wrote no name. -/
-theorem methodGap
-    (seen : EndpointValue c c.st (.mk (.method x f args) s))
-    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
-    (bad : (Requirements.forValue c n s (.method x f args)).issue loc .missingRecord) :
-    ∃ d b w z, ValueRun d b (.mk (.method x f args) s) w z ∧ EndpointRegion c c.st b z ∧
-      Vacant (.mk (.method x f args) s) f.span b z := by
-  obtain ⟨d,b,w,z,run,_,reg⟩ := seen
-  obtain ⟨v,a,body,after⟩ := run.body
+end EndpointRegion
+
+theorem ValueRun.methodName (run : ValueRun d b (.mk (.method x f args) s) w z)
+    (later : Pass.CallFrame a c.st) (selected : roots c.st = .ok rs)
+    (body : (Check.exprBodyAt d (.mk (.method x f args) s) w).run b = .ok (v,a)) :
+    DispatchWrite c f.span a ∨ Vacant (.mk (.method x f args) s) f.span b z := by
   have check := body
   cases d with
   | zero => rw [Check.exprBodyAt] at check; contradiction
@@ -121,24 +122,36 @@ theorem methodGap
     cases d with
     | zero => rw [Check.methodExprAt] at check; contradiction
     | succ =>
-      rcases MethodName.classify check (after.calls.trans reg.calls) selected with
-        ⟨_,_,note,target⟩ | safe
-      · have read := reg.nameRead run body hc (Requirements.methodReady bad).1 note
-        exact (target.excludes read hc selected (Requirements.methodGap bad)).elim
-      exact ⟨_,_,_,_,run,reg,methodVacant run body safe⟩
+      rcases MethodName.classify (c := c) check later selected with
+        write | safe
+      · exact .inl write
+      exact .inr (methodVacant run body safe)
+
+namespace EndpointRegion
+
+/-- Both direct and fallback self calls have a signature. A remaining
+lookup failure is confined to a method whose checker wrote no name. -/
+theorem methodGap (reg : EndpointRegion c c.st b z)
+    (run : ValueRun d b (.mk (.method x f args) s) w z)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (bad : (Requirements.forValue c n s (.method x f args)).issue loc .missingRecord) :
+    Vacant (.mk (.method x f args) s) f.span b z := by
+  obtain ⟨v,a,body,after⟩ := run.body
+  rcases run.methodName (c := c) (after.calls.trans reg.calls) selected body with ⟨_,_,note,target⟩ | safe
+  · have read := reg.nameRead run body hc (Requirements.methodReady bad).1 note
+    exact (target.excludes read hc selected (Requirements.methodGap bad)).elim
+  exact safe
 
 /-- A derived field resolves through a row installed by declareDerived.
 A failed field lookup can only be on the stored-field path. -/
-theorem fieldGap
-    (seen : EndpointValue c c.st (.mk (.field x f) s))
+theorem fieldGap (reg : EndpointRegion c c.st b z)
+    (run : ValueRun d b (.mk (.field x f) s) w z)
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (bad : (Requirements.forValue c n s (.field x f)).issue loc .missingRecord) :
-    ∃ d b w z, ValueRun d b (.mk (.field x f) s) w z ∧ EndpointRegion c c.st b z ∧
-      Vacant (.mk (.field x f) s) f.span b z := by
-  obtain ⟨d,b,w,z,run,_,reg⟩ := seen
+    Vacant (.mk (.field x f) s) f.span b z := by
   obtain ⟨v,a,body,after⟩ := run.body
   rcases fieldName run body with hole | ⟨u,o,key,t,row,note⟩
-  · exact ⟨_,_,_,_,run,reg,hole⟩
+  · exact hole
   obtain ⟨history⟩ := checkedHistory hc
   have unique := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
   have log := (Index.headerEnv history).log unique
@@ -151,5 +164,5 @@ theorem fieldGap
   have target := DispatchTarget.functionAt sig reg.calls selected
   exact (target.excludes read hc selected (Requirements.fieldGap bad)).elim
 
-end EndpointValue
+end EndpointRegion
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
