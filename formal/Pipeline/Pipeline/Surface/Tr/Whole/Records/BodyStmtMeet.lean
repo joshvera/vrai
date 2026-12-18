@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtBoundary
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtAround
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtProducts
 
 /-! F0019, #440. A recorded conversion spends one expression step,
@@ -72,26 +72,32 @@ theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
 
 /-- For a matching conversion, the only recursive translation is the
 marked child. If the recorded target has a different layout, the
-shared frames must exclude an incompatible writer. -/
+shared checker rules must exclude an incompatible writer. -/
 def RhsWork (n : Nat) (Γ : TyEnv) (c : Cx) (d : Nat) (z : St) (e : SExpr)
     (w : Option Check.Ty) (v : Check.V) (u : St) (σ : Ty) : Prop :=
   match c.wantAtRec c.unit e.sp with
   | none => ¬ RhsLeaf e → ¬ EmptyRhs e.k → RhsRaw n Γ c c.met d z e w σ
   | some dst =>
     (w ≠ some dst → lay c.st layDepth dst ≠ some σ →
-      Want.Outside c d z e w v u) ∧
+      Want.Pending c d z e w v u) ∧
     (lay c.st layDepth dst = some σ → ¬ RhsLeaf e → ¬ EmptyRhs e.k →
       RhsRaw (n-1) Γ c (some (c.unit,e.sp.lo,e.sp.hi)) d z e w σ)
 
 theorem rhsValue {e : SExpr} {z u : St} {v w}
-    (space : EntrySpace c) (fresh : c.met = none)
+    {rs : RequestRoots st} {act p ann sp xs tail j}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act (if act then d+1 else d) b (.let_ p ann e sp :: xs) tail j Γ c)
+    (start : BeforeRhs (p := p) act d b ann e w z)
     (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (seen : BodyLimits.Scanned 1000 (scanCx c) n (.value e))
-    (layout : lay st layDepth v.ty = some σ) (tables : RhsTables c u)
-    (slots : RhsSlots c z u e) (sep : Want.Separated e)
+    (layout : lay st layDepth v.ty = some σ)
     (work : RhsWork n Γ c d z e w v u σ) :
     ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
+  have space : EntrySpace c := ⟨here.frame.active,here.path.entryFresh⟩
+  have fresh := here.path.unmet
+  have tables := here.rhsTables selected start run
+  have slots := here.rhsSlots selected start run
   have read := rhsNumericRead run frame slot layout
   unfold RhsWork at work
   cases want : c.wantAtRec c.unit e.sp with
@@ -115,7 +121,9 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
         rintro rfl
         obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
         exact target (by rw [frame.finalState,← trace.expectedLayout]; exact layout)
-      exact ((conflict different target).exclude sep want run (Want.origin run seen different)).elim
+      have sides := (conflict different target).outside selected here start run
+      exact (sides.exclude (Want.separated selected here start run) want run
+        (Want.origin run seen different)).elim
     have inner : ∃ a, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) }
         e = .ok ⟨σ,a⟩ := by
       by_cases leaf : RhsLeaf e

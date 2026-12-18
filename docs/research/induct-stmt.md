@@ -677,8 +677,8 @@ target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under
 [`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).
 The preservation law now comes from `BodyQuant.wantFrame` on the
-shared `CommittedInterval`. The remaining obligation is to produce
-the intervals for both the caller key and the ordinary fallback.
+shared `CommittedInterval`. [`Want.Pending.outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAround.lean)
+constructs the intervals for both the caller key and the ordinary fallback.
 Each covers the prefix from empty tables and the suffix after the check.
 [`Want.boundary`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBoundary.lean)
 splits the successful schedule at the selected callable using the shared
@@ -687,6 +687,17 @@ signature, registration and direct-body support (`Want.OrdinaryInput`).
 `Want.resumeAt` recovers the sources and mode at the initializer exit
 from the existing type-slot proof. The conversion itself may change
 the observed destination.
+
+[`Want.Window`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWindow.lean)
+uses the successful statement heads to reach the annotation and any
+negative action probe. The suffix starts at the binding writes and
+continues through the return and scope exit. Both intervals still depend
+on the shared checker rules (`Rules` for the schedule, `LocalRules` for
+the surrounding calls). The gate puts an Int initializer between two Nat
+conversions in value and action blocks under both owners. Aliasing either
+neighbor to the middle span changes its destination and fails the source
+occurrence check.
+
 Leaves and literal trees need no interior interval. For literal sets
 and maps, `LiteralTree.tables` protects the complete initializer check.
 For unary operators, fields, tuple projections, indexing and ranges with

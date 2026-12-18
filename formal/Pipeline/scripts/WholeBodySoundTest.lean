@@ -823,6 +823,40 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
         unless cx.tyAtRec 0 box.sp == some (.def_ 0) && cx.tyAtRec 0 rhs.sp == some .int do
           throw <| IO.userError "field initializer lost the receiver or field type in the suffix"
   IO.println "Checked receiver slots through annotated value and action lets and rejected span aliases"
+  let left : Span := ⟨951,955⟩
+  let middle : Span := ⟨981,985⟩
+  let right : Span := ⟨1011,1015⟩
+  let typed := fun n (offset : Nat) t (loc : Span) =>
+    let ty : Span := ⟨offset+10,offset+13⟩
+    _root_.Surface.Stmt.let_ (pat n ⟨offset+4,offset+8⟩)
+      (some (.mk (.path (name t ty) []) ty)) (.mk .selfValue loc) ⟨offset,offset+21⟩
+  for (pre,post) in [(left,right),(middle,right),(left,middle)] do
+    let separate := pre != middle && post != middle
+    let code := _root_.Surface.Block.mk
+      [typed "first" 935 "Nat" pre, typed "value" 965 "Int" middle, typed "last" 995 "Nat" post]
+      (read "value" ⟨1020,1025⟩) ⟨934,1026⟩
+    let check := BodyLimits.Occurrence.check [⟨[.fn { fn with body := code }]⟩] 0
+    if separate then
+      let .ok () := check | throw <| IO.userError "separate initializer addresses were rejected"
+    else
+      let .error (.alias 0 (.expression,981,985)) := check
+        | throw <| IO.userError "an aliased conversion escaped the occurrence check"
+    for mono in [false,true] do
+      let initial : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test",
+          inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .int } }
+      let .ok (_,pred) := (Check.blockAt 32 code (some .int)).run initial
+        | throw <| IO.userError "value conversion sequence failed"
+      let .ok (_,action) := (Check.stepBlockAt 32 code .int).run initial
+        | throw <| IO.userError "action conversion sequence failed"
+      for final in [pred,action] do
+        let cx := Cx.forCall final 0 "test" "test"
+        let unused := BodyQuant.wantAddress cx middle (if mono then none else some "test")
+        unless cx.wantAtRec 0 pre == some .nat && cx.wantAtRec 0 post == some .nat &&
+            cx.wantAtRec 0 middle == (if separate then none else some .nat) &&
+            (BodyQuant.wantSlot unused final).isNone do
+          throw <| IO.userError "neighboring conversions changed the wrong initializer or owner"
+  IO.println "Checked prefix and suffix conversions in value and action blocks"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -886,6 +920,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.notOperandRun,
   ``BodyStmt.Want.minusRun,
   ``BodyStmt.Want.boundary, ``BodyStmt.Want.resumeAt,
+  ``BodyStmt.Want.remaining, ``BodyStmt.Want.installed, ``BodyStmt.Want.Window.binding, ``BodyStmt.Want.Window.intervals, ``BodyStmt.Want.alongPath, ``BodyStmt.Want.Pending.outside,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

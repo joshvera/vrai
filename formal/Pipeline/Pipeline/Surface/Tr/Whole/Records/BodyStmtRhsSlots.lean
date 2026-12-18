@@ -38,7 +38,7 @@ private theorem Capture.before {stmt}
       cases run
       exact site.protect prior (flag.trans active) rest more
 
-private theorem noProbe (plain : NonCall e)
+theorem noProbe (plain : NonCall e)
     (test : (Check.actionCallAt d e).run b = .ok (none,a)) : a = b := by
   cases d with
   | zero => contradiction
@@ -115,6 +115,43 @@ private theorem Capture.binding (plain : NonCall e)
             cases rhs
             exact afterSuffix more (rest.none growsSuffix) (post.symm ▸ afterBinding _ held)
 
+/-- Type and conversion slots share the same callable, entry scope
+and recording context throughout the checked statement sequence. -/
+theorem selectedEntry {g model r}
+    (history : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs) (entry : BodyEntry.Entry rs act r b c) :
+    ∃ i q, At history i q ∧ q.item = r.fn ∧ q.sig.action = act ∧
+      (q.sig.action = true ∨ q.sig.result = .bool) ∧
+      Check.enter.run q.start = .ok ((),b) ∧ c.st = st ∧
+      c.unit = q.start.cur ∧ c.key = q.key := by
+  obtain ⟨_,_,committedEntry,_,_,_,_,enter,_⟩ := entry.block
+  have sig : ∃ args, signature (st.callables.get? r.key) =
+      some ⟨args,act,if act then rs.state else .bool⟩ := by
+    have req := entry.requested
+    cases act with
+    | true =>
+      rcases req with ⟨_,init,_⟩ | ⟨_,next,_⟩
+      · exact ⟨[],by rw [init]; rfl⟩
+      · exact ⟨[rs.state],by rw [next]; rfl⟩
+    | false =>
+      obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
+      have hit := test.property
+      unfold BodyLimits.BooleanAt at hit
+      exact ⟨[rs.state],by rw [hit]; rfl⟩
+  obtain ⟨_,hit⟩ := sig
+  have link := BodySound.rootLookup history selected (BodySound.selectedTables selected)
+    selected entry.requested hit
+  obtain ⟨i,q,visit,key,replay⟩ := BodyEntry.committedOfSource history
+    (recordingStartOfStable (w := history) (resolvedInputStability history)) link.hit
+  rw [BodyEntry.entryUnique committedEntry replay] at enter
+  obtain ⟨item,home,_,action,result,_⟩ := link.agree i q visit key
+  dsimp only at action result
+  have mode : q.sig.action = true ∨ q.sig.result = .bool := by
+    rw [action,result]
+    cases act <;> simp
+  obtain ⟨state,unit,root,_⟩ := BodySound.requestedContext entry.requested
+  exact ⟨i,q,visit,item,action,mode,enter,state,unit.trans home.symm,root.trans key.symm⟩
+
 private theorem Capture.survives {g model}
     (history : BodyHistory.History g model st)
     (selected : BodyLimits.roots st = .ok rs)
@@ -123,31 +160,8 @@ private theorem Capture.survives {g model}
   induction path with
   | suffix _ head move ih => exact .ofCaller (moveCaller move) (ih (site.before head))
   | @root r _ _ _ _ _ entry body =>
-    obtain ⟨_,_,committedEntry,_,_,_,_,enter,_⟩ := entry.block
-    have sig : ∃ args, signature (st.callables.get? r.key) =
-        some ⟨args,act,if act then rs.state else .bool⟩ := by
-      have req := entry.requested
-      cases act with
-      | true =>
-        rcases req with ⟨_,init,_⟩ | ⟨_,next,_⟩
-        · exact ⟨[],by rw [init]; rfl⟩
-        · exact ⟨[rs.state],by rw [next]; rfl⟩
-      | false =>
-        obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
-        have hit := test.property
-        unfold BodyLimits.BooleanAt at hit
-        exact ⟨[rs.state],by rw [hit]; rfl⟩
-    obtain ⟨_,hit⟩ := sig
-    have link := BodySound.rootLookup history selected (BodySound.selectedTables selected)
-      selected entry.requested hit
-    obtain ⟨i,q,visit,key,replay⟩ := BodyEntry.committedOfSource history
-      (recordingStartOfStable (w := history) (resolvedInputStability history)) link.hit
-    rw [BodyEntry.entryUnique committedEntry replay] at enter
-    obtain ⟨item,home,_,action,result,_⟩ := link.agree i q visit key
-    dsimp only at action result
-    have mode : q.sig.action = true ∨ q.sig.result = .bool := by
-      rw [action,result]
-      cases act <;> simp
+    obtain ⟨_,q,visit,item,action,mode,enter,state,unit,key⟩ :=
+      selectedEntry history selected entry
     rw [← item] at body
     obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (plainAt visit)
       (ordinaryRoot mode) body enter (site.cost _) (by
@@ -155,8 +169,7 @@ private theorem Capture.survives {g model}
         rw [action] at trace
         exact site.protect h active room trace)
     have keep := committed selected visit cost localRun
-    obtain ⟨state,unit,root,_⟩ := BodySound.requestedContext entry.requested
-    exact keep.survives state (unit.trans (keep.unit.trans home).symm) (root.trans key.symm)
+    exact keep.survives state (unit.trans keep.unit.symm) key
 
 end RhsSlots
 
