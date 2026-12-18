@@ -651,7 +651,7 @@ structure PrefixVacancy (c : Cx) (b : St) (sp : Span) : Prop where
   early : BodyStmt.TypeWrite.slot b c.key sp = none
   keyed : c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) = none
   overlap : b.inMono = true → c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none →
-    QueuedOverlap c.st c.key c.unit sp
+    Registry.FormulaOverlap c.st c.key c.unit sp
   plain : b.inMono = false →
     c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none
 
@@ -682,7 +682,8 @@ theorem VisitSite.arithmetic {op l r}
     · rw [state,← unit,key,(saved.mono mode).2,← key]
       exact fresh.1
     · rw [state,← unit,key]
-      exact saved.overlap
+      intro queued present
+      exact Registry.formulaOnly selected (saved.overlap queued present)
     · intro direct
       rw [state,← unit]
       exact saved.fallback direct mode

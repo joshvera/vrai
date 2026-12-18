@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 85
+# F0019 expression induction, #440 checkpoint 86
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,26 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 86, eliminating regular queued overlaps
+
+`Registry.registered` derives the index from the empty recording
+start and the actual declaration pass. The checker’s header environment
+agrees with the final one by the subsequent declaration, ordinary and
+queue effects. `Registry.formulaOnly` therefore takes only selection
+and the overlap. It excludes the regular direct-header case.
+
+`VisitSite.arithmetic` now supplies `Registry.FormulaOverlap` to the
+skipped-write proof. Any remaining candidate is a queued source method
+with formula return syntax missing from the direct headers. Its span
+has zero ordinary body weight and is disjoint from direct block visits.
+The two-addition prefix control exercises the narrower case.
+
+The missing step for `flatArithmeticRecording` is to exclude plain
+writes from formula evaluation at that span. A check against **all**
+formula-shaped source items would include the omitted method itself.
+It must account for which formulas the checker actually registered.
+There are 21 named obligations.
 
 ### Checkpoint 85, checking the two impl registries
 

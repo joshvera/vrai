@@ -53,7 +53,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have flat : FlatArithmetic rs c := by
     apply flatOfWrites reached.selected (sites c)
     intro i b op l r sp w n path kind queued overlap
-    sorry -- [flatArithmeticRecording] exclude an ordinary fallback at overlapping queued sources
+    sorry -- [flatArithmeticRecording] exclude plain writes at omitted formula-shaped queued methods
   have flatTyped : FlatTyped rs c := by
     sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
   have writes : PathRecording rs c := by

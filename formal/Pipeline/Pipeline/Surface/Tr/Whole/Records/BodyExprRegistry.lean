@@ -665,17 +665,90 @@ theorem callables : Ready Check.declareCallables := by
 
 end Install
 
-/-- Only formula-shaped source syntax can survive the direct header
-test once declaration processing establishes the index. -/
+theorem Safe.modelHasInductive : Tracks (Check.modelHasInductive) := by unfold Check.modelHasInductive; registry_effect
+
+theorem Safe.declareTypeName a b : Tracks (Check.declareTypeName a b) := by unfold Check.declareTypeName; registry_effect
+
+theorem Safe.givenType a : Tracks (Check.givenType a) := by unfold Check.givenType; registry_effect
+
+theorem Safe.givenConst a : Tracks (Check.givenConst a) := by unfold Check.givenConst; registry_effect
+
+theorem Safe.declareGeneric a b : Tracks (Check.declareGeneric a b) := by unfold Check.declareGeneric; registry_effect
+
+theorem Safe.declareTypes : Tracks (Check.declareTypes) := by unfold Check.declareTypes; registry_effect
+
+theorem Safe.checkGivens : Tracks (Check.checkGivens) := by unfold Check.checkGivens; registry_effect
+
+theorem Safe.declareSpecs : Tracks (Check.declareSpecs) := by unfold Check.declareSpecs; registry_effect
+
+theorem Safe.fields a : Tracks (Check.fields a) := by unfold Check.fields; registry_effect
+
+theorem Safe.setKind a b : Tracks (Check.setKind a b) := by unfold Check.setKind; registry_effect
+
+theorem Safe.defineTypes : Tracks (Check.defineTypes) := by unfold Check.defineTypes; registry_effect
+
+theorem Safe.declareConsts a : Tracks (Check.declareConsts a) := by unfold Check.declareConsts; registry_effect
+
+theorem Safe.defineConsts : Tracks (Check.defineConsts) := by unfold Check.defineConsts; registry_effect
+
+theorem Safe.declareDerived : Tracks (Check.declareDerived) := by unfold Check.declareDerived; registry_effect
+
+/-- Replay starts with empty registries. The header environment needed
+at registration follows backwards from the successful checker schedule. -/
+theorem registered {g m} {h : History g m st} (p : Phases h) : Indexed st p.declared := by
+  have start : Indexed st h.source := by
+    rw [recordingStartOfStable (w := h) (resolvedInputStability h)]
+    simp [Indexed,BodyEntry.recordingStart]
+  have ok := p.setup
+  unfold declarations at ok
+  obtain ⟨_,a,types,r⟩ := bindRun ok
+  obtain ⟨⟨⟩,b,consts,r⟩ := bindRun r
+  obtain ⟨_,c,givens,r⟩ := bindRun r
+  obtain ⟨_,d,defs,r⟩ := bindRun r
+  obtain ⟨⟨⟩,e,calls,r⟩ := bindRun r
+  obtain ⟨_,f,derived,r⟩ := bindRun r
+  obtain ⟨_,z,specs,finish⟩ := bindRun r
+  have post : Pass.Progress true e p.declared :=
+    ((Pass.Safe.declareDerived.progress derived).trans
+      (Pass.Safe.declareSpecs.progress specs)).trans (Pass.Safe.defineConsts.progress finish)
+  have env : Pass.Env d st :=
+    ((Pass.declare calls).after post).trail.env.trans
+      ((Pass.direct p.calls).effect.toEffect.env.trans (Pass.logs p).1.env)
+  have prior := Safe.declareTypes start types
+  have installed := Safe.declareConsts _ prior consts
+  have ready := Safe.defineTypes (Safe.checkGivens installed givens) defs
+  have header : Installed st d := ⟨ready,env.input,env.names,env.generic⟩
+  have done := (Install.callables header calls).1
+  exact Safe.defineConsts (Safe.declareSpecs (Safe.declareDerived done derived) specs) finish
+
+open BodyLimits.Occurrence
+
+/-- A possible ordinary fallback is confined to a queued method with
+formula return syntax which the checker omitted from direct headers. -/
+structure FormulaOverlap (st : St) (key : String) (u : Nat) (sp : Span) : Prop where
+  apart : DirectApart st u sp
+  zero : weight sp (sourceFns st u) = 0
+  source : ∃ g m, ∃ (h : History g m st) (v : Visit) (q : BodyHistory.Block),
+    v ∈ h.visits ∧ blockAt v = some q ∧ Slots.generated v.job = true ∧
+    home v.job = u ∧ q.key = key ∧ Cost sp (bodySites q.item) 1 ∧
+    Origin st u q.item ∧ Pass.formulaClass q.item ≠ none ∧
+    q.item ∉ (Pass.items st u).map (·.2.2)
+
 theorem formulaOnly {rs sp key} (selected : BodyLimits.roots st = .ok rs)
-    (registered : ∀ {g m} (h : History g m st) (p : Phases h), Indexed st p.declared)
-    (overlap : QueuedOverlap st key u sp) : DirectApart st u sp := by
-  obtain ⟨_,_,h,v,q,mem,hit,gen,rfl,_,_,_,cases'⟩ := overlap
-  rcases cases' with form | ⟨_,_,direct⟩
-  · exact form.2
+    (overlap : QueuedOverlap st key u sp) : FormulaOverlap st key u sp := by
+  obtain ⟨_,_,h,v,q,mem,hit,gen,rfl,rfl,cost,_,cases'⟩ := overlap
   obtain ⟨p⟩ := phases h
   have row := lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
-  rw [(row.block _ hit).2.1] at direct
-  exact False.elim (((schedule p (registered h p)).2 _ (generatedMember p mem gen)).notDirect direct)
+  have src : Origin st (home v.job) q.item := by
+    rw [(row.block _ hit).2.1]
+    exact (schedule p (registered p)).2 _ (generatedMember p mem gen)
+  rcases cases' with ⟨form,apart⟩ | ⟨_,_,direct⟩
+  · have inj := BodyLimits.roots_spanInjective selected
+    have method : q.item ∈ sourceFns st (home v.job) := by
+      rw [(row.block _ hit).2.1]; exact row.source
+    refine ⟨apart,formulaWeight inj row.unit method cost form,
+      _,_,h,v,q,mem,hit,gen,rfl,rfl,cost,src,form,?_⟩
+    exact fun listed => src.notDirect (directSource inj row.unit cost listed)
+  · exact False.elim (src.notDirect direct)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Registry

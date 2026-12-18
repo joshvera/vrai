@@ -654,9 +654,9 @@ theorem BodyUse.recordTerm {p args gs base}
     intro a term
     exact ⟨fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
 
-/-- Only overlapping queued sources still need a fallback argument. -/
+/-- Only omitted queued methods with formula return syntax need a fallback argument. -/
 theorem PrefixVacancy.untyped {sp : Span} (vacant : PrefixVacancy c b sp)
-    (fallback : b.inMono = true → QueuedOverlap c.st c.key c.unit sp →
+    (fallback : b.inMono = true → Registry.FormulaOverlap c.st c.key c.unit sp →
       c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) :
     c.tyAtRec c.unit sp = none := by
   rw [Cx.tyAtRec,vacant.keyed]
@@ -669,11 +669,11 @@ theorem PrefixVacancy.untyped {sp : Span} (vacant : PrefixVacancy c b sp)
 
 /-- The active type slot and the absence of a shadowing instance
 entry follow from the enclosing visit. What remains is the ordinary
-fallback for overlapping queued sources. -/
+fallback for omitted queued methods with formula return syntax. -/
 def SkippedWrites (rs : RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
     Arithmetic op →
-    b.inMono = true → QueuedOverlap c.st c.key c.unit sp →
+    b.inMono = true → Registry.FormulaOverlap c.st c.key c.unit sp →
     c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none
 
 theorem flatOfWrites (selected : BodyLimits.roots st = .ok rs)
