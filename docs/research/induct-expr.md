@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 260
+# F0019 expression induction, #440 checkpoint 262
 
 ## Interface change request, derived field arity
 
@@ -331,6 +331,27 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 262, indices at every nested visit
+
+`VisitPath.indices` derives the checker state and expected type
+invariant from selection for every visit, including flattened prefixes.
+The match case now uses `checkedBranches` whenever the checker depth
+covers the resolver fuel. Entry matches already have this bound.
+`patternFacts` remains only for deeper matches where the resolver
+budget exceeds the checker depth. An arm visit alone gives no such
+fuel inequality. There are 15 obligations open.
+
+### Checkpoint 261, record initializer and spread indices
+
+`recordIndices` follows the successful checker prefix through generic
+specialization. It establishes validity at the first initializer and
+at the end of the override loop, each at its own allocation extent.
+`Initializers.indices` transports the declared field types up to a
+selected explicit field. `spreadIndices` rules out an out-of-bounds
+owner via the successful struct lookup, then carries the owner through
+all overrides, including shorthand fields. `Slot.indices` now handles
+every expression argument slot. The count remains 15.
 
 ### Checkpoint 260, collection indices
 
