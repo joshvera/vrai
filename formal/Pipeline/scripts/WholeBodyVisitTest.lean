@@ -1657,6 +1657,44 @@ last two reads are below the block tail, beyond both bindings. -/
     check (.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩) .int [1,5]
   IO.println "Checked method receiver, push argument and both range length endpoints"
 
+#eval show IO Unit from do
+  let key := "R::pick"
+  let ty := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    TypeExpr.mk (.path ⟨[⟨name,sp⟩],sp⟩ []) sp
+  let fn : FnItem := ⟨false,.fn,⟨"pick",30,34⟩,some ⟨.move,35,39⟩,
+    [.mk ⟨"n",41,42⟩ (ty "Int" 44) ⟨41,47⟩,.mk ⟨"b",49,50⟩ (ty "Bool" 52) ⟨49,56⟩],
+    ty "Bool" 61,.mk [] (.mk (.bool true) ⟨68,72⟩) ⟨66,74⟩,⟨27,74⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    types := #[⟨"R",.struct [⟨"flag",.bool⟩]⟩]
+    fnDefs := start.fnDefs.insert key (fn,0)
+    callables := start.callables.insert key (.fn [.def_ 0,.int,.bool] .bool) }
+  let .ok (_,b) := (do
+    Check.bind "r" (.def_ 0)
+    Check.bind "n" .int
+    Check.bind "b" .bool).run st
+    | throw <| IO.userError "failed to bind method inputs"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let args := [Arg.mk none (read "n" 7),.mk none (read "b" 10)]
+  let root := Expr.mk (.method (read "r" 0) ⟨"pick",2,6⟩ args) ⟨0,12⟩
+  let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+    | throw <| IO.userError "method with two actuals did not check"
+  unless recorded.resAt.get? (0,2,6) == some (.fn key) do
+    throw <| IO.userError "method key missing after argument visits"
+  for stack in [[],["caller",key]] do
+    let cx := { emptyContext with st := recorded, key := "caller", stack }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError "recorded method argument scan failed"
+    for off in [7,10] do
+      let st := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
+        | throw <| IO.userError "method argument scan missed a deleted caller resolution"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong method argument blamed"
+  IO.println "Checked both method arguments through ordinary dispatch and recursive retry"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1739,6 +1777,12 @@ end Bindings
     ``FieldVisit.check, ``FieldVisit.receiver, ``FieldVisit.edgeOf,
     ``Requirements.methodChildren, ``Requirements.rangeLength, ``Requirements.Actual.value,
     ``MethodVisit.check, ``MethodVisit.receiver, ``MethodVisit.edgeOf, ``MethodVisit.lengthPath,
+    ``Arguments.order, ``Arguments.Frame.refl, ``Arguments.Frame.trans, ``Arguments.frame,
+    ``Arguments.Covers.before, ``Arguments.Covers.read, ``Arguments.Covers.after,
+    ``Arguments.Covers.checked, ``Arguments.Covers.failure, ``Arguments.Covers.selfCall,
+    ``Arguments.Covers.viaSelf, ``Arguments.Covers.single, ``Arguments.Covers.stopped,
+    ``Arguments.Covers.positions, ``Arguments.Covers.branch, ``Arguments.method,
+    ``Arguments.walks, ``Arguments.recorded, ``Arguments.methodArgument,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
