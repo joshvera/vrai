@@ -478,6 +478,13 @@ conditional exercises a guard, a branch let, a scoped block and the
 tail of an empty final block. Each injected resolution fails at its
 own callee span while the sibling calls retain their targets.
 
+[ChildPath.boundMatchNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMatchNames.lean)
+extends the same argument to match scrutinees and arm bodies. It tracks
+each arm by source membership through the checker's inference order and
+pattern scope. Two controls infer the result from different arms. Both
+check that resolved calls retain their targets and that a stale entry
+at each inferred `Some` fails at its own span.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.

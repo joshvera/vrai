@@ -125,13 +125,26 @@ theorem NameInput.branchPath {fuel target} (seen : NameInput (.mk kind s))
 
 variable {p : _root_.Surface.Path} {args : List Arg} {fuel : Nat}
 
-theorem ChildPath.branchNames (seen : NameInput e)
+/-- Each family supplies one strictly smaller visit, with the same
+terminal job. A named call is a value leaf, so a failure at the
+parent is excluded by the strict depth inequality. -/
+def NameStep (forms : ExprKind → Prop) : Prop :=
+  ∀ {kind s i n c j fuel target err}, NameInput (.mk kind s) → forms kind →
+    ChildPath i (.job c n (.value (.mk kind s))) j (.job c fuel (.value target)) →
+    j < i → Frontier err j (.job c fuel (.value target)) →
+    ∃ k f y, k < i ∧ ChildVisit (.mk kind s) y ∧
+      ChildPath k (.job c f (.value y)) j (.job c fuel (.value target))
+
+theorem NameStep.branches : NameStep Conditions.Form :=
+  fun seen form path _ gap => seen.branchPath form path gap
+
+theorem ChildPath.namesThrough {forms} (step : NameStep forms) (seen : NameInput e)
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (path : ChildPath i (.job c n (.value e)) j
       (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))))
     (gap : Frontier err j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) :
     Unwritten c e p.span ∨
-      ∃ k f x, k ≤ i ∧ j < k ∧ ¬ NameOperand x.k ∧ ¬ Conditions.Form x.k ∧
+      ∃ k f x, k ≤ i ∧ j < k ∧ ¬ NameOperand x.k ∧ ¬ forms x.k ∧
         NameInput x ∧ (x = e ∨ ChildVisit e x) ∧
         ChildPath k (.job c f (.value x)) j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))) := by
   induction i using Nat.strongRecOn generalizing e n with
@@ -140,8 +153,8 @@ theorem ChildPath.branchNames (seen : NameInput e)
     · exact .inl done
     have input : NameInput (.mk kind loc) :=
       via.elim (fun eq => eq.symm ▸ seen) seen.child
-    by_cases form : Conditions.Form kind
-    · obtain ⟨_,_,sub,less,child,tail⟩ := input.branchPath form rest gap
+    by_cases form : forms kind
+    · obtain ⟨_,_,sub,less,child,tail⟩ := step input form rest lt gap
       have strict := Nat.lt_of_lt_of_le less le
       have visit : ChildVisit e sub := by
         rcases via with rfl | pre
@@ -158,6 +171,43 @@ theorem ChildPath.branchNames (seen : NameInput e)
 /-- Follow mixed operand and branch paths from the recorded writer.
 At a further construct, retain its checked input and the map from
 any unwritten name there to the writer's exact interval. -/
+theorem ChildPath.boundNamesThrough {forms u key adj} (step : NameStep forms)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (stored : c.st.boundExprs.get? key = some (e,u,adj))
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j
+      (.job (endpoint c key u) fuel (.value (.mk (.call (.mk (.path p) sp) args) s))))
+    (gap : Frontier err j (.job (endpoint c key u) fuel
+      (.value (.mk (.call (.mk (.path p) sp) args) s)))) :
+    ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v ∧
+      (Vacant e p.span b z ∧ BodyLimits.resolved (endpoint c key u) p.span ≠ none ∨
+        ∃ k f x, k ≤ i ∧ j < k ∧ ¬ NameOperand x.k ∧ ¬ forms x.k ∧ NameInput x ∧
+          (∀ {pos}, Unwritten (endpoint c key u) x pos → Vacant e pos b z) ∧
+          ChildPath k (.job (endpoint c key u) f (.value x)) j
+            (.job (endpoint c key u) fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) := by
+  obtain ⟨_,_,_,_,writer⟩ := path.endpointRun hc stored gap
+  obtain ⟨_,run⟩ := ValueRun.full writer.checked
+  have seen := NameInput.ofRun run writer.valid (Index.Good.some (Index.Nominal.scalar trivial))
+  refine ⟨_,_,_,_,writer,?_⟩
+  rcases path.namesThrough (c := endpoint c key u) step seen hc selected gap with
+    site | ⟨k,f,x,le,lt,op,stop,hit,via,tail⟩
+  · exact .inl ⟨site.writer writer selected,gap.namedRead⟩
+  refine .inr ⟨k,f,x,le,lt,op,stop,hit,?_,tail⟩
+  intro pos site
+  rcases via with rfl | child
+  · exact Unwritten.writer site writer selected
+  exact Unwritten.writer (Unwritten.child site child) writer selected
+
+theorem ChildPath.branchNames (seen : NameInput e)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (path : ChildPath i (.job c n (.value e)) j
+      (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))))
+    (gap : Frontier err j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) :
+    Unwritten c e p.span ∨
+      ∃ k f x, k ≤ i ∧ j < k ∧ ¬ NameOperand x.k ∧ ¬ Conditions.Form x.k ∧
+        NameInput x ∧ (x = e ∨ ChildVisit e x) ∧
+        ChildPath k (.job c f (.value x)) j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))) :=
+  path.namesThrough NameStep.branches seen hc selected gap
+
 theorem ChildPath.boundBranchNames {u key adj}
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (stored : c.st.boundExprs.get? key = some (e,u,adj))
@@ -170,18 +220,7 @@ theorem ChildPath.boundBranchNames {u key adj}
         ∃ k f x, k ≤ i ∧ j < k ∧ ¬ NameOperand x.k ∧ ¬ Conditions.Form x.k ∧ NameInput x ∧
           (∀ {pos}, Unwritten (endpoint c key u) x pos → Vacant e pos b z) ∧
           ChildPath k (.job (endpoint c key u) f (.value x)) j
-            (.job (endpoint c key u) fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) := by
-  obtain ⟨_,_,_,_,writer⟩ := path.endpointRun hc stored gap
-  obtain ⟨_,run⟩ := ValueRun.full writer.checked
-  have seen := NameInput.ofRun run writer.valid (Index.Good.some (Index.Nominal.scalar trivial))
-  refine ⟨_,_,_,_,writer,?_⟩
-  rcases path.branchNames (c := endpoint c key u) seen hc selected gap with
-    site | ⟨k,f,x,le,lt,op,stop,hit,via,tail⟩
-  · exact .inl ⟨site.writer writer selected,gap.namedRead⟩
-  refine .inr ⟨k,f,x,le,lt,op,stop,hit,?_,tail⟩
-  intro pos site
-  rcases via with rfl | child
-  · exact Unwritten.writer site writer selected
-  exact Unwritten.writer (Unwritten.child site child) writer selected
+            (.job (endpoint c key u) fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) :=
+  path.boundNamesThrough NameStep.branches hc selected stored gap
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

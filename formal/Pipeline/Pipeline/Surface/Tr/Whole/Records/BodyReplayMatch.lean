@@ -103,6 +103,19 @@ theorem Replayed.scrutinee (twice : Replayed c (.mk (.match_ x xs) s)) :
 
 /-- Both the replay proof and the name proof follow the same source
 arm, including the expected-type step on its body. -/
+theorem matchStep {k next} {P : Expr → Prop}
+    (scrutinee : P x) (arm : ∀ {q y pos}, Arm.mk q y pos ∈ xs → P y)
+    (edge : ChildEdge i (.job c n (.value (.mk (.match_ x xs) s))) k next)
+    (rest : ChildPath k next j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k fuel y, k < i ∧ P y ∧ ChildPath k (.job c fuel (.value y)) j leaf := by
+  obtain ⟨depth,child⟩ := MatchSlot.source (act := false) edge
+  cases depth
+  rcases child with ⟨_,rfl⟩ | ⟨_,_,_,_,hit,rfl⟩
+  · exact ⟨_,_,_,Nat.lt_succ_self _,scrutinee,rest⟩
+  obtain ⟨_,tail⟩ := Operand.expected rest gap
+  exact ⟨_,_,_,Nat.lt_succ_self _,arm hit,tail⟩
+
 theorem matchDescent {P : Expr → Prop}
     (scrutinee : P x) (arm : ∀ {q y pos}, Arm.mk q y pos ∈ xs → P y)
     (localGap : ¬ Frontier err i (.job c n (.value (.mk (.match_ x xs) s))))
@@ -111,13 +124,7 @@ theorem matchDescent {P : Expr → Prop}
     ∃ k fuel y, k < i ∧ P y ∧ ChildPath k (.job c fuel (.value y)) j leaf := by
   cases path with
   | here => exact False.elim (localGap gap)
-  | down edge rest =>
-    obtain ⟨depth,child⟩ := MatchSlot.source (act := false) edge
-    cases depth
-    rcases child with ⟨_,rfl⟩ | ⟨_,_,_,_,hit,rfl⟩
-    · exact ⟨_,_,_,Nat.lt_succ_self _,scrutinee,rest⟩
-    obtain ⟨_,tail⟩ := Operand.expected rest gap
-    exact ⟨_,_,_,Nat.lt_succ_self _,arm hit,tail⟩
+  | down edge rest => exact matchStep scrutinee arm edge rest gap
 
 theorem Replayed.matchPath {g model} (twice : Replayed c (.mk (.match_ x xs) s))
     (hc : Check.checkModel g model true = .ok c.st)
