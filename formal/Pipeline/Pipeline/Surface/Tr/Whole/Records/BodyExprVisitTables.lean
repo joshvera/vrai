@@ -199,7 +199,7 @@ private theorem IfFirst.progress {w test yes other hint y}
   obtain ⟨_,_,_,start,guard,_⟩ := first
   exact start.progress.trans (exprProgress guard)
 
-private theorem ElsePosition.progress {w test yes other u hint y t result}
+theorem ElsePosition.progress {w test yes other u hint y t result}
     (pos : ElsePosition d b w yes other u hint y a t result)
     (first : IfFirst d b w test yes other u hint y) : Progress true b a := by
   cases pos with

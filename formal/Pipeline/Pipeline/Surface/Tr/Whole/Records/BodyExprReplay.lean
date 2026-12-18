@@ -1027,6 +1027,89 @@ theorem IfFirst.selfHints {w test p other u hint r id}
       rw [inferred,ty,Check.siblingTy.eq_def]
       exact .owner
 
+/-- A statement-free else wrapper is stripped only by the checker.
+Replay the tail in the original scope and charge both wrapper steps.
+A separate destination at the stripped address remains outside this case. -/
+theorem ProjectionReplay.terminal {g model w other} {mark : Option (Nat × Nat × Nat)}
+    (replay : ProjectionReplay rs b c Γ Φ (ifElse other)) (hint : ReplayHint w)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (edge : Enclosed rs c i b (ifElse other) w)
+    (run : (Check.exprAt i (ifElse other) w).run b = .ok (y,a))
+    (later : BodyHistory.Pass.During a st)
+    (noBits : ∀ sg width, y.ty ≠ .bv sg width)
+    (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
+    (scan : BodyLimits.AtTypeScan j c n other) (room : n ≤ k)
+    (plain : ifElse other ≠ other → c.wantAtRec c.unit other.sp = none) :
+    ∃ t, trAt k Φ Γ {c with met := mark} ρ other = .ok t := by
+  by_cases same : ifElse other = other
+  · rw [same] at replay edge run
+    exact replay.atExpected hint checked selected frame edge run later noBits layout scan room
+  have absent := plain same
+  obtain ⟨e,p,q,rfl⟩ := strippedElse same
+  change c.wantAtRec c.unit q = none at absent
+  obtain ⟨sc,eq,job,atType,_⟩ := BodyRecords.contextOf c
+  obtain ⟨h,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (ScanTrace.atTypeRoom scan))
+  have passed := (atType _ _ _).mpr scan
+  rw [BodyLimits.Failure.expectedSucc] at passed
+  have off : immediate sc (.mk (.block (.mk [] e p)) q) = false := by
+    simp [immediate,_root_.Surface.Expr.k]
+  rw [off] at passed
+  obtain ⟨m,cost,seen⟩ := replayBlockScan (j := j) (n := h) (x := e) (s := q) (p := p)
+    ((job _ _ _).mp passed)
+  simp [charge,absent] at cost
+  obtain ⟨l,rfl⟩ : ∃ l, k = l+3 := ⟨k-3,by omega⟩
+  obtain ⟨t,ok⟩ := (replay (mark := mark) (k := l) hint edge run later layout seen (by omega)).1
+  have value := BodyStmt.valueBlock p q (cx := {c with met := mark}) absent
+    (BodyStmt.valueNil (k := l) ok)
+  exact (readyOfValue (by rintro ⟨_,bad⟩; cases bad) ⟨t,value⟩).2
+
+/-- If the else expression provided the sibling type, its check was
+unhinted. Otherwise the then value determined its expected type. -/
+theorem ElsePosition.replayHints {yes other w u hint r t result}
+    (pos : ElsePosition i b w yes other u hint r a t result)
+    (firstHint : ReplayHint hint) (sibling : ReplayHint (some (inferred hint r))) :
+    ReplayHint t ∧ ∀ sg width, result.ty ≠ .bv sg width := by
+  cases pos with
+  | early _ seed _ =>
+    refine ⟨.free,?_⟩
+    intro sg width bad
+    rw [seed,bad,Check.siblingTy.eq_def] at firstHint
+    cases firstHint
+  | later _ _ run =>
+    refine ⟨sibling,?_⟩
+    obtain ⟨_,_,_,_,trace⟩ := traceExpr run
+    have eq : result.ty = inferred hint r := by
+      rw [sibling.result trace]
+      exact sibling.exactType (trace.accepts _ rfl)
+    intro sg width bad
+    rw [← eq,bad] at sibling
+    cases sibling
+
+theorem ElsePosition.replayElse {g model w u hint r t result test yes other v z}
+    {mark : Option (Nat × Nat × Nat)}
+    (pos : ElsePosition i b w yes other u hint r a t result)
+    (first : IfFirst i b w test yes other u hint r) (stop : FinalElse other)
+    (parent : Enclosed rs c (i+4) b (.mk (.if_ test yes (some other)) s) w)
+    (body : (Check.exprBodyAt (i+2) (.mk (.if_ test yes (some other)) s) w).run b = .ok (v,z))
+    (later : BodyHistory.Pass.During z st)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (frame : Frame st b Γ c) (facts : VisitFacts b st c.unit)
+    (typed : ReplayHint hint) (sibling : ReplayHint (some (inferred hint r)))
+    (layout : Front.lay c.st Front.layDepth r.ty = some ρ)
+    (scan : IfScan j c n test yes other) (room : n ≤ k)
+    (plain : ifElse other ≠ other → c.wantAtRec c.unit other.sp = none)
+    (child : Frame st a Γ c → VisitFacts a st c.unit → ProjectionReplay rs a c Γ Φ (ifElse other)) :
+    ∃ t, trAt k Φ Γ {c with met := mark} ρ other = .ok t := by
+  obtain ⟨_,run,align⟩ := pos.checked first
+  obtain ⟨hintOk,noBits⟩ := pos.replayHints typed sibling
+  have fr := frame.transport (pos.preserves first)
+  have edge := parent.anchored.terminalElse first stop pos
+  exact ProjectionReplay.terminal (child fr (facts.advance (pos.progress first))) hintOk
+    checked selected fr edge run (pos.afterCheck first stop body later run) noBits
+    ((align _ _).trans layout) scan.tail room plain
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 311
+# F0019 expression induction, #440 checkpoint 312
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 312, terminal else replay
+
+`ElsePosition.afterCheck` retains the full expression exit through
+the guard and then block for an early inference seed, or through
+the final checks for a later else. The existing resolution proof
+uses that same interval. `ElsePosition.replayElse` replays either
+order under the extended signature.
+
+A direct terminal else uses its own checked site. For a stripped
+statement-free block the tail runs in the parent scope. Replay still
+pays for the wrapper and requires that wrapper to have no recorded
+destination. The direct control fails at fuel three and succeeds at
+four. The gate verifies 1,062 expression axiom reports. There are
+14 open obligations.
 
 ### Checkpoint 311, statement-free then blocks
 

@@ -691,11 +691,13 @@ theorem IntervalGap.ifThen {test ss tail p start y cx k m} (gap : IntervalGap rs
 
 /-- A terminal else checked as the inference seed must survive the
 guard and first branch. A later else only crosses the closing checks. -/
-theorem ElsePosition.exitInterval {y result}
+theorem ElsePosition.afterCheck {y result out}
     (pos : ElsePosition d b w yes other u hint y a t result)
     (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
     (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z))
-    (post : Pass.During z st) : ExitInterval st d a (ifElse other) t := by
+    (post : Pass.During z st)
+    (checked : (Check.exprAt d (ifElse other) t).run a = .ok (result,out)) :
+    Pass.During out st := by
   obtain ⟨_,_,_,start,guard,block⟩ := first
   have input := pos.guardInput start stop
   have finish := start.finish stop guard block body
@@ -703,14 +705,26 @@ theorem ElsePosition.exitInterval {y result}
   | early infer seed _ =>
     rcases input with ⟨_,run⟩ | ⟨bad,_⟩
     · have later := closeInterval (finish.1 (by rw [infer,seed]; simp))
-      exact .ofFull run ((intervalOf guard ((Pass.step d).exprAt _ _)).trans
-        ((intervalOf block ((Pass.step d).blockAt _ _)).trans (later.trans post)))
+      rw [checked] at run
+      cases run
+      exact (intervalOf guard ((Pass.step d).exprAt _ _)).trans
+        ((intervalOf block ((Pass.step d).blockAt _ _)).trans (later.trans post))
     · cases bad
-  | later order checked _ =>
-    rw [checked] at block
+  | later order branch _ =>
+    rw [branch] at block
     cases block
     obtain ⟨_,_,run,done⟩ := finish.2 order
-    exact .ofFull run ((closeInterval done).trans post)
+    rw [checked] at run
+    cases run
+    exact (closeInterval done).trans post
+
+theorem ElsePosition.exitInterval {y result}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (first : IfFirst d b w e yes other u hint y) (stop : FinalElse other)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st d a (ifElse other) t := by
+  obtain ⟨_,run,_⟩ := pos.checked first
+  exact .ofFull run (pos.afterCheck first stop body post run)
 
 theorem IntervalGap.terminalElse {test y result}
     (gap : IntervalGap rs d a (ifElse other) t)

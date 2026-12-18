@@ -634,6 +634,11 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IfFirst.replayGuard,
     ``IfFirst.replayThen,
     ``IfFirst.selfHints,
+    ``ElsePosition.afterCheck,
+    ``ElsePosition.progress,
+    ``ProjectionReplay.terminal,
+    ``ElsePosition.replayHints,
+    ``ElsePosition.replayElse,
     ``ReplayOperand.ready,
     ``BodyUse.replayComputed,
     ``Enclosed.replayRead,
@@ -880,6 +885,10 @@ private def recursiveReceiver (receiver : Expr) (fuel : Nat) : IO Unit := do
   let other := Expr.mk (.block (.mk [] (.mk .selfValue ⟨394,398⟩) ⟨393,399⟩)) ⟨393,399⟩
   recursiveReceiver (.mk (.if_ test yes (some other)) ⟨380,399⟩) 5
   IO.println "Checked recursive receiver replay through a Bool guard with a negated test"
+  let direct := Expr.mk (.if_ (.mk (.bool false) ⟨381,386⟩) yes
+    (some (.mk .selfValue ⟨394,398⟩))) ⟨380,399⟩
+  recursiveReceiver direct 4
+  IO.println "Checked recursive receiver replay with a direct terminal else"
 
 -- A type parameter can resolve before the reserved formula spelling.
 -- The registered watch property resolves State::test. The queued
