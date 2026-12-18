@@ -1634,6 +1634,13 @@ example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
     sc.resAtRec sc.unit p.span ≠ some (.fn key) :=
   implicitAgreement hc roots path ctx head read test (by rw [name]; decide) clear action
 
+-- An internal step binder cannot appear only in the translator's scope.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Γ c d b e w n}
+    (path : ValuePath rs Γ c d b e w n)
+    (roots : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ())
+    (absent : BodyBindings.visible b "(step)" = none) : c.locals.lookup "(step)" = none :=
+  path.reflectsLocals roots passed _ absent
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3441,6 +3448,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``NameHead.absent,
     ``inferredHead,
     ``implicitAgreement,
+    ``negativeAgreement, ``noLocalConflict, ``ValuePath.reflectsLocals,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

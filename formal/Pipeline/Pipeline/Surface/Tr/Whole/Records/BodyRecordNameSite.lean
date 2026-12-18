@@ -258,4 +258,75 @@ theorem implicitAgreement {sc : ScanCx} {rs : BodyLimits.RequestRoots sc.st}
       rw [ctx] at hit
       exact nomatch miss.symm.trans hit
 
+open BodyStmt.Calls (scannedKey keyRead)
+open BodyLimits.Failure (CallForm)
+
+/-- A failed checker probe cannot be translated as a bound action.
+Keep the original statement path until the callee form is known. -/
+theorem negativeAgreement {e : SExpr} {key recv args fn unit ps ty}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ())
+    (path : StmtPath rs tail true (d+1) b (.let_ pat ann e sp :: ss) (n+2) Γ c)
+    (head : (Check.stepStmtAt (d+1) (.let_ pat ann e sp)).run b = .ok ((),t))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,u))
+    (test : (Check.actionCallAt d e).run u = .ok (none,a))
+    (ordinary : BodyLimits.Failure.draw? e = none)
+    (called : calledAction c e = some (key,recv,args))
+    (sig : actionOf c key = .ok (fn,unit,ps,ty)) : False := by
+  obtain ⟨table,pos,site,hit⟩ := boundRead called sig
+  have state := (actionPrefix hc selected path).2.1
+  have scanned := path.scanned selected passed
+  have plain : ∀ q loc a arg, e.k = .call (.mk (.path q) loc) [.mk a arg] →
+      Check.pathText q ≠ "one_of" := by
+    intro q loc a arg eq name
+    simp [BodyLimits.Failure.draw?,eq,name] at ordinary
+  obtain ⟨_,found⟩ := scannedKey scanned plain
+  obtain ⟨classified,_⟩ := site.bound ⟨g,model,hc⟩ selected state hit table
+  obtain ⟨eq,clear⟩ := keyRead site found
+  rw [eq.trans classified] at found
+  obtain ⟨sc,ctx,scan,_⟩ := openScan (scanned.bound plain found table).2.2
+  have input := ordinaryInput hc selected path ctx head read test ordinary
+  have recorded : sc.resAtRec sc.unit pos = some (.fn key) := by rw [ctx]; exact hit
+  have action : sc.st.callables.get? key = some (.action ps ty) := by rw [ctx]; exact table
+  have clean : BodyStmt.Calls.Clear sc pos := by rw [ctx]; exact clear
+  have same : sc.st = st := by rw [ctx]; exact state
+  clear state
+  subst st
+  cases site with
+  | method => exact methodAgreement (d := 998) hc selected input clean action scan recorded
+  | generic => exact genericAgreement selected input.value clean action recorded
+  | @direct p loc args s =>
+    by_cases names : Check.pathText p ∈ ["Some","Option::Some","Rational::new","Rational::from_int"]
+    · exact implicitAgreement hc selected path ctx head read test names clean action recorded
+    have form : CallForm (.mk (.call (.mk (.path p) loc) args) s) s none args := .function
+    rcases form.dispatch (c := sc) (d := 999) (n := n+1) with ⟨ok,_⟩ | ⟨_,_,_,fail⟩
+    · have lookup : BodyLimits.resolved sc p.span = some (.fn key) := recorded
+      have veto := Bool.eq_false_iff.mpr fun veto =>
+        ok p.span ⟨rfl,.inr ⟨by rw [lookup]; rfl,veto⟩⟩
+      simp only [List.mem_cons,List.not_mem_nil,or_false,not_or] at names
+      exact directAgreement selected input.value clean action veto names.1 names.2.1
+        names.2.2.1 names.2.2.2 recorded
+    rw [fail] at scan
+    contradiction
+
+theorem noLocalConflict {name : String}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ¬ LocalConflict rs name := by
+  intro bad
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
+    path,head,read,test,ordinary,called,sig⟩ := bad.bound hc selected passed
+  exact negativeAgreement hc selected passed path head read test ordinary called sig
+
+/-- Both predicate and action paths reflect absence, including the
+checker's internal step binder. The path supplies the checker run. -/
+theorem ValuePath.reflectsLocals {e} (path : ValuePath rs Γ c d b e want n)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ReflectsLocals b c := by
+  obtain ⟨_,_,_,_,_,_,_,_,site,_⟩ := path.localSource
+  obtain ⟨_,_,hc⟩ := site.checked
+  intro name absent
+  exact Classical.byContradiction fun hit =>
+    noLocalConflict hc selected passed (path.localConflict selected absent hit)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2437,6 +2437,10 @@ inferredHead splits the resolution budget across the pattern, annotation, callee
 
 implicitAgreement retains the StmtPath when classifying direct calls to Some, Option::Some and the two rational builtins. The inferred branch uses the actual annotated input, negative probe, child run and post-binding state. Both resolution tables exclude a stale action lookup.
 
+## Checkpoint 211
+
+negativeAgreement keeps the same action head across method, generic and direct dispatch. This closes LocalConflict under selection and scan. ValuePath.reflectsLocals now derives translator absence for every checker miss, including the internal step spelling, without a separate action hypothesis.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
