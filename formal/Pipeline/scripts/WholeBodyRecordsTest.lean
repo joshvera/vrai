@@ -3414,6 +3414,21 @@ example {xs : Arms} {t : Check.Ty} {d rows} {u b z : Check.St}
   obtain ⟨pat,_,_,a,m,_,_,_,before,enter,run,_⟩ := runs.source seed index
   exact ⟨a,pat,m,before.enter (by decide) enter,run⟩
 
+-- With no expected type, a later seed precedes source index zero.
+-- The pattern path uses the entry for index zero after the seed.
+example {Γ : TypedTLA.TyEnv} {c : Cx}
+    {st b u start z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {xs : Arms} {e body : SExpr} {s sp : Span} {p : _root_.Surface.Pattern}
+    {d n rows} {v : Check.V}
+    (parent : ValuePath rs Γ c (d+3) b (.mk (.match_ e xs) sp) none n)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (picked : InferenceOrder xs none u start [1,0])
+    (runs : ValueRuns d xs v.ty start none [1,0] rows z)
+    (index : xs[0]? = some (.mk p body s)) :
+    ∃ a pat m, PatternPath rs d a p v.ty ∧ (Check.patternAt d p v.ty none).run a = .ok (pat,m) := by
+  obtain ⟨pat,_,_,a,m,_,_,_,prior,entry,run,_⟩ := runs.source picked index
+  exact ⟨a,pat,m,picked.patternPath parent index expr prior entry,run⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5038,6 +5053,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``InferenceOrder.perm,
     ``InferenceOrder.probes,
     ``BeforeRow.enter,
+    ``InferenceOrder.patternPath,
     ``InferenceOrder.state, ``ValueRuns.indices, ``valueMatch, ``ValueRuns.source,
     ``ValueRuns.layout, ``valueArmLayout,
     ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,

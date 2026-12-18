@@ -3510,6 +3510,13 @@ through scope exit. Distinct indices prevent an early stop, including
 when source arms have identical syntax. The control recovers entry
 for index zero after inference starts at index one.
 
+## Checkpoint 358
+
+`InferenceOrder.patternPath` combines the search and prefix at the
+same source index. It uses the parent's recorded scrutinee and the
+actual scope entry. Supplied result types skip the search. The
+unannotated control enters index zero after checking index one.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

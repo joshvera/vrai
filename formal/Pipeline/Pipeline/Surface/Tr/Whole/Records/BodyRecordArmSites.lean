@@ -197,6 +197,34 @@ theorem BeforeRow.enter {xs i q target a w order}
         StateT.run_bind,priorRun,okBind,Option.isNone_none,Option.isNone_some,pure_bind] at ih ⊢
     all_goals exact ih
 
+/-- Derive the value pattern path at its source index, even when the
+checker moved a different arm to the front to infer the result type. -/
+theorem InferenceOrder.patternPath {xs i q target a w order start v}
+    (picked : InferenceOrder xs w u start order)
+    (parent : ValuePath rs Γ c (d+3) b (.mk (.match_ e xs) sp) w n)
+    (index : xs[i]? = some (.mk p body s))
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (prior : BeforeRow d xs v.ty i q target start w order)
+    (enter : Check.enter.run q = .ok ((),a)) :
+    PatternPath rs d a p v.ty := by
+  have hit := prior.enter (picked.perm.nodup_iff.mpr List.nodup_range) enter
+  refine .value parent index expr ?_
+  change (do
+    let mut indices := List.range xs.length
+    if w.isNone then
+      if let some j ← indices.findM? (armCandidate xs) then
+        indices := j :: indices.filter (· != j)
+    enterRow d v.ty xs i indices w : Check.M St).run u = .ok (a,a)
+  cases w with
+  | some t =>
+    rcases picked with ⟨_,rfl,rfl⟩ | ⟨bad,_⟩
+    · exact hit
+    contradiction
+  | none =>
+    obtain ⟨seed,probe,rfl⟩ := picked.probes
+    simp only [Option.isNone_none,↓reduceIte,StateT.run_bind,probe,okBind]
+    cases seed <;> exact hit
+
 private theorem prepend {a m y next : St} {pat : IPat}
     (enter : Check.enter.run b = .ok ((),a))
     (pattern : (Check.patternAt d p t none).run a = .ok (pat,m))
