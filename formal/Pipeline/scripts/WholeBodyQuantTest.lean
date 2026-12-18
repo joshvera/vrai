@@ -749,6 +749,21 @@ theorem repeatedGuardLookup {b z : Check.St} {d : Nat} {ret : Check.Ty}
       exact .guard (.member (.inl probe) domain))
   exact ⟨a,loop,last,by simp only [Cx.wantAtRec,ordinary,mono]⟩
 
+/-- A literal membership guard and a literal return need no extra
+facts about the checker state after the guard. -/
+theorem guardLiteralReturn {b z : Check.St} {d : Nat} {ret : Check.Ty}
+    {l r tail : SExpr} {sp s : Span} (plain : b.structLets = false)
+    (probe : LiteralTree (fun _ => True) l) (domain : LiteralTree (fun _ => True) r)
+    (value : LiteralTree (fun _ => True) tail)
+    (run : (BodyStmt.steps d ret [.require (.mk (.binary .in_ l r) sp) s] tail).run b =
+      .ok ((),z)) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  apply literalActionTables (BodyStmt.actionSuffixes plain run)
+  · intro stmt mem
+    obtain rfl := List.mem_singleton.mp mem
+    exact .guard (.member (.inl probe) domain)
+  · exact fun _ _ => .value (.tree value)
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1749,6 +1764,23 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified nested literal coercion tables"
 
 #eval show IO Unit from do
+  let b := { ctx.st with
+    units := #[default], record := true, cur := 0
+    body := {ctx := .fn, hasSelf := true, selfTy := .int} }
+  let x : SExpr := .mk (.int 3) ⟨2,3⟩
+  let domain : SExpr := .mk (.set [.mk (.int 3) ⟨8,9⟩]) ⟨7,10⟩
+  let guard : SStmt := .require (.mk (.binary .in_ x domain) ⟨2,10⟩) ⟨0,11⟩
+  let tail : SExpr := .mk .selfValue ⟨12,16⟩
+  let (_,before) ← IO.ofExcept (((actionHeads 24 [guard]).run b).mapError (·.msg))
+  let (_,same) ← IO.ofExcept (((BodyStmt.steps 24 .int [guard] tail).run b).mapError (·.msg))
+  let (_,narrow) ← IO.ofExcept (((BodyStmt.steps 24 .nat [guard] tail).run b).mapError (·.msg))
+  unless before.tyAt.get? (0,2,10) == some .bool && before.tyAt.get? (0,12,16) == none &&
+      same.tyAt.get? (0,12,16) == some .int && same.wantAt.get? (0,12,16) == none &&
+      narrow.wantAt.get? (0,12,16) == some .nat do
+    throw (IO.userError "only the narrowing return should record a receiver coercion")
+  IO.println "Verified action guard and receiver coercions"
+
+#eval show IO Unit from do
   let pos : Span := ⟨75,76⟩
   let x : SExpr := .mk (.int 7) pos
   let b := { ctx.st with units := #[default], record := true, cur := 0 }
@@ -2180,6 +2212,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``literalActionTables, ``guardLiteralReturn,
     ``literalActionPrefix, ``repeatedGuardLookup,
     ``LiteralCheck.tables, ``literalSuffixTables, ``literalLetAbsence,
     ``RangeVisit.order, ``computedUpperGuard,

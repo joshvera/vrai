@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 62, literal and receiver action returns
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `literalActionTables` through the return. Literal trees and
+literal membership have a state-preserving negative action probe.
+For a `self` return, the receiver type at the end of the checked
+prefix must equal the expected state type.
+
+The [receiver control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+runs one membership guard with two returns of the same integer
+receiver. Returning it as an integer preserves absence. Returning
+it as a natural records a destination. The audits cover 345 local
+and four integration results.
+
 ## Checkpoint 61, action guard prefixes
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

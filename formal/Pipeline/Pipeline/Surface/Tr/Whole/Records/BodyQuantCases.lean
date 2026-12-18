@@ -154,6 +154,76 @@ theorem literalActionPrefix (trace : Suffixes d ret tail z true none b xs)
       simp only [List.forIn_cons,StateT.run_bind,run,BodyHistory.okBind]
       exact loop
 
+private theorem LiteralCheck.direct (check : LiteralCheck e) :
+    BodyExpr.Ordinary e ∧ ∀ i, Check.actionCallAt (i+1) e = pure none := by
+  cases check with
+  | tree literal =>
+    cases literal with
+    | atom leaf _ => cases leaf <;> exact ⟨trivial,fun _ => rfl⟩
+    | set | map => exact ⟨trivial,fun _ => rfl⟩
+  | member => exact ⟨trivial,fun _ => rfl⟩
+
+private theorem directStep (ordinary : BodyExpr.Ordinary e)
+    (direct : ∀ i, Check.actionCallAt (i+1) e = pure none)
+    (run : (Check.stepAt d e ret).run b = .ok ((),z)) :
+    ∃ i v, (Check.exprAt i e (some ret)).run b = .ok (v,z) := by
+  cases d with
+  | zero => rw [Check.stepAt] at run; contradiction
+  | succ j =>
+    rcases BodyExpr.stepValue run ordinary with ⟨_,_,probe⟩ | ⟨a,v,probe,k,r,m,eq,visit⟩
+    · cases j with
+      | zero => contradiction
+      | succ j => rw [direct] at probe; cases probe
+    · subst j
+      rw [direct] at probe
+      cases probe
+      obtain ⟨_,_,_,checked⟩ := visit.continuation
+      exact ⟨_,_,checked⟩
+
+/-- A self return is covered only at the receiver's actual source type.
+A successful step supplies availability, but compatibility on its own
+does not imply that the destination needs no coercion. -/
+inductive LiteralReturn (ret : Check.Ty) (a : St) : SExpr → Prop where
+  | value {e : SExpr} (check : LiteralCheck e) : LiteralReturn ret a e
+  | receiver {sp} (same : a.body.selfTy = ret) : LiteralReturn ret a (.mk .selfValue sp)
+
+private theorem LiteralReturn.tables (last : LiteralReturn ret b tail)
+    (run : (Check.stepAt d tail ret).run b = .ok ((),z)) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  cases last with
+  | value check =>
+    obtain ⟨_,_,expr⟩ := directStep check.direct.1 check.direct.2 run
+    exact check.tables expr
+  | receiver same =>
+    obtain ⟨_,_,expr⟩ := directStep (by trivial) (fun _ => rfl) run
+    obtain ⟨j,raw,m,_,visit⟩ := BodyExpr.traceExpr expr
+    have h := visit.body
+    cases j with
+    | zero => rw [Check.exprBodyAt] at h; contradiction
+    | succ j =>
+      obtain ⟨present,ty⟩ := BodyExpr.selfRun h
+      have eq : m = b := by
+        rw [Check.exprBodyAt.eq_def] at h
+        simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,present] at h
+        cases h
+        rfl
+      subst m
+      apply destinationTables visit
+      intro t e
+      cases e
+      left
+      rw [ty,same,Check.needsCoerce.eq_def,ite_eq_left (by simp)]
+
+/-- The receiver condition is required only in the state reached by
+the actual action heads. Literal returns have no condition on that state. -/
+theorem literalActionTables (trace : Suffixes d ret tail z true none b xs)
+    (heads : ∀ stmt ∈ xs, LiteralStep stmt)
+    (last : ∀ a, (actionHeads d xs).run b = .ok ((),a) → LiteralReturn ret a tail) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  obtain ⟨a,loop,step,ordinary,mono⟩ := literalActionPrefix trace heads
+  obtain ⟨left,right⟩ := (last a loop).tables step
+  exact ⟨left.trans ordinary,right.trans mono⟩
+
 /-- Protect a particular expression write through the actual
 statement suffix, including pattern bindings and the tail. -/
 private structure SuffixWrite (act : Bool) (ret : Check.Ty) (d : Nat) (b : St) (xs : List SStmt)
