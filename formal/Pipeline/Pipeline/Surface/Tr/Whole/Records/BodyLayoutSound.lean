@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointMember
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointNamed
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 

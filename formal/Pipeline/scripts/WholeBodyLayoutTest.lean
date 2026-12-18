@@ -161,6 +161,46 @@ open _root_.Surface in
   IO.println "Checked nested endpoint writes and retained specialization scopes"
 
 open _root_.Surface in
+private def checkNamedBounds (lo : _root_.Surface.FnItem)
+    (pathAt : String → Nat → _root_.Surface.Expr) (named : String → Nat → _root_.Surface.TypeExpr)
+    (empty : Check.St) (scenario : _root_.Surface.Item → _root_.Surface.FnItem → Graph) :
+    IO Unit := do
+  let applyOne (name : String) : _root_.Surface.Expr :=
+    .mk (.call (pathAt name 230) [.mk none (.mk (.int 2) ⟨254,255⟩)]) ⟨230,256⟩
+  let shift := {lo with
+    name := ⟨"shift",4,9⟩, params := [.mk ⟨"n",10,11⟩ (named "Int" 12) ⟨10,15⟩], ret := named "Int" 16,
+    body := .mk [] (pathAt "n" 20) ⟨19,22⟩, span := ⟨1,22⟩}
+  let interval := _root_.Surface.TypeExpr.mk (.range (applyOne "shift") (.mk (.int 4) ⟨259,260⟩)
+    true) ⟨230,260⟩
+  let declaration := _root_.Surface.Item.const ⟨⟨"N",224,225⟩,interval,
+    some (.mk (.int 3) ⟨263,264⟩),⟨222,265⟩⟩
+  let graph := scenario declaration shift
+  let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
+  let .ok _ := BodyLimits.roots final
+    | throw <| IO.userError "named endpoint lost root selection"
+  let some (.range lower _) := final.constTys.get? "N"
+    | throw <| IO.userError "missing named lower bound"
+  let some (call,0,false) := final.boundExprs.get? lower
+    | throw <| IO.userError "lost the original named call"
+  let scan (st : Check.St) := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope st 0) lower 0) 100 call
+  let .ok () := scan final | throw <| IO.userError s!"named call failed: {repr (scan final)}"
+  let body := {final with monoClash := final.monoClash.insert ("shift",0,20,21)}
+  let .error ⟨.limit .siteConflict,0,"shift",⟨20,21⟩,_⟩ := scan body
+    | throw <| IO.userError s!"missed the callee occurrence: {repr (scan body)}"
+  let both := {body with monoClash := body.monoClash.insert (final.boundOwner lower,0,254,255)}
+  let .error ⟨.limit .siteConflict,0,"",⟨254,255⟩,_⟩ := scan both
+    | throw <| IO.userError s!"did not scan the argument first: {repr (scan both)}"
+  for (name,expected) in [("Some","Option<Int>"),("Option::Some","Option<Int>"),
+      ("Rational::from_int","Rational")] do
+    let call := applyOne name
+    let source := {empty with staticOnly := true}
+    let .error error := (Check.boundConstAt checkDepth call false).run source
+      | throw <| IO.userError s!"accepted {name} as an Int bound"
+    unless error.span == call.sp && error.msg == s!"expected `Int`, found `{expected}`" do
+      throw <| IO.userError s!"{name} did not reach the Int expectation: {error.msg}"
+  IO.println "Checked named endpoint arguments before callee bodies and excluded implicit results at Int"
+
+open _root_.Surface in
 #eval show IO Unit from do
   let int : _root_.Surface.TypeExpr := .mk (.path ⟨[⟨"Int",10,13⟩],⟨10,13⟩⟩ []) ⟨10,13⟩
   let lo : _root_.Surface.FnItem := ⟨false,.fn,⟨"lo",4,6⟩,none,[],int,
@@ -370,7 +410,8 @@ open _root_.Surface in
   let moduleName : _root_.Surface.Ident := ⟨"leaf",52,56⟩
   let useLeaf := _root_.Surface.Item.use ⟨⟨[],moduleName,moduleName.span⟩,none,.path,[],⟨48,57⟩⟩
   let scenario (op action : String) (property : Bool) (target := "wf")
-      (decl : _root_.Surface.Item := .fn row) (given : List _root_.Surface.ModelEntry := []) : Graph :=
+      (decl : _root_.Surface.Item := .fn row) (given : List _root_.Surface.ModelEntry := [])
+      (helper : _root_.Surface.FnItem := lo) : Graph :=
     let wf := {fair with
       name := ⟨"wf",3,5⟩, ret := named "Fairness" 8,
       body := .mk [] (.mk (.call (pathAt op 18) [.mk none (pathAt action 32)]) ⟨18,35⟩)
@@ -380,7 +421,7 @@ open _root_.Surface in
       if property then [.set ⟨"properties",86,96⟩
         (.mk (.path ⟨[⟨"leaf",99,103⟩,⟨"law",105,108⟩],⟨99,108⟩⟩) ⟨99,108⟩) ⟨86,109⟩] else []
     ⟨"main.spock","",["demo"],[],
-      [⟨"main.spock",none,⟨[.fn lo,decl,useLeaf,.model ⟨⟨"demo",64,68⟩,none,entries,⟨58,111⟩⟩]⟩⟩,
+      [⟨"main.spock",none,⟨[.fn helper,decl,useLeaf,.model ⟨⟨"demo",64,68⟩,none,entries,⟨58,111⟩⟩]⟩⟩,
        ⟨"leaf.spock",some "leaf",⟨[.fn wf,.fn initAct,.fn nextAct,.fn (temporal target),.spec rules,.struct stateRow]⟩⟩]⟩
   for (op,property) in [("weakly_fair",true),("strongly_fair",false)] do
     let (info,final) ← IO.ofExcept ((Check.checkModelInfo (scenario op "go" property) "demo" true false)
@@ -440,6 +481,9 @@ open _root_.Surface in
     let .error (.alias 0 (.resolution,32,34)) := BodyLimits.checkSpans (headers [item])
       | throw <| IO.userError "accepted a second resolution inside the declaration item"
   IO.println "Checked declaration endpoints through constant types and model assignments and rejected setting and derived aliases"
+
+  checkNamedBounds lo pathAt named (headers []) fun decl helper =>
+    scenario "weakly_fair" "go" true "wf" decl [] helper
 
   for firstAction in [true,false] do
     let pair := if firstAction then [move,row] else [row,move]
@@ -2401,6 +2445,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ChildPath.declarationMember,
     ``ChildPath.fieldBound,
     ``ChildPath.headerBound,
+    ``NamedDispatch.Implicit.notInt,
+    ``EndpointRun.noNamedGap,
+    ``EndpointValue.callPath,
+    ``ChildPath.callBound,
+    ``EndpointValue.nestedCall,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
