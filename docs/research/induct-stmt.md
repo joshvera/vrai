@@ -735,6 +735,14 @@ a Boolean and another binding between recording and replay, then clears
 only the roles and verifies the failure span. The shared traversal needs
 to distinguish neutral changes from explicit role writes.
 
+`repeatedShort` extends the suffix interval through a second check of
+the same path at the same recording key. `specificSurvives` tracks the
+specialized key independently so an ordinary fallback cannot conceal
+a change in which table is selected. The gate checks `None` as a binding
+at Bool and a constructor at Option Bool in both orders. An intervening
+Boolean and a disjoint binding leave the first observation visible,
+and replay of the other role fails at that span.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

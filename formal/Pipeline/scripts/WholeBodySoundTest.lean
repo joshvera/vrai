@@ -2675,6 +2675,32 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       | throw <| IO.userError "wrong negated projection"
   IO.println "Checked nested index, component and negation operand slots"
 
+#eval show IO Unit from do
+  let s : Span := ⟨2111,2115⟩
+  let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
+  let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    for ctor in [true,false] do
+      let ty := fun (isCtor : Bool) => if isCtor then Check.Ty.option .bool else .bool
+      let .ok (first,mid) := (Check.patternAt 9 p (ty ctor) none).run start
+        | throw <| IO.userError "initial None probe failed"
+      let .ok (_,v) := (Check.exprAt 8 (.mk (.bool false) ⟨2122,2127⟩) (some .bool)).run mid
+        | throw <| IO.userError "intervening Boolean failed"
+      let .ok (.bind,a) := (Check.patternAt 9 q .int none).run v
+        | throw <| IO.userError "other pattern failed"
+      let .ok (last,z) := (Check.patternAt 9 p (ty (!ctor)) none).run a
+        | throw <| IO.userError "repeated None probe failed"
+      match ctor,first,last with
+      | true,.ctor 0 [],.bind | false,.bind,.ctor 0 [] => pure ()
+      | _,_,_ => throw <| IO.userError "probes did not exchange binding and constructor roles"
+      let cx := Cx.forCall z 0 "test" "test"
+      unless (BodyLimits.replayPattern cx 9 (ty ctor) p).isNone &&
+          BodyLimits.replayPattern cx 9 (ty (!ctor)) p == some s do
+        throw <| IO.userError "repeated probe hid the original role"
+  IO.println "Checked first binding and constructor observations across intervening writes and reversed probes"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -2813,6 +2839,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Safe.apart, ``BodyStmt.Guard.Observed.Safe.specialized, ``BodyStmt.Guard.Observed.unchanged,
   ``BodyStmt.Guard.Observed.shortInterval, ``BodyStmt.Guard.Observed.vacant, ``BodyStmt.Guard.Observed.bindingOfIntervals,
   ``BodyStmt.Guard.Observed.valueInterval, ``BodyStmt.Guard.Observed.boolInterval,
+  ``BodyStmt.Guard.Observed.specificSurvives, ``BodyStmt.Guard.Observed.repeatedShort,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

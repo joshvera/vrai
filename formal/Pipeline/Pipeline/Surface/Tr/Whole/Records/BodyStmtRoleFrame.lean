@@ -169,4 +169,50 @@ theorem bindingOfIntervals (short : p.segments.length ≤ 1)
     Lookups c (d+2) b (.mk (.path p) sp) t :=
   shortBinding short run active unit owner (vacant before) (survives after) ok
 
+/-- A gap preserving the selected observation also preserves the
+specialized key independently. The ordinary fallback can be masked. -/
+def specific (c : Cx) (sp : Span) (s : St) :=
+  s.patternRoles.get? (some c.key,c.unit,sp.lo,sp.hi)
+
+theorem specificSurvives (steps : Interval c sp b z) :
+    specific c sp z = specific c sp b := by
+  refine RecordingFrame.frame (slot := specific c sp) ?_ steps
+  constructor
+  · intro α f b z x run allow
+    rcases allow run with same | ⟨pos,t,role,safe,write⟩
+    · simp only [specific,same]
+    · unfold specific
+      rw [write]
+      exact keepKey (fun active => (safe active).1)
+  · intro d b e w x a v z m visit stamp meet _
+    simp only [specific,expectedRoles meet,innerRoles visit.body stamp]
+
+/-- The first visit occupies its actual key. Rechecking the same
+source after a gap cannot replace that observation, even if the
+second probe now chooses a different role. -/
+theorem repeatedShort {i : Nat} {u : Check.Ty} {other : Check.IPat}
+    (short : p.segments.length ≤ 1)
+    (initial : (Check.patternAt (d+2) (.mk (.path p) sp) t none).run b = .ok (pat,m))
+    (active : b.record = true)
+    (gap : Interval c sp m a) (same : address a sp = address b sp)
+    (again : (Check.patternAt (i+2) (.mk (.path p) sp) u none).run a = .ok (other,z)) :
+    Interval c sp m z := by
+  obtain ⟨r,_,write,_⟩ := shortWrite short initial
+  have hit : address b sp ∈ m.patternRoles := by
+    rw [write]
+    simp [Check.St.observePattern,active,address]
+  refine .seq gap (shortInterval short again ?_)
+  intro _
+  rw [same,survives gap]
+  constructor
+  · intro key
+    rw [key] at hit
+    rw [Std.HashMap.mem_iff_isSome_getElem?,← Std.HashMap.get?_eq_getElem?] at hit ⊢
+    change (specific c sp a).isSome = true
+    rw [specificSurvives gap]
+    exact hit
+  · intro key
+    rw [key] at hit
+    simp [slot,read,hit]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
