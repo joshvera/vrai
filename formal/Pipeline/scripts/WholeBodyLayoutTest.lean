@@ -353,6 +353,33 @@ private def checkWriterNames (named : String → Nat → _root_.Surface.TypeExpr
   IO.println "Checked shared endpoint names in nested callable and constant annotations"
 
 open _root_.Surface in
+private def checkDeclarationNames (pathAt : String → Nat → _root_.Surface.Expr)
+    (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  let inferred := _root_.Surface.Expr.mk (.call (pathAt "Some" 250)
+    [.mk none (.mk (.int 2) ⟨255,256⟩)]) ⟨250,257⟩
+  let pair := _root_.Surface.Expr.mk (.tuple [inferred,.mk (.int 1) ⟨259,260⟩]) ⟨249,261⟩
+  let lo := _root_.Surface.Expr.mk (.component pair 1 ⟨262,263⟩) ⟨249,263⟩
+  let ty := _root_.Surface.TypeExpr.mk (.range lo (.mk (.int 5) ⟨266,267⟩) true) ⟨249,267⟩
+  let fld : _root_.Surface.FieldDecl := ⟨⟨"x",246,247⟩,ty,⟨246,267⟩⟩
+  let variant (payload : _root_.Surface.Payload) : _root_.Surface.TypeDef :=
+    .variant [⟨⟨"A",235,236⟩,.none,⟨235,236⟩⟩,⟨⟨"B",239,240⟩,payload,⟨239,268⟩⟩]
+  for defn in [.alias ty,variant (.positional [ty]),variant (.named [fld])] do
+    let graph := scenario (.type ⟨⟨"Cell",222,226⟩,[],defn,⟨217,269⟩⟩)
+    let st ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
+    let .ok _ := BodyLimits.roots st | throw <| IO.userError "declaration failed root selection"
+    let key := (Check.boundId st (lo,0,false)).key
+    let some (writer,0,false) := st.boundExprs.get? key | throw <| IO.userError "missing declaration bound"
+    let site := (0,250,254)
+    unless writer.sp == lo.sp && (st.resAt.get? site).isNone do
+      throw <| IO.userError "expected original writer with inferred Some"
+    let scan (state : Check.St) := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope state 1) key 0) 100 writer
+    let .ok () := scan st | throw <| IO.userError s!"declaration bound failed: {repr (scan st)}"
+    let stale := {st with resAt := st.resAt.insert site (.ctor (.option .int) 2)}
+    let .error ⟨.missingRecord,0,"",⟨250,257⟩,"constructor"⟩ := scan stale
+      | throw <| IO.userError s!"missed dangling constructor at inferred Some: {repr (scan stale)}"
+  IO.println "Checked nested alias and variant bounds and detected an injected dangling constructor"
+
+open _root_.Surface in
 private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     (named : String → Nat → _root_.Surface.TypeExpr)
     (scenario : _root_.Surface.Item → Graph) : IO Unit := do
@@ -363,6 +390,7 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     .mk (.component pair 1 ⟨i+23,i+24⟩) ⟨i-1,i+24⟩
   checkBinderNames pathAt named project scenario
   checkWriterNames named project scenario
+  checkDeclarationNames pathAt scenario
   let getter : _root_.Surface.FnItem := ⟨false,.fn,⟨"extra",148,153⟩,
     some ⟨.move,154,158⟩,[],named "Int" 159,.mk [] (project 165) ⟨163,190⟩,⟨147,190⟩,[]⟩
   let cell := _root_.Surface.Item.struct ⟨⟨"Cell",116,120⟩,[],
@@ -2784,6 +2812,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.ClearEndpoint.names, ``DispatchSite.compound, ``WriterNames.excludes,
     ``ChildPath.writerBoundary, ``NamedDispatch.ClearEndpoint.protectedAt, ``RangeProtection.ofChecked,
     ``callableProtection, ``assignmentProtection,
+    ``EndpointRegion.specializedGapThrough, ``EndpointRegion.fieldGapThrough,
+    ``EndpointRegion.methodGapThrough, ``DispatchSite.unwritten, ``DispatchSite.separated,
+    ``DeclarationType.separate, ``ChildPath.declaredDispatch,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

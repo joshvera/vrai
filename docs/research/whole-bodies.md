@@ -541,6 +541,14 @@ needed. The control gives both endpoints the same key. Injecting a stale
 name at the upper endpoint leaves the scan unchanged. Injecting it at
 the lower endpoint reports the original inferred `Some` span.
 
+[ChildPath.declaredDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointDeclarationDispatch.lean)
+uses a declaration containing the stored endpoint to rule out an
+inherited function with no signature, including in nested operands.
+The remaining local case requires an ordinary call with a constructor
+index missing from its recorded type. Controls for an alias and both
+forms of variant payload inject that index at an inferred `Some` and
+check the diagnostic at the call span.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
