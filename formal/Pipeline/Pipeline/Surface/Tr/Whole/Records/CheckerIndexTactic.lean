@@ -235,6 +235,16 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
     for m in ← g.applyConst ``And.intro do proveIndex m
     return
   if t.isAppOf ``LE.le then return ← g.assign (← less t.appFn!.appArg! t.appArg!)
+  if t.isAppOf ``Owned then
+    for d in (← getLCtx).decls.toList.reverse do
+      let some d := d | continue
+      if d.type.isAppOf ``State then
+        let h ← mkAppM ``Indexed.owned #[d.toExpr]
+        if ← isDefEq t (← inferType h) then return ← g.assign h
+    for rule in [``Owned.marked,``Owned.quiet] do
+      if (← observing? (do
+        for h in ← g.applyConst rule do h.refl)).isSome then return
+    throwError "missing specialization owner {g}"
   if t.isAppOf ``Entries then
     let values ← project (mkApp (mkConst ``Check.St.boundExprs) (← reduce t.appArg!))
     for d in (← getLCtx).decls.toList.reverse do

@@ -96,10 +96,6 @@ theorem Safe.fnBlock a b (_b : Good k b) : Safe k (Check.fnBlock a b) := by
   unfold Check.fnBlock Check.resultBlock Check.resultStmt
   checker_index
 
-theorem Safe.defineCallable a b c : Safe k (Check.defineCallable a b c) := by
-  unfold Check.defineCallable
-  checker_index
-
 theorem Safe.defineMono a (_a : Good k a) : Safe k (Check.defineMono a) := by
   unfold Check.defineMono
   checker_index
