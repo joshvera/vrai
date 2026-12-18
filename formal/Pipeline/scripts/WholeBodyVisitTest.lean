@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyGuardRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -938,6 +938,91 @@ theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
   · exact found
   contradiction
 
+/-- A pure helper can return a record without entering the Result loop.
+A destructuring let in that helper still gets its own RHS slot. -/
+theorem helperRhs {g : Graph} {model : String} {c : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {f : FnItem} {id : Nat}
+    {q ann s tail sp pos} {a b : Expr}
+    (hc : Check.checkModel g model true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (item : c.st.fnDefs.get? c.key = some (f,c.unit))
+    (sig : c.st.callables.get? c.key = some (.fn [.int,.int] (.def_ id)))
+    (body : f.body = .mk [.let_ q ann (.mk (.tuple [a,b]) pos) s] tail sp) :
+    ∃ t, BodyLimits.typed c pos = some t := by
+  have ev := recordedCall (c := c) (sig := ⟨[.int,.int],false,.def_ id⟩)
+    hc selected item (by rw [sig]; rfl) (fun _ _ _ => rfl) body
+  rcases RecordedSuffix.typedOrProbe (before := []) (after := []) ev selected body
+    (by intro h; contradiction) with found | ⟨bad,_⟩
+  · exact found
+  contradiction
+
+/-- The sole statement of this action is a match guard. It cannot be
+the site of a missing record, even when the scrutinee itself fails. -/
+theorem inlineGuard {g : Graph} {model : String} {c : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {f : FnItem} {params result}
+    {q rhs s tail sp i n} {p : BodyLimits.Problem}
+    (hc : Check.checkModel g model true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (item : c.st.fnDefs.get? c.key = some (f,c.unit))
+    (sig : c.st.callables.get? c.key = some (.action params result))
+    (body : f.body = .mk [.requireLet q rhs s] tail sp) :
+    ¬ Frontier p i (.job c n (.block true f.body)) := by
+  intro more
+  obtain ⟨before,stmt,after,y,site,eq,gap⟩ := actionFrontier hc selected item sig rfl more
+  rw [body] at eq
+  cases before with
+  | nil => cases eq; cases gap
+  | cons => simp at eq
+
+/-- Destructuring after a propagation needs the tuple's own slot. The
+preceding binding reads only its inner expression. -/
+theorem resultTuple {g : Graph} {model : String} {c : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {f : FnItem} {id : Nat}
+    {params tail sp} {inner a b : Expr}
+    (hc : Check.checkModel g model true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
+    (item : c.st.fnDefs.get? c.key = some (f,c.unit))
+    (sig : c.st.callables.get? c.key = some (.fn params (.def_ id)))
+    (body : f.body = .mk [
+      .let_ drawName none (.mk (.try_ inner) ⟨9,13⟩) ⟨1,14⟩,
+      .let_ (.mk (.tuple [.mk .wild ⟨20,21⟩,.mk .wild ⟨23,24⟩]) ⟨19,25⟩)
+        none (.mk (.tuple [a,b]) ⟨28,34⟩) ⟨15,35⟩] tail sp) :
+    ∃ t, BodyLimits.typed c ⟨28,34⟩ = some t := by
+  obtain ⟨_,_,_,_,eq,_,read⟩ := resultRead
+    (before := [.let_ drawName none (.mk (.try_ inner) ⟨9,13⟩) ⟨1,14⟩])
+    (after := []) hc selected item sig body rfl
+  cases eq
+  exact read rfl
+
+theorem pureCallLeaf {g : Graph} {m : String} {c a : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots c.st} {n i k : Nat} {p : BodyLimits.Problem}
+    {s : Span} {f : Expr} {args : List Arg} {b : Block}
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (need : (Requirements.forValue c n s (.call f args)).needs (.job a k (.block false b))) :
+    ¬ Frontier p i (.job a k (.block false b)) := by
+  have hit : Requirements.CallTarget c.st (.job a k (.block false b)) :=
+    Requirements.CallForm.targets (c := c) (n := n) (s := s) (k := .call f args) .call need
+  exact Requirements.CallTarget.pure hit hc selected
+
+/-- A selected operand can cross several scopes before calling an
+action. Even then its callee cannot stop at a local guard. -/
+theorem nestedActionGuard {g : Graph} {model : String} {x : Child}
+    {rs : BodyLimits.RequestRoots x.state} {c a : BodyLimits.ScanCx}
+    {d i n k : Nat} {p : BodyLimits.Problem} {q rhs site tail sp f args pos}
+    (hc : Check.checkModel g model true = .ok x.state)
+    (selected : BodyLimits.roots x.state = .ok rs)
+    (path : ChildPath d x (i+1) (.job c n (.action (.mk (.call f args) pos))))
+    (edge : ChildEdge (i+1) (.job c n (.action (.mk (.call f args) pos))) i
+      (.job a k (.block true (.mk [.requireLet q rhs site] tail sp)))) :
+    ¬ Frontier p i (.job a k (.block true (.mk [.requireLet q rhs site] tail sp))) := by
+  intro more
+  have hit := edge.callTarget (.action .function)
+  rw [path.state] at hit
+  obtain ⟨_,before,stmt,after,y,b,eq,gap⟩ := Requirements.CallTarget.probe hit hc selected more
+  cases before with
+  | nil => cases eq; cases gap
+  | cons => simp at eq
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -953,6 +1038,17 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
+    ``RecordedSuffix.recordedGuard, ``RecordedSuffix.typedOrProbe, ``RecordedSuffix.guardRead,
+    ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
+    ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
+    ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``Requirements.Targets.bind, ``Requirements.Targets.loop, ``Requirements.invokeTargets,
+    ``Requirements.callsTargets, ``Requirements.CallForm.targets, ``ChildEdge.callTarget,
+    ``ChildPath.state, ``Requirements.StatementPlan.outside, ``ChildPath.last,
+    ``Requirements.CallTarget.pure, ``Requirements.CallTarget.probe, ``ChildPath.blockEnd,
+    ``VisitStart.origin, ``VisitStart.pending, ``OpenVisit.pending, ``pureCallLeaf, ``nestedActionGuard,
+    ``Requirements.unpackMissing, ``resultRead, ``noPureFrontier, ``resultTuple,
     ``predicateTry, ``guardBoundary, ``endpointTry, ``endpointBlock,
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,

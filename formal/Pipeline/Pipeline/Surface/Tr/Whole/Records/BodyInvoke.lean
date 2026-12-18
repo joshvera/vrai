@@ -168,6 +168,150 @@ theorem invokeAccounts :
     rintro ⟨_,_,_⟩
     exact checkAccounts
 
+/-- A call may also request its receiver or an argument. Only a block
+child enters a callable. Recover its declaration at the child's own
+key and unit, even when retry has installed a packed signature. -/
+def CallTarget (st : Check.St) : Child → Prop
+  | .job a _ (.block mode body) =>
+    a.st = st ∧ ∃ fn ps r, st.fnDefs.get? a.key = some (fn,a.unit) ∧
+      st.callables.get? a.key = some (if mode then .action ps r else .fn ps r) ∧
+      fn.body = body
+  | _ => True
+
+def Targets {α} (c : ScanCx) (req : Requirements α) :=
+  ∀ ⦃child⦄, req.needs child → CallTarget c.st child
+
+namespace Targets
+variable {α β : Type} {a : Requirements α}
+
+theorem pure {x : α} : Targets c (Pure.pure x) := fun _ h => False.elim h
+
+theorem bind {f : α → Requirements β} (left : Targets c a)
+    (right : ∀ x, Targets c (f x)) : Targets c (a >>= f) := by
+  rintro child (need | ⟨x,_,need⟩)
+  · exact left need
+  exact right x need
+
+theorem loop {xs : List α} {acc : β} {f : α → β → Requirements (ForInStep β)}
+    (each : ∀ x y, Targets c (f x y)) : Targets c (forIn xs acc f) := by
+  induction xs generalizing acc with
+  | nil => rw [List.forIn_nil]; exact pure
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    apply bind (each x acc)
+    intro step
+    cases step
+    · exact pure
+    exact ih
+
+theorem ask {x eq} (hit : CallTarget c.st x) : Targets c ((source c).ask x eq) := by
+  intro child need
+  change child = x at need
+  exact need.symm ▸ hit
+
+theorem check {t} : Targets c ((source c).check s t) := fun _ h => False.elim h
+
+theorem pay {msg} : Targets c ((source c).pay s n msg) := by
+  cases n <;> exact fun _ h => False.elim h
+
+theorem fault {tag} : Targets c (Requirements.fault (α := α) s tag) := fun _ h => False.elim h
+
+theorem stopped {tag} {f : α → Requirements β} :
+    Targets c (Requirements.fault s tag >>= f) := by
+  rintro child (need | ⟨_,bad,_⟩) <;> contradiction
+
+theorem branch {p : Prop} [Decidable p] {a' : Requirements α} (yes : Targets c a)
+    (no : Targets c a') : Targets c (if p then a else a') := by split <;> assumption
+
+end Targets
+
+private theorem retryTargets
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
+    Targets c (retry (source c) n s key recv args f u step ps r stack recs) := by
+  unfold retry
+  cases step
+  case true => simp only [↓reduceIte]; exact Targets.stopped
+  simp only [Bool.false_eq_true,↓reduceIte] at sig ⊢
+  apply Targets.branch Targets.stopped
+  apply Targets.branch Targets.stopped
+  split
+  case h_2 => exact Targets.fault
+  apply Targets.branch
+  case' yes =>
+    cases recv
+    case' some =>
+      refine Targets.bind (Targets.ask ?_) (fun _ => ?_)
+      · trivial
+  all_goals
+    apply Targets.bind
+    · apply Targets.loop
+      rintro ⟨_,_⟩ _
+      refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
+      trivial
+    intro _
+    cases h : recs.lookup key with
+    | none => exact Targets.ask ⟨rfl,f,ps,r,item,sig,rfl⟩
+    | some sig => exact Targets.branch Targets.stopped Targets.pure
+
+private theorem enterTargets
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
+    Targets c (enter (source c) n s key recv args f u step ps r foreign) := by
+  unfold enter
+  cases foreign <;> apply Targets.branch (retryTargets item sig)
+  all_goals
+    apply Targets.bind
+    · apply Targets.loop
+      rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ _
+      refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
+      trivial
+    intro _
+    exact Targets.ask ⟨rfl,f,ps,r,item,sig,rfl⟩
+
+private theorem signatureTargets
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
+    Targets c (signature (source c) n s key recv args f u step ps r foreign) := by
+  unfold signature
+  apply Targets.branch Targets.stopped
+  apply Targets.bind
+  · apply Targets.loop
+    exact fun _ _ => Targets.bind Targets.check (fun _ => Targets.pure)
+  intro _
+  apply Targets.branch
+  · cases recv
+    · exact enterTargets item sig
+    refine Targets.bind (Targets.ask ?_) (fun _ => enterTargets item sig)
+    trivial
+  exact enterTargets item sig
+
+private theorem checkTargets
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (if step then .action ps r else .fn ps r)) :
+    Targets c (checkCall (source c) n s key recv args f u step ps r) := by
+  unfold checkCall
+  apply Targets.branch Targets.stopped
+  apply Targets.branch
+  · split <;> first | exact Targets.stopped | exact Targets.branch Targets.stopped (signatureTargets item sig)
+  exact signatureTargets item sig
+
+theorem invokeTargets : Targets c (invoke (source c) n s key recv args) := by
+  unfold invoke
+  apply Targets.bind Targets.pay
+  intro _
+  split
+  case h_2 => exact Targets.fault
+  rename_i f u item
+  split
+  case h_3 => exact Targets.stopped
+  all_goals
+    rename_i ps r sig
+    rintro child (bad | ⟨_,rfl,need⟩)
+    · contradiction
+  · exact checkTargets (step := false) (n := n) (s := s) (recv := recv) (args := args) item sig need
+  · exact checkTargets (step := true) (n := n) (s := s) (recv := recv) (args := args) item sig need
+
 end Requirements
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
