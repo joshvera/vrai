@@ -41,6 +41,20 @@ theorem Safe.queue d : Safe k (queue d) := by
       exact seq ih (fun vs j l more => ret (Good.cons (Bound.more l ok) more))
     · checker_index
 
+/-- The index at the exact entry to ordinary header registration. -/
+theorem registrationInput {s a b c d : St}
+    (types : Check.declareTypes.run (BodyEntry.recordingStart s) = .ok ((),a))
+    (consts : (Check.declareConsts false).run a = .ok ((),b))
+    (givens : Check.checkGivens.run b = .ok ((),c))
+    (defs : Check.defineTypes.run c = .ok ((),d)) : State (extent d) d := by
+  obtain ⟨_,ia,_⟩ := Safe.declareTypes (Extent.refl _) (recordingInitial s) types
+  obtain ⟨_,ib,_⟩ := Safe.declareConsts _ (Extent.refl _) ia consts
+  obtain ⟨_,ic,_⟩ := Safe.checkGivens (Extent.refl _) ib givens
+  have owners : Pass.Owners (BodyEntry.recordingStart s) :=
+    ⟨rfl,by intro name i hit; simp [BodyEntry.recordingStart] at hit⟩
+  exact definitionIndices
+    (Pass.definitionFills defs (Pass.beforeDefinition owners types consts givens)).2 ic
+
 /-- The registration environment comes from this recording's type
 definitions. No bound or header is recovered from a second body run. -/
 theorem Safe.declarations {s t : St}
@@ -66,13 +80,7 @@ theorem Safe.declarations {s t : St}
   have back : Pass.Progress true e t :=
     ((Pass.Safe.declareDerived.progress derived).trans (Pass.Safe.declareSpecs.progress specs)).trans
       (Pass.Safe.defineConsts.progress finish)
-  obtain ⟨_,ia,_⟩ := Safe.declareTypes (Extent.refl _) (recordingInitial s) types
-  obtain ⟨_,ib,_⟩ := Safe.declareConsts _ (Extent.refl _) ia consts
-  obtain ⟨_,ic,_⟩ := Safe.checkGivens (Extent.refl _) ib givens
-  have owners : Pass.Owners (BodyEntry.recordingStart s) :=
-    ⟨rfl,by intro name i hit; simp [BodyEntry.recordingStart] at hit⟩
-  have id' := definitionIndices
-    (Pass.definitionFills defs (Pass.beforeDefinition owners types consts givens)).2 ic
+  have id' := registrationInput types consts givens defs
   obtain ⟨_,ie⟩ := Safe.declareCallables env id' calls
   obtain ⟨_,if',_⟩ := Safe.declareDerived (Extent.refl _) ie derived
   obtain ⟨_,ig,_⟩ := Safe.declareSpecs (Extent.refl _) if' specs
