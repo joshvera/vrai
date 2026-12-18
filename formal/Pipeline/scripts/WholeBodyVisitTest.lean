@@ -747,8 +747,15 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       let .ok () := sites | throw <| IO.userError "separate assignment spans rejected"
       let .ok ([],done) := Check.defineConsts.run ready
         | throw <| IO.userError "aliased assignments did not check"
-      unless [20,50].all (fun off => (done.tyAt.get? (0,off,off+1)).isSome) do
-        throw <| IO.userError "lost a nested assignment slot in the importing unit"
+      let .ok ([],first) := Check.defineConsts.run {ready with constOrder := ["left::K"]}
+        | throw <| IO.userError "single imported assignment did not check"
+      let saved := fun st off => BodyHistory.RecordingFrame.ordinarySlot 0 ⟨off,off+1⟩ st
+      let reader := {emptyContext with st := done, key := "State::test"}
+      unless saved first 20 == some .nat && (saved first 50).isNone &&
+          BodyLimits.typed reader ⟨20,21⟩ == saved first 20 &&
+          BodyLimits.typed reader ⟨50,51⟩ == some .nat &&
+          (done.tyAt.get? (1,20,21)).isNone && (done.tyAt.get? (2,50,51)).isNone do
+        throw <| IO.userError "later assignments lost or misplaced a nested post-coercion slot"
   IO.println "Checked two import aliases and a shared interior assignment span"
 
 #eval show IO Unit from do
@@ -2330,6 +2337,7 @@ end Bindings
     ``BodyHistory.Pass.uniqueWithConstants, ``ConstantRows.Visit.orderEq,
     ``ConstantRows.Visit.once, ``ConstantRows.Visit.sourceKey,
     ``ConstantRows.Visit.ordinaryStable, ``ConstantRows.Visit.survives,
+    ``ConstantRows.Visit.finalTyped, ``ConstantRows.Visit.ordinaryRecording,
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,

@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantOrder
+import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
 
 /-! F0019, #440. Carry the post-expectedV type through both sides of
 the actual assignment schedule and the two callable queues. -/
@@ -28,18 +29,26 @@ theorem Visit.beforeValue (v : Visit st p.declared k row x)
   unfold checkType
   checker_slots
 
+variable {y : Expr} {u : St}
+
+/-- Protect the chosen child from its own write to the end of the RHS,
+then leave the assignment unit with that child's slot still saved. -/
 theorem Visit.afterValue (v : Visit st p.declared k row x)
-    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x) :
-    Rest (slot row.valueUnit x.sp (RecordingFrame.ordinarySlot row.valueUnit x.sp v.after))
-      {v.after with cur := v.before.cur, body := v.before.body} := by
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (site : InsideValue (entering v.before row) v.after x y u) :
+    Rest (slot row.valueUnit y.sp (RecordingFrame.ordinarySlot row.valueUnit y.sp u))
+      {v.after with cur := v.before.cur, body := v.before.body} ∧
+    Recorded (focus ⟨row.valueUnit,none,false,false⟩ y.sp) y u := by
   have inj := BodyLimits.roots_spanInjective selected
-  let a := quiet (slot row.valueUnit x.sp) row.valueUnit
-  have beginPass := v.beforeValue selected assigned (costRoot checkDepth x)
+  let a := focus ⟨row.valueUnit,none,false,false⟩ y.sp
+  have beginPass := v.beforeValue selected assigned (site.cost checkDepth)
   have h := beginPass.atUnit row.valueUnit
   have init : State a (entering v.before row) :=
     h.keep rfl rfl rfl rfl rfl rfl rfl rfl h.calls rfl h.stored rfl rfl
-  have last := atExpression init ⟨rfl,rfl⟩ rfl rfl (v.sourceRoom inj assigned x.sp).1
-    (fun h => (BodyExpr.expectedResult h).1) v.run
+  have flag := ((Pass.step checkDepth).exprAt _ _).progress (b := true) v.run
+  obtain ⟨last,node⟩ := site.protect (mode := ⟨row.valueUnit,none,false,false⟩) (n := checkDepth)
+    init (flag.record.symm.trans v.active) (v.sourceRoom inj assigned y.sp).1
+  refine ⟨?_,node⟩
   refine last.restore (t := {v.after with cur := v.before.cur, body := v.before.body})
     (m := ⟨0,none,false,false⟩) ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
   change Mode.mk v.before.cur v.after.within v.after.inMono v.after.synthetic = _
@@ -47,25 +56,66 @@ theorem Visit.afterValue (v : Visit st p.declared k row x)
   rfl
 
 theorem Visit.ordinaryStable (v : Visit st p.declared k row x)
-    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x) :
-    RecordingFrame.ordinarySlot row.valueUnit x.sp st =
-      RecordingFrame.ordinarySlot row.valueUnit x.sp v.after := by
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (site : InsideValue (entering v.before row) v.after x y u) :
+    RecordingFrame.ordinarySlot row.valueUnit y.sp st =
+      RecordingFrame.ordinarySlot row.valueUnit y.sp u ∧
+    Recorded (focus ⟨row.valueUnit,none,false,false⟩ y.sp) y u := by
+  obtain ⟨ready,node⟩ := v.afterValue selected assigned site
+  refine ⟨?_,node⟩
   have inj := BodyLimits.roots_spanInjective selected
-  apply v.throughJobs selected assigned (costRoot checkDepth x)
-  exact v.otherValues inj assigned (costRoot checkDepth x) v.suffixChecks
-    (Pass.intervals p).total.constants (v.once selected).2 (v.afterValue selected assigned)
+  apply v.throughJobs selected assigned (site.cost checkDepth)
+  exact v.otherValues inj assigned (site.cost checkDepth) v.suffixChecks
+    (Pass.intervals p).total.constants (v.once selected).2 ready
 
 theorem Visit.survives {j q} (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (site : InsideValue (entering v.before row) v.after x y u)
     (caller : At w j q) {c : Cx} (state : c.st = st) (owner : c.key = q.key)
     (unit : c.unit = row.valueUnit) :
-    BodyStmt.TypeWrite.Survives c v.after x.sp := by
-  have h := v.ordinary (BodyLimits.roots_spanInjective selected) c.key
-  have off : (v.after.inMono || v.after.synthetic) = false := by
+    u.record = true ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
+  obtain ⟨stable,node⟩ := v.ordinaryStable selected assigned site
+  have h := node.atNode
+  have off : (u.inMono || u.synthetic) = false := by
     rw [h.instance_,h.synthetic]; rfl
-  refine ⟨fun on => by rw [off] at on; contradiction,?_⟩
-  rw [unit,v.finalLookup selected assigned caller state owner (fun n => costRoot n x),
-    BodyStmt.TypeWrite.slot,off,ite_eq_right (by decide),show v.after.cur = row.valueUnit from h.cur]
-  exact v.ordinaryStable selected assigned
+  refine ⟨node.checked.active,fun on => by rw [off] at on; contradiction,?_⟩
+  rw [unit,v.finalLookup selected assigned caller state owner site.cost,
+    BodyStmt.TypeWrite.slot,off,ite_eq_right (by decide),show u.cur = row.valueUnit from h.cur]
+  exact stable
+
+theorem Visit.finalTyped {j q} (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (caller : At w j q) {c : Cx} (state : c.st = st) (owner : c.key = q.key)
+    (unit : c.unit = row.valueUnit) :
+    ∃ t, BodyLimits.typed c x.sp = some t ∧ Check.compatible t v.result.ty = true := by
+  have flag := ((Pass.step checkDepth).exprAt _ _).progress (b := true) v.run
+  obtain ⟨_,stable⟩ := v.survives selected assigned (.here v.run) caller state owner unit
+  obtain ⟨t,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement v.run (flag.record.symm.trans v.active) stable
+  exact ⟨t,hit,ok⟩
+
+/-- For an ordinary caller the resolution table is also unshadowed,
+so recursive scanner steps can reuse the assignment's complete visit. -/
+theorem Visit.ordinaryRecording {j q job} (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (caller : At w j q) (pos : w.visits[j]? = some job)
+    (plain : (localMode job.job q.key).owner = none)
+    {c : BodyLimits.ScanCx} (state : c.st = st) (owner : c.key = q.key)
+    (unit : c.unit = row.valueUnit) : ValueRecording c x := by
+  have hit := caller.position
+  rw [pos, Option.bind_some] at hit
+  have free := Slots.ordinaryVacant p (BodyLimits.roots_spanInjective selected)
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) (List.mem_of_getElem? pos) hit plain
+  obtain ⟨_,run⟩ := ValueRun.full v.run
+  obtain ⟨valid,want⟩ := v.indices
+  refine ⟨?_,?_,_,_,_,_,run,valid,want,unit.symm,?_,?_⟩
+  · rw [state]; exact BodyStmt.Guard.registered w selected
+  · rw [state,unit]; exact ⟨(v.location assigned).1,Pass.noOpaque w⟩
+  · rw [state]; exact v.later
+  · intro y u site
+    obtain ⟨active,stable⟩ := v.survives selected assigned site caller (c := c.toCx) state owner unit
+    refine ⟨active,stable,?_⟩
+    intro _ name _
+    rw [state,owner]
+    exact free name
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows
