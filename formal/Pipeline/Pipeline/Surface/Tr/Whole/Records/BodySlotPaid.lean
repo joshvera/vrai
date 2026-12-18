@@ -28,19 +28,25 @@ theorem Paid.each {l : List α} {f : α → Collect} {g : α → List FnItem}
     have r := Paid.split (a := f x) (b := xs.forM f) h (p x) (Cost.list p)
     exact List.forall_mem_cons.mpr ⟨r.1,ih r.2⟩
 
+theorem child.signature {ρ : Bool} {k : FocusAt ρ} {f : FnItem}
+    (sig : child k (BodyLimits.Occurrence.signature f.params f.ret)) :
+    Good k f.params ∧ Good k f.ret := by
+  unfold BodyLimits.Occurrence.signature at sig
+  rw [loop (g := fun p => match p with | .mk _ t _ => typeSites t)
+    (by intro p; cases p; rfl)] at sig
+  have r := sig.split (ByRole.growsList (by intro p; cases p; exact ByRole.growsVisit)) ByRole.growsVisit
+  refine ⟨?_,r.2.ty⟩
+  · rintro ⟨name,t,s⟩ mem
+    exact child.ty (r.1.each (by intro p; cases p; exact ByRole.growsVisit) _ mem)
+
 theorem Paid.fn {f : FnItem} (h : Paid k (functionSites f) (point k.key.span f)) :
     Good k f := by
   rw [← Nat.zero_add (point _ _)] at h
   obtain ⟨ps,b⟩ := Paid.split (a := BodyLimits.Occurrence.signature f.params f.ret)
     (b := bodySites f) h costSignature costBody
   have sig := ps.free costSignature
-  unfold BodyLimits.Occurrence.signature at sig
-  rw [loop (g := fun p => match p with | .mk _ t _ => typeSites t)
-    (by intro p; cases p; rfl)] at sig
-  have r := sig.split (growsList (by intro p; cases p; exact growsVisit)) growsVisit
-  refine ⟨?_,r.2.ty,?_⟩
-  · rintro ⟨name,t,s⟩ mem
-    exact child.ty (r.1.each (by intro p; cases p; exact growsVisit) _ mem)
+  have inputs := sig.signature (f := f)
+  refine ⟨inputs.1,inputs.2,?_⟩
   · intro formula
     rw [point,ite_eq_right (fun h => formula h.1)] at b
     exact (b.free growsVisit).block
@@ -55,17 +61,20 @@ theorem Paid.many {fs : List FnItem}
     have r := Paid.split (a := functionSites f) (b := fs.forM functionSites) h costFn costFns
     exact Good.cons r.1.fn (ih r.2)
 
+section
+variable {ρ : Bool} {k : FocusAt ρ}
+
 theorem child.entries {es : List ModelEntry} (h : child k (es.forM entrySites)) :
     Good k es := by
-  have g : ∀ a, Grows k.key.span (entrySites a) := by
+  have g : ∀ a, ByRole.Grows k.key.span (entrySites a) (role ρ) := by
     intro a; cases a <;> simp only [entrySites,exprSites,typeSites] <;> site_growth
   intro e mem
   have r := h.each g e mem
   cases e <;> first | trivial | exact child.expr r
 
-private theorem goodFields {es : List FieldDecl}
+theorem child.goodFields {es : List FieldDecl}
     (h : child k (es.forM fun f => typeSites f.ty)) : Good k es :=
-  fun _ mem => child.ty (h.each (fun _ => growsVisit) _ mem)
+  fun _ mem => child.ty (h.each (fun _ => ByRole.growsVisit) _ mem)
 
 private theorem goodDecl {t : TypeItem} (h : child k (itemSites (.type t))) :
     Good k t := by
@@ -75,32 +84,46 @@ private theorem goodDecl {t : TypeItem} (h : child k (itemSites (.type t))) :
   · trivial
   case alias => exact child.ty h
   · intro c mem
-    have r := h.each (by intro c; split <;> first | exact growsPure | exact growsList (fun _ => growsVisit)) c mem
+    have r := h.each (by intro c; split <;> first | exact ByRole.growsPure | exact ByRole.growsList (fun _ => ByRole.growsVisit)) c mem
     change Good k c.payload
     cases z : c.payload <;> rw [z] at r <;> try dsimp only at r
     · trivial
-    · exact fun _ mem => child.ty (r.each (fun _ => growsVisit) _ mem)
-    · exact goodFields r
+    · exact fun _ mem => child.ty (r.each (fun _ => ByRole.growsVisit) _ mem)
+    · exact child.goodFields r
 
-theorem Paid.item {x} (h : Paid k (itemSites x) (weight k.key.span (functions x))) :
+theorem child.noFunctions {x} (r : child k (itemSites x)) (none : functions x = []) :
     Good k x := by
   cases x <;> first | trivial | skip
   case use u =>
-    have r := h.free growsItem
     rw [itemSites] at r
     intro g mem
-    have w := r.each (by intro v; cases v <;> exact growsVisit) _ mem
+    have w := r.each (by intro v; cases v <;> exact ByRole.growsVisit) _ mem
     cases g
     · exact child.ty w
     · trivial
   case const c =>
-    have r := h.free growsItem
     rw [itemSites] at r
-    have p := r.split growsVisit (growsOpt fun _ => growsVisit)
+    have p := r.split ByRole.growsVisit (ByRole.growsOpt fun _ => ByRole.growsVisit)
     exact p.1.ty
-  case type t => exact goodDecl (h.free growsItem)
-  case spec => exact child.entries (h.free growsItem)
-  case model => exact child.entries (h.free growsItem)
+  case type t => exact goodDecl (r)
+  case spec => exact child.entries (r)
+  case model => exact child.entries (r)
+  case struct s =>
+    rw [itemSites,loop (g := fun f => typeSites f.ty) (by intro; rfl)] at r
+    have fields := (r.split (ByRole.growsList fun _ => ByRole.growsVisit)
+      (ByRole.growsList fun _ => ByRole.growsFunction)).1
+    exact ⟨fields.goodFields,by change Good k s.derived; rw [show s.derived = [] from none]; exact Good.nil⟩
+  case impl i =>
+    rw [itemSites] at r
+    have args := (r.split (by site_growth) (by site_growth)).2.split (by site_growth) (by site_growth)
+    exact ⟨fun _ mem => child.ty (args.1.each (fun _ => ByRole.growsVisit) _ mem),
+      by change Good k i.items; rw [show i.items = [] from none]; exact Good.nil⟩
+
+end
+
+theorem Paid.item {x} (h : Paid k (itemSites x) (weight k.key.span (functions x))) :
+    Good k x := by
+  cases x <;> first | exact (h.free growsItem).noFunctions rfl | skip
   case fn =>
     rw [functions,weight_cons,weight_nil,Nat.add_zero] at h
     exact Paid.fn h
@@ -108,7 +131,7 @@ theorem Paid.item {x} (h : Paid k (itemSites x) (weight k.key.span (functions x)
     rw [itemSites,functions,← Nat.zero_add (weight _ _)] at h
     rw [loop (g := fun f => typeSites f.ty) (by intro; rfl)] at h
     have r := h.split (growsList fun _ => growsVisit) costFns
-    exact ⟨goodFields (r.1.free (growsList fun _ => growsVisit)),r.2.many⟩
+    exact ⟨child.goodFields (r.1.free (growsList fun _ => growsVisit)),r.2.many⟩
   case impl i =>
     rw [itemSites,functions,← Nat.zero_add (weight _ _),← Nat.zero_add (0 + _)] at h
     have pair := (h.split (growsList fun _ => growsVisit)

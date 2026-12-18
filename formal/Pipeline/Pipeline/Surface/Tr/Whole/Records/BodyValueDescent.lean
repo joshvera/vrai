@@ -354,10 +354,9 @@ variable {g : Graph} {m : String} {st : Check.St} {w : History g m st}
 
 /-- A missing recording cannot stop at the destination wrappers.
 The scanner uses the assignment unit and retains the caller's key. -/
-theorem PathVisit.Edge.ordinaryChild {idx q job}
+theorem PathVisit.Edge.constantChild {idx q}
     (edge : PathVisit.Edge c n sp pos child)
     (selected : BodyLimits.roots st = .ok rs) (caller : At w idx q)
-    (atJob : w.visits[idx]? = some job) (plain : (Slots.localMode job.job q.key).owner = none)
     (state : c.st = st) (key : c.key = q.key)
     (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
     ∃ a : ScanCx, ∃ fuel x, a.st = st ∧ a.key = q.key ∧ ValueRecording a x ∧
@@ -373,7 +372,7 @@ theorem PathVisit.Edge.ordinaryChild {idx q job}
       cases edge
       obtain ⟨_,tail⟩ := Operand.expected path gap
       exact ⟨home c k row,_,x,state,key,
-        v.ordinaryRecording (c := home c k row) selected assigned caller atJob plain state key rfl,tail⟩
+        v.recording (c := home c k row) selected assigned caller state key rfl,tail⟩
 
 namespace ValueRecording
 
@@ -395,10 +394,9 @@ inductive AfterConstants (st : Check.St) (owner : String) (cap j : Nat) (leaf : 
 /-- Follow arbitrary chains of constant reads, including forward
 references. Each path edge spends one unit of scanner depth before
 the argument and expected-type wrappers, which spend none. -/
-theorem ordinaryDescent {idx q job e}
+theorem constantDescent {idx q e}
     (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
-    (caller : At w idx q) (atJob : w.visits[idx]? = some job)
-    (plain : (Slots.localMode job.job q.key).owner = none)
+    (caller : At w idx q)
     (state : c.st = st) (key : c.key = q.key)
     (ok : ValueRecording c e) (path : ChildPath i (.job c n (.value e)) j leaf)
     (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
@@ -420,7 +418,7 @@ theorem ordinaryDescent {idx q job e}
       exact .bound (Nat.lt_of_lt_of_le lt le) state key stored path
     | constant lt _ _ edge path =>
       obtain ⟨_,_,_,same,owner,hit,tail⟩ :=
-        edge.ordinaryChild selected caller atJob plain state key path gap
+        edge.constantChild selected caller state key path gap
       exact ih _ lt same owner hit tail (Nat.le_trans (Nat.le_of_lt lt) le)
 
 end ValueRecording

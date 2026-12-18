@@ -119,7 +119,7 @@ theorem Schedule.select (schedule : Schedule c root xs) (hit : n ∈ xs) (use : 
     perm.trans (List.perm_middle.append_right extra)
   have cut := fun m => focusItem (f := walk m) reorder (fun _ => growsVisit) (use.cost site)
   apply reg.keep
-  · constructor
+  · refine ⟨site.later.trans post.progress.during,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ bad; contradiction

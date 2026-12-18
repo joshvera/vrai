@@ -6,7 +6,7 @@ open _root_.Surface
 open BodyLimits.Occurrence
 
 open _root_.Surface.Check (St SrcUnit Diag)
-variable {α β : Type} {k : Focus}
+variable {α β : Type} {ρ : Bool} {k : FocusAt ρ}
 
 def outcome (invariant : β → Prop) : ForInStep β → Prop
   | .yield b | .done b => invariant b

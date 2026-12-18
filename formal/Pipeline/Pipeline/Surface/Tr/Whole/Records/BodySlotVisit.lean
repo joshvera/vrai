@@ -19,7 +19,7 @@ private theorem localInput (h : Rest r s) (j : Job) :
   cases j
   · exact h.atUnit _
   · exact h.restore (by
-      simp [Mode.ofState,Job.localState,home,h.within,h.instance_,h.synthetic,quiet]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
+      simp [Mode.ofState,Job.localState,home,h.within,h.instance_,h.synthetic,quiet]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
 
 private theorem localOutput (h : Rest r v.before) (run : Completed v) :
     ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧
@@ -34,7 +34,7 @@ private theorem localOutput (h : Rest r v.before) (run : Completed v) :
     intro out keep
     exact keep.restore (by
       change { Mode.ofState z with cur := b.cur } = _
-      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
+      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
   | instanceOf mb =>
     obtain ⟨z,eq,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
       (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := t) (a := ()) run
@@ -46,25 +46,25 @@ private theorem localOutput (h : Rest r v.before) (run : Completed v) :
     intro out keep
     exact keep.restore (by
       change { Mode.ofState y with cur := b.cur } = _
-      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
+      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
 
 private theorem marked {b o key} (outside : Outside r.reserved (localMode j key))
     (h : State (quiet r (home j)) s) :
     State (ρ := false) ⟨r,localMode j key⟩ {j.mark key s with selfTy? := o,body := b} := by
   cases j
   · exact h.restore (by
-      simp [Mode.ofState,Job.mark,localMode,h.cur,h.instance_,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
+      simp [Mode.ofState,Job.mark,localMode,h.cur,h.instance_,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
   · exact h.restore (by
-      simp [Mode.ofState,Job.mark,localMode,h.cur,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
+      simp [Mode.ofState,Job.mark,localMode,h.cur,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
 
 
 private theorem unmark {key} (h : State (ρ := false) ⟨out,localMode j key⟩ s)
     (clear : j.clear.run s = .ok ((),t)) : State (quiet out (home j)) t := by
   cases j <;> cases clear
   · exact h.restore (by simp [Mode.ofState,h.cur,h.instance_,localMode,home])
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
   · exact h.restore (by simp [Mode.ofState,h.cur])
-      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (.plain rfl)
 
 /-- A reservation can be suspended during the one body allowed to
 write under its key. The site must still be empty on return. -/
@@ -135,7 +135,7 @@ theorem transferOpen (h : Rest r v.before) (run : Completed v)
     obtain ⟨kept,empty,extra⟩ := body q hit (marked .free before.suspend) entry d actual
     refine ⟨outside _ (State.resume ?_ (.plain rfl) (empty.same ?_)),extra⟩
     · refine unmark (key := q.key) ?_ clear
-      exact kept.restore kept.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl kept.outside
+      exact kept.restore kept.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl kept.outside
     cases e : v.job <;> rw [e] at clear <;> cases clear <;> rfl
 
 /-- The body is the only phase allowed to switch the protected type.
@@ -156,8 +156,13 @@ theorem Tables.inactive {ρ : Bool} {k : FocusAt ρ} (s : St) (off : ∀ u, ¬ (
     AllowedAt.source (fun h => (off u h).elim)
   have expr {u} (e : Expr) : Good (k.home u) e := Or.inr (fun h => (off u h).elim)
   have block {u} (b : _root_.Surface.Block) : Good (k.home u) b := Or.inl (fun h => (off u h).elim)
+  have supported {u} (b : _root_.Surface.Block) : FormulaSupport (k.home u) b := by
+    unfold FormulaSupport
+    split
+    · trivial
+    · exact block _
   have fn {u} (f : FnItem) : Good (k.home u) f :=
-    ⟨by rintro ⟨_,_,_⟩ _; exact ty _,ty _,fun _ => block _⟩
+    ⟨by rintro ⟨_,_,_⟩ _; exact ty _,ty _,fun _ => supported _⟩
   have decl {u} (t : TypeItem) : Good (k.home u) t := by
     change Good (k.home u) t.def_
     cases t.def_ with
@@ -192,7 +197,7 @@ theorem Tables.inactive {ρ : Bool} {k : FocusAt ρ} (s : St) (off : ∀ u, ¬ (
   · exact fun _ _ => entry _
   · exact fun _ _ _ _ _ => entry _
   · intro _ f _
-    cases f <;> first | exact True.intro | exact block _
+    cases f <;> first | exact True.intro | exact supported _
   intro u
   refine ⟨?_,fun _ _ => useItem _⟩
   intro i _
