@@ -77,11 +77,13 @@ integer case excludes a fixed-width read at the assignment site. -/
 inductive DirectDefinition (c : Cx) : SExpr → Ty → Prop where
   | boolean {s flag} (plain : c.wantAtRec c.unit s = none) :
       DirectDefinition c (.mk (.bool flag) s) .bool
-  | integer {s i} (plain : c.wantAtRec c.unit s = none) (ordinary : BodyExpr.NumericRead c s .int) :
+  | integer {s i} (target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some .int)
+      (ordinary : BodyExpr.NumericRead c s .int) :
       DirectDefinition c (.mk (.int i) s) .int
 
 theorem DirectDefinition.term (direct : DirectDefinition c e σ)
-    {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer }) (pass : expected depth q (n+1) e = .ok ()) :
+    {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer })
+    (read : c.tyAtRec c.unit e.sp = some src) (pass : expected depth q (n+1) e = .ok ()) :
     ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
   have regular : BodyLimits.Failure.immediate q e = false := by
     rw [same]
@@ -98,17 +100,40 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
       · contradiction
       · rfl
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
-  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show n ≠ 0 by
-    cases depth with
-    | zero => contradiction
-    | succ j => have h := (BodyLimits.Failure.valueSite pass).2; omega)
-  apply (BodyExpr.readyOfValue ?_ ?_).2
-  · cases direct <;> simp [Expr.k]
-  · cases direct with
-    | boolean plain => simp [tr,plain,pure,Except.pure]
-    | integer plain read =>
-      unfold BodyExpr.NumericRead at read
-      simp [tr,plain,bvAt,read,pure,Except.pure]
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have room := (BodyLimits.Failure.valueSite pass).2
+    rw [same] at room
+    change BodyLimits.Failure.charge c e.sp < n at room
+    apply (BodyExpr.readyOfValue ?_ ?_).2
+    · cases direct <;> simp [Expr.k]
+    · refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read ?_ ?_
+      · cases direct with
+        | boolean plain => intro dst hit; exact nomatch plain.symm.trans hit
+        | integer target _ => exact target
+      intro j m enough _ skip
+      change n - BodyLimits.Failure.charge c e.sp ≤ j at enough
+      obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
+      change c.wantAtRec c.unit e.sp = none ∨ m = some (c.unit,e.sp.lo,e.sp.hi) at skip
+      change ∃ a, tr (i+1) .empty Γ { c with met := m } e = .ok ⟨σ,a⟩
+      cases direct with
+      | boolean plain =>
+        have off : ({ c with met := m } : Cx).wantAtRec c.unit _ = none := plain
+        simp [tr,off,pure,Except.pure]
+      | @integer s v _ ordinary =>
+        let inner := { c with met := m }
+        have digits : bvAt inner s = none := by
+          unfold BodyExpr.NumericRead at ordinary
+          change bvAt c s = none
+          rw [bvAt,ordinary]
+        change ∃ a, tr (i+1) .empty Γ inner (.mk (.int v) s) = .ok ⟨.int,a⟩
+        cases want : inner.wantAtRec inner.unit s with
+        | none => simp [tr,want,digits,pure,Except.pure]
+        | some dst =>
+          have marked : inner.met = some (inner.unit,s.lo,s.hi) :=
+            skip.resolve_left fun h => nomatch want.symm.trans h
+          simp [tr,want,marked,digits,pure,Except.pure]
 
 /-- Only the assignment's expected-type translation recurses. Its
 ordinary recording survives under the actual caller's key. -/
@@ -146,7 +171,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
   refine definitionDest eq scan read layout ?_
   intro k length pass
   by_cases direct : DirectDefinition own value σ
-  · exact direct.term eq pass
+  · exact direct.term eq read pass
   have record : BodyLayout.ValueRecording (home q key item) value := by
     apply assignment.recording selected assigned caller
     · rw [eq]; exact here.finalState

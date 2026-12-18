@@ -223,8 +223,7 @@ def valueMarker (c : Cx) (s : Span) (m : Option (Nat × Nat × Nat)) :=
 suppresses a second conversion only at the very same address. -/
 theorem visitedValue {q : BodyLimits.ScanCx} {depth : Nat} {m : Option (Nat × Nat × Nat)}
     (same : q.toCx = scanCx c) (seen : visit depth q n (.value e) = .ok ())
-    (run : (Check.exprAt d e w).run z = .ok (v,u))
-    (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
+    {src : Check.Ty} (read : c.tyAtRec c.unit e.sp = some src)
     (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ)
     (raw : ∀ {j mark}, n - charge c e.sp ≤ j →
       mark = valueMarker c e.sp m →
@@ -245,7 +244,6 @@ theorem visitedValue {q : BodyLimits.ScanCx} {depth : Nat} {m : Option (Nat × N
       cases n with
       | zero => exact (Nat.not_lt_zero _ paid).elim
       | succ n =>
-        obtain ⟨_,read,_⟩ := TypeWrite.agreement run frame.recording slot
         apply meetAt marked site read want (target dst want)
         exact raw (by simp [Expr.sp,charge,want]) (by simp [valueMarker,Expr.sp,want]) (.inr rfl)
 
@@ -262,7 +260,8 @@ theorem RhsLeaf.visitedTerm {q : BodyLimits.ScanCx} {depth : Nat}
   | succ depth =>
     obtain ⟨k,sp⟩ := e
     obtain ⟨room,valid⟩ := leaf.visited same seen
-    refine visitedValue same seen run frame slot target ?_
+    obtain ⟨_,read,_⟩ := TypeWrite.agreement run frame.recording slot
+    refine visitedValue same seen read target ?_
     intro j mark enough _ skip
     have pos : 0 < n - charge c sp := by omega
     change n - charge c sp ≤ j at enough

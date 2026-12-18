@@ -1233,7 +1233,8 @@ theorem subjectPath {k : ExprKind} {pos : Span} {y : V}
       BodyLimits.Failure.resolutionClash c pos = false →
       ∃ term, tr (j+2) .empty Γ { c with met := inner } (.mk k s) = .ok ⟨σ,term⟩) :
     ∃ term, tr n .empty Γ { c with met := mark } (.mk k s) = .ok ⟨σ,term⟩ := by
-  refine visitedValue same subject first frame slot target ?_
+  obtain ⟨_,read,_⟩ := TypeWrite.agreement first frame.recording slot
+  refine visitedValue same subject read target ?_
   intro j inner enough marker skip
   cases scanDepth with
   | zero => contradiction

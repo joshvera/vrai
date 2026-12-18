@@ -1996,7 +1996,13 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     unless cx.tyAtRec 0 shared == some (.bv true 8) && bvAt cx shared == some (.signed,.w8)
         && (bvAt { cx with unit := 1 } shared).isNone do
       throw <| IO.userError "the distinct constant units lost their conflicting layouts"
-    checkTyped (matched nameN) none (.int 300) (start := back)
+    unless (cx.wantAtRec 1 shared).isNone do
+      throw <| IO.userError "ordinary literal unexpectedly consumed a conversion step"
+    checkTyped (matched nameN) none (.int 300) 6 (start := back)
+    -- The checker narrows a Nat literal in place. Exercise the
+    -- separate recorded-conversion branch with an explicit slot.
+    let marked := { back with wantAt := back.wantAt.insert (1,shared.lo,shared.hi) .nat }
+    checkTyped (matched nameN) none (.int 300) 7 (start := marked)
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"

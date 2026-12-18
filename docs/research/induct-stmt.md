@@ -1502,9 +1502,12 @@ discharges the constant path under the exact inherited or installed
 marker. For both direct let paths and match subjects, `definitionChild`
 uses the committed block to recover the scheduled assignment and its
 surviving source type. `definitionDest` handles scalar and nested Nat
-checks. `DirectDefinition.term` covers unconverted Boolean and integer
-literals at their matching layouts. The gate reads 300 from unit one
-with a signed byte recorded at the same span in unit zero.
+checks. `DirectDefinition.term` covers unconverted Booleans and integer
+literals whose source and any conversion destination have integer
+layout. The gate reads 300 from unit one with a signed byte recorded
+at the same span in unit zero. The checked Int and Nat fixtures need
+six fuel each. A synthetic Nat conversion slot raises both minima to
+seven. The checker normally narrows a nonnegative Nat literal in place.
 
 `DefinitionWork` retains the expected-type translation of other
 definitions in the value unit on the extended stack. `MatchRhs.Inputs`
