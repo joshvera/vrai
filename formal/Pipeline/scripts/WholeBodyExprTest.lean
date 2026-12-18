@@ -358,6 +358,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.pop, ``Ordinary.scheduled,
     ``Ordinary.visit,
     ``Ordinary.named, ``Ordinary.passive, ``Ordinary.shared,
+    ``Ordinary.ownerReplay,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

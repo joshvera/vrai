@@ -1326,6 +1326,25 @@ theorem shared {g m} {w : History g m st} (p : Phases w)
     (fun reg => ⟨setup reg,fun b _ ms _ => passive.pop b ms,model⟩)
     (RecordingFrame.visits passive owners blocks)
 
+/-- Replay a successful named lookup after intervening checker work.
+The earlier evaluation fills its own key if the name is an alias.
+No equality of the two cache tables is required. -/
+theorem ownerReplay {s t : St} {name : Ident} {x y : Check.Ty}
+    (prior : (Check.namedType name).run b = .ok (x,s))
+    (later : Pass.Tables s t) (unit : t.cur = b.cur)
+    (run : (Check.namedType name).run t = .ok (y,z)) : z = t := by
+  unfold Check.namedType at prior run
+  rw [show checkDepth = (checkDepth - 2) + 1 + 1 from rfl,Check.namedTypeAt.eq_def] at prior run
+  simp only [Check.q,Check.unit,StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at prior run
+  obtain ⟨effect,_,_,cached⟩ := Pass.aliasRun (Pass.step (checkDepth - 2)).bareAliasStepAt
+    (Pass.step (checkDepth - 2)).tyAt prior
+  have tables := (effect.tables rfl).trans later
+  apply ownerRead (n := checkDepth - 2) (name := name) _ run
+  intro te home hit
+  rw [tables.names,tables.units,unit] at hit
+  rw [tables.units,unit]
+  exact ⟨x,later.cache _ _ (cached _ _ hit)⟩
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

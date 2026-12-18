@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 109
+# F0019 expression induction, #440 checkpoint 110
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,16 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 110, replay of a named owner
+
+`Ordinary.ownerReplay` proves that a later successful lookup leaves
+its input state unchanged when an earlier lookup of the same name
+succeeded in the same unit and `Pass.Tables` relates the intervening
+states. For an alias, `Pass.aliasRun` supplies the precise cache entry
+and `Tables.cache` carries it forward. This proves state preservation
+only. The earlier lookup still has to be located in the committed
+history. There are 21 open obligations.
 
 ### Checkpoint 109, named owners and shared dispatch
 
