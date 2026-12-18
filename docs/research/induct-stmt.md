@@ -1573,6 +1573,16 @@ wrapper, `(!true, -1..-(-1), 7u8)` needs fifteen fuel for either
 boundary convention. The result distinguishes the two sets by the
 presence of 1. Other collection literals in tuples remain open.
 
+`DefinitionSites.collection` recovers an element check at the shared
+layout from a set or sequence schedule. It moves the inference seed
+to the front once, skips its reuse in the loop and retains all other
+occurrences when checking for conflicting writes. The translation
+budget still follows source order. The declared Boolean controls
+check both neighbors and the operand of `!true` at twelve fuel.
+A separate check without a declared type uses the second sequence
+to infer the type of the first, empty sequence. These tests exercise
+recording and evaluation. The general translation step remains open.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `definitionEmpty`
 then translates at the assigned type. The match controls need seven

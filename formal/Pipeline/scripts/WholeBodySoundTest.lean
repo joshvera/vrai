@@ -2327,6 +2327,33 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
     checkTyped (matched nameN) none answer 15 (start := back)
   IO.println "Checked inclusive and exclusive range components in nested tuple constants"
+  let first : SExpr := .mk (.bool true) ⟨1904,1908⟩
+  let finalFlag : SExpr := .mk (.bool false) ⟨1920,1925⟩
+  let values := [first,once,finalFlag]
+  for (kind,ty,answer) in
+      [(ExprKind.seq values,Check.Ty.seq .bool,TypedTLA.Val.seq [.bool true,.bool false,.bool false]),
+       (.set values,.set .bool,.set [.bool true,.bool false])] do
+    let value : SExpr := .mk kind ⟨1903,1926⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "Boolean collection constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for x in [first,flag,once,finalFlag] do
+      unless cx.tyAtRec 0 x.sp == some .bool do
+        throw <| IO.userError "lost a checked collection operand or one of its siblings"
+    checkTyped (matched nameN) none answer 12 (start := back)
+  -- With no declared element type, the empty sequence needs its later sibling.
+  let emptySeq : SExpr := .mk (.seq []) ⟨1904,1906⟩
+  let seedSeq : SExpr := .mk (.seq [once]) ⟨1910,1917⟩
+  let inferred : SExpr := .mk (.seq [emptySeq,seedSeq]) ⟨1903,1918⟩
+  let .error _ := (Check.exprAt 32 emptySeq none).run table
+    | throw <| IO.userError "empty sequence unexpectedly supplied its own type"
+  checkTyped inferred none (.seq [.seq [],.seq [.bool false]]) (start := table)
+  IO.println "Checked declared collection siblings and a later sequence inference seed"
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5445,6 +5472,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ScalarDefinition.value,
   ``BodyStmt.Paths.ProductDefinition.term,
   ``BodyStmt.Paths.ProductDefinition.value,
+  ``BodyStmt.Paths.DefinitionSites.collection,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

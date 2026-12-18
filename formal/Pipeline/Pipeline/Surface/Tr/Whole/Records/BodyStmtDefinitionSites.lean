@@ -137,6 +137,27 @@ private theorem splitItems {xs ws vs a w i z v u}
       obtain ⟨ls,rs,lw,rw,lv,rv,rfl,pre,post⟩ := ih more run
       exact ⟨_ :: ls,rs,_ :: lw,rw,_ :: lv,rv,rfl,.cons before pre,post⟩
 
+/-- A permutation changes checker order but preserves the occurrence
+budget. The prefix and suffix come from that same checker order. -/
+private theorem checkedItem {xs kind w z a u mid ls rs lw rw lv rv raw i}
+    (sites : DefinitionSites c b z (.mk kind s))
+    (parent : ValueRun i b (.mk kind s) w z)
+    (body : (Check.exprBodyAt i (.mk kind s) w).run b = .ok (raw,mid))
+    (form : Operand.Elements kind xs) (perm : xs.Perm (ls ++ e :: rs))
+    (pre : Items d b ls lw a lv) (post : Items d u rs rw mid rv) :
+    a.record = b.record ∧ DefinitionSites c a u e := by
+  have flag := (itemsProgress pre).record
+  refine ⟨flag,?_⟩
+  intro y m child
+  obtain ⟨cost,proper,cut⟩ := form.isolate (s := s) (y := y) perm child.cost
+  apply sites
+  refine Operand.wrap parent body ⟨child.later.trans (itemsProgress post).during,cost,?_⟩ proper
+  intro mode j k h active room
+  obtain ⟨⟨_,here⟩,away⟩ := cut j room
+  have start := itemsSafe pre (away (k := k) rfl).1 h
+  obtain ⟨held,snapshot⟩ := child.protect start (flag.trans active) here
+  exact ⟨itemsSafe post (away rfl).2 held,snapshot⟩
+
 /-- Pass the constant's recording to a checked tuple component.
 The element may itself contain arbitrarily deep operands. -/
 theorem DefinitionSites.tuple {xs w z v a t i arg u}
@@ -149,19 +170,94 @@ theorem DefinitionSites.tuple {xs w z v a t i arg u}
   obtain ⟨_,_,body,_⟩ := parent.body
   obtain ⟨_,rows,_⟩ := BodyExpr.tupleRun body
   obtain ⟨ls,rs,_,_,_,_,order,pre,post⟩ := splitItems rows pos checked
-  have flag := (itemsProgress pre).record
-  refine ⟨flag,?_⟩
-  intro y m child
-  have perm : xs.Perm (ls ++ e :: rs) := order ▸ .refl _
-  have form : Operand.Elements (.tuple xs) xs := .tuple
-  obtain ⟨cost,proper,cut⟩ := form.isolate (s := s) (y := y) perm child.cost
-  apply sites
-  refine Operand.wrap parent body ⟨child.later.trans (itemsProgress post).during,cost,?_⟩ proper
-  intro mode j k h active room
-  obtain ⟨⟨_,here⟩,away⟩ := cut j room
-  have start := itemsSafe pre (away (k := k) rfl).1 h
-  obtain ⟨held,snapshot⟩ := child.protect start (flag.trans active) here
-  exact ⟨itemsSafe post (away rfl).2 held,snapshot⟩
+  exact checkedItem sites parent body .tuple (order ▸ .refl _) pre post
+
+/-- A seed has already been checked before the loop. The remaining
+runs are the ones with a fresh index, in the original list order. -/
+private def remaining (pre : Option (Nat × Check.V)) (indices : List Nat) :=
+  match pre with
+  | none => indices
+  | some (i,_) => indices.filter (· != i)
+
+private theorem checkedSteps {xs pre ty is w z}
+    (steps : BodyExpr.Steps d xs pre ty b is w z) :
+    ∃ ws vs, Items d b ((remaining pre is).map fun j => xs[j]!) ws z vs ∧
+      ∀ v ∈ vs, BodyExpr.LayoutEq v.ty ty := by
+  induction steps with
+  | nil => cases pre <;> exact ⟨[],[],.nil,by simp⟩
+  | @check b i is w y a z fresh run layout _ ih =>
+    obtain ⟨ws,vs,rows,good⟩ := ih
+    have keep : remaining pre (i::is) = i :: remaining pre is := by
+      cases pre with
+      | none => rfl
+      | some pair =>
+        obtain ⟨j,p⟩ := pair
+        have diff := (fresh j p rfl).symm
+        simp [remaining,diff]
+    rw [keep,List.map_cons]
+    refine ⟨_,_,.cons run rows,?_⟩
+    intro v mem
+    rcases List.mem_cons.mp mem with rfl | hit
+    · exact layout
+    exact good _ hit
+  | reuse hit _ ih =>
+    subst pre
+    simp only [remaining,List.filter_cons,bne_self_eq_false,Bool.false_eq_true,↓reduceIte] at ih ⊢
+    exact ih
+
+private theorem checkedSchedule {xs ty w z}
+    (schedule : BodyExpr.Schedule d xs b ty z w) :
+    ∃ ys ws vs, xs.Perm ys ∧ Items d b ys ws z vs ∧
+      ∀ v ∈ vs, BodyExpr.LayoutEq v.ty ty := by
+  have original : ((List.range xs.length).map fun i => xs[i]!) = xs := by
+    apply List.ext_getElem (by simp)
+    intro i h lt
+    simp [List.getElem?_eq_getElem lt]
+  cases schedule with
+  | direct _ steps =>
+    obtain ⟨_,_,rows,good⟩ := checkedSteps steps
+    simp only [remaining,original] at rows
+    exact ⟨_,_,_,.refl _,rows,good⟩
+  | @seed i y a pick run layout steps =>
+    obtain ⟨_,_,rows,good⟩ := checkedSteps steps
+    have order := (BodyRecords.inferFirst ((BodyExpr.seedIndexRun pick).2 i rfl)).symm.map
+      (fun j => xs[j]!)
+    rw [original,List.map_cons] at order
+    refine ⟨_,_,_,order,.cons run rows,?_⟩
+    intro v mem
+    rcases List.mem_cons.mp mem with rfl | hit
+    · exact layout
+    exact good _ hit
+
+private theorem selectItem {ls rs ws z vs}
+    (rows : Items d b (ls ++ e :: rs) ws z vs) :
+    ∃ a t v u lw rw lv rv, Items d b ls lw a lv ∧
+      (Check.exprAt d e t).run a = .ok (v,u) ∧ v ∈ vs ∧ Items d u rs rw z rv := by
+  induction ls generalizing b ws vs with
+  | nil =>
+    cases rows with
+    | cons first post => exact ⟨_,_,_,_,[],_,[],_,.nil,first,.head _,post⟩
+  | cons _ _ ih =>
+    cases rows with
+    | cons first rest =>
+      obtain ⟨_,_,_,_,_,_,_,_,pre,run,mem,post⟩ := ih rest
+      exact ⟨_,_,_,_,_,_,_,_,.cons first pre,run,.tail _ mem,post⟩
+
+/-- The scanner uses source order for fuel. Given any source member,
+recover a check at the common layout in the actual inference order.
+The entire permutation participates in the disjointness proof. -/
+theorem DefinitionSites.collection {xs kind w z mid raw ty hint}
+    (sites : DefinitionSites c b z (.mk kind s))
+    (parent : ValueRun (d+2) b (.mk kind s) w z)
+    (body : (Check.exprBodyAt (d+2) (.mk kind s) w).run b = .ok (raw,mid))
+    (form : Operand.Elements kind xs) (schedule : BodyExpr.Schedule d xs b ty mid hint)
+    (mem : e ∈ xs) :
+    ∃ a t v u, (Check.exprAt d e t).run a = .ok (v,u) ∧ BodyExpr.LayoutEq v.ty ty ∧
+      a.record = b.record ∧ DefinitionSites c a u e := by
+  obtain ⟨ys,_,_,perm,rows,layouts⟩ := checkedSchedule schedule
+  obtain ⟨ls,rs,rfl⟩ := List.append_of_mem (perm.mem_iff.mp mem)
+  obtain ⟨_,_,_,_,_,_,_,_,pre,hit,entry,post⟩ := selectItem rows
+  exact ⟨_,_,_,_,hit,layouts _ entry,checkedItem sites parent body form perm pre post⟩
 
 end
 
