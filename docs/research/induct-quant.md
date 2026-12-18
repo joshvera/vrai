@@ -2,9 +2,9 @@
 
 ## Checkpoint 182, derive binder entry indices at statement depth
 
-`statementBoundary` projects the original check from the shallow
-visit classification. `statementIndices` invokes the expression
-family's `Boundary.indices` on that check. Literal named domains,
+`statementBoundary` projects the original check from the expression
+family's `VisitPath.location`. `statementIndices` applies the shared
+`Boundary.indices` to that check. Literal named domains,
 Boolean quantifiers and set comprehensions now need index evidence
 only below the statement levels. The action rule covers a guard and
 a return even when the model state is Boolean.
