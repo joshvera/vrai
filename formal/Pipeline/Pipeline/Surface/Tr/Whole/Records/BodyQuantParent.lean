@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys
@@ -286,32 +287,6 @@ variable {whole : List SBinder} {budget l : Nat} {block : _root_.Surface.Block}
 expression, but clear the caller's locals and receiver. -/
 def endpointCx (c : Cx) (key : String) (u : Nat) : Cx :=
   { c with unit := u, key := c.st.boundOwner key, locals := [], self := none }
-
-/-- The checker recognizes both an unsuffixed integer and its direct
-negation. Translation consults the outer span in either case. -/
-def PlainEndpoint (c : Cx) (e : SExpr) : Prop :=
-  Check.untypedLiteral e = true ∧ c.wantAtRec c.unit e.sp = none ∧ bvAt c e.sp = none
-
-theorem PlainEndpoint.value {e : SExpr} (literal : PlainEndpoint c e) :
-    ∃ v, tr (k+1) Φ Γ c e = .ok ⟨.int,v⟩ := by
-  obtain ⟨shape,plain,ordinary⟩ := literal
-  rw [Check.untypedLiteral.eq_def] at shape
-  split at shape
-  · exact ⟨_,BodyExpr.intValue _ plain ordinary⟩
-  · rename_i i p pos
-    have value : tr (k+1) Φ Γ c (.mk (.unary .neg (.mk (.int i) p)) pos) =
-        .ok ⟨.int,negIntLit i⟩ := by
-      change c.wantAtRec c.unit pos = none at plain
-      change bvAt c pos = none at ordinary
-      rw [tr,plain]
-      simp only [ordinary] <;> rfl
-    exact ⟨_,value⟩
-  · contradiction
-
-theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
-    ∃ v, trAt (k+2) Φ Γ c .int e = .ok v := by
-  obtain ⟨v,t⟩ := literal.value (k := k) (Φ := Φ) (Γ := Γ)
-  exact ⟨v,BodyExpr.intAt t⟩
 
 open BodyHistory BodyHistory.Pass in
 private theorem drainRecord {xs : List Visit}
@@ -919,18 +894,6 @@ theorem scannedUnionChildren {done : Bool}
 variable {value : SExpr} {filter : Option SExpr} {w : Option Check.Ty}
   {raw v : V} {before after : St} {key : Span}
 
-/-- A recorded type can differ from the effective result after a
-coercion. TypeWrite supplies compatibility, which preserves layout. -/
-theorem reachedLayout {e : SExpr}
-    (here : BodyExpr.ExprReached rs d before e w raw after v z n Φ Γ cx τ)
-    (keep : BodyStmt.TypeWrite.Survives cx z e.sp) : cx.tyAt e.sp = .ok τ := by
-  obtain ⟨_,_,_,expr⟩ := here.toTrace.continuation
-  obtain ⟨t,hit,compatible,_⟩ := BodyStmt.TypeWrite.agreement expr here.recording keep
-  have same : Front.lay st Front.layDepth t = some τ :=
-    (BodyExpr.compatibleLayout compatible).trans here.layout
-  simp only [Cx.tyAt,Cx.checkTy,hit,pure,Except.pure,Bind.bind,Except.bind,Cx.lay,
-    here.finalState,same]
-
 theorem UnionScan.children
     (scan : UnionScan cx (budget+1) l whole value)
     (parent : cx.st = st)
@@ -1029,15 +992,15 @@ structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
   body : ∀ s t b m u a y σ ξ, Check.enter.run before = .ok ((),s) →
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
-      (Check.exprAt d value (mapWants w).2).run u = .ok (a,y) →
-      Check.leave.run y = .ok ((),after) →
-      Front.lay st Front.layDepth t = some σ → Front.lay st Front.layDepth a.ty = some ξ →
+      Check.leave.run y = .ok ((),after) → Front.lay st Front.layDepth t = some σ →
       BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
-      Separate (cx.bind x.text) → BodyLimits.AtTypeScan l cx (k+1) value →
-      ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r
+      Separate (cx.bind x.text) →
+      LiteralOperand d l (k+1) cx u value (mapWants w).2 a y ξ →
+      ArgumentInput l (k+1) Φ (Γ.extend (cx.name x.text) σ) cx (cx.bind x.text) ξ value y
 
 /-- A name-keyed map has one domain check with the expected key
-type and one value under the resulting binding. -/
+type and one value under the resulting binding. The binding changes
+the local environment while the scan uses the original caller. -/
 theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
     (here : BodyExpr.BodyUse rs (d+2) before
       (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
@@ -1069,7 +1032,9 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
       exact typedChild site base (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
         (congrArg Cx.key base.symm) read layout ih
   · intro s t b m u a y σ ξ entry run note write check leave keyTy valTy post separate
-    exact body s t b m u a y σ ξ entry run note write check leave keyTy valTy post separate paid
+    have op : LiteralOperand d l (k+1) cx u value (mapWants w).2 a y ξ :=
+      ⟨check,post.recording,by rwa [here.finalState],paid⟩
+    exact op.atCaller rfl (body s t b m u a y σ ξ entry run note write leave keyTy post separate op)
 
 /-- The key is checked without an expectation. Its recorded type is
 therefore exact, including the component types and their order. -/

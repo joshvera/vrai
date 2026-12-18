@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 162, derive the named map value in the bound environment
+
+The single-name branch of `scannedMapName` packages the value check,
+the post-bind recording flag, the final layout and the paid expected
+walk as a `LiteralOperand`. The caller is unchanged by `cx.bind`.
+`NameMapInputs.body` now asks for `ArgumentInput` in the extended
+environment at that exact write. The separate key history, recursive
+values, literal recordings and coercion cases stay explicit.
+
+`PlainEndpoint` and `reachedLayout` moved unchanged to
+`BodyQuantValues` so that parent rules can import the literal operand
+proofs. `plainBooleanNameMap` exercises the typed domain branch with
+a literal value and no child term. The focused check verified 667
+quantifier reports and 53 output checks.
+
 ## Checkpoint 161, derive collection layouts from the selected checker history
 
 Both the full visit and the sibling join now use

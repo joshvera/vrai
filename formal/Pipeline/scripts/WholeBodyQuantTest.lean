@@ -1623,6 +1623,24 @@ theorem plainBooleanProjection {st b out : Check.St} {rs : BodyLimits.RequestRoo
     intro _ need _
     exact (need .boolean ((same val).trans valuePlain)).elim
 
+/-- A named map can project a constant Boolean using the typed key
+obligations and a plain value site. No value term is assumed. -/
+theorem plainBooleanNameMap {st b out : Check.St} {cx : Cx} {l d k : Nat}
+    {Φ : FnTyEnv} {Γ : TyEnv} {x : _root_.Surface.Ident} {pos val : Span}
+    {te : _root_.Surface.TypeExpr} {w : Option Check.Ty}
+    (keys : ∀ s t z m σ, Check.enter.run b = .ok ((),s) →
+      (Check.domainWantAt d (.type te) (mapWants w).1).run s = .ok (t,z) →
+      (Check.notePat pos t).run z = .ok ((),m) →
+      Front.lay st Front.layDepth t = some σ →
+      PatternHistory m cx pos ∧ TypedInputs l k Φ Γ cx cx t σ)
+    (plain : cx.wantAtRec cx.unit val = none) :
+    NameMapInputs st l d k Φ Γ cx b out x pos (.type te) (.mk (.bool true) val) w := by
+  refine ⟨keys,?_⟩
+  intro s t z m u a y σ ξ entry run note bind leave keyTy frame separate op
+  refine ⟨fun _ h => by contradiction,?_⟩
+  intro _ need _
+  exact (need .boolean plain).elim
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -4007,6 +4025,7 @@ theorem tupleValueContexts :
     ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
     ``widthAtUse, ``widthProbeDomain, ``pendingScan, ``widthPending, ``widthChoice,
     ``UnionPrefix.caller, ``FilterRun.frame, ``ProjectionVisits.inputs, ``plainBooleanProjection,
+    ``plainBooleanNameMap,
     ``pendingAtUse, ``optionSetJoin, ``choiceAtJoin,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``noSumInner, ``sumReached,
     ``widthProbeNoTrace,
