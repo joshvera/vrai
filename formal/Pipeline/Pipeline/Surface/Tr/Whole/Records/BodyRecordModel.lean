@@ -945,4 +945,56 @@ theorem modelSpecSettings {item : SpecItem} {unit settings}
   cases one
   exact ⟨rfl,Good.yielding (Good.append good (Good.cons ⟨trivial,input⟩ Good.nil))⟩
 
+private theorem checkContinuation (run : work.run s = .ok (x,t))
+    (h : ModelInputs u sp s j) (nd : t.callableOrder.Nodup)
+    (checked : ModelCheck u sp j work) : ModelInputs u sp t j :=
+  checked.preserve run nd h
+
+/-- Both the behavior and the counted fairness loop run in the spec's unit.
+The refinement map is qualified in the caller's unit, including when
+the checker saves the refinement for translation. -/
+theorem modelRefinement (r : Refinement) (ty) :
+    ModelCheck u sp j (Check.refinement r ty) := by
+  refine ⟨Pass.Safe.refinement _ _,?_⟩
+  intro s x t run nd h
+  unfold Check.refinement at run
+  obtain ⟨⟨item,unit⟩,_,find,rest⟩ := bindRun run
+  obtain ⟨rfl,src⟩ := modelFindSpec h find
+  obtain ⟨settings,_,read,tail⟩ := bindRun rest
+  obtain ⟨rfl,values⟩ := modelSpecSettings src read
+  apply checkContinuation tail h nd
+  apply ModelCheck.bind (ModelCheck.inUnit (modelValidation (Pass.Safe.behavior _ _ _)
+    (modelBehavior "spec" item.name values)))
+  rintro ⟨ik,nk,high⟩
+  apply ModelCheck.bind modelGet
+  intro current
+  apply modelIf
+  case' a =>
+    apply ModelCheck.bind (modelQualify r.map)
+    intro key
+    apply ModelCheck.bind
+    · apply modelValidation
+      · intro bit base
+        apply Pass.changeState
+        intro b
+        exact ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
+          .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
+          .same rfl rfl,.same rfl rfl rfl,rfl,.same rfl⟩
+      · apply Slots.modifyState
+        intro b held
+        apply held.plain <;> rfl
+    intro _
+  all_goals
+    apply ModelCheck.bind (ModelCheck.inUnit (refinementFairnessList values high))
+    intro nf
+    constructor
+    · checker_effect
+    intro start result finish last _ before
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at last
+    obtain ⟨_,_,path,done⟩ := bindRun last
+    cases qualifyRead path
+    dsimp only at done
+    repeat' first | split at done | (cases done; exact before)
+                  | (obtain ⟨_,_,_,bad⟩ := bindRun done; contradiction)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

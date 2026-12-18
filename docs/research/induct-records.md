@@ -2381,6 +2381,10 @@ The unit transport rule combines the checker effect under the declared unit with
 
 A successful findSpec reads the current import table and selects a supported spec from that checker state. The specSettings loop is read-only. Its accepted set entries supply the checked list at the returned unit, including when the caller is in another unit. This adapts induct-expr's readLoop argument to name support.
 
+## Checkpoint 197
+
+modelRefinement obtains the spec and settings from the successful calls. It checks behavior in that unit, follows the optional recording update to the refined array and checks counted fairness in the same unit. It then validates the map in the caller. The effect and slot proofs for recording explicitly account for the one changed field.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

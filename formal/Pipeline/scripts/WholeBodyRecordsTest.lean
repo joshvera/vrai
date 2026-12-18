@@ -1447,6 +1447,15 @@ example {u j sp p item unit settings e} {s a t : Check.St} (h : ModelInputs u sp
   obtain ⟨rfl,values⟩ := modelSpecSettings src read
   exact ⟨rfl,Good.lookup (k := "fairness") values _ hit⟩
 
+-- The map and target spec are chosen by the actual refinement run.
+-- No separate premises describe their units, settings or recording mode.
+example {u j sp r ty result} {s t : Check.St} (h : ModelInputs u sp s j)
+    (run : (Check.refinement r ty).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) :
+    t.cur = j ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have out := (modelRefinement r ty).preserve run nd h
+  exact ⟨out.initial.cur,out.initial.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3240,6 +3249,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelProperties,
     ``ModelCheck.inUnit, ``modelSpecFairness,
     ``modelFindSpec, ``modelSpecSettings,
+    ``modelRefinement,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
