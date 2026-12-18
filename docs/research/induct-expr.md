@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 363
+# F0019 expression induction, #440 checkpoint 364
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 364, numeric subtraction inside constant trees
+
+`ConstantArithmeticChain.checks` derives the numeric evidence for a
+full visit or a subtraction accumulator. `ConstantArithmeticChain.replay`
+now covers subtraction in arithmetic assignments and in the operands
+of numeric comparisons. The audited `constantSubtractionChain` applies
+the theorem to two left-associated subtractions with a right-hand
+width hint in the first pair.
+
+The expression gate verifies 1,205 axiom reports. The count stays at
+13 named obligations. `constReplay` still covers paths, set difference,
+nonscalar comparisons and other assignments outside the proved trees.
 
 ### Checkpoint 363, subtraction budgets and translation
 

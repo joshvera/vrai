@@ -685,6 +685,7 @@ theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticC
     | actual run good reg read =>
       exact constantMinusSuffix rfl (reg.slots.checked run good) (pairs.source reg run) read scan room
   | binary kind _ _ left right => exact NumberReplay.binary kind left right
+  | sub lhs _ left right => exact NumberReplay.sub lhs.checks left right
 
 /-- Replay a comparison at the constant's own source unit.
 The right scan supplies the common layout. An integer equality

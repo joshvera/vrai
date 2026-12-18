@@ -36,6 +36,17 @@ theorem constantMixedArithmetic {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   apply ConstantArithmeticChain.replay
   exact .binary .add (.binary .add .suffix (.digits .pos)) (.binary .rem (.digits .pos) .suffix)
 
+-- The first pair obtains its width from the suffix on the right.
+-- The next subtraction reuses the accumulator without a prefix slot.
+open Surface Pipeline.Surface.Tr TypedTLA in
+theorem constantSubtractionChain {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e : Span} {text : String} :
+    let first := Expr.mk (.binary .sub (.mk (.int 9) a) (.mk (.bitVec text) b)) c
+    NumberReplay q key item Φ Γ (.mk (.binary .sub first (.mk (.int 2) d)) e) := by
+  intro first
+  apply ConstantArithmeticChain.replay
+  exact .sub (.sub (.digits .pos) .suffix) (.digits .pos)
+
 -- The flattened conjunction contains an integer equality and an
 -- ordering whose right operand determines the scalar width.
 open Surface Pipeline.Surface.Tr in
@@ -796,6 +807,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantMixedArithmetic,
     ``ScalarOperand.layout,
     ``ScalarOperand.number,
+    ``ConstantArithmeticChain.checks,
+    ``constantSubtractionChain,
     ``ConstantArithmeticChain.numeric,
     ``NumericComparison.body,
     ``PairOrder.scalarLeft,

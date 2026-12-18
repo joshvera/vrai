@@ -195,8 +195,7 @@ theorem NumericChecks.sub (left : NumericChecks l) :
       exact left.spine tree
   · exact left.spine tree
 
-/-- Numeric leaves and the operators checked by arithmeticRun.
-Subtraction has a separate typed-operator check. -/
+/-- Numeric literal trees, including typed subtraction. -/
 inductive ConstantArithmeticChain : SExpr → Prop where
   | digits {kind sp} (lit : ScanLiteral kind) : ConstantArithmeticChain (.mk kind sp)
   | suffix {text sp} : ConstantArithmeticChain (.mk (.bitVec text) sp)
@@ -204,23 +203,36 @@ inductive ConstantArithmeticChain : SExpr → Prop where
       ConstantArithmeticChain (.mk (.unary .neg (.mk (.bitVec text) p)) sp)
   | binary {op l r sp} (kind : Arithmetic op) (left : ConstantArithmeticChain l)
       (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
+  | sub {l r sp} (left : ConstantArithmeticChain l) (right : ConstantArithmeticChain r) :
+      ConstantArithmeticChain (.mk (.binary .sub l r) sp)
+
+/-- For a subtraction chain, the left operand may itself be a skipped
+prefix. All other numeric constructors require a full check. -/
+theorem ConstantArithmeticChain.checks (chain : ConstantArithmeticChain x) : NumericChecks x := by
+  induction chain
+  case sub left _ il _ => exact il.sub
+  all_goals
+    rintro d w b v z (run | tree)
+    case inr =>
+      have same := spineSame tree
+      first | contradiction | cases ‹ScanLiteral _› <;> contradiction | cases ‹Arithmetic _› <;> contradiction
+    obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+    rw [trace.scalarEq]
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      first
+      | exact numericScalar (by trivial) body
+      | exact numericScalar (by cases ‹ScanLiteral _› <;> trivial) body
+      | obtain ⟨_,ty,_⟩ := arithmeticRun ‹Arithmetic _› body
+        exact ⟨_,ty⟩
 
 /-- Equality and less-or-equal allow nonscalar inputs in general.
 Recover the scalar type from the checked left operand itself. -/
 theorem ConstantArithmeticChain.numeric (chain : ConstantArithmeticChain x)
-    (run : (Check.exprAt d x w).run b = .ok (v,z)) : ∃ t, scalar v.ty = some t := by
-  obtain ⟨i,_,_,_,trace⟩ := traceExpr run
-  rw [trace.scalarEq]
-  have body := trace.body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ i =>
-    cases chain with
-    | digits lit => exact numericScalar (by cases lit <;> trivial) body
-    | suffix | minusSuffix => exact numericScalar (by trivial) body
-    | binary kind _ _ =>
-      obtain ⟨_,ty,_⟩ := arithmeticRun kind body
-      exact ⟨_,ty⟩
+    (run : (Check.exprAt d x w).run b = .ok (v,z)) : ∃ t, scalar v.ty = some t :=
+  chain.checks (.inl run)
 
 /-- A comparison has a Boolean result, so its parent layout cannot
 supply the operand type. Retain the checked slot before choosing a
