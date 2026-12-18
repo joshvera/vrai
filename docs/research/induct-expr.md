@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 288
+# F0019 expression induction, #440 checkpoint 291
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,38 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 291, computed getter retry at the checked visit
+
+`BodyUse.replayComputed` applies the projection induction to the
+receiver at the original getter visit. The retry supplies the smaller
+budget and the extended function environment. The records lane's
+`DerivedSite.markedReceiverReady` uses records roots and a different
+scan context, so the proof uses the shared scan and projection lemmas
+with expression paths. The sketch now requests receiver replay only
+outside unconverted projection chains from self or a local. The scanned
+bodies, nested Nat return and body-triggered retry remain in
+`derivedField`. 15 obligations remain.
+
+The merge of PatternReplay through `c3ddfc892` carries the ambient scope
+through the private guard proof and preserves record pattern bindings
+across the role write. The checker-write, limits, statement and visit
+scripts passed on the first merge. The follow-up passed all 88 required
+limits lines. Neither repair changes a shared judgment.
+
+### Checkpoint 290, replay named stored fields
+
+`storedReady` uses the committed field resolution to rule out a
+derived call, then recovers the owner row and translates the selected
+slot under the retry environment. The proof uses the recorded owner
+at this visit. 15 obligations remain.
+
+### Checkpoint 289, replay tuple components
+
+`componentReady` obtains the tuple layout and indexed result from
+the committed operand, then translates its base at the expected tuple
+type using the retry budget. This works at any projection depth.
+15 obligations remain.
 
 ### Checkpoint 288, replay leaves under an arbitrary function environment
 

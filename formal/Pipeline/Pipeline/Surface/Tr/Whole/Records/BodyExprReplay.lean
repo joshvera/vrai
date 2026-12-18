@@ -119,4 +119,84 @@ theorem ReplayOperand.directReady (direct : BodyRecords.DirectOperand b x)
     cases lay.symm.trans layout
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) term
 
+theorem ReplayOperand.componentReady {idx pos} (base : ReplayOperand b c x)
+    (free : c.wantAtRec c.unit x.sp = none) (ih : ReceiverReplay rs b c Γ Φ x)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (scans : ScanTrace rs c) (history : TypeHistory rs c) :
+    ReceiverReplay rs b c Γ Φ (.mk (.component x idx pos) s) := by
+  intro i fuel y a ρ j n path run layout plain scan
+  obtain ⟨d,r,m,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at raw; contradiction
+  | succ d =>
+    obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (scans.budgetAt path).2.1)
+    obtain ⟨k,rfl,seen⟩ := base.componentScan plain scan
+    obtain ⟨v,cs,child,ty,item⟩ := componentRun raw
+    have edge := VisitPath.component path plain
+    have read := history.bases selected scans.budgetAt edge child ⟨cs,ty⟩
+    obtain ⟨_,lay⟩ := siteLayout (scans.budgetAt edge).1 read
+    rw [ty] at read lay
+    obtain ⟨ts,σ,rfl,mapped,atIndex,field⟩ := projectionLayout lay item
+    rw [frame.finalState] at lay field
+    rw [trace.resultEq] at layout
+    cases field.symm.trans layout
+    obtain ⟨_,term⟩ := (ih edge child (by rw [ty]; exact lay) free seen).2
+    exact readyOfValue (by simp [_root_.Surface.Expr.k]) (componentValue plain read mapped atIndex term)
+
+theorem ReplayOperand.storedReady (base : ReplayOperand b c x)
+    (free : c.wantAtRec c.unit x.sp = none) (stored : c.resAtRec c.unit f.span = none)
+    (ih : ReceiverReplay rs b c Γ Φ x)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (scans : ScanTrace rs c) (history : TypeHistory rs c) :
+    ReceiverReplay rs b c Γ Φ (.mk (.field x f) s) := by
+  intro i fuel y a ρ j n path run layout plain scan
+  obtain ⟨d,r,m,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at raw; contradiction
+  | succ d =>
+    obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (scans.budgetAt path).2.1)
+    obtain ⟨k,rfl,seen⟩ := base.storedScan plain stored scan
+    obtain ⟨v,z,owner,fs,child,ty,kind,finish⟩ := fieldRun raw
+    have record := fieldOwner selected frame.finalState scans path raw child ty kind
+    cases finish with
+    | derived miss lookup write =>
+      simp only [miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte] at record
+      have resolved := record.read (path.bodyRecording selected raw) write
+      rw [stored] at resolved
+      contradiction
+    | stored hit result _ =>
+      simp only [hit,Option.isSome_some,↓reduceIte] at record
+      have global := (path.facts selected).toGlobalCtors.later (((BodyHistory.Pass.step d).exprAt _ _).tables child)
+      rw [← frame.finalState] at global
+      obtain ⟨_,decl⟩ := (global.retains record).declaration kind (by intro bad; contradiction)
+      have visible : c.st.opaqueTys.contains owner = false := by rw [frame.finalState,path.noOpaque]; rfl
+      have edge := VisitPath.stored path plain stored
+      have read := history.unhinted selected scans.budgetAt edge child (by rw [ty]; intro can; contradiction)
+      obtain ⟨_,lay⟩ := siteLayout (scans.budgetAt edge).1 read
+      rw [ty] at read lay
+      obtain ⟨ts,σ,idx,rfl,mapped,index,item,field⟩ := storedLayout visible decl lay hit
+      rw [frame.finalState] at lay field
+      rw [trace.resultEq] at layout
+      change Front.lay st Front.layDepth r.ty = some ρ at layout
+      rw [result] at layout
+      cases field.symm.trans layout
+      obtain ⟨term,baseTr⟩ := (ih edge child (by rw [ty]; exact lay) free seen).2
+      obtain ⟨_,slot⟩ := fieldAt item term
+      have checked : c.checkTy x.sp = .ok (.def_ owner) := by rw [Cx.checkTy,read]; rfl
+      have ordinary : readsHandler c (.def_ owner) = .ok () := by
+        simp only [readsHandler,visible,Bool.false_eq_true,↓reduceIte]; rfl
+      have shape : c.structFields (.def_ owner) = .ok fs := by rw [Cx.structFields,decl]; rfl
+      exact readyOfValue (by simp [_root_.Surface.Expr.k])
+        ⟨_,BodyRecords.storedField plain checked ordinary shape mapped index baseTr slot⟩
+
+theorem ReplayOperand.ready (chain : ReplayOperand b c x)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (scans : ScanTrace rs c) (history : TypeHistory rs c) : ReceiverReplay rs b c Γ Φ x := by
+  induction chain with
+  | direct leaf => exact directReady leaf selected frame scans
+  | component base free ih => exact base.componentReady free ih selected frame scans history
+  | stored base free absent ih => exact base.storedReady free absent ih selected frame scans history
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

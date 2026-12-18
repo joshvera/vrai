@@ -140,8 +140,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       obtain ⟨fn,home,t,decl,receiver,empty⟩ :=
         site.declaration reached.path.checkedModel reached.selected reached.finalState
       refine site.inlineTerm decl receiver empty reached.path reached.selected reached.finalState rawLayout recv
-        (fun _ second computed => reached.replayGetter (mark := c.met) site second computed) ?_
-      sorry -- [derivedField] replay computed operands and translate the scanned bodies, nested Nat return or body-triggered retry
+        (fun _ second computed => reached.replayComputed site history (scans c) plain unconverted second computed) ?_
+      sorry -- [derivedField] replay operands outside unconverted projection chains and translate scanned bodies, nested Nat return or body-triggered retry
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
