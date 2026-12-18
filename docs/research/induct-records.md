@@ -1,5 +1,32 @@
 # F0019 records and matches, #440 review
 
+## Parked at checkpoint 373 for #538
+
+The last proof commit is `2fa906187`. Checkpoints 370–373 follow
+`b50399194` and include the whole-bodies merge `9f42bc959`. The local
+records gate verified 721 axiom reports. The differential for
+`b50399194` found no unknown disagreement in 800 programs.
+
+**Next step for cp374.** In [BodyRecordRoles.lean](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordRoles.lean),
+derive the selected tuple child's entry frame from its parent. Use
+`PatternPath.tupleReplay` at `ps.zip cs = pre ++ (p,t) :: rest` to
+recover the checked prefix and the child's actual input. Apply
+`tuplePrefixBudget` to the parent scan and `BodyStmt.Guard.tupleLayout`
+to the parent layout. Feed the prefix run, ordered lookups, layouts
+and budget to `tuplePrefixFrame`. Keep the returned `r.cx` and
+`letEnv r.lets Γ` together with the child check, replay and remaining
+fuel. Exercise it on a nested component after a binding.
+
+**Open obligations.** Derive prefix lookups and sibling role intervals
+by induction. Earlier bindings may change the current locals. Carry
+the selected role from the recording start to the pattern and from
+its result to the final read, including repeated visits and scoped
+alternatives. Discharge the scrutinee, sibling and body premises of
+`Visit.shortRole`. Establish payload agreement for constructor hits
+without assuming stable constructor tables. Integrate the resulting
+lookups and frames into value and action arm translation and the
+general records and matches soundness proof.
+
 ## Interface change request for #511 and #440
 
 ICR #7 is READY at `2e376810` (scalar35). Merge `432fb319` brought in
