@@ -3669,7 +3669,7 @@ theorem tupleValueContexts :
     ``literalActionPrefix, ``repeatedGuardLookup,
     ``LiteralCheck.tables, ``literalSuffixTables, ``literalLetAbsence,
     ``RangeVisit.order, ``computedUpperGuard,
-    ``ProbeOrder.literalArgument, ``literalSetGuardReady,
+    ``ProbeOrder.observe, ``ProbeOrder.literalArgument, ``literalSetGuardReady,
     ``LiteralTree.bitInputs, ``setGuardReady,
     ``mapAtTrace, ``setAtTrace, ``LiteralTree.ready, ``guardDomainValue,
     ``probeChildrenAtVisit, ``plainRangeGuard,

@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 123, actual probe visits on both sides
+
+[ProbeOrder.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+applies the literal observation to both sides of membership in all
+three checking orders. The literal branch joins the inner call with
+the actual expected-value call. Its width argument excludes the
+fixed-width shortcut, which remains separate. The existing
+`ProbeOrder.literalArgument` now uses the same visit and layout
+proof. The focused audit covers 583 declarations.
+
 ## Checkpoint 122, nested observations from a single literal check
 
 [LiteralTree.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
