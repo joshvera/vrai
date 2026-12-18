@@ -250,6 +250,20 @@ theorem occupiedShortInterval {path : _root_.Surface.Path}
   rw [BodyStmt.Guard.Observed.specificSurvives gap]
   exact hit
 
+/-- A tuple prefix can extend the current locals. It cannot change
+the recording context, receiver or outer scopes. -/
+theorem patternListFrame {ps : List (Pattern × Check.Ty)} {results}
+    (runs : (ps.mapM fun x => Check.patternAt d x.1 x.2 none).run b = .ok (results,z)) :
+    BodyExpr.Lexical.Same true b z ∧ BodyHistory.Pass.Effect true b z := by
+  constructor
+  · refine BodyExpr.Lexical.listMap (step := fun x => Check.patternAt d x.1 x.2 none)
+      (xs := ps) ?_ ⟨rfl,rfl⟩ runs
+    exact fun x _ => (BodyExpr.Lexical.step d).patternAt _ _ _ b
+  · have safe : BodyHistory.Pass.Safe (ps.mapM fun x => Check.patternAt d x.1 x.2 none) :=
+      fun flag start => BodyHistory.Pass.listMap
+        (fun _ _ => (BodyHistory.Pass.step d).patternAt _ _ _ flag start)
+    exact safe.run runs
+
 /-- Tuple siblings are checked left to right in a shared scope.
 A previous child may have extended that scope at the next visit. -/
 theorem patternListInterval {ps : List (Pattern × Check.Ty)} {results}

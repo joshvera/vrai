@@ -3613,6 +3613,13 @@ specified component. Its prefix and suffix share the actual pattern
 scope. The control selects the middle component, retaining both
 surrounding path checks and the child's smaller replay depth.
 
+## Checkpoint 371
+
+`patternListFrame` combines the checker's lexical and state effects
+for the actual prefix. Earlier tuple components may add names to the
+current scope. They preserve the receiver, outer scopes and complete
+recording mode, including the flags that select the role key.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

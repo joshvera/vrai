@@ -3651,6 +3651,22 @@ example {c : Cx} {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d k : Na
   · exact shortInterval left child (.apart (.inr hl))
   · exact shortInterval right child (.apart (.inr hr))
 
+open BodyStmt.Guard.Observed in
+example {b z : Check.St} {p : _root_.Surface.Path} {l sp : Span} {t : Check.Ty}
+    {d : Nat}
+    (bind : (Check.patternAt d (.mk (.path p) l) t none).run b = .ok (.bind,z)) :
+    address z sp = address b sp ∧ z.record = b.record ∧ z.body.scopes.tail = b.body.scopes.tail := by
+  have runs : ([(_root_.Surface.Pattern.mk (.path p) l,t)].mapM fun x =>
+      Check.patternAt d x.1 x.2 none).run b = .ok ([Check.IPat.bind],z) := by
+    simp only [List.mapM_cons,List.mapM_nil,StateT.run_bind,bind,BodyHistory.okBind,
+      StateT.run_pure,pure_bind]
+    <;> rfl
+  obtain ⟨lex,eff⟩ := patternListFrame runs
+  have flags := lex.2
+  simp only [BodyExpr.Lexical.recording,Prod.mk.injEq] at flags
+  exact ⟨by simp only [address,flags.1,flags.2.1,flags.2.2,eff.cur],eff.record,
+    congrArg Check.Body.scopes lex.1⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5310,6 +5326,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``AlternativeRuns.roleInterval, ``orRoleInterval,
     ``occupiedShortInterval,
     ``patternListInterval, ``PatternPath.tupleIntervals,
+    ``patternListFrame,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
