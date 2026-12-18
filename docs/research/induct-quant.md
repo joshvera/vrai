@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 191, recover pattern history at a checked binder prefix
+
+`binderRecording` uses the expression lane's `VisitPath.anchored`
+and `VisitPath.afterExit`. They identify the active owner at the
+enclosing statement and the committed interval after the expression
+body, including an operand checked only through its intrinsic exit.
+
+`historyAtPrefix` matches the checker prefix and the domain run
+to #440's `BinderPath.Loop.afterDomain`. It supplies `PatternHistory`
+for value and listed domains in non-sequence binder loops. The
+translation must preserve the source unit. The checked suffix
+supplies the final state and key. `listedAtPrefix` uses a listed
+domain under a quantified predicate. The integration audit verified
+82 reports.
+
 ## Checkpoint 190, supply single-binder translations at expected sites
 
 `expectedSingleDomain` supplies `DomainIH` under an arbitrary

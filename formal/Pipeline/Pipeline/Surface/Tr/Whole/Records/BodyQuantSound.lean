@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantDomainWant
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
+import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
 
@@ -339,6 +340,58 @@ theorem expectedNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last 
     NamedDomain l d k Φ Γ c start last x name (.in_ (.mk (.set items) pos)) t := by
   intro u m domain _ _
   exact ⟨expectedSingleDomain here shallow want enter domain tree rfl,by intro _ bad; contradiction⟩
+
+/-- Use the actual exit of this value visit, including when the
+checker skipped expectedV. The same selected owner protects pattern
+lookups at the input to the binder loop. -/
+theorem binderRecording (source : Thunk (Option St))
+    (here : BodyExpr.ExprReached rs d b root w raw mid result z n Φ Γ c τ) :
+    BinderPath.Recording ⟨c,source⟩ b ∧ Pass.During mid c.st := by
+  have later := here.path.afterExit here.selected here.body
+  refine ⟨⟨here.recording,here.unit,fun _ => here.owner,?_⟩,by rwa [here.finalState]⟩
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  obtain ⟨full,⟨_,last,run⟩,_,_,_,_,boundary,lift⟩ := here.path.anchored
+  have modes : PathVisit.owner last = PathVisit.owner b := by
+    have step : ValueRun d b root w last := by
+      cases full
+      · exact ⟨_,.inr run⟩
+      · exact ⟨_,.inl run⟩
+    exact step.progressOwner.2
+  obtain ⟨name,flags⟩ := Prod.mk.inj modes
+  intro off
+  refine .inr ⟨here.owner,?_⟩
+  change ∀ p, c.st.monoPat.get? (c.key,p) = none
+  rw [here.finalState]
+  have nested := lift (x := root) (u := last)
+  cases full
+  · exact (nestedTables history here.selected boundary (nested (BodyExpr.InnerNested.here run))
+      (name.trans here.owner) (flags.trans off)).patterns
+  · exact (nestedTables history here.selected boundary (nested (BodyExpr.Nested.here run))
+      (name.trans here.owner) (flags.trans off)).patterns
+
+/-- Match the note to the actual binder prefix, then transport the
+recording to the translation scope. The note can be followed by other
+binders or a body which also records patterns. -/
+theorem historyAtPrefix {xs} {dom : _root_.Surface.Domain} {post : St}
+    (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
+    (path : BinderPath.Path d false bs b mid root start xs)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat dom loc :: rest) (k+1) Φ Δ target)
+    (domain : (checkDomain d dom).run a = .ok (t,u))
+    (note : (Check.notePat pat.sp t).run u = .ok ((),post))
+    (unit : target.unit = c.unit) : PatternHistory post target pat.sp := by
+  obtain ⟨known,later⟩ := binderRecording (Thunk.mk fun _ => none) here
+  have loop := path.loop known later
+  obtain ⟨prior,split,pre,_⟩ := suffix.prefixRun
+  have check : (BinderPath.domainAt d false dom).run a = .ok (t,u) := by
+    cases dom <;> exact domain
+  obtain ⟨_,write,record,same,finish⟩ := loop.afterDomain split pre check
+  rw [note] at write
+  cases write
+  have owner : start.within = some c.key := by cases path.enter; exact here.owner
+  exact record.history finish (same.trans owner)
+    (Prod.ext (suffix.sameState.trans here.finalState.symm) (Prod.ext unit suffix.owner))
 
 end
 

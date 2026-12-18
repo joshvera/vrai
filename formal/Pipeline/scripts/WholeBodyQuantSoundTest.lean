@@ -294,6 +294,27 @@ private theorem guardedChoiceDomain {st : St} {rs : RequestRoots st}
   simp only [List.mem_singleton, forall_eq]
   exact .atom .boolean trivial
 
+/-- A listed binder after a checked prefix can read its recorded
+pattern under the translator's renamed scope. No equality of local
+environments, or pattern history supplied by the caller, is needed. -/
+private theorem listedAtPrefix {st : St} {rs : RequestRoots st}
+    {b start mid z a u post : St} {n budget k : Nat} {c target : Cx} {Δ : TyEnv}
+    {raw result Φ Γ τ acc t} {sp loc : Span} {body : SBlock}
+    {pat : _root_.Surface.Pattern} {bs rest : List SBinder} {ty : _root_.Surface.TypeExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .all bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-5) start bs budget Δ c a acc
+      (.mk pat (.type ty) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.type ty) loc :: rest))
+    (domain : (checkDomain (checkDepth-5) (.type ty)).run a = .ok (t,u))
+    (note : (Check.notePat pat.sp t).run u = .ok ((),post)) :
+    PatternHistory post target pat.sp := by
+  have valid := (statementIndices here (by unfold PendingWrite; decide)).1
+  exact historyAtPrefix here (BinderPath.quantified valid enter here.body)
+    suffix domain note translation.unit
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -320,6 +341,7 @@ private theorem guardedChoiceDomain {st : St} {rs : RequestRoots st}
     ``guardDomainPlain, ``framedLiteralDomain, ``guardLiteralDomain, ``booleanGuardDomain,
     ``returnOccurrence, ``returnDestinationAt, ``returnPlainAt, ``statementReads, ``choiceReturnReads,
     ``expectedSingleDomain, ``expectedNamedDomain, ``guardedChoiceDomain,
+    ``binderRecording, ``historyAtPrefix, ``listedAtPrefix,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
