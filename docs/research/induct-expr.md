@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 202
+# F0019 expression induction, #440 checkpoint 203
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 203, shared binary child intervals
+
+`VisitPath.typedPair` recovers the checker spine and the same two
+source intervals for a regular parent or a skipped accumulator.
+`PairSite` factors the left and right slot arguments used by the
+logical and arithmetic chains. It retains the original caller even
+when the immediate parent has no wrapper. There are 19 open obligations.
 
 ### Checkpoint 202, skipped typed accumulators
 

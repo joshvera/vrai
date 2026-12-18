@@ -2010,10 +2010,20 @@ theorem FoldStep.typed {p q y s}
     FoldStep a z r := fun good h =>
   ((Slots.step d).binaryValuesAt _ _ _ _ (typedNext good h pair) combine).1
 
-theorem Anchored.foldLeft
+/-- Both actual and skipped parents expose the same two source intervals.
+Keep their enclosing caller while separating source order from check order. -/
+def PairSite (rs : BodyLimits.RequestRoots st) (c : Cx) (b z : St) (l r : SExpr) : Prop :=
+  ∃ i s parent hint, CallerBoundary rs c i s parent hint ∧
+    ∀ {x : SExpr} {u : St}, (∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1) →
+      (∀ {n m}, State (focus m x.sp) b → b.record = true →
+        Room x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 →
+        State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u) →
+      Nested i s parent hint x u
+
+theorem Anchored.children
     (parent : Anchored rs c (d+2) b (.mk (.binary op l r) sp) w)
-    (body : (Check.exprBodyAt d (.mk (.binary op l r) sp) w).run b = .ok (v,z))
-    (right : FoldStep a z r) : FoldSite rs c b a l := by
+    (body : (Check.exprBodyAt d (.mk (.binary op l r) sp) w).run b = .ok (v,z)) :
+    PairSite rs c b z l r := by
   obtain ⟨full,_,_,_,_,_,root,lift⟩ := parent
   refine ⟨_,_,_,_,root,?_⟩
   intro f post cost keep
@@ -2021,15 +2031,54 @@ theorem Anchored.foldLeft
   have form : Pair l r (.mk (.binary op l r) sp) := .binary
   apply encloseEither full (sites := fun i => walk i (.expr l) >>= fun _ => walk i (.expr r))
     (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => form.walks)
-    (fun i => Cost.seq (cost i) growsVisit)
+    cost
   intro n m out s h active room other
   rw [body] at other
   cases other
+  exact keep h active room
+
+theorem FoldSite.children
+    (site : FoldSite rs c b z (.mk (.binary op l r) sp)) : PairSite rs c b z l r := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  refine lift (form.enclose (x := f) cost).1 ?_
+  rintro (_|n) m h active room
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  rw [form.walks] at room
+  exact keep h active (room.split growsAdd (cost n)).2
+
+theorem PairSite.left
+    (site : PairSite rs c b z l r)
+    (right : FoldStep a z r) : FoldSite rs c b a l := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq (cost i) growsVisit) ?_
+  intro n m h active room
   obtain ⟨paid,away⟩ := room.split (cost n) growsVisit
   obtain ⟨saved,snap⟩ := keep h active paid
   have clear : Good (save (focus m f.sp) post) r :=
     child.expr (d := n) fun _ => away.none growsVisit
   exact ⟨right clear saved,snap⟩
+
+theorem PairSite.right (site : PairSite rs c b z l r)
+    (pre : FoldStep b a l) (flag : a.record = b.record) : FoldSite rs c a z r := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  refine lift (fun i => Cost.seq growsVisit (cost i)) ?_
+  intro n m h active room
+  obtain ⟨away,paid⟩ := room.split growsVisit (cost n)
+  have clear : Good (focus m f.sp) l := child.expr (d := n) fun _ => away.none growsVisit
+  exact keep (pre clear h) (flag.trans active) paid
+
+theorem Anchored.foldLeft
+    (parent : Anchored rs c (d+2) b (.mk (.binary op l r) sp) w)
+    (body : (Check.exprBodyAt d (.mk (.binary op l r) sp) w).run b = .ok (v,z))
+    (right : FoldStep a z r) : FoldSite rs c b a l :=
+  (parent.children body).left right
 
 theorem Anchored.logicLeft
     (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
@@ -2046,38 +2095,11 @@ theorem Anchored.logicLeft
 
 theorem FoldSite.left
     (site : FoldSite rs c b z (.mk (.binary op l r) sp))
-    (right : FoldStep a z r) : FoldSite rs c b a l := by
-  obtain ⟨_,_,_,_,root,lift⟩ := site
-  refine ⟨_,_,_,_,root,?_⟩
-  intro f post cost keep
-  have form : Pair l r (.mk (.binary op l r) sp) := .binary
-  have both (n : Nat) : Cost f.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-    Cost.seq (cost n) growsVisit
-  refine lift (form.enclose (x := f) both).1 ?_
-  rintro (_|n) m h active room
-  · obtain ⟨_,_,bad,_⟩ := room; contradiction
-  rw [form.walks] at room
-  obtain ⟨paid,away⟩ := (room.split growsAdd (both n)).2.split (cost n) growsVisit
-  obtain ⟨saved,snap⟩ := keep h active paid
-  have clear : Good (save (focus m f.sp) post) r :=
-    child.expr (d := n) fun _ => away.none growsVisit
-  exact ⟨right clear saved,snap⟩
+    (right : FoldStep a z r) : FoldSite rs c b a l := site.children.left right
 
 theorem FoldSite.right (site : FoldSite rs c b z (.mk (.binary op l r) sp))
-    (pre : Interval b a l) : FoldSite rs c a z r := by
-  obtain ⟨_,_,_,_,root,lift⟩ := site
-  refine ⟨_,_,_,_,root,?_⟩
-  intro f post cost keep
-  have form : Pair l r (.mk (.binary op l r) sp) := .binary
-  have both (n : Nat) : Cost f.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-    Cost.seq growsVisit (cost n)
-  refine lift (form.enclose (x := f) both).1 ?_
-  rintro (_|n) m h active room
-  · obtain ⟨_,_,bad,_⟩ := room; contradiction
-  rw [form.walks] at room
-  obtain ⟨away,paid⟩ := (room.split growsAdd (both n)).2.split growsVisit (cost n)
-  have clear : Good (focus m f.sp) l := child.expr (d := n) fun _ => away.none growsVisit
-  exact keep (pre.safe clear h) (pre.progress.record.trans active) paid
+    (pre : Interval b a l) : FoldSite rs c a z r :=
+  site.children.right (fun good h => pre.safe good h) pre.progress.record
 
 /-- Follow an arbitrary number of skipped left nodes. Keep the actual
 prefix tree so a later right visit can recover its precise input. -/
@@ -2256,6 +2278,23 @@ theorem VisitPath.typedSite
   | start atomic => exact (atomic pos.same).elim
   | extend prev pair combine =>
     exact (root.foldLeft body (FoldStep.typed pair combine)).typedPrefix prev pos
+
+theorem VisitPath.typedPair
+    (path : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (parents : ∀ {e m}, ValuePath rs c (d+5) b e w m →
+      Anchored rs c (d+5) b e w) :
+    ∃ y z, TypedOp.Spine op d w b (.mk (.binary op l r) sp) y z ∧
+      PairSite rs c b z l r := by
+  cases actual with
+  | false =>
+    obtain ⟨_,_,tree,site⟩ := path.typedSite kind parents
+    exact ⟨_,_,tree,site.children⟩
+  | true =>
+    have root := parents path
+    obtain ⟨_,_,body⟩ := root.bodyRun
+    obtain ⟨_,same,tree⟩ := TypedOp.recover kind body
+    cases same
+    exact ⟨_,_,tree,root.children body⟩
 
 end Flattened
 
