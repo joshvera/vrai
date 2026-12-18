@@ -532,6 +532,27 @@ and leaves only a destructuring probe in action callees. The selected
 root can also stop at its own probe. `requestPending` gives this
 classification for the exact missing-record diagnostic.
 
+[ArmPlan.traced](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyArmSource.lean)
+locates an expression selected by either match strategy in the source
+arm list. A missing pattern record belongs to a possibly nested
+alternative of a source arm. [MatchGap.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyArmRecorded.lean)
+rules it out given the scrutinee recording and each arm's checker visit.
+Later alternatives run in temporary scopes. Replaying a successful
+alternative without its extra name test preserves the entire checker
+state. This lets each child use the constructor tables at its own visit.
+[ActionArms.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyActionArms.lean)
+recovers those visits from the action checker. A local failure then
+requires a lost or changed scrutinee recording. A selected action child
+has its own checked branch visit, even on a flat probe before retry.
+
+[ValueArms.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValueArms.lean)
+uses the checker's inference order. With an expected type the checker
+visits the arms in source order. Otherwise it may move a later arm to
+the front to infer a type for its siblings. Each source index occurs
+once. The selected expression retains its actual expected type and
+checker state. For both match forms, the remaining local obligation is
+to show that the recorded scrutinee type survives.
+
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
 Boolean pattern switches the enabled input from 1 to 2. The outer guard
