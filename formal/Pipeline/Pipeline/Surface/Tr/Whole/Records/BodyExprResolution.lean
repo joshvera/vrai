@@ -838,4 +838,126 @@ theorem IntervalGap.paired {op left} (gap : IntervalGap rs d a e t)
   have tail := intervalOf finish ((Pass.step (d+1)).binaryValuesAt _ _ _ _)
   exact gap.missing ((pairOrder pair).exitInterval pos (tail.trans post))
 
+section Flat
+variable {op : BinaryOp} {actual : Bool}
+
+theorem Spine.prefixInterval (tree : Spine op d j b e z)
+    (flat : op ≠ .implies) (pos : ArithPrefix op x e) (post : Pass.During z st) :
+    ∃ i a, Spine op d i b x a ∧ Pass.During a st := by
+  induction pos generalizing j z with
+  | here => exact ⟨_,_,tree,post⟩
+  | left _ ih =>
+    cases tree with
+    | leaf atomic => exact ((atomic.resolve_left flat) _ _ _ rfl).elim
+    | branch _ prev right =>
+      exact ih prev ((intervalOf right ((Pass.step d).exprAt _ _)).trans post)
+
+theorem ArithSpine.prefixInterval {ty} (tree : ArithSpine op d ty j b e v z)
+    (pos : ArithPrefix op x e) (post : Pass.During z st) :
+    ∃ i y a, ArithSpine op d ty i b x y a ∧ Pass.During a st := by
+  induction pos generalizing j v z with
+  | here => exact ⟨_,_,_,tree,post⟩
+  | left _ ih =>
+    cases tree with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch prev right =>
+      exact ih prev ((intervalOf right ((Pass.step d).exprAt _ _)).trans post)
+
+/-- A skipped logical prefix runs at the same checker depth as the
+actual ancestor. Its continuation includes every remaining operand. -/
+theorem VisitPath.logicalInterval
+    (path : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m →
+      ExitInterval st (d+4) b e t) :
+    ∃ z, Spine op d (d+4) b (.mk (.binary op l r) sp) z ∧ Pass.During z st := by
+  cases actual with
+  | true =>
+    obtain ⟨_,_,body,post⟩ := (parents path).body path
+    obtain ⟨_,same,_,tree⟩ := logicRun kind body
+    cases same
+    exact ⟨_,tree,post⟩
+  | false =>
+    have flat := path.logicalFlat kind
+    obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inr flat)
+      (ArithPrefix.here (by cases op <;> rfl))
+    cases depth
+    obtain ⟨_,_,body,post⟩ := (parents parent).body parent
+    obtain ⟨_,same,_,tree⟩ := logicRun kind body
+    cases same
+    have ne : op ≠ .implies := by rcases flat with rfl | rfl <;> decide
+    obtain ⟨_,_,target,after⟩ := tree.prefixInterval ne (.left pos) post
+    cases target with
+    | leaf atomic => exact ((atomic.resolve_left ne) _ _ _ rfl).elim
+    | branch rule left last => exact ⟨_,.branch rule left last,after⟩
+
+theorem VisitPath.arithmeticInterval
+    (path : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (parents : ∀ {e t m}, ValuePath rs c (d+4) b e t m → ExitInterval st (d+4) b e t) :
+    ∃ t y z, ArithSpine op d t (d+4) b (.mk (.binary op l r) sp) y z ∧ Pass.During z st := by
+  cases actual with
+  | true =>
+    obtain ⟨_,_,body,post⟩ := (parents path).body path
+    obtain ⟨_,_,pair | ⟨_,_,same,tree⟩⟩ := arithmeticRun kind body
+    · exact (pair.1 (chain rfl)).elim
+    cases same
+    exact ⟨_,_,_,tree,post⟩
+  | false =>
+    obtain ⟨_,_,_,_,_,_,depth,parent,pos⟩ := path.flatParent rfl (.inl kind)
+      (ArithPrefix.here (by cases op <;> rfl))
+    cases depth
+    obtain ⟨_,_,body,post⟩ := (parents parent).body parent
+    obtain ⟨_,_,pair | ⟨_,_,same,tree⟩⟩ := arithmeticRun kind body
+    · exact (pair.1 pos.same).elim
+    cases same
+    obtain ⟨_,_,_,target,after⟩ := tree.prefixInterval (.left pos) post
+    cases target with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch left last ty join => exact ⟨_,_,_,.branch left last ty join,after⟩
+
+theorem IntervalGap.logicLeft (gap : IntervalGap rs d b l (some .bool))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (left : Spine op d d b l a) : False := by
+  obtain ⟨_,tree,post⟩ := parent.logicalInterval kind (gap.parents (by omega))
+  cases tree with
+  | branch regular prev run =>
+    cases left.sameExit prev (fun _ => rfl) regular
+    cases left with
+    | leaf _ lhs =>
+      exact gap.missing (.ofFull lhs ((intervalOf run ((Pass.step d).exprAt _ _)).trans post))
+
+theorem IntervalGap.logicRight (gap : IntervalGap rs d a r (some .bool))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Logical op) (ordinary : op = .implies → j = d)
+    (left : Spine op d j b l a) : False := by
+  obtain ⟨_,tree,post⟩ := parent.logicalInterval kind (gap.parents (by omega))
+  cases tree with
+  | branch regular prev run =>
+    cases left.sameExit prev ordinary regular
+    exact gap.missing (.ofFull run post)
+
+theorem IntervalGap.arithLeft {ty} (gap : IntervalGap rs d b l none)
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (left : ArithSpine op d ty d b l v a) : False := by
+  obtain ⟨_,_,_,tree,post⟩ := parent.arithmeticInterval kind chain (gap.parents (by omega))
+  cases tree with
+  | branch prev run =>
+    obtain ⟨rfl,rfl⟩ := left.sameExit prev
+    cases left with
+    | leaf _ lhs =>
+      exact gap.missing (.ofFull lhs ((intervalOf run ((Pass.step d).exprAt _ _)).trans post))
+
+theorem IntervalGap.arithRight {ty} (gap : IntervalGap rs d a r (some ty))
+    (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
+    (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
+    (left : ArithSpine op d ty j b l v a) : False := by
+  obtain ⟨_,_,_,tree,post⟩ := parent.arithmeticInterval kind chain (gap.parents (by omega))
+  cases tree with
+  | branch prev run =>
+    obtain ⟨rfl,rfl⟩ := left.sameExit prev
+    exact gap.missing (.ofFull run post)
+
+end Flat
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
