@@ -2818,6 +2818,34 @@ inductive ValueSite (st declared : St) (start : BodyLimits.ScanCx) (first : Stri
         (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
         checkDepth (entering visit.before item) value (some (visit.before.constTys.get! key))
         visit.result visit.after τ k
+  | operand {q Γ c d b kind s w v z τ k j x m mark y a σ}
+      (parent : ValueSite st declared start first initial budget q Γ c (d+3) b (.mk kind s) w v z τ k)
+      (input : ValueInput q Γ c (d+3) b (.mk kind s) w v z τ)
+      (seen : BodyLimits.Failure.visit j q k (.value (.mk kind s)) = .ok ())
+      (single : BodyLayout.Operand.Single kind x)
+      (ordinary : ∀ i, kind ≠ .unary .neg (.mk (.int i) x.sp))
+      (less : m < k) :
+      ValueSite st declared start first initial budget q Γ
+        {q.toCx with met := mark, tempDepth := c.tempDepth, locals := [], self := none}
+        d b x none y a σ m
+
+variable {declared : St} {start q : BodyLimits.ScanCx} {first : String}
+  {initial : Check.Ty} {budget k : Nat}
+
+theorem ValueSite.origin
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k) :
+    (∃ root key item, q = home root key item) ∧ c.locals = [] := by
+  induction site with
+  | assignment => exact ⟨⟨_,_,_,rfl⟩,rfl⟩
+  | operand _ _ _ _ _ _ ih => exact ⟨ih.1,rfl⟩
+
+theorem ValueSite.context
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ) :
+    c = {q.toCx with met := c.met, tempDepth := c.tempDepth, locals := [], self := none} := by
+  have eq := input.context
+  rw [site.origin.2] at eq
+  exact eq
 
 /-- Both translations spend the same fuel. A destination can follow
 an alias in another unit or enter its checked tree. Value jobs keep
@@ -2835,7 +2863,7 @@ inductive Job (st declared : St) (start : BodyLimits.ScanCx) (first : String)
       Job st declared start first initial budget Φ fuel
         (∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
           t τ value = .ok tm)
-  | value {q Γ c d b x w v z τ k j}
+  | value {q Γ c d b x w v z τ k j : _}
       (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
       (input : ValueInput q Γ c d b x w v z τ)
       (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ()) :
@@ -2844,6 +2872,28 @@ inductive Job (st declared : St) (start : BodyLimits.ScanCx) (first : String)
 def Smaller (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (fuel : Nat) : Prop :=
   ∀ k, k < fuel → ∀ {result : Prop}, Job st declared start first initial budget Φ k result → result
+
+/-- Use the smaller-job hypothesis at the exact checker level and
+state requested by the operator. No assumption about other runs of
+the same operand is needed. -/
+theorem Smaller.single {kind}
+    (ih : Smaller st declared start first initial budget Φ k)
+    (site : ValueSite st declared start first initial budget q Γ c d b (.mk kind s) w v z τ k)
+    (input : ValueInput q Γ c d b (.mk kind s) w v z τ)
+    (seen : BodyLimits.Failure.visit j q k (.value (.mk kind s)) = .ok ())
+    (single : BodyLayout.Operand.Single kind x)
+    (ordinary : ∀ i, kind ≠ .unary .neg (.mk (.int i) x.sp))
+    (step : SingleStep q Φ Γ x (.mk kind s)) :
+    Ready k Φ Γ c (.mk kind s) τ := by
+  rw [site.context input]
+  apply step input.run input.good input.region input.pairs input.layout seen
+  intro i y a σ depth m mark levels less run region pairs layout passed
+  subst d
+  refine ih m less (.value (.operand site input seen single ordinary less)
+    ⟨run,Index.Good.none,region,pairs,?_,rfl,layout⟩ passed)
+  have scope := input.scope
+  rw [site.context input] at scope
+  exact ⟨scope.receiver,scope.visible⟩
 
 /-- Only the checked value cases left by dispatch need a step proof.
 Recursion for the step is available at strictly smaller budgets. -/
@@ -2854,7 +2904,7 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     ValueInput q Γ c d b x w v z τ →
     BodyLimits.Failure.visit j q k (.value x) = .ok () →
     Smaller st declared start first initial budget Φ k →
-    ¬ ConstantTree x → Ready k Φ Γ c x τ
+    ¬ ConstantTree x → (¬ ∃ child, BodyLayout.Operand.Single x.k child) → Ready k Φ Γ c x τ
 
 theorem replay {g model} {h : History g model st} {phase : Phases h}
     {start : BodyLimits.ScanCx} {first initial budget i job fuel} {result : Prop}
@@ -2867,11 +2917,35 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
     cases request with
     | @value q Γ c d b x w v z τ fuel j site input seen =>
       by_cases tree : ConstantTree x
-      · cases site with
-        | @assignment q key item value fuel j mark t _ _ _ visit _ _ _ _ _ _ _ _ _ _ _ _ =>
-          exact tree.replay (q := q) (key := key) (item := item) (mark := mark) (depth := q.tempDepth)
-            input.run input.good input.region input.pairs input.layout seen
-      exact work site input seen ih tree
+      · obtain ⟨root,key,item,rfl⟩ := site.origin.1
+        rw [site.context input]
+        exact tree.replay (q := root) (key := key) (item := item)
+          input.run input.good input.region input.pairs input.layout seen
+      by_cases child : ∃ operand, BodyLayout.Operand.Single x.k operand
+      · obtain ⟨kind,s⟩ := x
+        obtain ⟨operand,form⟩ := child
+        change BodyLayout.Operand.Single kind operand at form
+        cases form with
+        | component =>
+          exact Smaller.single ih site input seen .component (by intro _ eq; cases eq)
+            ComponentReplay.component
+        | @unary op =>
+          cases op with
+          | not =>
+            exact Smaller.single ih site input seen .unary (by intro _ eq; cases eq)
+              ComponentReplay.invert
+          | neg =>
+            obtain ⟨a,p⟩ := operand
+            have plain : ∀ i, a ≠ .int i := by
+              rintro i rfl
+              exact tree (.number (.digits .neg))
+            have suffix : ∀ t, a ≠ .bitVec t := by
+              rintro t rfl
+              exact tree (.number .minusSuffix)
+            exact Smaller.single ih site input seen .unary
+              (by intro i eq; cases eq; exact plain i rfl)
+              (ComponentReplay.minus (x := .mk a p) plain suffix)
+      exact work site input seen ih tree child
     | @destination q key item value fuel j mark t Γ τ visit route state owner found assigned cached layout scan =>
       obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
         state (owner.trans name) coercions
