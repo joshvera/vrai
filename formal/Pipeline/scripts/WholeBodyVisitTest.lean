@@ -621,6 +621,28 @@ theorem memberItemLimit {c : BodyLimits.ScanCx} {d : Nat} {x a b : Expr} {s pos 
     | throw <| IO.userError "membership must retain the upper endpoint refusal"
   IO.println "Checked membership endpoints, bitvector set items and empty set lookup"
 
+private def withRead (p : BodyHistory.Pass.NameSite) : BodyLimits.ScanCx :=
+  let st := { emptyContext.st with
+    monoRes := (∅ : Std.HashMap _ Check.Res).insert ("G<Int>::read",p) (.const "N") }
+  { emptyContext with st, key := "G<Int>::read" }
+
+/-- The caller table can contain a read at another address. Moving
+that read onto the initializer's ordinary name breaks the proof. -/
+theorem constantResolutionSites :
+    let u := { emptyContext.st with
+      resAt := (∅ : Std.HashMap _ Check.Res).insert (0,2,3) (.const "K") }
+    NoOverlap (withRead (0,72,73)) u ∧ ¬ NoOverlap (withRead (0,2,3)) u := by
+  dsimp only
+  constructor
+  · intro p present
+    by_cases eq : (0,2,3) = p
+    · subst p
+      simp [withRead]
+    · simp [eq] at present
+  · intro bad
+    have miss := bad (0,2,3) (by simp)
+    simp [withRead] at miss
+
 /-- A constant consumes the path and destination wrappers before
 checking its value in the unit that supplied the assignment. -/
 theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
@@ -658,6 +680,19 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       | throw <| IO.userError "constant definitions failed"
     unless (done.tyAt.get? (0,40,41)).isSome && (done.tyAt.get? (0,2,3)).isSome do
       throw <| IO.userError "missing assignment recording after header resolution"
+    -- A read of N in a specialization retains its caller key inside N's initializer.
+    -- The recorded path to K is ordinary even though that caller table is populated.
+    let owner := "G<Int>::read"
+    let useN : _root_.Surface.Path := ⟨[⟨"N",72,73⟩],⟨72,73⟩⟩
+    let .ok (_,both) := (Check.exprAt 20 (.mk (.path useN) ⟨72,73⟩) none).run
+        {done with within := some owner, inMono := true}
+      | throw <| IO.userError "specialized read of a forward constant did not check"
+    let some rowN := both.consts.get? "N" | throw <| IO.userError "lost N"
+    let home := PathVisit.home {emptyContext with st := both, key := owner} "N" rowN
+    unless both.monoRes.get? (owner,0,72,73) == some (.const "N") &&
+        both.monoRes.get? (owner,0,2,3) == none && home.key == owner &&
+        BodyLimits.resolved home path.span == some (.const "K") do
+      throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
     let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ["K"]}
       | throw <| IO.userError "single constant control failed"
     unless (partialRun.tyAt.get? (0,40,41)).isSome && (partialRun.tyAt.get? (0,2,3)).isNone do
@@ -2145,6 +2180,7 @@ end Bindings
     ``BodyHistory.Index.signatureAt, ``BodyHistory.callableTables,
     ``BodyHistory.Slots.ordinarySuffixRun, ``BodyHistory.Slots.fromOrdinarySuffix,
     ``TailSlot.prefixOf, ``TailSlot.Prefix.keep, ``TailSlot.Prefix.indices, ``RecordedSuffix.returned,
+    ``NoOverlap.earlier, ``NoOverlap.atWrite, ``atRecordedSite, ``constantResolutionSites,
     ``MatchSlot.cost, ``MatchSlot.actionSnapshot, ``MatchSlot.valueSnapshot,
     ``MatchSlot.insideAction, ``MatchSlot.insideValue, ``MatchSlot.read, ``expressionTables,
     ``RecordedSuffix.noMatchGap, ``MatchSlot.source, ``RootAt.matchDescent,

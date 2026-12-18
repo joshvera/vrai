@@ -75,13 +75,47 @@ theorem Prefix.indices (pre : Prefix d act a b ss)
 
 end TailSlot
 
-/-- Type retention is per expression. Resolution exclusion applies to
-the entire key, including name spans within that expression. -/
+open BodyHistory.Pass (NameSite ResFrame)
+open _root_.Surface.Check (Res)
+
+/-- Ordinary hits in the post-state are the only addresses for which
+the caller's specialized table can shadow this checker's resolution. -/
+def NoOverlap (c : ScanCx) (u : St) :=
+  ∀ p, u.resAt.get? p ≠ none → c.st.monoRes.get? (c.key,p) = none
+
+theorem NoOverlap.atWrite {c : ScanCx} {a u : St} {r : Res} {p : NameSite}
+    (free : NoOverlap c u) (w : ResFrame.Wrote a u none p r) :
+    c.st.monoRes.get? (c.key,p) = none := by
+  refine free p fun miss => ?_
+  exact nomatch miss.symm.trans (w.2 (.inr miss))
+
+theorem NoOverlap.earlier {c a b}
+    (free : NoOverlap c b) (frame : ResFrame a b) : NoOverlap c a := by
+  intro p present
+  apply free p
+  intro miss
+  cases read : a.resAt.get? p with
+  | none => contradiction
+  | some r => exact nomatch miss.symm.trans ((frame none p (.inr miss)).2 r read)
+
+theorem atRecordedSite {c : ScanCx} {a u z : St} {sp : Span} {r : Res}
+    (free : (z.inMono || z.synthetic) = false → NoOverlap c z)
+    (note : (Check.noteRes sp r).run a = .ok ((),u))
+    (active : a.record = true)
+    (post : ResFrame u z)
+    (mode : (z.inMono || z.synthetic) = (a.inMono || a.synthetic))
+    (unit : a.cur = c.unit)
+    (off : (a.inMono || a.synthetic) = false) :
+    c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none := by
+  rw [← unit]
+  exact ((free (mode.trans off)).earlier post).atWrite (ResFrame.ordinary note active off)
+
+/-- The no-shadow requirement is local to ordinary records present
+after this visit, including name spans other than the expression span. -/
 structure Saved (c : ScanCx) (u : St) (sp : Span) : Prop where
   active : u.record = true
   stable : BodyStmt.TypeWrite.Survives c.toCx u sp
-  noShadow : (u.inMono || u.synthetic) = false →
-    ∀ site, c.st.monoRes.get? (c.key,site) = none
+  noShadow : (u.inMono || u.synthetic) = false → NoOverlap c u
 
 /-- The return state and all protected children come from the same
 committed visit. A child may be the scrutinee of a match. -/
@@ -123,7 +157,8 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
   have keep := committed selected visit cost localRun
   refine ⟨keep.typed.active,
     keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
+  intro off p _
   rw [← key]
-  exact keep.noShadow
+  exact keep.noShadow off p
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
