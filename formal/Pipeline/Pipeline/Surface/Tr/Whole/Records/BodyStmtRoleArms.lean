@@ -21,7 +21,7 @@ walks at source arms whose body does not contain that pattern site. -/
 structure ArmInputs (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
     (arms : List _root_.Surface.Arm) : Prop where
   supported : Tables (site c sp) c.st
-  body : ∀ row ∈ arms, (k.mode.cur = c.unit → ByRole.Apart sp (visit n (.expr (armBody row))) .pattern) →
+  body : ∀ row ∈ arms, ((localSite c sp k.mode).live → ByRole.Apart sp (visit n (.expr (armBody row))) .pattern) →
     ∀ w, Intrinsic c sp k d (armBody row) w
 
 structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
@@ -46,7 +46,7 @@ private theorem armParts {row : _root_.Surface.Arm}
 receives the state after the successful pattern check, with its locals. -/
 theorem ArmCalls.sibling {row : _root_.Surface.Arm} {ip y}
     (calls : ArmCalls c sp k d n arms) (mem : row ∈ arms)
-    (away : k.mode.cur = c.unit → ByRole.Apart sp (visit (n+1) (.arm row)) .pattern)
+    (away : (localSite c sp k.mode).live → ByRole.Apart sp (visit (n+1) (.arm row)) .pattern)
     (enter : Check.enter.run b = .ok ((),a))
     (pat : (Check.patternAt d (armPattern row) t none).run a = .ok (ip,u))
     (body : (Check.exprAt d (armBody row) w).run u = .ok (y,m))
@@ -62,7 +62,7 @@ theorem ArmCalls.sibling {row : _root_.Surface.Arm} {ip y}
 theorem ArmCalls.earlier (calls : ArmCalls c sp k d n arms)
     (checks : BodyExpr.Prefix d arms t b is w z hint)
     (away : ∀ i ∈ is, arms[i]! ∈ arms ∧
-      (k.mode.cur = c.unit → ByRole.Apart sp (visit (n+1) (.arm arms[i]!)) .pattern)) :
+      ((localSite c sp k.mode).live → ByRole.Apart sp (visit (n+1) (.arm arms[i]!)) .pattern)) :
     Carries (policy c sp) (Ready c k) b z := by
   induction checks with
   | nil => exact .refl _
@@ -74,7 +74,7 @@ theorem ArmCalls.earlier (calls : ArmCalls c sp k d n arms)
 theorem ArmCalls.later {rows} (calls : ArmCalls c sp k d n arms)
     (checks : BodyExpr.ArmSteps d arms t target b is w z rows)
     (away : ∀ i ∈ is, arms[i]! ∈ arms ∧
-      (k.mode.cur = c.unit → ByRole.Apart sp (visit (n+1) (.arm arms[i]!)) .pattern)) :
+      ((localSite c sp k.mode).live → ByRole.Apart sp (visit (n+1) (.arm arms[i]!)) .pattern)) :
     Carries (policy c sp) (Ready c k) b z := by
   induction checks with
   | nil => exact .refl _
@@ -88,7 +88,7 @@ inference order. In another unit, resolution still has to account
 for calls back into the watched unit. -/
 theorem ArmCalls.whole (calls : ArmCalls c sp k d n arms)
     (subject : Intrinsic c sp k d x none)
-    (away : k.mode.cur = c.unit →
+    (away : (localSite c sp k.mode).live →
       ByRole.Apart sp (visit (n+2) (.expr (.mk (.match_ x arms) loc))) .pattern) :
     SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.match_ x arms) loc) w) := by
   intro b v z run

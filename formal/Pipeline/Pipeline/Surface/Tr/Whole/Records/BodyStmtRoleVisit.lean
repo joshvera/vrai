@@ -50,7 +50,7 @@ that reaches a range through an uncached alias. Only the watched
 pattern site needs a disjointness proof. -/
 theorem typeInterval {s t : St} {d term ty}
     (support : Tables (site c sp) c.st) (backed : Backed c s)
-    (good : Good ((site c sp).home s.cur) (term : _root_.Surface.TypeExpr))
+    (good : Good (localSite c sp (Mode.ofState s)) (term : _root_.Surface.TypeExpr))
     (limit : d ≤ checkDepth) (run : (Check.tyAt d term).run s = .ok (ty,t)) :
     Backed c t ∧ Interval c sp s t := by
   let k := expressionFocus c s
@@ -63,7 +63,7 @@ theorem typeInterval {s t : St} {d term ty}
 
 theorem annotationInterval {s t : St} {d ann ty}
     (support : Tables (site c sp) c.st) (backed : Backed c s)
-    (good : Good ((site c sp).home s.cur) (ann : Ann))
+    (good : Good (localSite c sp (Mode.ofState s)) (ann : Ann))
     (limit : d ≤ checkDepth) (run : (ann.mapM (Check.tyAt d)).run s = .ok (ty,t)) :
     Backed c t ∧ Interval c sp s t := by
   cases ann with
@@ -76,7 +76,7 @@ theorem annotationInterval {s t : St} {d ann ty}
 
 theorem expressionInterval {s t : St} {d e hint val}
     (support : Tables (site c sp) c.st) (backed : Backed c s)
-    (good : Good ((site c sp).home s.cur) (e : SExpr))
+    (good : Good (localSite c sp (Mode.ofState s)) (e : SExpr))
     (limit : d ≤ checkDepth) (run : (Check.exprAt d e hint).run s = .ok (val,t)) :
     Backed c t ∧ Interval c sp s t := by
   have src : Good (expressionFocus c s) e := .inr (fun h => (expressionOff c s h).elim)

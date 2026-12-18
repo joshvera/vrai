@@ -37,10 +37,10 @@ private theorem record {p name key} (run : Check.recordBound b p name = .ok (key
 Entering a declaration resets it. Both routes watch the same address. -/
 def Bounds (c : Cx) (sp : Span) (k : Focus) (d : Nat) :=
   ∀ i, i+4 < d → ∀ (m : Mode) (e : SExpr), Good (⟨k.key,m⟩ : Focus) e →
-    Good ((site c sp).home m.cur) e → Intrinsic c sp ⟨k.key,m⟩ i e (some .int)
+    Good (localSite c sp m) e → Intrinsic c sp ⟨k.key,m⟩ i e (some .int)
 
 theorem Bounds.endpoint {i dec} {e : SExpr} (calls : Bounds c sp k d) (lt : i+3 < d)
-    (src : Good (⟨k.key,mode⟩ : Focus) e) (away : Good ((site c sp).home mode.cur) e) :
+    (src : Good (⟨k.key,mode⟩ : Focus) e) (away : Good (localSite c sp mode) e) :
     SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.boundConstAt i e dec) := by
   intro b x z run
   cases i with
@@ -57,7 +57,7 @@ theorem Bounds.endpoint {i dec} {e : SExpr} (calls : Bounds c sp k d) (lt : i+3 
 
 theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < d)
     (src : Good (⟨k.key,mode⟩ : Focus) (_root_.Surface.TypeExpr.mk (.range lo hi closed) loc))
-    (away : Good ((site c sp).home mode.cur) (_root_.Surface.TypeExpr.mk (.range lo hi closed) loc)) :
+    (away : Good (localSite c sp mode) (_root_.Surface.TypeExpr.mk (.range lo hi closed) loc)) :
     SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.tyAt i (.mk (.range lo hi closed) loc)) := by
   intro b x z run
   cases i with
@@ -74,7 +74,7 @@ theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < 
 can use the full checker depth. -/
 theorem Bounds.type {i t} (calls : Bounds c sp k d)
     (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth+3) (lt : i+2 < d)
-    (src : Good (⟨k.key,mode⟩ : Focus) (t : _root_.Surface.TypeExpr)) (away : Good ((site c sp).home mode.cur) t) :
+    (src : Good (⟨k.key,mode⟩ : Focus) (t : _root_.Surface.TypeExpr)) (away : Good (localSite c sp mode) t) :
     SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.tyAt i t) := by
   induction i using Nat.strongRecOn generalizing t mode with
   | ind n ih =>

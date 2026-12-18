@@ -3783,6 +3783,16 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
         second.patternRoles.get? (some "inst",0,i,i+1) == some (.bool,.binding) do
       throw <| IO.userError s!"lost action branch or owner at {i}"
   IO.println "Checked both action branches and their pattern owners under repeated syntax"
+  for mono in [true,false] do
+    let .ok ((),fresh) := (Check.stepBlock body .bool).run
+        { start with within := some "other", inMono := mono, synthetic := !mono }
+      | throw <| IO.userError "neighboring action failed on a fresh table"
+    for i in [4471,4500] do
+      unless (fresh.patternRoles.get? (none,0,i,i+1)).isNone &&
+          (fresh.patternRoles.get? (some "act",0,i,i+1)).isNone &&
+          fresh.patternRoles.get? (some "other",0,i,i+1) == some (.bool,.binding) do
+        throw <| IO.userError s!"neighbor wrote another owner's pattern at {i}, mono={mono}"
+  IO.println "Checked empty ordinary slots across queued and synthetic actions"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4351,8 +4361,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.expressionInterval,
   ``BodyStmt.Guard.Observed.LocalChecks.resultLine,
   ``BodyStmt.Guard.Observed.LocalChecks.function,
-  ``BodyStmt.Guard.Observed.Neighbor.ordinary,
-  ``BodyStmt.Guard.Observed.ordinaryFunction,
+  ``BodyStmt.Guard.Observed.Neighbor.support,
+  ``BodyStmt.Guard.Observed.neighborFunction,
   ``BodyStmt.Guard.Observed.LocalChecks.pattern,
   ``BodyStmt.Guard.Observed.LocalChecks.probe,
   ``BodyStmt.Guard.Observed.LocalChecks.actionLine,
@@ -4360,8 +4370,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.LocalChecks.stepMatch,
   ``BodyStmt.Guard.Observed.LocalChecks.actionTail,
   ``BodyStmt.Guard.Observed.LocalChecks.action,
-  ``BodyStmt.Guard.Observed.ordinaryBlock,
-  ``BodyStmt.Guard.Observed.aroundOrdinary,
+  ``BodyStmt.Guard.Observed.neighborBlock,
+  ``BodyStmt.Guard.Observed.aroundNeighbors,
+  ``BodyStmt.Guard.Observed.localLive,
+  ``BodyStmt.Guard.Observed.Safe.byMode,
+  ``BodyStmt.Guard.Observed.markedOwner,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -63,7 +63,36 @@ theorem rolePassive {watch} : RolePassive (scopedRole c sp watch) := by
     exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
   · rw [same b]
 
-theorem roleWrite {watch} (diff : watch = true → k.mode.cur = c.unit → pos ≠ sp) (role : Check.PatternRole) :
+/-- A local pattern can affect the read through either the ordinary
+table or the selected owner's table. Entering a declaration resets
+the mode, so its support still comes from the declaration's own unit. -/
+def localSite (c : Cx) (sp : Span) (m : Mode) : FocusFor .pattern :=
+  ⟨(site c sp).key,m.cur,m.owner.filter (· != c.key),m.owner.isSome,false⟩
+
+theorem localLive {m : Mode} :
+    (localSite c sp m).live ↔ m.cur = c.unit ∧ (m.owner = none ∨ m.owner = some c.key) := by
+  change m.cur = c.unit ∧ (if m.owner.isSome || false then m.owner.filter (· != c.key) else none) =
+    none ↔ _
+  cases m.owner with
+  | none => simp
+  | some name => by_cases same : name = c.key <;> simp [Option.filter,same]
+
+theorem Safe.byMode {b : St} {m : Mode} (mode : Mode.ofState b = m)
+    (diff : (localSite c sp m).live → pos ≠ sp) : Safe c sp b pos := by
+  by_cases unit : b.cur = c.unit
+  · have key := congrArg Mode.owner mode
+    have cur : m.cur = c.unit := (congrArg Mode.cur mode).symm.trans unit
+    intro record
+    constructor
+    · intro hit
+      exact (Safe.apart (c := c) (.inr (diff (localLive.mpr ⟨cur,.inr
+        (key.symm.trans (congrArg Prod.fst hit))⟩))) record).1 hit
+    · intro hit
+      exact (Safe.apart (c := c) (.inr (diff (localLive.mpr ⟨cur,.inl
+        (key.symm.trans (congrArg Prod.fst hit))⟩))) record).2 hit
+  · exact Safe.apart (.inl unit)
+
+theorem roleWrite {watch} (diff : watch = true → (localSite c sp k.mode).live → pos ≠ sp) (role : Check.PatternRole) :
     Walks (scopedRole c sp watch) k
       (modify (fun b => { b with patternRoles := b.observePattern pos t role }) : M Unit) := by
   intro b x z run active
@@ -78,13 +107,7 @@ theorem roleWrite {watch} (diff : watch = true → k.mode.cur = c.unit → pos �
       exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
     · intro v m check
       cases check
-      have unit : b.cur = k.mode.cur := congrArg Mode.cur active.mode
-      have safe : b.cur ≠ c.unit ∨ pos ≠ sp := by
-        rw [unit]
-        by_cases same : k.mode.cur = c.unit
-        · exact .inr (diff h same)
-        · exact .inl same
-      exact .inr ⟨pos,t,role,Safe.apart safe,rfl⟩
+      exact .inr ⟨pos,t,role,Safe.byMode active.mode (diff h),rfl⟩
 
 theorem apartWrite (diff : pos ≠ sp) (role : Check.PatternRole) :
     Walks (scopedRole c sp) k
@@ -95,7 +118,7 @@ theorem apartWrite (diff : pos ≠ sp) (role : Check.PatternRole) :
 watched site. Only the matching unit requires source separation. -/
 theorem unitPattern {p : _root_.Surface.Pattern} {b z : St} {ip bound}
     (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
-    (away : k.mode.cur = c.unit → ByRole.Apart sp (visit n (.pat p)) .pattern)
+    (away : (localSite c sp k.mode).live → ByRole.Apart sp (visit n (.pat p)) .pattern)
     (run : (Check.patternAt d p t bound).run b = .ok (ip,z)) (start : Ready c k b) :
     Ready c k z ∧ Interval c sp b z := by
   refine atSite (patternRoles (p := p) (n := n) rolePassive resolve ?_ t bound) run start

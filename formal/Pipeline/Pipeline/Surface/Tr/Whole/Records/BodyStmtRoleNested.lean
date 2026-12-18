@@ -10,7 +10,7 @@ open BodyHistory.RecordingFrame BodyHistory.Slots
 open BodyLimits.Occurrence
 open BodyExpr (armBody)
 
-variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
+variable {c : Cx} {sp loc : Span} {k : Focus} {d : Nat} {u : Mode} {x e : SExpr}
   {arms : List _root_.Surface.Arm} {w : Option Check.Ty}
 
 /-- letPatternAt installs local names directly. Even a path spelled
@@ -379,13 +379,13 @@ theorem quantSteps {bs : List SBinder} {q : _root_.Surface.Quant} {body}
     contradiction
 
 private theorem matchSites
-    (away : Good ((site c sp).home u) (_root_.Surface.Expr.mk (.match_ x arms) loc)) :
-    ∃ n, u = c.unit →
+    (away : Good (localSite c sp u) (_root_.Surface.Expr.mk (.match_ x arms) loc)) :
+    ∃ n, (localSite c sp u).live →
       ByRole.Apart sp (visit (n+2) (.expr (.mk (.match_ x arms) loc))) .pattern := by
-  by_cases unit : u = c.unit
+  by_cases unit : (localSite c sp u).live
   · rcases away with bad | apart
     · contradiction
-    obtain ⟨n,sep⟩ := apart ⟨unit,rfl⟩
+    obtain ⟨n,sep⟩ := apart unit
     cases n with
     | zero =>
       rw [visit.eq_def] at sep
@@ -406,13 +406,13 @@ private def rowSites (n : Nat) (row : _root_.Surface.Arm × Option SExpr) : Coll
 /-- The occurrence walk lists each guard after the whole arm. Isolate
 the pattern by membership, independently of the checker's visit order. -/
 private theorem guardedSites {rows : List (_root_.Surface.Arm × Option SExpr)}
-    (away : Good ((site c sp).home u) (_root_.Surface.Expr.mk (.guardedMatch x rows) loc))
+    (away : Good (localSite c sp u) (_root_.Surface.Expr.mk (.guardedMatch x rows) loc))
     {p body pos guard} (mem : (.mk p body pos,guard) ∈ rows) :
-    ∃ n, u = c.unit → ByRole.Apart sp (visit n (.pat p)) .pattern := by
-  by_cases unit : u = c.unit
+    ∃ n, (localSite c sp u).live → ByRole.Apart sp (visit n (.pat p)) .pattern := by
+  by_cases unit : (localSite c sp u).live
   · rcases away with bad | apart
     · contradiction
-    obtain ⟨n,sep⟩ := apart ⟨unit,rfl⟩
+    obtain ⟨n,sep⟩ := apart unit
     rw [visit.eq_def] at sep
     dsimp only at sep
     rw [BodyHistory.Slots.loop (g := rowSites n)
@@ -437,7 +437,7 @@ private theorem guardedSites {rows : List (_root_.Surface.Arm × Option SExpr)}
 still selects a source pattern, then its optional Boolean guard and
 body under the same scope. Only unguarded rows enter coverage. -/
 theorem guardedSteps {rows : List (_root_.Surface.Arm × Option SExpr)}
-    (away : Good ((site c sp).home k.mode.cur) (_root_.Surface.Expr.mk (.guardedMatch x rows) loc))
+    (away : Good (localSite c sp k.mode) (_root_.Surface.Expr.mk (.guardedMatch x rows) loc))
     (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
     (subject : SiteWalk c sp k (Check.exprAt d x none))
     (children : ∀ row ∈ rows, (∀ g, row.2 = some g → SiteWalk c sp k (Check.exprAt d g (some .bool))) ∧
@@ -648,7 +648,7 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
 
 theorem Branches.intrinsic (calls : Branches c sp k d e w)
     (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth)
-    (bounds : ∀ i, i < d → Bounds c sp k i) (away : Good ((site c sp).home k.mode.cur) e) :
+    (bounds : ∀ i, i < d → Bounds c sp k i) (away : Good (localSite c sp k.mode) e) :
     Intrinsic c sp k d e w := by
   induction d using Nat.strongRecOn generalizing e w with
   | ind d ih =>
@@ -658,19 +658,19 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
     | succ j =>
       subst d
       have below {i item hint} (le : i ≤ j) (work : Branches c sp k i item hint)
-          (good : Good ((site c sp).home k.mode.cur) item) : Intrinsic c sp k i item hint :=
+          (good : Good (localSite c sp k.mode) item) : Intrinsic c sp k i item hint :=
         ih i (by omega) work (by omega) (fun n lt => bounds n (by omega)) good
       have child {item hint} (work : Branches c sp k j item hint)
-          (good : Good ((site c sp).home k.mode.cur) item) : Intrinsic c sp k j item hint :=
+          (good : Good (localSite c sp k.mode) item) : Intrinsic c sp k j item hint :=
         below (Nat.le_refl j) work good
       have element {item} (work : ∀ hint, Branches c sp k (j-1) item hint)
-          (good : Good ((site c sp).home k.mode.cur) item) :
+          (good : Good (localSite c sp k.mode) item) :
           Want.ElementWalk (policy c sp) (Ready c k) (j-1) item := by
         intro hint b y z run
         exact (below (Nat.sub_le _ _) (work hint) good).walk run
       have binders {m bs seq} (small : m ≤ j)
           (work : BinderInputs c sp k (m-2) (Branches c sp k (m-2)) bs)
-          (good : Good ((site c sp).home k.mode.cur) bs) :
+          (good : Good (localSite c sp k.mode) bs) :
           SiteWalk c sp k (Check.bindersAt m bs seq) := by
         match m with
         | 0 => rw [Check.bindersAt.eq_def]; exact atSite (Walks.failure _)
@@ -692,7 +692,7 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           · exact fun p t pos mem => typedDomain (work.2 p t pos mem)
       have block {i b hint} (le : i ≤ j)
           (work : BlockInputs c sp k (i-1) (Branches c sp k (i-1)) b hint)
-          (good : Good ((site c sp).home k.mode.cur) b) :
+          (good : Good (localSite c sp k.mode) b) :
           SiteWalk c sp k (Check.blockAt i b hint) := by
         cases i with
         | zero => rw [Check.blockAt.eq_def]; exact atSite (Walks.failure _)
@@ -718,7 +718,7 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
         | zero => rw [Check.callExprAt.eq_def]; exact atSite (Walks.failure _)
         | succ i =>
           have actual {m : Nat} {xs : List _root_.Surface.Arg} (le : m ≤ i+1)
-              (good : Good ((site c sp).home k.mode.cur) xs)
+              (good : Good (localSite c sp k.mode) xs)
               (items : Arguments (Branches c sp k m) xs) :
               Arguments (fun x h => SiteWalk c sp k (Check.exprAt m x h)) xs :=
             fun l x mem t => (below le (items l x mem t) (good _ mem).takeArg_mk).walk
@@ -971,7 +971,7 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
 
 theorem supportedBranches (support : Tables (site c sp) c.st)
     {n i} (limit : n ≤ checkDepth) (bounds : Bounds c sp k n) (le : i ≤ n)
-    (src : Good k e) (away : Good ((site c sp).home k.mode.cur) e) :
+    (src : Good k e) (away : Good (localSite c sp k.mode) e) :
     Branches c sp k i e w := by
   induction i using Nat.strongRecOn generalizing e w with
   | ind i ih =>
@@ -979,10 +979,10 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
     | 0 | 1 | 2 => simp only [Branches]
     | j+3 =>
       have child {item hint} (good : Good k item)
-          (apart : Good ((site c sp).home k.mode.cur) item) : Branches c sp k j item hint :=
+          (apart : Good (localSite c sp k.mode) item) : Branches c sp k j item hint :=
         ih j (by omega) (by omega) good apart
       have binders {m} {bs : List SBinder} (small : m ≤ j) (good : Good k bs)
-          (apart : Good ((site c sp).home k.mode.cur) bs) :
+          (apart : Good (localSite c sp k.mode) bs) :
           BinderInputs c sp k (m-2) (Branches c sp k (m-2)) bs := by
         constructor
         · intro p e pos mem
@@ -992,7 +992,7 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
           exact bounds.type (mode := k.mode) support (by omega) (by omega)
             (good _ mem).takeBinder_mk.2.takeDomain_type (apart _ mem).takeBinder_mk.2.takeDomain_type
       have block {m b hint} (small : m ≤ j) (good : Good k b)
-          (apart : Good ((site c sp).home k.mode.cur) b) :
+          (apart : Good (localSite c sp k.mode) b) :
           BlockInputs c sp k (m-1) (Branches c sp k (m-1)) b hint := by
         obtain ⟨ss,tail,pos⟩ := b
         obtain ⟨lines,last⟩ := good.unwrapBlock
@@ -1010,7 +1010,7 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
       case _ p => exact True.intro
       case _ callee args =>
         have actual {m : Nat} {xs : List _root_.Surface.Arg} (le : m ≤ j)
-            (good : Good k xs) (apart : Good ((site c sp).home k.mode.cur) xs) :
+            (good : Good k xs) (apart : Good (localSite c sp k.mode) xs) :
             Arguments (Branches c sp k m) xs :=
           fun _ _ mem _ => ih m (by omega) (by omega) (good _ mem).takeArg_mk (apart _ mem).takeArg_mk
         obtain ⟨fn,items⟩ := src.ofExpr.takeExprKind_call
@@ -1168,7 +1168,7 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
 
 theorem supportedIntrinsic (support : Tables (site c sp) c.st)
     {i} (limit : i ≤ checkDepth)
-    (src : Good k e) (away : Good ((site c sp).home k.mode.cur) e) :
+    (src : Good k e) (away : Good (localSite c sp k.mode) e) :
     Intrinsic c sp k i e w := by
   induction i using Nat.strongRecOn generalizing e w k with
   | ind i ih =>
@@ -1193,13 +1193,13 @@ theorem supportedCalls {n : Nat} (support : Tables (site c sp) c.st)
   have bounds := supportedBounds (k := k) support (by omega) (d := d)
   refine ⟨⟨⟨support,?_⟩,limit,bounds⟩,?_⟩
   · intro row mem away hint
-    have good : Good ((site c sp).home k.mode.cur) (armBody row) :=
-      .inr fun live => ⟨n,away live.1⟩
+    have good : Good (localSite c sp k.mode) (armBody row) :=
+      .inr fun live => ⟨n,away live⟩
     apply supportedIntrinsic support limit _ good
     cases row
     exact src.takeExprKind_match_.2 _ mem
   · intro away
-    have good : Good ((site c sp).home k.mode.cur) x := .inr fun _ => ⟨n+1,away⟩
+    have good : Good (localSite c sp k.mode) x := .inr fun _ => ⟨n+1,away⟩
     exact supportedIntrinsic support limit src.takeExprKind_match_.1 good
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Alias

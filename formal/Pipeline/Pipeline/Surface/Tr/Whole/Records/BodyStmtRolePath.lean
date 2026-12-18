@@ -9,7 +9,7 @@ open _root_.Surface.Check (M St)
 open BodyHistory (bindRun)
 open BodyHistory.RecordingFrame BodyHistory.Slots
 
-variable {c : Cx} {sp : Span} {k : Focus} {i d home : Nat} {b : St}
+variable {c : Cx} {sp : Span} {k : Focus} {i d : Nat} {focus : FocusFor .pattern} {b : St}
 
 /-- A local name uses one more checker step than an already qualified key. -/
 theorem byName {name : Ident}
@@ -64,12 +64,12 @@ theorem trait {p args loc}
 
 set_option maxHeartbeats 650000 in
 theorem path {p args loc}
-    (next : ∀ t : _root_.Surface.TypeExpr, Good k t → Good ((site c sp).home home) t →
+    (next : ∀ t : _root_.Surface.TypeExpr, Good k t → Good focus t →
       SiteWalk c sp k (Check.tyAt i t))
     (named : ∀ nm, SiteWalk c sp k (Check.namedTypeAt i nm))
     (resolved : ∀ key nm, SiteWalk c sp k (Check.typeNamedAt i key nm))
     (inst : ∀ key, SiteWalk c sp k (Check.instGenericAt i key args loc))
-    (items : Good k args) (sites : Good ((site c sp).home home) args) :
+    (items : Good k args) (sites : Good focus args) :
     SiteWalk c sp k (Check.tyAt (i+1) (.mk (.path p args) loc)) := by
   intro start x z run
   suffices keep : BodyExpr.Lexical.Keeps (Carries (policy c sp) (Ready c k) start)

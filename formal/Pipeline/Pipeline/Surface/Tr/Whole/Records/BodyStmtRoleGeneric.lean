@@ -244,10 +244,10 @@ theorem instanceAt {key tys loc} (support : Tables (site c sp) c.st)
 
 /-- Check arguments in order before consulting the instance cache. -/
 theorem genericAt {key args loc}
-    (ty : ∀ t : _root_.Surface.TypeExpr, Good k t → Good ((site c sp).home k.mode.cur) t →
+    (ty : ∀ t : _root_.Surface.TypeExpr, Good k t → Good (localSite c sp k.mode) t →
       SiteWalk c sp k (Check.tyAt n t))
     (inst : ∀ tys, SiteWalk c sp k (Check.instTysAt n key tys loc))
-    (src : Good k args) (away : Good ((site c sp).home k.mode.cur) args) :
+    (src : Good k args) (away : Good (localSite c sp k.mode) args) :
     SiteWalk c sp k (Check.instGenericAt (n+1) key args loc) := by
   rw [Check.instGenericAt.eq_def]
   apply SiteWalk.read

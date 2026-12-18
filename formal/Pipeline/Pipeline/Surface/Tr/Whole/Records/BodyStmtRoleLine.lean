@@ -24,20 +24,20 @@ theorem SiteWalk.addStep (key) : SiteWalk c sp k (Check.addStep key) := by
 namespace LocalChecks
 
 theorem pattern {p : _root_.Surface.Pattern} (checks : LocalChecks c sp k)
-    (depth : d ≤ checkDepth) (apart : child ((site c sp).home k.mode.cur) (visit n (.pat p))) (t) :
+    (depth : d ≤ checkDepth) (apart : child (localSite c sp k.mode) (visit n (.pat p))) (t) :
     SiteWalk c sp k (Check.patternAt d p t none) := by
   have bounds := Alias.supportedBounds (k := k) (d := d) checks.tables (by omega)
   have targets := bounds.targets checks.tables (by omega)
   intro b x z run input
   exact unitPattern ((targets.intervals checks.tables depth).resolve checks.tables depth)
-    (fun same => apart ⟨same,rfl⟩) run input
+    apart run input
 
 theorem probe {e : SExpr} (checks : LocalChecks c sp k)
-    (limit : d+2 ≤ checkDepth) (good : Good ((site c sp).home k.mode.cur) e) :
+    (limit : d+2 ≤ checkDepth) (good : Good (localSite c sp k.mode) e) :
     SiteWalk c sp k (Check.actionCallAt d e) := by
   have work := Alias.supportedBounds (k := k) (d := d+2) checks.tables (by omega)
   apply Alias.probeSteps work checks.tables limit
-  have actual : ∀ {xs : List _root_.Surface.Arg}, Good ((site c sp).home k.mode.cur) xs →
+  have actual : ∀ {xs : List _root_.Surface.Arg}, Good (localSite c sp k.mode) xs →
       Alias.Arguments (fun x hint => SiteWalk c sp k (Check.exprAt (d-2) x hint)) xs := by
     intro xs values label x mem t
     exact checks.value (by omega) (values _ mem).takeArg_mk _
@@ -93,7 +93,7 @@ private theorem afterProbe {p : _root_.Surface.Pattern} {v : SExpr} {w : Option 
         exact (Alias.letNames _ _ _ _).bind fun _ => SiteWalk.ret _
 
 theorem actionLine {s : SStmt} (checks : LocalChecks c sp k) (limit : d+2 ≤ checkDepth)
-    (apart : child ((site c sp).home k.mode.cur) (statements n s)) :
+    (apart : child (localSite c sp k.mode) (statements n s)) :
     SiteWalk c sp k (Check.stepStmtAt (d+1) s) := by
   have good := apart.stmt
   rw [Check.stepStmtAt.eq_def]
@@ -153,13 +153,13 @@ theorem actionLine {s : SStmt} (checks : LocalChecks c sp k) (limit : d+2 ≤ ch
 for. Expression support alone forgets that part of a require-let. -/
 theorem actionBlock {body : _root_.Surface.Block} {ret : Check.Ty}
     (checks : LocalChecks c sp k) (limit : d+1 ≤ checkDepth)
-    (good : Good ((site c sp).home k.mode.cur) body)
-    (step : ∀ e, Good ((site c sp).home k.mode.cur) e →
+    (good : Good (localSite c sp k.mode) body)
+    (step : ∀ e, Good (localSite c sp k.mode) e →
       SiteWalk c sp k (Check.stepAt d e ret)) :
     SiteWalk c sp k (Check.stepBlockAt (d+1) body ret) := by
   obtain ⟨ss,tail,loc⟩ := body
   have last := good.unwrapBlock.2
-  obtain ⟨i,lines⟩ : ∃ i, ∀ s ∈ ss, child ((site c sp).home k.mode.cur) (statements i s) := by
+  obtain ⟨i,lines⟩ : ∃ i, ∀ s ∈ ss, child (localSite c sp k.mode) (statements i s) := by
     rcases good with apart|eq
     · obtain ⟨i,sites⟩ := apart.childOf
       rw [blockSites] at sites

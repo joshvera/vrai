@@ -12,14 +12,14 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d : Nat} {ret : Check.Ty}
 namespace LocalChecks
 
 private theorem domain {e : SExpr} (checks : LocalChecks c sp k) (limit : d ≤ checkDepth)
-    (good : Good ((site c sp).home k.mode.cur) e) :
+    (good : Good (localSite c sp k.mode) e) :
     SiteWalk c sp k (Check.valueDomainAt d e none false) := by
   cases d with
   | zero => rw [Check.valueDomainAt.eq_def]; exact atSite (Walks.failure _)
   | succ d => exact Alias.valueDomain (checks.value (by omega) good _)
 
 private theorem binders {bs : List SBinder} (checks : LocalChecks c sp k)
-    (limit : d ≤ checkDepth) (good : Good ((site c sp).home k.mode.cur) bs) :
+    (limit : d ≤ checkDepth) (good : Good (localSite c sp k.mode) bs) :
     SiteWalk c sp k (Check.bindersAt d bs false) := by
   cases d with
   | zero => rw [Check.bindersAt.eq_def]; exact atSite (Walks.failure _)
@@ -33,7 +33,7 @@ private theorem binders {bs : List SBinder} (checks : LocalChecks c sp k)
       | succ i => exact Alias.typedDomain (checks.ty (by omega) (good _ mem).takeBinder_mk.2.takeDomain_type)
 
 private theorem stepReturn {e : SExpr} (checks : LocalChecks c sp k) (limit : d+2 ≤ checkDepth)
-    (good : Good ((site c sp).home k.mode.cur) e) :
+    (good : Good (localSite c sp k.mode) e) :
     SiteWalk c sp k (do
       if let some call ← Check.actionCallAt d e then
         Check.expectTy call.state ret e.sp
@@ -51,8 +51,8 @@ private theorem stepReturn {e : SExpr} (checks : LocalChecks c sp k) (limit : d+
 arm patterns. Split the source scan first, then enter each arm scope. -/
 theorem stepMatch {x : SExpr} {arms : List _root_.Surface.Arm}
     (checks : LocalChecks c sp k) (limit : d ≤ checkDepth)
-    (good : Good ((site c sp).home k.mode.cur) (_root_.Surface.Expr.mk (.match_ x arms) loc))
-    (branch : ∀ e, Good ((site c sp).home k.mode.cur) e →
+    (good : Good (localSite c sp k.mode) (_root_.Surface.Expr.mk (.match_ x arms) loc))
+    (branch : ∀ e, Good (localSite c sp k.mode) e →
       SiteWalk c sp k (Check.stepBranchAt d e ret)) :
     SiteWalk c sp k (Check.stepAt (d+1) (.mk (.match_ x arms) loc) ret) := by
   obtain ⟨subject,values⟩ := good.ofMk.takeExprKind_match_
@@ -81,12 +81,12 @@ theorem stepMatch {x : SExpr} {arms : List _root_.Surface.Arm}
 
 private theorem stepIf {test : SExpr} {yes : _root_.Surface.Block} {other : Option SExpr}
     (checks : LocalChecks c sp k) (limit : d ≤ checkDepth)
-    (good : Good ((site c sp).home k.mode.cur) (ExprKind.if_ test yes other))
-    (block : ∀ b, Good ((site c sp).home k.mode.cur) b → SiteWalk c sp k (Check.stepBlockAt d b ret))
-    (branch : ∀ e, Good ((site c sp).home k.mode.cur) e → SiteWalk c sp k (Check.stepBranchAt d e ret)) :
+    (good : Good (localSite c sp k.mode) (ExprKind.if_ test yes other))
+    (block : ∀ b, Good (localSite c sp k.mode) b → SiteWalk c sp k (Check.stepBlockAt d b ret))
+    (branch : ∀ e, Good (localSite c sp k.mode) e → SiteWalk c sp k (Check.stepBranchAt d e ret)) :
     SiteWalk c sp k (Check.stepAt (d+1) (.mk (.if_ test yes other) loc) ret) := by
   rintro s ⟨⟩ z run
-  let f := (site c sp).home k.mode.cur
+  let f := localSite c sp k.mode
   refine BodyStmt.stepIfInduction
     (P := fun u e => Good f e.k → (BodyStmt.NonIf e → Good f e) →
       Carries (policy c sp) (Ready c k) u z) run ?_ ?_ good (fun h => False.elim h)
@@ -99,12 +99,12 @@ private theorem stepIf {test : SExpr} {yes : _root_.Surface.Block} {other : Opti
       ((block b yes body).trans (ih next.ofExpr (fun _ => next)))
 
 private structure Actions (c : Cx) (sp : Span) (k : Focus) (d : Nat) (ret : Check.Ty) : Prop where
-  step : ∀ e, Good ((site c sp).home k.mode.cur) e → SiteWalk c sp k (Check.stepAt d e ret)
-  block : ∀ b, Good ((site c sp).home k.mode.cur) b → SiteWalk c sp k (Check.stepBlockAt d b ret)
-  branch : ∀ e, Good ((site c sp).home k.mode.cur) e → SiteWalk c sp k (Check.stepBranchAt d e ret)
+  step : ∀ e, Good (localSite c sp k.mode) e → SiteWalk c sp k (Check.stepAt d e ret)
+  block : ∀ b, Good (localSite c sp k.mode) b → SiteWalk c sp k (Check.stepBlockAt d b ret)
+  branch : ∀ e, Good (localSite c sp k.mode) e → SiteWalk c sp k (Check.stepBranchAt d e ret)
 
 private theorem dispatch {e : SExpr} (checks : LocalChecks c sp k) (limit : d+2 ≤ checkDepth)
-    (prev : Actions c sp k d ret) (good : Good ((site c sp).home k.mode.cur) e) :
+    (prev : Actions c sp k d ret) (good : Good (localSite c sp k.mode) e) :
     SiteWalk c sp k (Check.stepAt (d+1) e ret) := by
   rintro s ⟨⟩ z run
   have full := run
@@ -166,12 +166,12 @@ private theorem actions (checks : LocalChecks c sp k) (limit : d < checkDepth) (
     · exact prev.step e good
 
 theorem actionTail {e : SExpr} (checks : LocalChecks c sp k) (limit : d < checkDepth)
-    (good : Good ((site c sp).home k.mode.cur) e) (ret) :
+    (good : Good (localSite c sp k.mode) e) (ret) :
     SiteWalk c sp k (Check.stepAt d e ret) :=
   (checks.actions limit ret).step e good
 
 theorem action {b : _root_.Surface.Block} (checks : LocalChecks c sp k)
-    (good : Good ((site c sp).home k.mode.cur) b) (ret) :
+    (good : Good (localSite c sp k.mode) b) (ret) :
     SiteWalk c sp k (Check.stepBlock b ret) :=
   checks.actionBlock (d := checkDepth-1) (by decide) good
     (checks.actions (d := checkDepth-1) (by decide) ret).step
@@ -180,42 +180,33 @@ end LocalChecks
 
 variable {g : Graph} {m : String} {w : History g m c.st} {j : Visit} {r : BodyHistory.Block}
 
-theorem ordinaryBlock {z : St} (support : Tables (site c sp) c.st)
+theorem neighborBlock {z : St} (support : Tables (site c sp) c.st)
     (mem : j ∈ w.visits) (other : Neighbor c.unit c.key sp j)
-    (hit : blockAt j = some r) (plain : (localMode j.job r.key).owner = none)
+    (hit : blockAt j = some r)
     (run : (checkBlock r.sig r.item).run r.start = .ok ((),z)) :
     Interval c sp r.start z := by
   cases fn : r.sig.action with
-  | false => exact ordinaryFunction support mem other hit plain fn run
+  | false => exact neighborFunction support mem other hit fn run
   | true =>
     have checks : LocalChecks c sp (expressionFocus c r.start) := ⟨support,expressionOff c _⟩
     unfold checkBlock at run
     simp only [fn,↓reduceIte] at run
-    exact (checks.action (other.ordinary mem hit plain) r.sig.result run
+    exact (checks.action (other.support mem hit) r.sig.result run
       ⟨expressionActive c _,backedOfReady ((Sites.Ready.visit mem).block hit)⟩).2
 
-/-- The remaining jobs may reuse the selected syntax with another owner.
-Only the callable key, not the source span, is necessarily distinct. -/
-def Specialized (c : Cx) (sp : Span) {g m} (w : History g m c.st) : Prop :=
-  ∀ j ∈ w.visits, ∀ r, blockAt j = some r → r.key ≠ c.key →
-    (localMode j.job r.key).owner ≠ none → ∀ z,
-    (checkBlock r.sig r.item).run r.start = .ok ((),z) → Interval c sp r.start z
-
-theorem aroundOrdinary {rs : BodyLimits.RequestRoots c.st} {q : BodyHistory.Block} {v : Visit} {i}
+theorem aroundNeighbors {rs : BodyLimits.RequestRoots c.st} {q : BodyHistory.Block} {v : Visit} {i}
     (ph : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
     (atQ : At w i q) (pos : w.visits[i]? = some v) (hit : blockAt v = some q)
     (unit : c.unit = home v.job) (key : c.key = q.key)
     (cost : ByRole.Cost sp (bodySites q.item) 1 .pattern)
     (setup : Interval c sp w.source ph.declared)
     (model : Interval c sp ph.defined ph.lowered)
-    (support : Tables (site c sp) c.st) (special : Specialized c sp w) :
+    (support : Tables (site c sp) c.st) :
     Interval c sp (BodyEntry.recordingStart c.st) q.start ∧
       ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ Interval c sp z c.st := by
   apply aroundBlock ph selected atQ pos hit unit key cost setup model support
   intro j mem other r found z run
-  by_cases plain : (localMode j.job r.key).owner = none
-  · exact ordinaryBlock support mem other found plain run
-  · exact special j mem r found (other r found).1 plain z run
+  exact neighborBlock support mem other found run
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
 
