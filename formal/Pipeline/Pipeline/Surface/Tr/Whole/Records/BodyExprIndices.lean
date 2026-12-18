@@ -118,4 +118,97 @@ theorem RowAt.indices {pat m}
     (Extent.refl _) s₁ pat
   exact ⟨s₂,Bound.more l₂ (Bound.more l₁ before.2)⟩
 
+theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
+    n+4 ≤ d ∧ d < checkDepth := by
+  induction path with
+  | root => cases step <;> decide
+  | suffix _ _ _ ih => omega
+
+set_option maxHeartbeats 1000000 in
+/-- The two entry depths are fixed by the declaration and statement
+path. No bound on the fuel of an arbitrary nested arm is assumed. -/
+theorem VisitPath.entryRoom {actual} (path : VisitPath rs c actual d b x w n) :
+    d < checkDepth ∧ (actual = true → n+3 ≤ d ∨ d+3 < checkDepth) := by
+  have positive : 0 < checkDepth := by decide
+  have slot : ∀ {c : Cx} {sp i b kind w n d u x t m},
+      Slot c sp i b kind w n d u x t m → d+3 ≤ i := by
+    intro _ _ _ _ _ _ _ _ _ _ _ _ pos
+    cases pos <;> omega
+  induction path with
+  | root _ _ pos => cases pos <;> decide
+  | predicate site | guardLet site | guard site | returned site _ _ =>
+    have := statementRoom site.path
+    exact ⟨by omega,fun _ => .inl (by omega)⟩
+  | typedPrefix _ _ _ _ ih => exact ⟨ih.1,nofun⟩
+  | argument _ _ pos _ _ _ ih | heldField _ _ pos _ ih _ =>
+    have := slot pos
+    exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | probe _ _ order ih =>
+    cases order <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | typedSibling _ _ _ prev ih =>
+    cases prev <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | arithLeft _ _ _ _ left ih | logicLeft _ _ _ _ left ih =>
+    cases left
+    · exact ⟨by omega,fun _ => .inr (by omega)⟩
+    · exact ⟨ih.1,by simp⟩
+  | _ => exact ⟨by omega,fun _ => .inr (by omega)⟩
+
+/-- Recover the arm translation directly from the committed match,
+including the checker state after the arms and the final tag table.
+Only the input indices and the relative fuel bound are local. -/
+theorem BodyUse.checkedBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.match_ x arms) sp) w y z result out (n+1) Φ Γ c τ)
+    (descend : ScopedDescent rs d Φ Γ c)
+    (plain : c.wantAtRec c.unit sp = none)
+    (valid : RhsIndices b w) (room : n+1 ≤ d) :
+    MatchBranches d n Φ Γ c τ b x arms sp w y z := by
+  intro k v a t σ s fuel child schedule origin recorded layout _
+  subst n
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  have registry : BodyStmt.Guard.Registry c.st := by
+    rw [here.finalState]
+    exact BodyStmt.Guard.registered history here.selected
+  have names : ConstructorNames c.st v.ty := by
+    rw [here.finalState]
+    exact (BodyStmt.MatchRhs.Tags.checked checked).names _
+  have clear : c.st.opaqueTys = [] := by rw [here.finalState]; exact here.path.noOpaque
+  have later : Pass.Tables z c.st := by
+    rw [here.finalState]
+    exact (here.path.afterExit here.selected here.finish.body).toTables
+  obtain ⟨first,ty⟩ := matchIndices valid child
+  have scan : ArmScan c t k arms :=
+    (descend.budget here.path).2.2.2 plain k t rfl recorded
+  refine scan.checkedPlan schedule first.1 ty first.2 later here.path.matchScope
+    (here.toFrame.transport (exprPreserves child)) registry (here.path.unitBound here.selected)
+    clear names origin layout room ?_ s
+  intro p e u m hint fuel j Δ cx row scope scanned frame _
+  obtain ⟨r,last,run,lay⟩ := row.body
+  have target := (lay st Front.layDepth).trans
+    ((here.finish.layout st Front.layDepth).symm.trans here.layout)
+  cases fuel with
+  | zero => contradiction
+  | succ i =>
+    by_cases lit : BVLiteral τ e
+    · exact lit.argument (descend.bounds.arm here.path plain child schedule recorded layout
+        row scope scanned run target lit)
+    have visit := VisitPath.arm here.path plain child schedule recorded layout row scope
+      scanned run target lit
+    exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit frame run
+      (fun _ _ _ _ => target)).2
+
+/-- A match at statement depth has both inputs to checkedBranches.
+The action sites sit one checker level below the predicate sites. -/
+theorem BodyUse.entryBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.match_ x arms) sp) w y z result out (n+1) Φ Γ c τ)
+    (descend : ScopedDescent rs d Φ Γ c)
+    (plain : c.wantAtRec c.unit sp = none) (outer : ¬ d+3+3 < checkDepth) :
+    MatchBranches d n Φ Γ c τ b x arms sp w y z := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  have root := ((here.path.location.2 rfl).resolve_right outer).1
+  have room := (here.path.entryRoom.2 rfl).resolve_right outer
+  intro _ _ _ _ _ _ fuel child schedule origin recorded layout translated
+  exact here.checkedBranches descend plain (root.indices checked here.selected).1
+    (by omega) fuel child schedule origin recorded layout translated
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
