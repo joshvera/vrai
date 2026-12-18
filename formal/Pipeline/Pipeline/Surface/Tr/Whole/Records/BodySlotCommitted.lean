@@ -10,11 +10,23 @@ open BodyStmt (TypeWrite.Survives)
 namespace BodyHistory
 open BodyStmt.TypeWrite
 
-private theorem Slots.Committed.present {q : Block} {e : SExpr} {u st : St}
-    (h : Slots.Committed q e u st) (clean : Clean u q.key e.sp) :
-    ∃ t, slot u q.key e.sp = some t := by
-  obtain ⟨d,w,b,v,record,run⟩ := h.typed
-  have active := (((Pass.step d).exprAt e w).run (b := true) run).record.trans record
+theorem Slots.Write.active {e : SExpr} {u : St} (h : Slots.Write e u) : u.record = true := by
+  obtain ⟨d,_,_,_,record,run | run⟩ := h
+  · exact (((Pass.step d).exprAt _ _).run (b := true) run).record.trans record
+  · exact (((Pass.step d).exprInnerAt _ _).run (b := true) run).record.trans record
+
+private theorem Slots.Committed.present {q : Block} {e : SExpr} {u st : St} {key : String}
+    (h : Slots.Committed q e u st) (clean : Clean u key e.sp) :
+    ∃ t, slot u key e.sp = some t := by
+  have active := h.typed.active
+  obtain ⟨d,w,b,v,_,visit⟩ := h.typed
+  rcases visit with run | innerRun
+  case inr =>
+    cases d with
+    | zero => rw [Check.exprInnerAt] at innerRun; contradiction
+    | succ d =>
+      obtain ⟨_,body⟩ := BodyExpr.innerRun innerRun
+      exact ⟨_,inner body innerRun _ active clean⟩
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
   obtain ⟨_,inside,meet,_⟩ := trace.continuation
   have write := inner trace.body inside
@@ -43,6 +55,12 @@ theorem Slots.Committed.survives {q : Block} {e : SExpr} {u st : St} {c : Cx}
     simp only [slot,mode,↓reduceIte] at written ⊢
     rw [(h.mono mode).2,written]
     rfl
+
+theorem Slots.Committed.read {q : Block} {e : SExpr} {u st : St} {c : Cx}
+    (h : Slots.Committed q e u st) (stable : Survives c u e.sp) :
+    ∃ t, c.tyAtRec c.unit e.sp = some t := by
+  rw [stable.2]
+  exact h.present stable.1
 
 /-- Pick the actual visit instead of replaying a checker prefix in the
 completed state. The scan is part of the shared statement. Selection
