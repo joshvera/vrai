@@ -382,6 +382,12 @@ Callable registration can populate them, and constant definitions see
 the same tables that registration left. The control follows a written
 return call and an unwritten parameter builtin through these cuts.
 
+A missing record local to field or method dispatch requires a function
+name with no final signature. The proof locates the first interval with
+that name separately from the first writer of the bound. The control
+removes a signature while retaining the definition, then substitutes
+an invalid constructor index that neither form should dereference.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
