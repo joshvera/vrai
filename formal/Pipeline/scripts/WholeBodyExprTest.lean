@@ -7,6 +7,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -533,6 +534,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``QueueScan.orderedFrom, ``QueueScan.routed, ``routeAlternative,
     ``QueueScan.checkedOrdered,
     ``ArmScan.checkedPlan,
+    ``actionIndices, ``Boundary.indices, ``VisitPath.unitBound,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

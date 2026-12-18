@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 237
+# F0019 expression induction, #440 checkpoint 238
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 238, committed checker indices
+
+`Boundary.indices` obtains the checker state and hint bounds from
+the selected statement path. `actionIndices` reads the result of
+the committed declaration and follows each action step. The final
+negative action probe may extend the table again before the value
+check. `VisitPath.unitBound` transports the unit bound through caller
+agreement, including in nested lexical contexts.
+
+These are inputs to `patternFacts`. The nested checker states and
+their actual hints still need to be reached from these boundaries.
+There are 15 open obligations.
 
 ### Checkpoint 237, shared arm continuation
 
