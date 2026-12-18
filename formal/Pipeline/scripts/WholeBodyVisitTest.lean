@@ -1,7 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyActionArms
-import Pipeline.Surface.Tr.Whole.Records.BodyValueArms
+import Pipeline.Surface.Tr.Whole.Records.BodyMatchSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1096,7 +1095,7 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
   let empty := Arm.mk (.mk (.bool false) ⟨14,19⟩) (.mk (.set []) ⟨23,25⟩) ⟨14,25⟩
   let seed := Arm.mk (.mk .wild ⟨27,28⟩)
     (.mk (.set [.mk (.bool true) ⟨33,37⟩]) ⟨32,38⟩) ⟨27,38⟩
-  let run := fun arms want => (Check.exprBodyAt 32
+  let run := fun arms want => (Check.exprAt 34
     (.mk (.match_ src arms) ⟨0,40⟩) want).run emptyContext.st
   let .ok (some 1,_) := ((List.range 2).findM?
       (ValueArms.infer (ValueArms.plain [empty,seed]))).run emptyContext.st
@@ -1105,9 +1104,17 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
     let .ok (v,st) := run [empty,seed] want
       | throw <| IO.userError "match failed to check the context-dependent arm"
     let cx := { emptyContext.toCx with st }
+    unless BodyLimits.typed cx src.sp == some .bool && BodyLimits.typed cx ⟨0,40⟩ == some (.set .bool) do
+      throw <| IO.userError "value match overwrote its scrutinee or lost the outer result"
     unless v.ty == .set .bool && BodyLimits.typed cx ⟨23,25⟩ == some (.set .bool) &&
         BodyLimits.typed cx ⟨32,38⟩ == some (.set .bool) do
       throw <| IO.userError "source-order match recordings were lost"
+  let .ok ((),post) := (Check.stepAt 32 (.mk (.match_ src [empty,seed]) ⟨0,40⟩)
+    (.set .bool)).run emptyContext.st
+    | throw <| IO.userError "action match failed to check"
+  let cx := { emptyContext.toCx with st := post }
+  unless BodyLimits.typed cx src.sp == some .bool && BodyLimits.typed cx ⟨32,38⟩ == some (.set .bool) do
+    throw <| IO.userError "action arms overwrote the scrutinee or lost the last branch"
   IO.println "Checked value match arm visits with a later inference seed and an expected type"
 
 end Bindings
@@ -1130,6 +1137,12 @@ end Bindings
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``BodyHistory.Index.signatureAt, ``BodyHistory.callableTables,
+    ``BodyHistory.Slots.ordinarySuffixRun, ``BodyHistory.Slots.fromOrdinarySuffix,
+    ``TailSlot.prefixOf, ``TailSlot.Prefix.keep, ``TailSlot.Prefix.indices, ``RecordedSuffix.returned,
+    ``MatchSlot.cost, ``MatchSlot.actionSnapshot, ``MatchSlot.valueSnapshot,
+    ``MatchSlot.insideAction, ``MatchSlot.insideValue, ``MatchSlot.read, ``expressionTables,
+    ``RecordedSuffix.noMatchGap, ``MatchSlot.source, ``RootAt.matchDescent,
     ``ValueArms.Schedule.valid, ``ValueArms.Schedule.seeded, ``ValueArms.checked,
     ``ValueArms.scrutineeGap, ``ValueArms.selected, ``laterSeed,
     ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,
