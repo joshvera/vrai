@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 396
+# F0019 expression induction, #440 checkpoint 397
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 397, generic constructor resolutions at assignments
+
+`ConstantPath.genericRead` uses the variant after instantiation, so a
+fresh specialization needs no entry in the earlier registry. The member
+lookup bounds the index. The resolution at the name span and the row
+survive through the committed continuation. The gate checks 1,250
+expression reports. All 13 obligations remain.
 
 ### Checkpoint 396, finish plain path assignments
 

@@ -375,6 +375,40 @@ theorem ctorRead {p : _root_.Surface.Path} {raw : V} {idx j cs depth} {u : St}
   exact ⟨bound,(retainsTypeOfTables later _).constructors (Pass.noOpaque h)
     (variantAfter decl note) bound⟩
 
+/-- An explicit type application can allocate a new variant row.
+Use the member index in that row, then preserve it through the
+rest of the assignment and the committed continuation. -/
+theorem genericRead {p : _root_.Surface.Path} {raw : V} {args m j}
+    (visit : Visit st phase.declared key item (.mk (.genericPath p args (some m)) s))
+    (selected : BodyLimits.roots st = .ok rs)
+    (assigned : item.value = some (.mk (.genericPath p args (some m)) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace (d+1) (entering visit.before item) (.mk (.genericPath p args (some m)) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (scan : BodyLimits.Failure.visit (j+1) q n
+      (.value (.mk (.genericPath p args (some m)) s)) = .ok ()) :
+    ∃ (cs : List Check.Ctor) (idx : Nat), q.resAtRec q.unit p.span = some (.ctor raw.ty idx) ∧
+      idx < cs.length ∧ cs[idx]!.fields.isEmpty = true ∧ DeclaredCtors st raw.ty cs := by
+  obtain ⟨_,_,_,cs,idx,qual,inst,_,decl,index,empty,note⟩ := genericRun trace.body
+  obtain ⟨_,_,_,full⟩ := trace.continuation
+  have run : BodyLayout.ValueRun (d+1) (entering visit.before item)
+      (.mk (.genericPath p args (some m)) s)
+      (some (visit.before.constTys.get! key)) visit.after := ⟨_,.inl full⟩
+  obtain ⟨post,mode⟩ := run.afterBody trace.body
+  have pre := ((Pass.Safe.qualify _).progress (b := true) qual).trans
+    (((Pass.step d).instGenericAt _ _ _).progress inst)
+  have bound : idx < cs.length := (List.findIdx?_eq_some_iff_getElem.mp index).choose
+  refine ⟨cs,idx,recorded visit selected assigned caller state name unit
+    (BodyLayout.PathVisit.Form.generic.resolutionCost checkDepth)
+    (pre.trans ((Pass.Safe.variantCtors _).progress decl)) note post
+    (mode.trans (BodyLayout.PathVisit.resOwner note))
+    (Bool.eq_false_iff.mpr fun clash =>
+      (BodyLayout.PathVisit.Issue.conflict clash).rejects .generic scan),bound,empty,?_⟩
+  have later := (post.tables rfl).trans visit.later.toTables
+  exact (retainsTypeOfTables later _).constructors (Pass.noOpaque h)
+    (variantAfter decl note) bound
+
 end ConstantPath
 
 /-- Conversion writes are compatible at every expression slot of
