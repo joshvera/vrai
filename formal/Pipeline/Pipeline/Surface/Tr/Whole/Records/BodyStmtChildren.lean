@@ -5,6 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtArguments
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtPicks
 
 /-! F0019, #440. Supply the two statement inductions with children of
 the actual checker calls. Each child gets the scan at its own fuel.
@@ -264,7 +265,7 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
       ((¬ ∃ keys vals, Maps arg keys vals) → Scanned 1000 (scanCx c) n (.value arg) →
         ∃ t, tr n Φ Γ c arg = .ok ⟨.set σ,t⟩) ∧
       (∀ keys vals, Maps arg keys vals → PicksScan (scanCx c) n keys vals →
-        MapsChild Φ Γ c n alg x.text keys vals σ)
+        Picks.Terms Φ Γ c n keys vals σ)
 
 theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     (rhs : RhsChildren rs Φ) (ih : ActionLetChildren rs alg)
@@ -369,7 +370,7 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     · intro keys vals pair
       rcases seen with ⟨other,_⟩ | ⟨k,r,eq,scan⟩
       · exact False.elim (other ⟨keys,vals,pair⟩)
-      · refine maps keys vals pair ?_
+      · refine Picks.mapsChild here.path.pickFresh (maps keys vals pair ?_)
         obtain ⟨_,_,_,_,_,_,rfl⟩ := pair
         obtain ⟨_,_,_,_,_,_,h⟩ := eq
         cases h

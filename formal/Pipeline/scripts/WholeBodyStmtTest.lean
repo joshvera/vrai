@@ -77,6 +77,28 @@ the receiver so a missing or unnecessary temporary is observable. -/
   let .error "translator: wrong number of arguments" := run literal []
     | throw <| IO.userError "method receiver counted as an explicit argument"
 
+/- Closed maps allocate one pick per key. A symbolic domain uses a
+single map-valued choice. All three continuations read the bound map. -/
+#eval show IO Unit from do
+  let st := { start with tyAt :=
+    (start.tyAt.insert (0,10,26) (.set .bool)).insert (0,30,38) (.set .bool) }
+  let c := { ctx st with self := some "domain" }
+  let m := Ty.map .bool .bool
+  let run := fun keys => trOneOfMaps 24 noFns (emptyΓ.extend "domain" (.set .bool))
+    c _ (Alg.act noFns m) "m" keys (.mk (.set [literal]) ⟨30,38⟩) fun Δ _ => do
+      return Ta.ret (← varAt (Γ := Δ) (c.name "m") m)
+  let .ok ⟨.oneOf a _ (.oneOf b _ (.letAct x _ (.ret (.var y)))),_⟩ :=
+      run (.mk (.set [literal,.mk (.bool false) ⟨20,25⟩]) ⟨10,26⟩)
+    | throw <| IO.userError "two map keys did not produce two picks"
+  unless a != b && x == y && x == c.name "m" do
+    throw <| IO.userError "map choice lost a pick or the result binder"
+  let .ok ⟨.letAct _ _ (.ret _),_⟩ := run (.mk (.set []) ⟨10,26⟩)
+    | throw <| IO.userError "empty map domain introduced a pick"
+  let .ok ⟨.oneOf x _ (.ret (.var y)),_⟩ := run (.mk .selfValue ⟨10,26⟩)
+    | throw <| IO.userError "symbolic domain did not choose a map"
+  unless x == y do throw <| IO.userError "symbolic map binder was lost"
+  IO.println "Checked empty, two-key and symbolic map choices"
+
 private def plan (c : Cx) (step : Bool) : PRes noFns :=
   let v : Open noFns pairTy := fun _ => do
     (← varAt (c.temp "l") pairTy).at? pairTy "a tuple"
@@ -1897,6 +1919,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.CallSite.actuals, ``StmtReached.boundScan, ``InlineScan.checks, ``StmtReached.boundLayouts,
     ``Calls.probeInputs, ``Calls.argumentCount, ``StmtReached.boundArity, ``InlineScan.room,
     ``parameterLayouts, ``bindArguments, ``inlineTerms,
+    ``StmtPath.pickFresh, ``Picks.closedKeys, ``Picks.preserved, ``Picks.present,
+    ``Picks.updates, ``Picks.loop, ``Picks.mapsChild,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

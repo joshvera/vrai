@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 682 named
+The `experimental-whole-batch` recipe builds it and checks all 689 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -179,6 +179,16 @@ declaration, so zipping the argument terms cannot drop a parameter.
 `InlineScan.room` proves enough fuel remains for every binder.
 The gate checks that a variable receiver stays in place and a computed
 receiver gets one temporary before the explicit argument.
+
+[BodyStmtPicks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPicks.lean)
+assembles `one_of(maps(keys, vals))` on both translation paths.
+`StmtPath.pickFresh` excludes every pick from the caller's live names.
+Quoting the keys again after extending the environment preserves their
+count. The closed loop builds the map from its typed picks before
+resuming the suffix. Symbolic domains resume directly under a map
+binder. `Picks.Terms` still requires the two set terms, sufficient fuel
+for the actual key count and repeated value-set terms in the extended
+environments. The gate exercises zero keys, two keys and a symbolic set.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

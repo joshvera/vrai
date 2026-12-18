@@ -424,4 +424,66 @@ theorem Frame.afterChoice {name : String} {t σ}
   cases run
   exact h.installName (o := .none) sep ext rfl layout
 
+/-- Map choices extend the target environment with picks. A suspended
+caller can still name every source local and every checker alias. -/
+private def Avoids (v : Var) (c : Cx) : Prop := v ∉ c.live
+
+private theorem Avoids.bind {v} (h : Avoids v c) (x : String) (fresh : v ≠ c.name x) :
+    Avoids v (c.bind x) := by
+  simp only [Avoids,Cx.live,Cx.bind,Cx.bindVar,List.map_cons,List.cons_append,List.mem_cons,
+    fresh,false_or] at *
+  exact h
+
+private theorem Avoids.binding {v p t σ bound} {r : PRes Φ}
+    (h : Avoids v c) (name : ∀ x, v ≠ c.name x)
+    (tuple : v ≠ c.deeper.temp "tuple") (localSlot : v ≠ c.temp "l")
+    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Avoids v r.cx := by
+  obtain ⟨self,_,_,all⟩ := planGood (P := fun _ y => v ≠ y) name tuple (fun _ => localSlot)
+    (fun x y mem eq => h (by simp [Cx.live,List.mem_map]; exact .inl ⟨x,eq.symm ▸ mem⟩)) run
+  have keep := congrArg Cx.reserved (bindingCaller run)
+  change r.cx.reserved = c.reserved at keep
+  unfold Avoids Cx.live at *
+  rw [self,keep]
+  intro hit
+  rcases List.mem_append.mp hit with left | last
+  · rcases List.mem_append.mp left with locals | recv
+    · obtain ⟨⟨x,y⟩,mem,eq⟩ := List.mem_map.mp locals
+      exact all x y mem eq.symm
+    · exact h (List.mem_append.mpr (.inl (List.mem_append.mpr (.inr recv))))
+  · exact h (List.mem_append.mpr (.inr last))
+
+theorem StmtPath.pickFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) (i : Nat) :
+    c.temp s!"pick{i}" ∉ c.live := by
+  suffices ∀ suffix, Avoids (generated s!"pick{i}" suffix) c from this _
+  intro suffix
+  have root {st u k fn f} : Avoids (generated s!"pick{i}" suffix)
+      ((Cx.forCall st u k fn).bindState f) := by
+    unfold Cx.bindState
+    split <;> simp [Avoids,Cx.live,Cx.bindVar,(generated_ne_state _ _).1]
+  induction path with
+  | root entry _ =>
+    have req := entry.requested
+    unfold BodyEntry.Requested at req
+    split at req
+    · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
+      · simp [Avoids,Cx.live]
+      · exact root
+    · rw [req.2]
+      exact root
+  | suffix _ _ move h =>
+    cases move with
+    | guard => exact h
+    | name | choice => exact h.bind _ (generated_ne_source _ _ _ _)
+    | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ =>
+      apply h.binding (fun x => generated_ne_source _ _ _ x) _ _ run
+      all_goals
+        intro eq
+        have first := congrArg (fun v : String => v.toList[1]?) eq
+        simp only [Cx.temp,generated,String.toList_append] at first
+        cases first
+    | matching _ _ run =>
+      exact (matchInvariant (Avoids (generated s!"pick{i}" suffix)) (fun _ a => a)
+        (fun _ x a => a.bind x (generated_ne_source _ _ _ x)) _ _).1 _ _ _ _ _ _ run h
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
