@@ -88,12 +88,40 @@ empty magnitude before the translator consumes the recorded width. -/
       let .error _ := term | throw <| IO.userError "an empty magnitude translated"
   IO.println "Checked signed bit digits and empty magnitude exclusion"
 
+/- A nonliteral Int meeting Nat gets a recorded conversion. The
+destination takes two steps, then the conversion and receiver one each. -/
+#eval show IO Unit from do
+  let e : SExpr := .mk .selfValue ⟨7,11⟩
+  for mono in [false,true] do
+    for (src,dst,ty) in [(Check.Ty.int,Check.Ty.nat,TypedTLA.Ty.int),
+        (.set .int,.set .nat,.set .int)] do
+      let start : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test",
+          inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := src } }
+      let .ok (_,st) := (Check.exprAt 12 e (some dst)).run start
+        | throw <| IO.userError "receiver failed the destination check"
+      let c := Cx.forCall st 0 "test" "test" (self := some "self")
+      let env := fun x => if x == "self" then some ty else none
+      unless c.tyAtRec 0 e.sp == some src && c.wantAtRec 0 e.sp == some dst do
+        throw <| IO.userError "recorded conversion lost its source or target"
+      let .error "translator: out of fuel" := trDest 3 .empty env c dst ty e
+        | throw <| IO.userError "destination skipped the conversion charge"
+      let .ok converted := trDest 4 .empty env c dst ty e
+        | throw <| IO.userError "destination repeated the conversion"
+      let .ok raw := tr 1 .empty env { c with met := some (0,7,11) } e
+        | throw <| IO.userError "marked receiver failed to translate"
+      if converted.e == raw.tm.e then
+        throw <| IO.userError "conversion left the receiver unchecked"
+  IO.println "Checked scalar and set receiver conversions at three and four fuel"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
   ``BodyHistory.Pass.modesAt, ``BodyStmt.headEffect, ``checkedModes, ``noStaticSuffix,
   ``BodyStmt.valueBindings, ``BodyStmt.actionLets, ``BodyStmt.guardCases, ``BodyStmt.remainder,
   ``BodyExpr.parsedMagnitude, ``BodyStmt.rhsNumericRead, ``BodyStmt.rhsLeafReady,
+  ``BodyStmt.RhsLeaf.notSet, ``BodyStmt.markedLeaf, ``BodyStmt.StmtPath.unmet,
+  ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
 

@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTailCases
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtLeaves
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtMeet
 
 /-! F0019, #440. Discharge the statement fields of the shared family
 composition at the selected roots. Use the expression induction for
@@ -57,7 +57,7 @@ theorem firstLetPath {d b p e s xs tail n Γ c}
     omega
 
 /-- A first unannotated predicate binding is already an expression
-root. The checker and scanner discharge plain leaves at every suffix. -/
+root. The remaining sites use the child selected by the recorded conversion. -/
 def OtherRhs (rs : RequestRoots st) : Prop :=
   ∀ {step d b p ann e s xs tail j Γ c w z v u σ},
     StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
@@ -69,8 +69,7 @@ def OtherRhs (rs : RequestRoots st) : Prop :=
     Front.lay st Front.layDepth v.ty = some σ →
     (step = true ∨ ann ≠ none ∨ j < 997) →
     ¬ BodyExpr.ValuePath rs c d z e w (rhsFuel j w) →
-    ¬ (RhsLeaf e ∧ c.wantAtRec c.unit e.sp = none) →
-    BodyExpr.Ready (rhsFuel j w) .empty Γ c e σ
+    RhsWork (rhsFuel j w) Γ c e w σ
 
 theorem rhsChildren (selected : BodyLimits.roots st = .ok rs) (expr : Expressions rs)
     (other : OtherRhs rs) : RhsChildren rs .empty where
@@ -83,9 +82,8 @@ theorem rhsChildren (selected : BodyLimits.roots st = .ok rs) (expr : Expression
     refine ⟨σ,layout,finish ?_,(frame.transport (BodyExpr.exprPreserves run)).scope⟩
     by_cases path : BodyExpr.ValuePath rs c d z e w (rhsFuel j w)
     · exact ((expr.cases here).atVisit selected here.scan path frame run layout).1
-    by_cases direct : RhsLeaf e ∧ c.wantAtRec c.unit e.sp = none
-    · exact (rhsLeafReady direct.1 direct.2 run frame slot visit layout).1
-    refine (other here start run frame slot visit layout ?_ path direct).1
+    refine rhsValue here.path.unmet run frame slot visit layout
+      (other here start run frame slot visit layout ?_ path)
     cases step
     · by_cases annNone : ann = none
       · subst ann

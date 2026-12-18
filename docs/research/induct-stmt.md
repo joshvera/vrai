@@ -509,8 +509,20 @@ uses the surviving type slot and receiver scope for uncoerced leaves.
 The scanner excludes stopped leaves and supplies the digit check for
 `BodyExpr.parsedMagnitude` (from induct-expr at `4f902717`). The control
 checks `-1_2i8` and the checker-accepted but digitless `-__i8`.
-`OtherRhs` remains for sites outside `BodyExpr.ValuePath` with a recorded
-conversion or non-leaf syntax.
+
+[`rhsValue`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMeet.lean)
+proves the recorded conversion at the surviving source slot. Every suffix
+starts with an unset conversion marker. The recursive call installs the
+marker at its own span and spends one fuel unit. When the target matches
+the checker expectation, the checker trace supplies its layout. The
+receiver controls cover Int to Nat and Set Int to Set Nat in both ordinary
+and instance recordings, failing at three fuel and succeeding at four.
+
+Outside `BodyExpr.ValuePath`, `OtherRhs` supplies only `RhsWork`. Plain
+and marked leaves need no recursive translation. Non-leaves still need
+their value translation in the appropriate context. When a recorded
+target differs from the expectation and its layout disagrees, the
+whole value remains open pending an account of the effective writer.
 
 [`actionLetChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
 restores the caller scope and constructs the draw from its checked
