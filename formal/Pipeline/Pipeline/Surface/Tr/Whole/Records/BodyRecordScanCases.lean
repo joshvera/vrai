@@ -1440,17 +1440,28 @@ theorem Visit.booleanMatch {x p xs mark fee}
     sub.effective sub.frame.recording (booleanLiteralResult sub.effective) site).2
   exact (scannedBool sub test plain).1
 
+/-- A specialized constructor follows its own recorded destination.
+The constructor name is resolved under the same caller in both cases. -/
+theorem Visit.genericReady {p args member}
+    (here : Visit rs (d+1) b (.mk (.genericPath p args member) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.genericPath p args member) s))) :
+    BodyExpr.Ready n Φ Γ c (.mk (.genericPath p args member) s) τ := by
+  cases hit : c.wantAtRec c.unit s with
+  | none => exact scannedGeneric selected here scan (.plain hit)
+  | some dst =>
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+    exact here.converted selected trivial hit (scannedGeneric selected here scan (.marked hit)).1
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanBranches (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
-  marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
-    Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
-    Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
-    Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
-    (¬ ∃ xs, e.k = .tuple xs) → (¬ ∃ x j pos, e.k = .component x j pos) →
-    (¬ ∃ x field, e.k = .field x field) → (¬ ∃ x xs, e.k = .match_ x xs) →
+  marked : ∀ {Γ c d b p s w r m v z f τ depth n dst},
+    Visit rs (d+1) b (.mk (.path p) s) w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value (.mk (.path p) s)) → c.wantAtRec c.unit s = some dst →
     SmallerValues rs Φ Γ c d →
-    ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,a⟩
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp ≠ none →
@@ -1629,23 +1640,22 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
     · obtain ⟨dst,hit⟩ := Option.ne_none_iff_exists'.mp plain
       obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom test).2)
       apply visit.converted selected form hit
-      by_cases component : ∃ x j pos, kind = .component x j pos
-      · obtain ⟨x,i,pos,rfl⟩ := component
-        exact Visit.componentProjection selected visit room test hit go
-      by_cases field : ∃ x f, kind = .field x f
-      · obtain ⟨x,f,rfl⟩ := field
+      cases kind <;> try contradiction
+      case path => exact laws.marked visit room test hit go
+      case genericPath => exact (scannedGeneric selected visit test (.marked hit)).1
+      case struct => exact False.elim (record ⟨_,_,_,_,rfl⟩)
+      case tuple => exact False.elim (pair ⟨_,rfl⟩)
+      case component => exact Visit.componentProjection selected visit room test hit go
+      case field =>
         exact (Visit.storedProjection selected visit room test hit go).elim
           (laws.markedGetter selected visit room test hit go) id
-      by_cases arms : ∃ x xs, kind = .match_ x xs
-      · obtain ⟨x,xs,rfl⟩ := arms
-        exact laws.matchTerm selected visit (.marked hit) rfl room test go
-      exact laws.marked visit room test hit form record pair component field arms go
+      case match_ => exact laws.matchTerm selected visit (.marked hit) rfl room test go
     exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain
   case selfValue => exact scannedSelf visit test plain
-  case genericPath => exact scannedGeneric selected visit test plain
+  case genericPath => exact visit.genericReady selected test
   case path =>
     exact scannedPath selected visit test plain fun unseen reads =>
       laws.other visit room test plain ⟨unseen,reads⟩ go

@@ -3322,6 +3322,13 @@ scannedNullary uses the same resolution and payload index for a plain
 or marked constructor at that smaller budget. Its path control keeps
 the source name and expression spans separate.
 
+## Checkpoint 335
+
+Visit.genericReady uses the checked member and injection at the
+charged budget. The generic scrutinee control no longer assumes an
+absent conversion. ScanCases.translate now leaves only ordinary paths
+in ScanBranches.marked. The separate meet and other cases remain.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

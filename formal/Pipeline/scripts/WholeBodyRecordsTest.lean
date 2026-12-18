@@ -4341,7 +4341,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     | succ i =>
       rcases shape with ⟨_,_,rfl,noOther⟩ | ⟨_,_,_,_,rfl⟩
       · exact (scannedPath selected visit test free (fun _ h => False.elim (noOther h))).1
-      · exact (scannedGeneric selected visit test free).1
+      · exact (scannedGeneric selected visit test (.plain free)).1
 
 -- A singleton needs no frame agreement between elements. The projection
 -- uses the same tuple proof at the smaller budget, including after a let.
@@ -4472,7 +4472,6 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+1) b (.mk (.match_ (.mk (.genericPath p args member) q) xs) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none)
-    (base : c.wantAtRec c.unit q = none)
     (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
       ∃ x sp, body = .mk (.bool x) sp) :
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
@@ -4485,7 +4484,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     have run := sub.body
     rw [Check.exprBodyAt] at run
     contradiction
-  | succ i => exact (scannedGeneric selected sub test base).1
+  | succ i => exact (sub.genericReady selected test).1
 
 -- A missing resolution at the field name leaves only the stored case,
 -- even without a declaration table or restrictions on the base syntax.
@@ -5092,6 +5091,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``scannedNullary,
+    ``Visit.genericReady,
     ``Visit.writtenAt, ``Visit.namedRead,
     ``Visit.namedOwner,
     ``Visit.namedLayout,

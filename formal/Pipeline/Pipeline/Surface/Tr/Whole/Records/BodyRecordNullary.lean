@@ -136,14 +136,14 @@ theorem scannedNullary {kind : ExprKind} {mark fee}
 
 /-- A checked generic value always names a variant member with no fields.
 The lookup index and target injection both come from this visit. -/
-theorem scannedGeneric
+theorem scannedGeneric {mark fee}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.genericPath p args member) s) w raw mid result after fuel Γ c τ)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.genericPath p args member) s)))
-    (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ c (.mk (.genericPath p args member) s) τ := by
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.genericPath p args member) s)))
+    (entry : ValueEntry c s mark fee) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.genericPath p args member) s) τ := by
   obtain ⟨⟨x,rfl⟩,run⟩ := genericRun here.body
-  exact scannedNullary selected here (.generic args x s) run scan (.plain plain)
+  exact scannedNullary selected here (.generic args x s) run scan entry
 
 /-- Nonlocal reads left for the constant and atom cases. Both record
 a name in the input state. Only a constant checks a definition next. -/
