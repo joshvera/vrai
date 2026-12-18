@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
+import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1271,6 +1271,37 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
       throw <| IO.userError "missing index reported at the wrong occurrence"
   IO.println "Checked both index paths beneath range endpoints"
 
+#eval show IO Unit from do
+  let .ok (_,start) := (Check.bind "b" (.bv false 8)).run emptyContext.st
+    | throw <| IO.userError "failed to bind the bitvector"
+  let lhs := Expr.mk (.path ⟨[⟨"b",0,1⟩],⟨0,1⟩⟩) ⟨0,1⟩
+  let rhs := Expr.mk (.set [.mk (.int 3) ⟨6,7⟩]) ⟨5,8⟩
+  let test := Expr.mk (.binary .in_ lhs rhs) ⟨0,8⟩
+  let .ok (_,st) := (Check.exprAt 32 test none).run start
+    | throw <| IO.userError "bitvector membership did not check"
+  let .error _ := (Check.exprAt 30 lhs (some .int)).run start
+    | throw <| IO.userError "test requires an incompatible expected Int"
+  let .ok (_,inner) := (Check.exprInnerAt 29 lhs (some .int)).run start
+    | throw <| IO.userError "membership left operand failed its intrinsic visit"
+  let cx := { emptyContext with st }
+  unless BodyLimits.typed cx.toCx lhs.sp == some (.bv false 8) &&
+      inner.tyAt.get? (0,0,1) == some (.bv false 8) &&
+      st.resAt.get? (0,0,1) == some (.local_ "b") do
+    throw <| IO.userError "membership lost its intrinsic operand recording"
+  let .ok () := visit 24 cx 32 (.value test)
+    | throw <| IO.userError "scanner rejected the intrinsic operand"
+  let .ok (_,plain) := (Check.bind "b" .int).run emptyContext.st
+    | throw <| IO.userError "failed to bind the integer"
+  let .ok (_,post) := (Check.exprAt 32 test none).run plain
+    | throw <| IO.userError "ordinary integer membership did not check"
+  let .ok (_,checked) := (Check.exprAt 30 lhs (some .int)).run plain
+    | throw <| IO.userError "ordinary integer operand failed its expected-type check"
+  unless post.tyAt.get? (0,0,1) == some .int && checked.tyAt.get? (0,0,1) == some .int do
+    throw <| IO.userError "lost integer operand recording"
+  let .ok () := visit 24 { emptyContext with st := post } 32 (.value test)
+    | throw <| IO.userError "scanner rejected ordinary integer membership"
+  IO.println "Checked intrinsic bitvector recording under an Int probe"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1324,6 +1355,9 @@ end Bindings
     ``Operand.throughSpine, ``ValueRecording.logical,
     ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
+    ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
+    ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
+    ``Operand.Region.intrinsic, ``Operand.probe, ``ValueRecording.literalMember,
     ``PathVisit.Form.recorded, ``PathVisit.Form.remaining,
     ``MatchSlot.costOf, ``MatchSlot.separate, ``MatchSlot.wrapInner,
     ``InsideValue.here, ``InsideValue.scrutinee, ``InsideValue.actionScrutinee,

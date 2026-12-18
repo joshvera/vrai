@@ -121,8 +121,7 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
     ordinary eq enter site.costSuffix (fun _ h active room {_ _} trace =>
       pre.keep site h active room trace)
   have keep := committed selected visit cost localRun
-  obtain ⟨depth,_,_,_,active,check⟩ := keep.typed
-  refine ⟨(((Pass.step depth).exprAt _ _).run (b := true) check).record.trans active,
+  refine ⟨keep.typed.active,
     keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
   rw [← key]
   exact keep.noShadow
