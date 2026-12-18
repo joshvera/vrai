@@ -1900,6 +1900,73 @@ last two reads are below the block tail, beyond both bindings. -/
         unless sp == Span.mk 9 11 do throw <| IO.userError "wrong missing signature site"
   IO.println "Checked steps_to target collisions and erased action signatures in both resolution tables"
 
+#eval show IO Unit from do
+  let ty := TypeExpr.mk (.path ⟨[⟨"Bool",35,39⟩],⟨35,39⟩⟩ []) ⟨35,39⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",30,32⟩,none,[],ty,
+    .mk [] (.mk (.bool true) ⟨42,46⟩) ⟨41,47⟩,⟨25,47⟩,[]⟩
+  let start := emptyContext.st
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let act := Expr.mk (.call (read "go" 9) []) ⟨9,13⟩
+  let pick : FnItem := ⟨false,.fn,⟨"pick",64,68⟩,some ⟨.move,69,73⟩,[],
+    .mk (.path ⟨[⟨"Bool",75,79⟩],⟨75,79⟩⟩ []) ⟨75,79⟩,
+    .mk [] (.mk (.bool true) ⟨82,86⟩) ⟨81,87⟩,⟨61,87⟩,[]⟩
+  let imp : ImplItem := ⟨[⟨"T",50,51⟩],[],none,[],⟨"G",53,54⟩,
+    [.mk (.path ⟨[⟨"T",55,56⟩],⟨55,56⟩⟩ []) ⟨55,56⟩],[pick],⟨48,89⟩⟩
+  let st := { start with
+    types := #[⟨"G<Int>",.struct []⟩]
+    typeUnits := #[0]
+    monoOrigin := .ofList [(0,("G",[.int]))]
+    genericImpls := .ofList [("G",[(0,imp)])]
+    fnDefs := .ofList [("go",(fn,0))]
+    callables := .ofList [("go",.action [] .bool)] }
+  let .ok (_,b) := (Check.bind "r" (.def_ 0)).run st
+    | throw <| IO.userError "could not bind target receiver"
+  let target := Expr.mk (.method (read "r" 15) ⟨"pick",17,21⟩ []) ⟨15,23⟩
+  let root := Expr.mk (.call (read "steps_to" 0) [.mk none act,.mk none target]) ⟨0,24⟩
+  let .ok (_,z) := (Check.exprAt 48 root none).run b
+    | throw <| IO.userError "steps_to target did not instantiate the method"
+  unless z.callableOrder == ["G<Int>::pick"] && z.pending.map (·.key) == ["G<Int>::pick"] do
+    throw <| IO.userError "target did not enqueue exactly its own instance"
+  let some (.action [] .bool) := z.callables.get? "go" | throw <| IO.userError "action signature lost"
+  let cx : BodyLimits.ScanCx := { emptyContext with st := z, key := "caller" }
+  unless boundKey cx act == some "go" do throw <| IO.userError "target changed action dispatch"
+  let .ok () := visit 32 cx 64 (.value root)
+    | throw <| IO.userError "target with newly registered signature did not scan"
+  IO.println "Checked action signature survival through lazy target method registration"
+
+-- A shorthand between two explicit values exercises both sides of the
+-- protected slot. The struct visits its spread last, the variant has none.
+#eval show IO Unit from do
+  let decl : List Check.Field := [⟨"a",.bool⟩,⟨"b",.bool⟩,⟨"c",.bool⟩]
+  let st := { emptyContext.st with
+    types := #[⟨"R",.struct (decl ++ [⟨"d",.bool⟩])⟩,⟨"V",.variant [⟨"A",decl⟩]⟩]
+    typeUnits := #[0,0]
+    names := .ofList [("R",.def_ 0)]
+    ctors := .ofList [("A",[(1,0)])] }
+  let .ok (_,bound) := (do
+      Check.bind "b" .bool
+      Check.bind "r" (.def_ 0)).run st
+    | throw <| IO.userError "failed to bind literal inputs"
+  let read := fun name i => Expr.mk (.path ⟨[⟨name,i,i+1⟩],⟨i,i+1⟩⟩) ⟨i,i+1⟩
+  let rows : List RecordVisit.Row := [(⟨"a",4,5⟩,some (read "b" 7)),(⟨"b",10,11⟩,none),
+    (⟨"c",13,14⟩,some (read "b" 16))]
+  for (name,base) in [("R",some (read "r" 21)),("A",none)] do
+    let root := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] rows base) ⟨0,24⟩
+    let .ok (_,z) := (Check.exprAt 40 root none).run bound
+      | throw <| IO.userError s!"failed to check {name} literal"
+    let cx := { emptyContext with st := z, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"failed to scan {name} literal"
+    for i in [7,10,16] ++ (if base.isSome then [21] else []) do
+      let erased := {cx with st := {z with resAt := z.resAt.erase (0,i,i+1)}}
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 erased 64 (.value root)
+        | throw <| IO.userError s!"missed erased literal input {name} at {i}"
+      unless sp == Span.mk i (i+1) do
+        throw <| IO.userError s!"wrong missing literal site for {name} at {i}"
+  IO.println "Checked mixed literal fields and final spread recordings in checker order"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -2001,7 +2068,14 @@ end Bindings
     ``ActionPredicate.direct, ``ActionPredicate.specialized, ``ActionPredicate.method,
     ``ActionPredicate.Probe.inputs, ``ActionPredicate.Probe.follow,
     ``ValueRun.afterBody, ``PathVisit.exprOwner,
-    ``ActionPredicate.Origin.written, ``ActionPredicate.Origin.missing,
+    ``ActionPredicate.Origin.written, ``ActionPredicate.Origin.committed,
+    ``BodyHistory.Growth.unchanged, ``BodyHistory.Growth.trans, ``BodyHistory.Growth.register,
+    ``BodyHistory.Pass.CallFrame.same, ``BodyHistory.Pass.CallFrame.trans, ``BodyHistory.Pass.Effect.calls,
+    ``BodyHistory.Pass.Progress.during, ``BodyHistory.Pass.During.refl, ``BodyHistory.Pass.During.trans,
+    ``BodyStmt.Calls.Link.same, ``BodyStmt.Calls.Link.trans, ``BodyStmt.Calls.Link.ofEffect,
+    ``ActionPredicate.Origin.noFallback,
+    ``RecordVisit.trace, ``RecordVisit.Visits.progress, ``RecordVisit.Visits.safe, ``RecordVisit.Visits.select,
+    ``RecordVisit.recorded, ``RecordVisit.edgeOf, ``RecordVisit.descend,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
