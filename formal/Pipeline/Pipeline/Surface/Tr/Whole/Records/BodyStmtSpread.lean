@@ -4,16 +4,38 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
+import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. A spread is checked after the explicit entries.
 Its exit is the exit of the struct body, before the two outer writes. -/
-namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyRecords (CheckedSpread ValueSlot)
 
 variable {c : Cx} {Γ : TyEnv} {d n id : Nat} {b z u m st : St} {e x : SExpr}
   {w : Option Check.Ty} {v : V}
+
+/-- The value checker excludes incomplete conditionals and action-only
+syntax. A generic path also needs an actual member to produce a value. -/
+theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
+    ¬ BodyLayout.NonValue e.k ∧ ¬ ∃ p ts, e.k = .genericPath p ts none := by
+  obtain ⟨k,s⟩ := e
+  refine ⟨fun bad => BodyLayout.NonValue.impossible bad run,?_⟩
+  rintro ⟨p,ts,eq⟩
+  change k = .genericPath p ts none at eq
+  subst k
+  obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  have checked := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at checked; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k] at checked
+    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
+    contradiction
+
+namespace Braces
 
 /-- The committed result and the final child share a checker interval,
 but have distinct recorded spans. -/
@@ -275,7 +297,8 @@ def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
         (k - charge c e.sp - 1)
   | .set (x::xs) => ListWork k d Γ c b false x xs e.sp w τ
   | .seq (x::xs) => ListWork k d Γ c b true x xs e.sp w τ
-  | _ => ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
+  | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
+      ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
 
 theorem fieldTerm {k τ} (space : EntrySpace c) (ms : MatchSpace c)
     (depth : k+3 ≤ d) (indices : RhsIndices m w)
@@ -389,7 +412,8 @@ theorem fieldTerm {k τ} (space : EntrySpace c) (ms : MatchSpace c)
     exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
   · rename_i noSet _
     apply fieldReady (rhsNumericRead run frame slot layout)
-    refine ⟨work,?_⟩
+    obtain ⟨value,member⟩ := checkedRhsForm run
+    refine ⟨work value member,?_⟩
     intro ys pos sign width eq _ ne
     cases eq
     cases ys with
@@ -661,4 +685,5 @@ theorem intrinsic {raw mid}
   | none => exact TypeWrite.compatibleSelf _
   | some t => exact TypeWrite.coerced (trace.accepts t rfl)
 
-end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces
+end Braces
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

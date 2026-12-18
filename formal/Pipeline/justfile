@@ -341,6 +341,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked guarded and direct map initializers at five fuel' "$log"
     grep -Fxq 'Checked inclusive and exclusive range initializers at three fuel' "$log"
     grep -Fxq 'Checked incomplete and non-value initializer exclusions' "$log"
+    grep -Fxq 'Checked incomplete and non-value expressions in fields and spread bases' "$log"
     grep -Fxq 'Checked Boolean negation and the bit-vector not limit' "$log"
     grep -Fxq 'Checked nested minus and signed literal magnitudes' "$log"
     grep -Fxq 'Checked mixed tuple projections and a missing component' "$log"

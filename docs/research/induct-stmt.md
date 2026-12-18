@@ -903,7 +903,10 @@ fields. `rhsSpread` carries constructor agreement and the caller context
 through every override to the base's checker input. The gate indexes a
 sequence of records, replaces one field and inherits the other in both
 recording modes. Reusing the override's integer span for the sequence
-fails the checker. Forms outside `FieldWork`'s supported cases still
+fails the checker. The fallback shares `checkedRhsForm` with initializers,
+so it excludes non-values and generic paths without a member. The gate
+checks all eight exclusions inside fields and spreads, with complete
+conditionals as controls. Remaining forms outside `FieldWork` still
 need ordinary translation. Recursive children and incompatible recorded
 destinations remain open.
 

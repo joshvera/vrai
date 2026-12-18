@@ -1,5 +1,4 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtBraces
-import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Initializer translations by expression form. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -13,25 +12,6 @@ open Front (lay layDepth)
 variable {st b z u : St} {Γ : TyEnv} {c : Cx} {d n i : Nat} {e : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span} {xs : List SExpr}
   {mark : Option (Nat × Nat × Nat)}
-
-/-- The value checker excludes incomplete conditionals and action-only
-syntax. A generic path also needs an actual member to produce a value. -/
-theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
-    ¬ BodyLayout.NonValue e.k ∧ ¬ ∃ p ts, e.k = .genericPath p ts none := by
-  obtain ⟨k,s⟩ := e
-  refine ⟨fun bad => BodyLayout.NonValue.impossible bad run,?_⟩
-  rintro ⟨p,ts,eq⟩
-  change k = .genericPath p ts none at eq
-  subst k
-  obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
-  have checked := trace.body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at checked; contradiction
-  | succ i =>
-    rw [Check.exprBodyAt.eq_def] at checked
-    simp only [_root_.Surface.Expr.k] at checked
-    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
-    contradiction
 
 open scoped Classical in
 /-- Collections, ranges and unary operations pass the budget after the

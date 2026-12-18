@@ -342,13 +342,34 @@ in a direct signature can name a type parameter in the queued method. -/
   let x : SExpr := .mk (.bool true) pos
   let .ok _ := (Check.exprAt 20 (.mk (.if_ x (.mk [] x pos) (some x)) pos) none).run start
     | throw <| IO.userError "complete conditional did not check"
+  let box := { start with
+    types := #[⟨"Box",.struct [⟨"flag",.bool⟩]⟩]
+    typeUnits := #[0]
+    names := start.names.insert "Box" (.def_ 0) }
+  let path := _root_.Surface.Path.mk [⟨"Box",61,64⟩] ⟨61,64⟩
+  let field := fun rhs => _root_.Surface.Expr.mk
+    (.struct path [] [(⟨"flag",65,69⟩,some rhs)] none) ⟨61,75⟩
+  let spread := fun base => _root_.Surface.Expr.mk
+    (.struct ⟨[⟨"Box",52,55⟩],⟨52,55⟩⟩ [] [] (some base)) ⟨52,80⟩
+  let complete := fun result => _root_.Surface.Expr.mk
+    (.if_ x (.mk [] result ⟨76,77⟩) (some result)) ⟨60,79⟩
+  for good in [field (complete x),spread (complete (field x))] do
+    let .ok _ := (Check.exprAt 20 good none).run box
+      | throw <| IO.userError "a complete conditional failed inside a record"
   let blk := _root_.Surface.Block.mk [] x pos
   for k in [ExprKind.hole, .if_ x blk none, .genericPath ⟨[⟨"G",pos⟩],pos⟩ [] none,
       .any [] (.arms [x]), .random ⟨"pick",pos⟩ x blk, .within 1 blk,
       .closure [] x, .lambda .fn [] none x] do
     let .error _ := (Check.exprAt 20 (.mk k pos) none).run start
       | throw <| IO.userError "an incomplete or non-value initializer checked as a value"
+    for bad in [field (.mk k pos),spread (.mk k pos)] do
+      let .error _ := (Check.exprAt 20 bad none).run box
+        | throw <| IO.userError "a non-value checked inside a record"
+  let .error _ := (Check.exprAt 20 (spread (.mk
+      (.if_ x (.mk [] (field x) ⟨76,77⟩) none) ⟨60,79⟩)) none).run box
+    | throw <| IO.userError "spread accepted an incomplete conditional with a record branch"
   IO.println "Checked incomplete and non-value initializer exclusions"
+  IO.println "Checked incomplete and non-value expressions in fields and spread bases"
 
 #eval show IO Unit from do
   let start : Check.St :=
