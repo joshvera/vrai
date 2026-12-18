@@ -304,6 +304,58 @@ theorem constructor (ok : BodyLimits.replayPattern a (d+1) t (.mk (.path p) s) =
     subst j
     exact ⟨name,fs,rfl,tableOfLookup clear hit⟩
 
+variable {b : Check.St}
+
+/-- A first observation becomes the selected role in either mode.
+The no-shadow condition is checked at the incoming state. -/
+theorem first (active : b.record = true) (unit : b.cur = a.unit)
+    (owner : b.within = some a.key)
+    (empty : read { a with st := b } s = none) :
+    read { a with st := { b with patternRoles := b.observePattern s t role } } s =
+      some (t,role) := by
+  have special : b.patternRoles[(some a.key,a.unit,s.lo,s.hi)]? = none := by
+    simp only [read,Std.HashMap.get?_eq_getElem?,Option.orElse] at empty
+    split at empty <;> first | assumption | contradiction
+  have ordinary : b.patternRoles[((none : Option String),a.unit,s.lo,s.hi)]? = none := by
+    simpa only [read,Std.HashMap.get?_eq_getElem?,special,Option.orElse] using empty
+  cases mode : b.inMono || b.synthetic <;>
+    simp only [read,Check.St.observePattern,active,mode,unit,owner,Bool.not_true,
+      Bool.false_eq_true,↓reduceIte,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] <;>
+    simp [Std.HashMap.mem_iff_isSome_getElem?,special,ordinary]
+
+/-- Insertion never replaces an observation at the same recording key. -/
+theorem retains {k prior} (old : b.patternRoles.get? k = some prior) :
+    (b.observePattern s t role).get? k = some prior := by
+  rw [Std.HashMap.get?_eq_getElem?] at old ⊢
+  unfold Check.St.observePattern
+  split
+  · exact old
+  generalize (if b.inMono || b.synthetic then b.within else none) = key
+  rw [Std.HashMap.getElem?_insertIfNew]
+  split
+  · rename_i fresh
+    have mem : k ∈ b.patternRoles := by simp [Std.HashMap.mem_iff_isSome_getElem?,old]
+    simp only [beq_iff_eq] at fresh
+    grind
+  · exact old
+
+/-- A later ordinary write cannot mask a specialized role. For an
+ordinary observation only a new specialized key could mask it. -/
+theorem selected {prior} {pos : Span}
+    (hit : read { a with st := b } s = some prior)
+    (unmasked : b.patternRoles.get? (some a.key,a.unit,s.lo,s.hi) = none →
+      (b.observePattern pos t role).get? (some a.key,a.unit,s.lo,s.hi) = none) :
+    read { a with st := { b with patternRoles := b.observePattern pos t role } } s =
+      some prior := by
+  cases key : b.patternRoles.get? (some a.key,a.unit,s.lo,s.hi) with
+  | none =>
+    simp only [read,key,Option.orElse] at hit
+    simpa only [read,unmasked key,Option.orElse] using retains (s := pos) (t := t) (role := role) hit
+  | some old =>
+    have kept := retains (s := pos) (t := t) (role := role) key
+    simp only [read,key,Option.orElse] at hit
+    simpa only [read,kept,Option.orElse] using hit
+
 end Observed
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard

@@ -1134,6 +1134,17 @@ theorem changedGlobal : ¬ BodyHistory.Pass.Tables noGlobal leafState := by
     let moved := { found with ctors := found.ctors.insert "leaf::A" [(1,1)] }
     unless replay moved == some joinedA.span do
       throw <| IO.userError "replay missed a changed constructor index"
+    let swapped := { bound with ctors := leafState.ctors }
+    let .ok (.ctor 0 [],again) := (Check.patternAt 9 p ty none).run swapped
+      | throw <| IO.userError "repeated pattern did not resolve the new constructor"
+    unless replay again == some joinedA.span do
+      throw <| IO.userError "repeated pattern replaced the first recording"
+    let .ok (.ctor 0 [],opposite) :=
+        (Check.patternAt 9 p ty none).run { swapped with inMono := !mono }
+      | throw <| IO.userError "cross-mode pattern check failed"
+    unless replay opposite == (if mono then some joinedA.span else none) do
+      throw <| IO.userError "pattern replay lost specialized precedence"
+  IO.println "Checked first pattern writes and specialized shadowing of ordinary roles"
   IO.println "Checked recorded path roles under changed global constructors in both recording modes"
 
 theorem effectAlone :
@@ -2223,6 +2234,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.ctorInfo, ``Guard.preferred, ``Guard.replayVariants, ``Guard.lookupAgreement,
     ``Guard.tableOfResolution, ``Guard.preferredTable,
     ``Guard.Observed.roleAt, ``Guard.Observed.path, ``Guard.Observed.binding, ``Guard.Observed.constructor,
+    ``Guard.Observed.first, ``Guard.Observed.retains, ``Guard.Observed.selected,
     ``Guard.bareHit, ``Guard.bareMiss, ``Guard.ShortTables.transfer, ``Guard.probeThen,
     ``Guard.ShortTables.lookups, ``laterAllocation,
     ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,

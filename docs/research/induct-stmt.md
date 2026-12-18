@@ -704,6 +704,13 @@ read to the original write still requires recording survival. The tests
 check `leaf::A` with and without a global key, then add or remove the key
 or change its index. Each changed decision fails replay at the path span.
 
+`Guard.Observed.first` identifies the selected slot after an observation
+when it was empty on entry. `retains` preserves every occupied key.
+`selected` shows why the ordinary case also needs absence of a masking
+specialized write. Repeating the check after adding the key leaves the
+original role in the same mode. Switching modes selects the specialized
+role, whichever check produced it.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state
