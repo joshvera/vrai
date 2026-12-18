@@ -17,6 +17,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeFuel
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeSelection
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValuePlan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -266,9 +267,12 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
 -- Expansion and the first test leave a queue with one unit.
 -- The second pattern itself has zero fuel, so its span gets the limit.
 example {Φ : TypedTLA.FnTyEnv} (input : Open Φ .bool)
-    (c : Cx) (s first last : Span) (body : SExpr) :
-    QueueLimit c s c .bool input 3
-      [.mk (.mk (.or [.mk (.bool true) first,.mk .wild last]) s) body s] last .bodyFuel := by
+    (c : Cx) (s first last : Span) (body : SExpr)
+    (sc : BodyLimits.ScanCx) (same : sc.toCx = BodyStmt.scanCx c) :
+    let xs : Arms := [.mk (.mk (.or [.mk (.bool true) first,.mk .wild last]) s) body s]
+    QueueLimit c s c .bool input 3 xs last .bodyFuel ∧
+      BodyLayout.ArmPlan.Issue sc .bool (BodyLayout.ArmPlan.ordered sc s .bool 3 xs)
+        last (.limit .bodyFuel) := by
   let xs : Arms := [.mk (.mk (.or [.mk (.bool true) first,.mk .wild last]) s) body s]
   have expanded : QueueAt c .bool input 3 xs 2
       [.mk (.mk (.bool true) first) body s,.mk (.mk .wild last) body s] := by
@@ -277,8 +281,26 @@ example {Φ : TypedTLA.FnTyEnv} (input : Open Φ .bool)
   obtain ⟨r,hit,test⟩ : ∃ r, matchPat .testing 1 c (.mk (.bool true) first) .bool .bool input =
       .ok r ∧ r.isTrue = false := by rw [matchPat]; exact ⟨_,rfl,rfl⟩
   have later := QueueAt.next expanded (fun _ _ eq => by cases eq) hit test
-  exact .pattern (problem := ⟨.limit .bodyFuel,c.unit,c.key,last,"pattern"⟩) later
-    (fun _ _ eq => by cases eq) (by rw [BodyLimits.pattern]; rfl) ⟨rfl,rfl,rfl⟩ rfl .spent
+  have why : QueueLimit c s c .bool input 3 xs last .bodyFuel :=
+    .pattern (problem := ⟨.limit .bodyFuel,c.unit,c.key,last,"pattern"⟩) later
+      (fun _ _ eq => by cases eq) (by rw [BodyLimits.pattern]; rfl) ⟨rfl,rfl,rfl⟩ rfl .spent
+  exact ⟨why,why.issue same same⟩
+
+-- A nullary constructor test can fall through to a whole-value
+-- binder. The value translator has entered its temporary scope.
+example {Φ : TypedTLA.FnTyEnv} (input : Open Φ (.sum .bool .bool))
+    (c : Cx) (s : Span) (left right : SExpr)
+    (sc : BodyLimits.ScanCx) (same : sc.toCx = BodyStmt.scanCx c) :
+    let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
+    let q := Pattern.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+    let xs : Arms := [.mk p left s,.mk q right s]
+    BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.ordered sc s (.option .bool) 4 xs) 2 right := by
+  intro p q xs
+  obtain ⟨r,hit,test⟩ : ∃ r, matchPat .testing 3 c.deeper p (.option .bool) _ input =
+      .ok r ∧ r.isTrue = false := ⟨_,rfl,rfl⟩
+  have later : QueueAt c.deeper (.option .bool) input 4 xs 3 [.mk q right s] :=
+    .next (body := left) (pos := s) .start (fun _ _ eq => by unfold p at eq; cases eq) hit test
+  exact later.reaches same (fun _ _ eq => by unfold q at eq; cases eq)
 
 -- Pick the second field by shorthand, then rename the first.
 -- The second projection still reads the original pair.
@@ -365,6 +387,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``valueMatchScan, ``stepMatchScan,
     ``scanFlatNames, ``scannedValueDispatch,
+    ``QueueAt.reaches, ``QueueLimit.issue,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,
