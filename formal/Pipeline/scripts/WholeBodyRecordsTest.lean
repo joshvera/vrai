@@ -957,7 +957,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs none) s)))
-    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (shorthand : ∀ x e, (x,some e) ∉ gs)
     (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
       a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧ ∀ f ∈ fs, LocalShort b f)
@@ -1050,8 +1050,8 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
--- Local shorthands, even when interleaved with Boolean overrides,
--- need no translation input for the base or any field.
+-- Interleaved local shorthands and arbitrary ordinary overrides
+-- need only the smaller induction, whichever base term it produces.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
@@ -1061,26 +1061,27 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
-    (smaller : SmallerValues rs Φ Γ c (d+1))
-    (booleans : ∀ x e, (x,some e) ∈ gs →
-      ∃ v t, e = .mk (.bool v) t ∧ c.wantAtRec c.unit t = none)
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (regular : ∀ x e, (x,some e) ∈ gs → BodyLimits.Failure.immediate c e = false)
     (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
       a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧
-        ∀ {f : Check.Field} {x}, f ∈ fs →
+        (∀ f ∈ fs, natNested f.ty = false) ∧ ∀ {f : Check.Field} {x}, f ∈ fs →
           gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m ty start decl rows _ _ _ _
-    have localRow := direct ty start decl
-    refine ⟨?_,fun bad => False.elim (bad (.inr localRow))⟩
+    obtain ⟨names,flat,locals⟩ := direct ty start decl
+    refine ⟨?_,fun bad => False.elim (bad (.inr ⟨names,locals⟩))⟩
     intro _ _ _ _ _ _
-    constructor <;> intro _ f g x e σ site _
-    case' left => intro _
+    constructor <;> intro _ f g x e σ site lay miss
     all_goals
-      intro pending
-      obtain ⟨v,t,eq,plain⟩ := booleans x e (List.mem_of_find?_eq_some site.found)
-      have same := congrArg Check.Field.ty (site.sameDeclaration localRow.1)
-      exact False.elim (pending v t eq plain same)
+      apply False.elim
+      apply miss
+      rw [← site.sameDeclaration names,flat _ site.member]
+      refine ⟨lay,?_⟩
+      change (BodyLimits.Failure.immediate c e || (false && _)) = false
+      rw [regular _ _ (List.mem_of_find?_eq_some site.found)]
+      rfl
   · intro a t i u cs m absent
     contradiction
 
@@ -1095,7 +1096,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args [] (some e)) s)))
-    (smaller : SmallerValues rs Φ Γ c (d+1)) :
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m _ _ _ rows _ _ body within
@@ -1462,7 +1463,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
     {a x : SExpr} {inner outer : Arms} {p q r s pos : Span}
-    (selected : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ Γ c) :
+    (selected : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ) :
     let pair := _root_.Surface.Expr.mk (.tuple [a,.mk (.match_ x inner) p]) q
     let term := _root_.Surface.Expr.mk (.match_ (.mk (.component pair 1 pos) r) outer) s
     Visit rs d b term w raw mid result after fuel Γ c τ →

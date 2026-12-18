@@ -163,9 +163,8 @@ theorem scannedLocalUpdate {spread : SExpr}
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,Families.Records.update layout run isVar written p args⟩
 
-/-- A variable spread keeps the parent environment. A computed
-spread translates the overrides under a fresh temporary, where
-the parent induction hypothesis cannot be used directly. -/
+/-- Both spread forms require only the exceptional destinations.
+The translated term selects the environment for those obligations. -/
 def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
     (a m mid : St) (fs : List Check.Field) (gs : Entries) : Option SExpr → Prop
   | none => OtherFields d depth k Φ Γ c a m fs gs
@@ -174,7 +173,7 @@ def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : T
     ∀ {term}, trAt (k+1) Φ Γ c τ e = .ok term →
       ((∃ name, term.e = .var name) → OtherFields d depth k Φ Γ c a m fs gs) ∧
       ((∀ name, term.e ≠ .var name) →
-        FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
+        OtherFields d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
 
 /-- Only the overrides depend on the form of the translated base.
 The same smaller visit supplies that term for explicit and mixed rows. -/
@@ -270,7 +269,7 @@ theorem scannedLocalSpread {spread : SExpr}
     (selected : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
-    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
     (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
     (finish : RowFinish d id fs gs m (some spread) mid)
@@ -292,7 +291,8 @@ theorem scannedLocalSpread {spread : SExpr}
         (.update check) names locals (fun _ _ => ⟨term,v,run,eq⟩) (simple ⟨v,eq⟩)
     have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
     exact pass.computedUpdate layout slots (here.baseFrame _).scope start rows (.update check)
-      names locals run nonvar (computed nonvar)
+      names locals run nonvar (closeComputed here plain fits smaller ty start decl rows check
+        layout.lay run nonvar (computed nonvar))
 
 /-- Explicit rows need no name hypotheses. With local abbreviations,
 distinct declarations identify the checked expectation for each
@@ -326,7 +326,7 @@ theorem scannedStruct
     (selected : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
-    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (inputs : StructInputs d depth n Φ Γ c τ b p args gs base s w raw mid) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
   have run := here.body
@@ -349,12 +349,16 @@ theorem scannedStruct
         exact close supplied site layout
       | some e =>
         intro v check passed
-        obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain rfl decl rows finish
+        obtain ⟨_,_,eq,layout,_⟩ := here.structLayout selected plain rfl decl rows finish
         obtain ⟨_,cost,_⟩ := structBudget layout scan
         obtain ⟨term,run⟩ := spreadTerm here selected plain (by omega : n-2+2 ≤ fuel)
           smaller rfl start decl rows check passed
         obtain ⟨simple,computed⟩ := supplied check passed run
-        exact ⟨term,run,fun isVar => close (simple isVar),computed⟩
+        refine ⟨term,run,fun isVar => close (simple isVar),?_⟩
+        intro nonvar f g x rhs σ site fieldLayout
+        have lay : c.lay (.def_ id) = .ok τ := by rw [eq]; exact layout.lay
+        exact closeComputed here plain (by omega : n-2+2 ≤ fuel) smaller rfl start decl rows
+          check lay run nonvar (computed nonvar) site fieldLayout
     cases finish with
     | whole full =>
       exact scannedLocalRow here selected plain fits scan smaller rfl start decl rows
@@ -367,45 +371,47 @@ theorem scannedStruct
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
-structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) :
-    Prop where
-  meet : ∀ {d b e w r m v z f τ depth n},
+structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
+  meet : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp ≠ none →
     SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
-  other : ∀ {d b e w r m v z f τ depth n},
+  other : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
     OtherValue b c e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
-  rows : ∀ {d b p args gs base s w r m v z f τ depth n},
+  rows : ∀ {Γ c d b p args gs base s w r m v z f τ depth n},
     Visit rs (d+2) b (.mk (.struct p args gs base) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)) →
     c.wantAtRec c.unit s = none → SmallerValues rs Φ Γ c (d+1) →
     StructInputs d depth n Φ Γ c τ b p args gs base s w r m
-  derived : ∀ {d b e field s w r m v z f τ depth n id key σ},
+  derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
     SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) id e field key σ τ
-  arms : ∀ {d b e xs s w r m v z f τ depth n},
+  arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
     ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
     OrderedValueChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ)
 
-theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
+/-- Quantify the target environment inside the checker-depth induction.
+A computed spread can now use the same induction hypothesis at a
+smaller visit under its base binding. -/
+theorem ScanCases.translate (laws : ScanCases rs Φ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel) (scan : Scanned depth (scanCx c) n (.value e)) :
     BodyExpr.Ready n Φ Γ c e τ := by
-  refine bodyInduction selected here.body (fun i a x t p u => ∀ y z f σ depth n,
+  refine bodyInduction selected here.body (fun i a x t p u => ∀ Γ c y z f σ depth n,
     Visit rs i a x t p u y z f Γ c σ → n ≤ f →
     Scanned depth (scanCx c) n (.value x) → BodyExpr.Ready n Φ Γ c x σ)
-    ?_ result after fuel τ depth n here fits scan
-  intro j a kind sp t p u checked _ ih y z f σ h k visit room test
-  have go : SmallerValues rs Φ Γ c j := by
-    intro i b x w r m v last pathFuel target depth n le sub limit passed
-    exact ih i le b x w r m sub.body v last pathFuel target depth n sub limit passed
+    ?_ Γ c result after fuel τ depth n here fits scan
+  intro j a kind sp t p u checked _ ih Γ c y z f σ h k visit room test
+  have go : ∀ {Δ cx}, SmallerValues rs Φ Δ cx j := by
+    intro Δ cx i b x w r m v last pathFuel target depth n le sub limit passed
+    exact ih i le b x w r m sub.body Δ cx v last pathFuel target depth n sub limit passed
   by_cases guard : ∃ a xs, kind = .guardedMatch a xs
   · obtain ⟨a,xs,rfl⟩ := guard
     exact False.elim test.notGuarded
@@ -454,7 +460,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
 
 /-- Start at a selected site, without a local scan or fuel equality
 from the caller. An annotated let can spend two units before tr. -/
-theorem ScanCases.atValue (laws : ScanCases rs Φ Γ c)
+theorem ScanCases.atValue (laws : ScanCases rs Φ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (regular : BodyLimits.Failure.immediate c e = false)
@@ -464,7 +470,7 @@ theorem ScanCases.atValue (laws : ScanCases rs Φ Γ c)
   obtain ⟨depth,n,cost,scan⟩ := here.path.scanned selected regular unbound
   exact ⟨depth,n,cost,scan,laws.translate selected here (by omega) scan⟩
 
-theorem ScanCases.atMatch {xs : Arms} (laws : ScanCases rs Φ Γ c)
+theorem ScanCases.atMatch {xs : Arms} (laws : ScanCases rs Φ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs d b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ) :
     ∃ depth n, (fuel = n ∨ fuel = n+2) ∧

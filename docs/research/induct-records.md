@@ -1334,6 +1334,19 @@ arbitrary ordinary override expressions, with no individual field
 translations supplied. It consumes the smaller induction in the
 extended environment. The gate audits 301 results.
 
+## Checkpoint 68
+
+The motive of `ScanCases.translate` now quantifies over the target
+environment and context inside the checker-depth induction. The
+lane-local `ScanCases` callbacks are still indexed by a checked
+`Visit`. In both branches of `scannedStruct`, the computed case
+uses the smaller induction under the base binder. `IndexedRow`
+asks for the same exceptional destinations in either environment.
+The general update control allows arbitrary ordinary expressions
+interleaved with local shorthands, without requiring a translation
+for any field or spread. The gate audits 301 results. The frozen
+#440 interface is unchanged.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
