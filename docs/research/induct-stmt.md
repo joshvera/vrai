@@ -1670,6 +1670,13 @@ the left-first path where the right operand stops at `exprInnerAt`.
 `SiblingSite.read` uses the recorded intrinsic type there. Both
 checking orders supply the layout of the inferred pair. The constant
 controls check widths and results in both orders at nine fuel.
+The right operand can reuse the full-expression induction through
+`SiblingSite.asFull`. The sibling hint never narrows to Nat, so the
+extra `expectedV` can record a coercion but cannot change a type
+slot. `AssignmentWrite` retains the type observation without asking
+the checker history to run backwards. A local `Option<Nat>` checked
+against `Option<Int>` keeps its recorded type. With a preexisting
+Boolean destination only the replay registers a conversion conflict.
 The translation proof for these three operators remains open.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let

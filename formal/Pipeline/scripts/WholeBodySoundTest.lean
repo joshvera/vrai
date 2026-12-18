@@ -2512,6 +2512,26 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
           throw <| IO.userError "comparison operand lost its inferred unsigned byte width"
       checkTyped (matched nameN) none (.bool answer) 9 (start := back)
   IO.println "Checked both operand orders and inferred byte widths in constant comparisons"
+  -- A wrapper omitted by pairRhsAt would register a coercion.
+  -- Seed a conflicting entry to distinguish its history from the real one.
+  let probeSpan : Span := ⟨1950,1955⟩
+  let probe : SExpr := .mk (.path (name "maybe" probeSpan)) probeSpan
+  let addr := (0,probeSpan.lo,probeSpan.hi)
+  let .ok (_,start) := (Check.bind "maybe" (.option .nat)).run
+      { table with
+        cur := 0, body := Check.freshBody (.const false), inMono := false
+        within := none, record := true, wantAt := table.wantAt.insert addr .bool }
+    | throw <| IO.userError "could not bind the optional sibling"
+  let left : Check.V := { ty := .option .int }
+  let .ok (_,real) := (Check.pairRhsAt 32 left probe).run start
+    | throw <| IO.userError "intrinsic sibling failed"
+  let .ok (_,replay) := (Check.exprAt 32 probe (some (Check.siblingTy left.ty))).run start
+    | throw <| IO.userError "sibling wrapper failed"
+  unless real.tyAt.get? addr == some (.option .nat) && replay.tyAt.get? addr == real.tyAt.get? addr &&
+      real.wantAt.get? addr == some .bool && replay.wantAt.get? addr == some (.option .int) &&
+      !real.typeClash.contains (.coercion,none,addr) && replay.typeClash.contains (.coercion,none,addr) do
+    throw <| IO.userError "sibling completion must preserve the type while adding a coercion conflict"
+  IO.println "Checked intrinsic sibling type preservation across a conflicting conversion replay"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5757,6 +5777,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ChainSites.term,
   ``BodyStmt.Paths.DefinitionSites.siblings,
   ``BodyStmt.Paths.SiblingSite.read,
+  ``BodyStmt.Paths.DefinitionSites.completeSibling,
+  ``BodyStmt.Paths.SiblingSite.asFull,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

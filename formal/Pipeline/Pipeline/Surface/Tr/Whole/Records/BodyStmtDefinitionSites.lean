@@ -22,14 +22,61 @@ section
 open BodyHistory.Slots BodyLayout BodyLayout.Operand BodyLimits.Occurrence
 local notation "walk" => BodyLimits.Occurrence.visit
 
+/-- Project only the recorded type from a visit. A comparison's
+intrinsic RHS can be completed with expectedV for translation, but
+the extra conversion conflicts are not part of the committed run. -/
+structure AssignmentWrite (b z : St) (e x : SExpr) (u : St) : Prop where
+  cost : ∀ n, Cost x.sp (walk n (.expr e)) 1
+  protect : ∀ {mode n}, let k := focus mode x.sp
+    State k b → b.record = true → Room x.sp (walk n (.expr e)) 1 →
+    State (save k u) z ∧ Recorded k x u
+
+open BodyLayout.ConstantRows in
+private theorem AssignmentWrite.survives {g model} {h : History g model st} {phase : Phases h}
+    {rs : BodyLimits.RequestRoots st} {key item x u}
+    (assignment : ConstantRows.Visit st phase.declared key item e)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some e)
+    (state : c.st = st) (unit : c.unit = item.valueUnit)
+    (site : AssignmentWrite (entering assignment.before item) assignment.after e x u) :
+    TypeWrite.Survives c u x.sp := by
+  let a := focus ⟨item.valueUnit,none,false,false⟩ x.sp
+  have inj := BodyLimits.roots_spanInjective selected
+  have pre := assignment.beforeValue selected assigned (site.cost checkDepth)
+  have start := pre.atUnit item.valueUnit
+  have init : State a (entering assignment.before item) :=
+    start.keep rfl rfl rfl rfl rfl rfl rfl rfl start.calls rfl start.stored rfl rfl
+  have flag := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
+  obtain ⟨last,node⟩ := site.protect (n := checkDepth) init
+    (flag.record.symm.trans assignment.active) (assignment.sourceRoom inj assigned x.sp).1
+  have off : (u.inMono || u.synthetic) = false := by
+    rw [node.atNode.instance_,node.atNode.synthetic]; rfl
+  refine ⟨fun on => by rw [off] at on; contradiction,?_⟩
+  rw [unit,assignment.finalLookup selected assigned state site.cost,
+    TypeWrite.slot,off,ite_eq_right (by decide),show u.cur = item.valueUnit from node.atNode.cur]
+  apply assignment.throughJobs selected assigned (site.cost checkDepth)
+  apply assignment.otherValues inj assigned (site.cost checkDepth) assignment.suffixChecks
+    (Pass.intervals phase).total.constants (assignment.once selected).2
+  refine last.restore (t := {assignment.after with cur := assignment.before.cur, body := assignment.before.body})
+    (m := ⟨0,none,false,false⟩) ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
+  change Mode.mk assignment.before.cur assignment.after.within assignment.after.inMono
+    assignment.after.synthetic = _
+  rw [pre.cur,last.within,last.instance_,last.synthetic]
+  rfl
+
 /-- The checker visits operands but skips the roots of flattened
 prefixes. Both observations follow the committed constant assignment. -/
 structure DefinitionSites (c : Cx) (b z : St) (e : SExpr) : Prop where
-  checked : ∀ {x u}, InsideValue b z e x u → TypeWrite.Survives c u x.sp ∧
+  saved : ∀ {x u}, AssignmentWrite b z e x u → TypeWrite.Survives c u x.sp ∧
     ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
       ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ
   skipped : ∀ {t}, Skipped e t b z →
     c.tyAtRec c.unit t = none ∧ c.wantAtRec c.unit t = none
+
+theorem DefinitionSites.checked {z x u} (sites : DefinitionSites c b z e)
+    (child : InsideValue b z e x u) : TypeWrite.Survives c u x.sp ∧
+    ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
+      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ :=
+  sites.saved ⟨child.cost,child.protect⟩
 
 /-- The assignment is outside specialization. A clean conversion therefore
 uses a source and destination from the same table, even in a keyed caller. -/
@@ -43,7 +90,7 @@ theorem definitionSites {g model} {h : History g model st} {phase : Phases h}
   have checked : BodyRecords.ConversionSources c.st := by rw [state]; exact BodyRecords.checkedSources h
   constructor
   · intro x u child
-    refine ⟨(assignment.survives selected assigned child state unit).2,?_⟩
+    refine ⟨child.survives assignment selected assigned state unit,?_⟩
     intro σ site numeric dst want
     obtain ⟨src,slot,layout⟩ := Option.bind_eq_some_iff.mp numeric
     have read : c.checkTy x.sp = .ok src := by rw [Cx.checkTy,slot]; rfl
@@ -65,20 +112,16 @@ theorem definitionSites {g model} {h : History g model st} {phase : Phases h}
 /-- A full expression may record its root after the body. An interior
 accumulator has no such write. Both preserve every proper child. -/
 structure Finish (e : SExpr) (mid z : St) : Prop where
-  later : Pass.During mid z
   keep : ∀ {k : Focus}, k.clear e.sp → State k mid → State k z
 
 theorem Finish.full {z a w raw} (run : ValueRun d b e w z)
     (body : (Check.exprBodyAt d e w).run b = .ok (raw,a)) : Finish e a z := by
-  obtain ⟨_,_,checked,post⟩ := run.body
-  rw [body] at checked
-  cases checked
-  exact ⟨post,fun clear held => run.finish body held clear⟩
+  exact ⟨fun clear held => run.finish body held clear⟩
 
 /-- Transfer either observation through the same two sibling intervals.
 No index assumptions on a collection's contextual element types are needed. -/
 private theorem DefinitionSites.under {mid z a u x} (sites : DefinitionSites c b z e)
-    (exit : Finish e mid z) (flag : a.record = b.record) (later : Pass.During u mid)
+    (exit : Finish e mid z) (flag : a.record = b.record)
     (lift : ∀ {y : SExpr}, (∀ n, Cost y.sp (walk n (.expr x)) 1) →
       (∀ n, Cost y.sp (walk n (.expr e)) 1) ∧ Proper e y ∧
       ∀ n, Room y.sp (walk n (.expr e)) 1 →
@@ -88,8 +131,8 @@ private theorem DefinitionSites.under {mid z a u x} (sites : DefinitionSites c b
   constructor
   · intro y v child
     obtain ⟨cost,proper,cut⟩ := lift (y := y) child.cost
-    apply sites.checked
-    refine ⟨child.later.trans (later.trans exit.later),cost,?_⟩
+    apply sites.saved
+    refine ⟨cost,?_⟩
     intro mode n k start active room
     obtain ⟨⟨_,inner⟩,frame⟩ := cut n room
     obtain ⟨saved,snap⟩ := child.protect ((frame (k := k) rfl).1 start) (flag.trans active) inner
@@ -129,7 +172,7 @@ theorem DefinitionSites.single {z mid raw v w kind x} (form : BodyLayout.Operand
     (run : (Check.exprAt (d+2) (.mk kind s) w).run b = .ok (v,z))
     (body : (Check.exprBodyAt d (.mk kind s) w).run b = .ok (raw,mid)) :
     DefinitionSites c b mid x := by
-  apply sites.under (.full ⟨_,.inl run⟩ body) rfl (.refl _)
+  apply sites.under (.full ⟨_,.inl run⟩ body) rfl
   intro y cost
   obtain ⟨whole,room,proper⟩ := form.enclose (sp := s) (y := y) cost
   exact ⟨whole,proper,fun n paid => ⟨⟨_,room n paid⟩,fun _ => ⟨id,id⟩⟩⟩
@@ -145,14 +188,12 @@ theorem DefinitionSites.forward {z mid l r a i hint arg}
     (shape : Pair l r e) (first : Interval b a l)
     (last : Binary.CheckChild i a r hint arg mid) :
     DefinitionSites c b a l ∧ a.record = b.record ∧ DefinitionSites c a mid r := by
-  have finish : Pass.During a mid ∧ BodyExpr.FoldStep a mid r := by
+  have finish : BodyExpr.FoldStep a mid r := by
     cases last with
-    | full check => exact ⟨(((Pass.step i).exprAt _ _).progress (b := true) check).during,
-        BodyExpr.FoldStep.full check⟩
-    | inner check => exact ⟨(((Pass.step i).exprInnerAt _ _).progress (b := true) check).during,
-        fun good h => ((Slots.step i).exprInnerAt _ _ good h check).1⟩
+    | full check => exact BodyExpr.FoldStep.full check
+    | inner check => exact fun good h => ((Slots.step i).exprInnerAt _ _ good h check).1
   refine ⟨?_,first.progress.record,?_⟩
-  · apply sites.under exit rfl finish.1
+  · apply sites.under exit rfl
     intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
       fun n => Cost.seq (sub n) growsVisit
@@ -162,9 +203,9 @@ theorem DefinitionSites.forward {z mid l r a i hint arg}
     · obtain ⟨_,_,bad,_⟩ := room; contradiction
     rw [shape.walks] at room
     obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub n) growsVisit
-    exact ⟨⟨_,focus⟩,fun eq => ⟨id,finish.2
+    exact ⟨⟨_,focus⟩,fun eq => ⟨id,finish
       (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit)⟩⟩
-  · apply sites.under exit first.progress.record (.refl _)
+  · apply sites.under exit first.progress.record
     intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
       fun n => Cost.seq growsVisit (sub n)
@@ -199,7 +240,7 @@ theorem DefinitionSites.reversed {z mid raw v w l r a i left right hint}
   have first := Operand.interval rhs Index.Good.none
   have exit := Finish.full (d := d) (z := z) ⟨_,.inl run⟩ body
   refine ⟨?_,first.progress.record,?_⟩
-  · apply sites.under exit first.progress.record (.refl _)
+  · apply sites.under exit first.progress.record
     intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
       fun n => Cost.seq (sub n) growsVisit
@@ -211,7 +252,7 @@ theorem DefinitionSites.reversed {z mid raw v w l r a i left right hint}
     obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (sub n) growsVisit
     exact ⟨⟨_,focus⟩,fun eq => ⟨first.safe
       (child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit),id⟩⟩
-  · apply sites.under exit rfl (((Pass.step i).exprAt _ _).progress (b := true) lhs).during
+  · apply sites.under exit rfl
     intro x sub
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
       fun n => Cost.seq growsVisit (sub n)
@@ -228,7 +269,8 @@ theorem DefinitionSites.reversed {z mid raw v w l r a i left right hint}
 check. Keep the exact call and the layout selected by pairCheckedV. -/
 def SiblingSite (c : Cx) (d : Nat) (right : Bool) (x : SExpr) (t : Check.Ty) : Prop :=
   ∃ b z w v, ((Check.exprAt d x w).run b = .ok (v,z) ∨
-      (right = true ∧ (Check.exprInnerAt (d-1) x w).run b = .ok (v,z))) ∧
+      (right = true ∧ (Check.exprInnerAt (d-1) x w).run b = .ok (v,z) ∧
+        ∃ prior, w = some (Check.siblingTy prior) ∧ Check.compatible v.ty (Check.siblingTy prior) = true)) ∧
     b.record = true ∧ DefinitionSites c b z x ∧ ∀ st n, lay st n v.ty = lay st n t
 
 theorem DefinitionSites.siblings {z mid raw v w l r op i t}
@@ -241,7 +283,7 @@ theorem DefinitionSites.siblings {z mid raw v w l r op i t}
   | left _ lhs rhs compatible inferred =>
     obtain ⟨ls,flag,rs⟩ := sites.forward (.full ⟨_,.inl run⟩ body) .binary
       (interval lhs Index.Good.none) (.inner rhs)
-    refine ⟨⟨_,_,_,_,.inl lhs,active,ls,inferred⟩,⟨_,_,_,_,.inr ⟨rfl,rhs⟩,flag.trans active,rs,?_⟩⟩
+    refine ⟨⟨_,_,_,_,.inl lhs,active,ls,inferred⟩,⟨_,_,_,_,.inr ⟨rfl,rhs,_,rfl,compatible⟩,flag.trans active,rs,?_⟩⟩
     intro st n
     rw [BodyExpr.compatibleLayout compatible,BodyExpr.siblingLayout,inferred]
   | right _ rhs lhs same inferred =>
@@ -256,7 +298,7 @@ theorem SiblingSite.read {right t} (child : SiblingSite c d right e t)
     ∃ σ, lay c.st layDepth t = some σ ∧ BodyExpr.NumericRead c e.sp σ := by
   obtain ⟨a,z,w,v,check,active,sites,inferred⟩ := child
   have read : ∃ src, c.tyAtRec c.unit e.sp = some src ∧ Check.compatible src v.ty = true := by
-    rcases check with full | ⟨_,inner⟩
+    rcases check with full | ⟨_,inner,_⟩
     · obtain ⟨_,hit,ok,_⟩ := TypeWrite.agreement full active (sites.checked (.here full)).1
       exact ⟨_,hit,ok⟩
     exact ⟨_,Binary.innerRead inner active (sites.checked (.intrinsic inner)).1,
@@ -265,6 +307,63 @@ theorem SiblingSite.read {right t} (child : SiblingSite c d right e t)
   obtain ⟨σ,layout⟩ := BodyExpr.siteLayout site hit
   rw [← inferred]
   exact ⟨_,(BodyExpr.compatibleLayout ok).symm.trans layout,Option.bind_eq_some_iff.mpr ⟨_,hit,layout⟩⟩
+
+/-- A sibling probe omits expectedV. Replaying that wrapper may add a
+conversion, but the sibling hint never narrows to Nat. Transport the type
+slots back without claiming the conversion history runs backwards. -/
+private theorem siblingExit {z : St} {x : SExpr} {v : Check.V} {t}
+    (ok : Check.compatible v.ty (Check.siblingTy t) = true) :
+    ∃ u, (Check.expectedV x v (some (Check.siblingTy t))).run z =
+        .ok (Check.coerce v (Check.siblingTy t),u) ∧
+      ∀ {k : Focus}, State k u → State k z := by
+  have nat : (Check.siblingTy t == Check.Ty.nat) = false := by
+    cases t <;> simp only [Check.siblingTy] <;> rfl
+  have narrow : Check.narrowsToNat v.ty (Check.siblingTy t) = false := by
+    simp only [Check.narrowsToNat,nat,Bool.and_false]
+  simp only [Check.expectedV,Check.expectTy,ok,nat,narrow,
+    Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+  split <;> simp only [StateT.run_bind,StateT.run_get,pure_bind]
+  repeat' first | refine ⟨_,rfl,?_⟩ | split
+  all_goals intro k h; apply State.plain h <;> rfl
+
+theorem DefinitionSites.completeSibling {z v t}
+    (sites : DefinitionSites c b z e)
+    (inner : (Check.exprInnerAt (d-1) e (some (Check.siblingTy t))).run b = .ok (v,z))
+    (ok : Check.compatible v.ty (Check.siblingTy t) = true) :
+    ∃ u, (Check.exprAt d e (some (Check.siblingTy t))).run b =
+      .ok (Check.coerce v (Check.siblingTy t),u) ∧ DefinitionSites c b u e := by
+  cases d with
+  | zero => rw [Check.exprInnerAt] at inner; contradiction
+  | succ d =>
+    simp only [Nat.add_sub_cancel] at inner
+    obtain ⟨u,hit,keep⟩ := siblingExit (x := e) (z := z) ok
+    refine ⟨u,?_,?_,?_⟩
+    · rw [Check.exprAt.eq_def]
+      dsimp only
+      rw [StateT.run_bind,inner,okBind]
+      exact hit
+    · intro x a child
+      apply sites.saved
+      refine ⟨child.cost,?_⟩
+      intro mode n k h active room
+      obtain ⟨held,node⟩ := child.protect h active room
+      exact ⟨keep held,node⟩
+    · intro x skip
+      exact sites.skipped ⟨skip.cost,fun eq room h => keep (skip.keep eq room h)⟩
+
+/-- Recover a full input for the translation induction. This replay
+preserves layouts and type slots. Its coercion writes can differ. -/
+theorem SiblingSite.asFull {right t} (child : SiblingSite c d right e t) :
+    ∃ a z w v, (Check.exprAt d e w).run a = .ok (v,z) ∧ a.record = true ∧
+      DefinitionSites c a z e ∧ ∀ st n, lay st n v.ty = lay st n t := by
+  obtain ⟨a,z,w,v,check,active,sites,inferred⟩ := child
+  rcases check with full | ⟨_,inner,prior,rfl,ok⟩
+  · exact ⟨_,_,_,_,full,active,sites,inferred⟩
+  obtain ⟨_,full,sub⟩ := sites.completeSibling (d := d) inner ok
+  refine ⟨_,_,_,_,full,active,sub,?_⟩
+  intro st n
+  exact (BodyExpr.coerceLayout (v := v) (BodyExpr.compatibleLayout ok)).trans
+    ((BodyExpr.compatibleLayout ok).symm.trans (inferred st n))
 
 /-- One recorded operand, with the expectation chosen by the checker. -/
 structure OperandSites (c : Cx) (first : Bool) (d : Nat) (t : Check.Ty)
@@ -318,7 +417,7 @@ theorem DefinitionSites.flat {op t j z} (tree : Binary.Chain op d t b j e z) :
     have last := operandInterval right
     refine ⟨Pair.binary.chain ih.1 last,?_⟩
     intro active sites ordinary
-    obtain ⟨ls,rs⟩ := sites.splitChain ⟨.refl _,fun _ h => h⟩ active ih.1 right
+    obtain ⟨ls,rs⟩ := sites.splitChain ⟨fun _ h => h⟩ active ih.1 right
     refine .step (fun eq => by specialize ordinary eq; omega) (ih.2 active ls rest) rs ?_
     apply sites.skipped
     refine ⟨fun n => costRoot n (.mk (.binary op l r) pos),?_⟩
@@ -463,7 +562,7 @@ private theorem checkedItem {xs kind w z a u mid ls rs lw rw lv rv raw i}
     a.record = b.record ∧ DefinitionSites c a u e := by
   have flag := (itemsProgress pre).record
   refine ⟨flag,?_⟩
-  apply sites.under (.full parent body) flag (itemsProgress post).during
+  apply sites.under (.full parent body) flag
   intro y sub
   obtain ⟨cost,proper,cut⟩ := form.isolate (s := s) (y := y) perm sub
   refine ⟨cost,proper,?_⟩
