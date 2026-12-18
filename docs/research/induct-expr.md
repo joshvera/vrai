@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 320
+# F0019 expression induction, #440 checkpoint 321
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 321, recover the stored projection from a visit
+
+`Enclosed.storedReplay` extracts the base check, scan budget,
+retained declaration, layout and projection index. Its translation
+equation records the actual `trAt` and `Tm.field` calls for both
+ordinary and marked reads. The previous forward replay now consumes
+that equation. The proof rules out a derived call using the retained
+resolution write.
+
+The gate verifies 1,086 expression axiom reports. All 14 named
+obligations remain.
 
 ### Checkpoint 320, binding types of stored projections
 

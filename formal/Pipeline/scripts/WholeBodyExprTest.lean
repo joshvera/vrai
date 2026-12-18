@@ -722,6 +722,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Enclosed.replayName,
     ``ReplayOperand.directProjection,
     ``ReplayOperand.componentProjection,
+    ``Enclosed.storedReplay,
     ``ReplayOperand.storedProjection,
     ``Enclosed.nominalPlain,
     ``ScanTrace.literalAt,

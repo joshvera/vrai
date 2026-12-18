@@ -495,17 +495,29 @@ theorem ReplayOperand.componentProjection {g model idx pos}
       Except.bind,Pure.pure,Except.pure,mapped,ok,proj]
     split <;> rfl
 
-theorem ReplayOperand.storedProjection {g model}
+/-- Recover the checked base and the exact projection performed by
+translation. The same evidence serves forward replay and inversion
+of a successful translation, including a singleton record. -/
+theorem Enclosed.storedReplay {g model w}
+    (atSite : Enclosed rs c i b (.mk (.field x f) s) w) (hint : ReplayHint w)
     (stored : c.resAtRec c.unit f.span = none)
-    (ih : ProjectionReplay rs b c Γ Φ x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
-    (facts : VisitFacts b st c.unit) :
-    ProjectionReplay rs b c Γ Φ (.mk (.field x f) s) := by
-  intro i y a ρ j n k mark w hint atSite run later layout scan room
-  apply readyOfValue (by simp [_root_.Surface.Expr.k])
-  apply atSite.replayValue hint checked selected frame run layout scan room
-  intro m fuel enough skip
+    (facts : VisitFacts b st c.unit)
+    (run : (Check.exprAt i (.mk (.field x f) s) w).run b = .ok (y,a))
+    (later : BodyHistory.Pass.During a st)
+    (scan : Scanned j c n (.value (.mk (.field x f) s))) :
+    ∃ d v z owner m ts idx σ,
+      Enclosed rs c d b x none ∧ (Check.exprAt d x none).run b = .ok (v,z) ∧
+      v.ty = .def_ owner ∧ BodyHistory.Pass.During z st ∧
+      n - charge c s = m+2 ∧ Scanned (j-1) c m (.value x) ∧
+      Front.lay c.st Front.layDepth v.ty = some (Front.tupTy ts) ∧
+      ts[idx]? = some σ ∧ Front.lay c.st Front.layDepth y.ty = some σ ∧
+      ∀ (Φ : FnTyEnv) (mark : Option (Nat × Nat × Nat)) (l : Nat),
+        (c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi)) →
+        let cx := {c with met := mark}
+        tr (l+2) Φ Γ cx (.mk (.field x f) s) =
+          (trAt (l+1) Φ Γ cx (Front.tupTy ts) x >>= Tm.field ts idx) := by
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
   cases d with
@@ -513,10 +525,9 @@ theorem ReplayOperand.storedProjection {g model}
   | succ d =>
     obtain ⟨v,u,owner,fs,child,ty,kind,finish⟩ := fieldRun raw
     have edge := atSite.field
-    obtain ⟨clean,k',cost,seen⟩ := storedScan (fun site sg w => by
+    obtain ⟨clean,k',cost,seen⟩ := ReplayOperand.storedScan (fun site sg w => by
       rw [(edge.replayRead .free checked selected frame child site).1,ty]
       simp) stored scan
-    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     have tail := (BodyRecords.bodyInterval trace).trans later
     cases finish with
     | derived _ _ note =>
@@ -535,13 +546,12 @@ theorem ReplayOperand.storedProjection {g model}
       have site := replaySite seen
       have read := (edge.replayRead .free checked selected frame child site).1
       obtain ⟨_,lay⟩ := siteLayout site read
-      obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) .free edge child tail lay seen (by omega)).2
       rw [ty] at read lay
       obtain ⟨ts,σ,idx,rfl,mapped,index,item,field⟩ := storedLayout visible decl lay hit
-      rw [hint.result trace] at layout
       rw [← result] at field
-      cases field.symm.trans layout
-      obtain ⟨t,proj⟩ := fieldAt item term
+      refine ⟨d,v,z,owner,k',ts,idx,σ,edge,child,ty,tail,cost,seen,by rw [ty]; exact lay,
+        item,by rw [hint.result trace]; exact field,?_⟩
+      intro Φ m l skip
       let cx := {c with met := m}
       have check : cx.checkTy x.sp = .ok (.def_ owner) := by
         change cx.tyAtRec cx.unit x.sp = _ at read
@@ -553,16 +563,37 @@ theorem ReplayOperand.storedProjection {g model}
         change cx.st.types[owner]? = _ at decl
         rw [Cx.structFields,decl]; rfl
       change fs.mapM (cx.lay ·.ty) = .ok ts at mapped
-      change trAt (l+1) Φ Γ cx _ x = .ok term at ok
-      refine ⟨t,?_⟩
       change tr (l+2) Φ Γ cx _ = _
-      rcases skip with plain | same
-      · exact BodyRecords.storedField (cx := cx) plain check safe fields mapped index ok proj
-      have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx,same]
       rw [tr.eq_def]
+      rcases skip with plain | same
+      · change cx.wantAtRec cx.unit s = none at plain
+        simp only [plain,Bind.bind,Except.bind,check,safe,fields,mapped,index]
+        rfl
+      have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx,same]
       simp only [marked,Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind,check,safe,
-        fields,mapped,index,ok,proj]
+        fields,mapped,index]
       split <;> rfl
+
+theorem ReplayOperand.storedProjection {g model}
+    (stored : c.resAtRec c.unit f.span = none)
+    (ih : ProjectionReplay rs b c Γ Φ x)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (facts : VisitFacts b st c.unit) :
+    ProjectionReplay rs b c Γ Φ (.mk (.field x f) s) := by
+  intro i y a ρ j n k mark w hint atSite run later layout scan room
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  apply atSite.replayValue hint checked selected frame run layout scan room
+  intro m fuel enough skip
+  obtain ⟨_,_,_,_,_,ts,idx,_,edge,child,_,tail,cost,seen,lay,item,field,project⟩ :=
+    atSite.storedReplay hint stored checked selected frame facts run later scan
+  obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
+  obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) .free edge child tail lay seen (by omega)).2
+  cases field.symm.trans layout
+  obtain ⟨t,proj⟩ := fieldAt item term
+  refine ⟨t,?_⟩
+  rw [project Φ m l skip,ok]
+  exact proj
 
 /-- Even below a converted tuple, a named field's receiver has
 a nominal type, so its own address needs no conversion step. -/
