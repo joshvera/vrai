@@ -72,7 +72,7 @@ private theorem pathResolution {kind : ExprKind} {pos : Span} {a₀ : St} {r : C
     rename_i clean
     have actual := BodyLayout.PathVisit.selected (c := a) (sp := pos)
       (a := a₀) (r := r) (by rw [same]; exact wrote)
-      (by rw [same]; exact free) (Bool.eq_false_iff.mpr clean)
+      (by rw [same]; exact fun off => free off _) (Bool.eq_false_iff.mpr clean)
     rw [same] at actual
     refine ⟨?_,actual⟩
     apply Nat.lt_of_not_ge

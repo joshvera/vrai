@@ -48,7 +48,8 @@ theorem committedDeclaration (ok : ValueRecording c (.mk (.struct p ts rows base
   have on := wrote.record.symm.trans (post.record.symm.trans active)
   have home := wrote.cur.symm.trans ((((Pass.step d).exprBodyAt _ _).progress (b := true) body).cur.trans unit)
   have recorded : resolved c p.span = some (.ctor v.ty i) := by
-    refine PathVisit.selected (a := m) ?_ (fun off => free (eq.2.trans off)) clean
+    refine PathVisit.selected (a := m) ?_
+      (atRecordedSite free note on post.during.resolutions eq.2 home) clean
     rw [← home]
     split
     · rename_i special

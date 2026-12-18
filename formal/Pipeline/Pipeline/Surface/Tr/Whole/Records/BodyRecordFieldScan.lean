@@ -319,7 +319,7 @@ theorem DerivedRun.read
     obtain ⟨a,same,clean⟩ := (fieldResolution scan).1
     have actual := BodyLayout.PathVisit.selected (c := a) (sp := f.span)
       (a := u) (r := .fn key) (by rw [same]; exact wrote)
-      (by rw [same]; exact free) clean
+      (by rw [same]; exact fun off => free off _) clean
     rw [same] at actual
     exact actual
 
