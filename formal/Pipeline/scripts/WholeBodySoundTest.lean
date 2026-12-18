@@ -3140,6 +3140,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.scannedPositional,
   ``BodyStmt.MatchRhs.scannedNamed,
   ``BodyStmt.MatchRhs.scannedLookup,
+  ``BodyStmt.MatchRhs.orderedHeadsWith,
+  ``BodyStmt.MatchRhs.MatchIntervals.row,
+  ``BodyStmt.MatchRhs.replayOrderedHeads,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

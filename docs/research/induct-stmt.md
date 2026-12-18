@@ -936,13 +936,16 @@ hypotheses for each source arm. The checker's two recording wrappers
 are covered by the committed expression trace.
 
 `Inputs.replay` applies the recursive hypotheses to the scrutinee
-and checked arm schedule. It returns the scoped flat bodies needed
-by dispatch. The ordered fallback still takes `OrderedChildren`.
-This composition is separate from the older `rhsMatch` entry point
-while the ordered replay proof is pending.
+and checked arm schedule. Both dispatch paths get their scoped body
+translations. `MatchIntervals.row` projects the same recording
+intervals for flat and ordered arms. `replayOrderedHeads` uses the
+actual scan at each reached leaf. It gives the recursive body its
+checked indices without requiring constructor registry agreement.
+The general `rhsMatch` entry point still uses the earlier registry
+proof for callers outside the selected replay path.
 
 For a value or action let, `Inputs.replayLet` derives the slot, depth,
-scope, checked arm visits and scrutinee declaration agreement. It
+scope, checked arm visits and type row agreement. It
 uses the actual annotation and, for actions, the negative dispatch
 probe. `scheduleSize` keeps the scrutinee's allocated index in bounds.
 The declaration comparison uses the checked suffix of this callable.
