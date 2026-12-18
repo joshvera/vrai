@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
+import Pipeline.Surface.Tr.Whole.Records.BodySlotSave
 
 /-! F0019, #440. Recording intervals at a scope boundary. A selected
 action can change its own slot between entry and exit. -/
@@ -97,5 +98,118 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
     exact .seq (rules.passive.change
       (fun a => { a with body := {a.body with scopes := a.body.scopes.tail} })
       (fun _ => ⟨rfl,rfl,rfl⟩) z) (post done)
+
+/-- Forget the stored type after a successful local slot proof. Only
+the signatures of impl methods survive this projection. -/
+private theorem activeOfSaved {u} (h : Slots.State (Slots.save k u) t) : Active k t := by
+  have a : Slots.Tables k t := h.toTables.expect (y := k.key.expected)
+  refine ⟨⟨a.names,a.consts,a.structs,a.types,?_,?_,a.model,a.specs,
+    registeredBodies (key := quiet k.key) a.calls,?_,fun j => (a.files j).2⟩,h.mode⟩
+  · intro name xs hit item mem
+    have impl := a.impls name xs hit item mem
+    exact ⟨impl.1,fun f member => ⟨(impl.2 f member).1,(impl.2 f member).2.1⟩⟩
+  · intro item mem
+    have impl := a.builtin item mem
+    exact ⟨impl.1,fun f member => ⟨(impl.2 f member).1,(impl.2 f member).2.1⟩⟩
+  · intro j x mem
+    have ok := (a.files j).1 x mem
+    cases x <;> try exact ok
+    case impl =>
+      have impl := Slots.Good.Item_impl ok
+      exact ⟨impl.1,fun f member => ⟨(impl.2 f member).1,(impl.2 f member).2.1⟩⟩
+
+/-- For the one charged occurrence we have a stronger, local type
+proof. Use it only on that visit to recover the sources and mode for
+the continuation. No equality of the observed slot is needed here. -/
+theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
+    {xs : List SStmt} {tail e : SExpr} {u : St}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Slots.Cost e.sp (Slots.bodySites q.item) 1) (localRun : Slots.Local q e u)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    Active (Slots.focus (localMode v.job q.key) e.sp) z := by
+  have mem := List.mem_of_getElem? atPos
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have row := Slots.lines p uniq mem
+  have room := Slots.sourceRoom inj row.unit row.source e.sp
+  rw [← (row.block _ hit).2.1] at room
+  let mode := localMode v.job q.key
+  let k := Slots.focus mode e.sp
+  have addr (y) : Slots.Tracks (Slots.chosen v q e.sp) st (k.expect y).key := by
+    have owner : mode.owner = none ∨ mode.owner = some q.key := by
+      unfold mode Mode.owner
+      rw [Slots.modeKey]
+      split <;> simp
+    have a := Slots.tracksChosen (sp := e.sp) row hit _ owner (fun gen => Slots.monoOwner gen) y
+    simpa only [k,Slots.focus,Focus.expect,mode,Slots.modeUnit] using a
+  obtain ⟨one,spent⟩ := Slots.chosenFacts row hit cost
+  have available : k.key.owner = none → 1 ≤ Slots.weight k.key.span (Slots.sourceFns st k.key.unit) := by
+    intro off
+    have plain : Slots.generated v.job = false := by
+      apply Bool.eq_false_iff.mpr
+      intro gen
+      have bad : k.key.owner = some q.key := (addr none).instanceOwner gen
+      rw [off] at bad
+      contradiction
+    simpa only [k,Slots.focus,mode,Slots.modeUnit] using spent plain
+  have result : (Slots.save k u).key.stored st ∧ Active k z := by
+    refine Slots.through p inj uniq mem one (addr none) (addr _) rfl available ?_
+    intro input
+    refine Slots.transfer input (w.completed v mem) (fun _ _ => .free)
+      (fun bad => by rw [hit] at bad; contradiction) ?_
+    intro q' eq prior t run
+    cases Option.some.inj (hit.symm.trans eq)
+    have atBlock : At w i q := by
+      obtain ⟨_,sig,_,_,found⟩ := checkedAt w atPos
+      cases sig with
+      | none => rw [hit] at found; contradiction
+      | some =>
+        obtain ⟨q',visit,_⟩ := found
+        have same := visit.position
+        rw [atPos,Option.bind_some,hit] at same
+        cases same
+        exact visit
+    have flags := Pass.modesAt atBlock
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at flags
+    have saved := (localRun mode prior (congrArg Prod.fst flags) room t run).1
+    refine ⟨saved,?_⟩
+    have exit := activeOfSaved (k := k) saved
+    simp only [checkBlock,action,↓reduceIte,body] at run
+    rw [Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at run
+    obtain ⟨_,_,entered,steps,left⟩ := scopeRun run
+    rw [enter] at entered
+    cases entered
+    rw [loop] at steps
+    cases steps
+    cases left
+    exact ⟨exit.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,exit.mode⟩
+  exact result.2
+
+/-- The selected action pays for the active slot via its local type
+write. An inactive observation can pass the entire block unchanged. -/
+theorem Rules.charged {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
+    {xs : List SStmt} {tail e : SExpr} {u : St} {name : Option String}
+    (rules : Rules policy ⟨home v.job,name,e.sp,none,none⟩)
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Slots.Cost e.sp (Slots.bodySites q.item) 1) (localRun : Slots.Local q e u)
+    (owner : name = none ∨ name = some q.key)
+    (indexed : Slots.generated v.job = true → name = some q.key)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    CommittedInterval policy w.source b ∧ CommittedInterval policy z st := by
+  obtain ⟨_,pre,post⟩ := rules.action p selected (List.mem_of_getElem? atPos) hit cost rfl
+    owner indexed action body enter loop
+  refine ⟨pre,post ?_⟩
+  intro live
+  have own : (localMode v.job q.key).owner = name := live.2
+  have exit := actionExit p selected atPos hit cost localRun action body enter loop
+  unfold Slots.focus at exit
+  rw [Slots.modeUnit,own] at exit
+  exact exit
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

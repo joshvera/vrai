@@ -233,7 +233,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified independent coercion recordings' "$log"
     grep -Fxq 'Verified quantifier and projection dispatch' "$log"
     grep -Fxq 'Verified map projection dispatch' "$log"
-    grep -Fxq 'Verified 445 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 448 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
     grep -Fxq 'Verified 4 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json

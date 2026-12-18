@@ -1247,6 +1247,31 @@ theorem keyedGuardExit {g : Graph} {m : String} {st b z : Check.St}
 
 end ScopeFrame
 
+section ChargedAction
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A direct action covers both possible owners. Even the active
+owner needs no assumption on the sources or mode at scope exit. -/
+theorem chargedActionLookups {g : Graph} {m : String} {st b z u : Check.St}
+    {rs : BodyLimits.RequestRoots st} {w : BodyHistory.History g m st} {i : Nat}
+    {v : Visit} {q : BodyHistory.Block} {pos : Span} {xs : List SStmt} {tail e : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Cost e.sp (bodySites q.item) 1) (slot : Local q e u)
+    (direct : Slots.generated v.job = false)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z))
+    (name : Option String) (own : name = none ∨ name = some q.key) :
+    let r : Address := ⟨home v.job,name,e.sp,none,none⟩
+    Rules (wantPolicy r) r → wantSlot r b = wantSlot r w.source ∧ wantSlot r st = wantSlot r z := by
+  intro r rules
+  obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot own
+    (by intro gen; rw [direct] at gen; contradiction) action body enter loop
+  exact ⟨wantFrame pre,wantFrame post⟩
+
+end ChargedAction
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2781,6 +2806,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
+    ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,
     ``BodyHistory.RecordingFrame.Walks.inUnit, ``BodyHistory.RecordingFrame.Walks.enter,
     ``BodyHistory.RecordingFrame.Walks.leave, ``BodyHistory.RecordingFrame.Walks.scope,
