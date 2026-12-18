@@ -819,6 +819,12 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For block and conditional fields, `Nested.rhsBlock` and
+`Conditional.rhsIf` follow the block suffixes and checked arms at
+the field scan depth. A control declares fields in the opposite order
+to their writes. The block and both conditional arms bind the same
+local name to different values. The gate checks both outcomes.
+
 For range fields, `rhsRange` checks both endpoints at the same budget.
 In the fixture, both inclusive and exclusive ranges need seven fuel.
 The upper endpoint appears only for the inclusive range.

@@ -418,6 +418,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked tuple, set and sequence fields at the last element conversion and fuel boundary' "$log"
     grep -Fxq 'Checked map fields under a computed base and duplicate-key guard' "$log"
     grep -Fxq 'Checked both range field endpoints at the shared operand budget' "$log"
+    grep -Fxq 'Checked sibling block and conditional fields with separate local scopes' "$log"
     grep -Fxq 'Verified 266 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"

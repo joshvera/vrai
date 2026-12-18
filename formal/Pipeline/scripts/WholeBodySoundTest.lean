@@ -1026,6 +1026,21 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     unless TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e == .ok (.set want) do
       throw <| IO.userError "range field changed its upper bound"
   IO.println "Checked both range field endpoints at the shared operand budget"
+  let branches := { bucket with
+    types := #[⟨"Bucket",.struct [⟨"a",.int⟩,⟨"b",.int⟩]⟩] }
+  let localBlock := fun (k : Nat) (n : Int) =>
+    let pat := Pattern.mk (.path (name "x" ⟨k+5,k+6⟩)) ⟨k+5,k+6⟩
+    let stmt : SStmt := .let_ pat none (.mk (.int n) ⟨k+9,k+11⟩) ⟨k+1,k+12⟩
+    let pos : Span := ⟨k+13,k+14⟩
+    _root_.Surface.Block.mk [stmt] (.mk (.path (name "x" pos)) pos) ⟨k,k+15⟩
+  let left : SExpr := .mk (.block (localBlock 2726 17)) ⟨2726,2741⟩
+  for flag in [false,true] do
+    let right : SExpr := .mk (.if_ (.mk (.bool flag) ⟨2677,2682⟩) (localBlock 2683 11)
+      (some (.mk (.block (localBlock 2704 13)) ⟨2704,2719⟩))) ⟨2674,2719⟩
+    let row : SExpr := .mk (.struct (name "Bucket" ⟨2660,2666⟩) []
+      [(⟨"b",2671,2672⟩,some right),(⟨"a",2722,2723⟩,some left)] none) ⟨2660,2743⟩
+    checkTyped row none (.pair (.int 17) (.int (if flag then 11 else 13))) (start := branches)
+  IO.println "Checked sibling block and conditional fields with separate local scopes"
 
 #eval show IO Unit from do
   let seed : Check.St :=

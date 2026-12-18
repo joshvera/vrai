@@ -184,21 +184,21 @@ theorem remaining {rs : List Row} {spans : List Span}
       (fun pass => ih (h := h) (headRow eq).2.2
         (fun p mem => writes p (List.mem_cons_of_mem _ mem)) (by omega) pass later)
 
-def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (w : Option Check.Ty)
+def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (w : Option Check.Ty)
     (test : SExpr) (yes : _root_.Surface.Block) (no : SExpr) (s : Span) (σ : Ty) : Prop :=
   ∀ {v z rows sites last},
     (Check.exprBodyAt (d+2) (.mk (.if_ test yes (some no)) s) w).run b = .ok (v,z) →
     Chain (.mk (.if_ test yes (some no)) s) rows.toList (s::sites.toList) last →
     ∀ h : Schedule d b rows sites last w v z,
-      RowChildren h c Γ σ 0 999 (n-1) ∧ TailChildren h c Γ σ 1 (n-1) no 999
+      RowChildren h c Γ σ 0 depth (n-1) ∧ TailChildren h c Γ σ 1 (n-1) no depth
 
-theorem rhsIf (fresh : c.met = none)
+theorem rhsIf {depth : Nat} (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.if_ test yes (some no)) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.if_ test yes (some no)) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.if_ test yes (some no)) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : Inputs { c with met := mark } Γ (n-charge c s) (d-4) b w test yes no s σ) :
+    (children : Inputs depth { c with met := mark } Γ (n-charge c s) (d-4) b w test yes no s σ) :
     ∃ x, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.if_ test yes (some no)) s) =
       .ok ⟨σ,x⟩ := by
   obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
@@ -224,7 +224,8 @@ theorem rhsIf (fresh : c.met = none)
       | more rest =>
         have cost : charge q s = charge c s := by rw [scanner]; rfl
         rw [← cost]
-        apply translateRow (i := 1000) (j := 0) caller intrinsic pos (markedRead read) skip
+        have room := branchDepth ok
+        apply translateRow (i := depth+1) (j := 0) caller intrinsic pos (markedRead read) skip
           scanner ok one
         intro pass
         obtain ⟨nonempty,_,tail⟩ := headRow (j := 0) pos
@@ -232,6 +233,6 @@ theorem rhsIf (fresh : c.met = none)
         have active := effect.record.trans frame.recording
         exact remaining rest caller intrinsic nonempty tail
           (effect.cur.trans frame.unit) ((exprBodyOwner body).trans frame.owner)
-          (fun _ mem => closeWrites h.join active mem) scanner (by decide) pass later
+          (fun _ mem => closeWrites h.join active mem) scanner (by omega) pass later
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional

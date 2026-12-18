@@ -70,7 +70,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .match_ x arms => MatchRhs.Inputs { c with met := mark } Γ n (d-3) b x arms e.sp w σ
   | .block blk => Nested.Inputs { c with met := mark } Γ (n-1) 998 (d-4) b w blk σ
   | .if_ test yes (some no) =>
-    Conditional.Inputs { c with met := mark } Γ n (d-4) b w test yes no e.sp σ
+    Conditional.Inputs 999 { c with met := mark } Γ n (d-4) b w test yes no e.sp σ
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
