@@ -1986,6 +1986,14 @@ a shadowing specialized entry for ordinary writes. `genericAgreement`
 then excludes the selected action at the generic path span, including
 calls whose type arguments were visited twice.
 
+## Checkpoint 140
+
+`LocalConflict.remaining` eliminates the generic case using
+`genericAgreement`, then extracts the intrinsic veto for both remaining
+forms from the action scan. The control keeps the resolution span in
+each branch. Ordinary path calls and methods still need value-dispatch
+agreement, including branches without a resolution write.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -706,6 +706,22 @@ example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
     sc.st.callables.get? key ≠ some (.action ps t) :=
   fun action => genericAgreement selected input clear action hit
 
+-- The dispatch split has no generic branch and preserves the exact
+-- span whose resolution can conflict with the checker.
+example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    (bad : LocalConflict rs "(step)") (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : BodyLimits.ScanCx, ∃ e pos key,
+      (BodyLimits.Failure.keySite e = some pos ∧
+        sc.resAtRec sc.unit pos = some (.fn key)) ∧
+      (BodyLimits.Failure.inherited sc e = false ∧ ¬
+        ∃ p ts mem loc args s, e = .mk (.call (.mk (.genericPath p ts (some mem)) loc) args) s) := by
+  obtain ⟨sc,_,_,e,pos,_,key,_,_,shape,veto,hit,_⟩ := bad.remaining hc selected passed
+  refine ⟨sc,e,pos,key,⟨?_,hit⟩,veto,?_⟩
+  · rcases shape with ⟨_,_,_,rfl,rfl⟩ | ⟨_,_,_,rfl,rfl⟩ <;> rfl
+  rintro ⟨_,_,_,_,_,_,rfl⟩
+  rcases shape with ⟨_,_,_,eq,_⟩ | ⟨_,_,_,eq,_⟩ <;> cases eq
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2442,6 +2458,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``boundRead, ``LocalConflict.dispatch,
     ``ValueDispatch.generic,
     ``ValueDispatch.exclude, ``genericAgreement,
+    ``LocalConflict.remaining,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

@@ -130,4 +130,36 @@ theorem genericAgreement {rs : BodyLimits.RequestRoots sc.st} {loc ps t}
   | succ i =>
     exact ValueDispatch.generic (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order action
 
+open BodyLimits.Failure (visit inherited CallForm)
+open BodyStmt.Calls (Clear)
+
+/-- A disagreement requires either an ordinary path or a receiver.
+In both cases the action scan has excluded intrinsic dispatch. -/
+theorem LocalConflict.remaining {name : String} {g : Graph} {model : String}
+    {rs : BodyLimits.RequestRoots st} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : ScanCx, sc.st = st ∧ ∃ n e pos args key ps t,
+      ((∃ p loc s, e = .mk (.call (.mk (.path p) loc) args) s ∧ pos = p.span) ∨
+       (∃ x f s, e = .mk (.method x f args) s ∧ pos = f.span)) ∧
+      inherited sc e = false ∧ sc.resAtRec sc.unit pos = some (.fn key) ∧
+      sc.st.callables.get? key = some (.action ps t) ∧ Clear sc pos ∧
+      ProbedValue sc e ∧ visit 1000 sc (n+2) (.action e) = .ok () := by
+  obtain ⟨sc,state,n,e,pos,recv,args,key,ps,t,site,hit,sig,clear,input,scan⟩ :=
+    bad.dispatch hc selected passed
+  subst st
+  refine ⟨sc,rfl,n,e,pos,args,key,ps,t,?_,?_,hit,sig,clear,input,scan⟩
+  · cases site with
+    | method => exact .inr ⟨_,_,_,rfl,rfl⟩
+    | direct => exact .inl ⟨_,_,_,rfl,rfl⟩
+    | generic => exact False.elim (genericAgreement selected input clear sig hit)
+  obtain ⟨loc,form⟩ : ∃ loc, CallForm e loc recv args := by
+    cases site <;> exact ⟨_,by constructor⟩
+  rcases form.dispatch (c := sc) (d := 999) (n := n+1) with ⟨clean,_⟩ | ⟨_,_,_,fail⟩
+  · have read : resolved sc pos = some (.fn key) := hit
+    exact Bool.eq_false_iff.mpr fun veto =>
+      clean pos ⟨by cases site <;> rfl,.inr ⟨by rw [read]; rfl,veto⟩⟩
+  rw [fail] at scan
+  contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
