@@ -1015,6 +1015,79 @@ theorem formula {α : Type} {work : SExpr → M α} {x : α} {k : Focus}
     registeredBodies (bodies.table idx.2.2.2)
   exact inUnit run (fun step => inside idx (formulaTail plain calls hit) step)
 
+private theorem qualifyState {p : _root_.Surface.Path} {name : String}
+    (run : (Check.qualify p).run b = .ok (name,z)) : z = b := by
+  simp only [Check.qualify,Check.scopedPath,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,pure_bind] at run
+  repeat' first | split at run
+                | simp only [StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at run
+                | (cases run; rfl)
+
+private theorem resolution {r : Check.Res} {pos : Span}
+    (run : (Check.noteRes pos r).run b = .ok ((),z)) :
+    CommittedInterval (policy j sp) b z := by
+  refine .checked run ?_
+  intro x t hit
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at hit
+  repeat' first | split at hit | (cases hit; rfl)
+
+/-- A fairness path records the resolved name before re-entering the
+registered body. Only the tail check needs the smaller fuel hypothesis. -/
+theorem fairnessPath {k : Focus} {p : _root_.Surface.Path} {pos : Span}
+    {state : Check.Ty} {depth : Nat} (plain : k.key.owner = none)
+    (bodies : Registry.RegisteredBodySupport k st) (idx : Registry.Indexed st b)
+    (run : (Check.fairnessInAt (i+1) (.mk (.path p) pos) state depth).run b = .ok ((),z))
+    (child : ∀ {s t x}, Registry.Indexed st s → Good (⟨k.key,Mode.ofState s⟩ : Focus) x →
+      (Check.fairnessInAt i x state (depth+1)).run s = .ok ((),t) →
+      CommittedInterval (policy k.key.unit k.key.span) s t) :
+    CommittedInterval (policy k.key.unit k.key.span) b z := by
+  rw [Check.fairnessInAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  split at run
+  · contradiction
+  obtain ⟨name,_,read,rest⟩ := bindRun run
+  cases qualifyState read
+  obtain ⟨⟨⟩,t,stamp,next⟩ := bindRun rest
+  refine .seq (resolution stamp) ?_
+  have after := Registry.Safe.noteRes _ _ idx stamp
+  simp only [StateT.run_bind,StateT.run_get,pure_bind] at next
+  split at next
+  · rename_i item unit hit
+    exact formula (work := fun x => Check.fairnessInAt i x state (depth+1))
+      plain bodies after hit next (fun known support ok => child known support ok)
+  · contradiction
+
+/-- A temporal path either returns a predicate result without executing
+its definition, or descends through a registered formula. -/
+theorem temporalPath {k : Focus} {p : _root_.Surface.Path} {pos : Span}
+    {state : Check.Ty} {depth : Nat} {around changes result} (plain : k.key.owner = none)
+    (bodies : Registry.RegisteredBodySupport k st) (idx : Registry.Indexed st b)
+    (run : (Check.temporalAt (i+1) (.mk (.path p) pos) state depth around changes).run b =
+      .ok (result,z))
+    (temporal : ∀ {s t x}, Registry.Indexed st s → Good (⟨k.key,Mode.ofState s⟩ : Focus) x →
+      (Check.temporalAt i x state (depth+1) around changes).run s = .ok (result,t) →
+      CommittedInterval (policy k.key.unit k.key.span) s t)
+    (fair : ∀ {s t x}, Registry.Indexed st s → Good (⟨k.key,Mode.ofState s⟩ : Focus) x →
+      (Check.fairAt i x state (depth+1)).run s = .ok (result,t) →
+      CommittedInterval (policy k.key.unit k.key.span) s t) :
+    CommittedInterval (policy k.key.unit k.key.span) b z := by
+  rw [Check.temporalAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  split at run
+  · contradiction
+  simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨name,_⟩,read,next⟩ := bindResult run
+  cases qualifyState read
+  split at next
+  · repeat' first | split at next | contradiction | (cases next; exact .empty)
+  · rename_i item unit hit
+    exact formula (work := fun x => Check.temporalAt i x state (depth+1) around changes)
+      plain bodies idx hit next (fun known support ok => temporal known support ok)
+  · rename_i item unit hit
+    exact formula (work := fun x => Check.fairAt i x state (depth+1))
+      plain bodies idx hit next (fun known support ok => fair known support ok)
+  · contradiction
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

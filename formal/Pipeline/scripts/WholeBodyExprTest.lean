@@ -353,6 +353,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.visitIndex, ``Registry.blockIndex, ``Ordinary.blockInputs,
     ``Ordinary.modelInputs, ``Ordinary.formulaTail, ``Ordinary.inUnit,
     ``Ordinary.formula,
+    ``Ordinary.fairnessPath, ``Ordinary.temporalPath,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

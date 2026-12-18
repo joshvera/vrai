@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 104
+# F0019 expression induction, #440 checkpoint 105
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 105, formula paths
+
+`Ordinary.fairnessPath` follows the successful `fairnessInAt`
+path branch through qualification and `noteRes`. The name recording
+preserves both ordinary observations. The child sees the registry
+after that recording and the unit supplied by the formula lookup.
+
+`Ordinary.temporalPath` handles a successful `temporalAt` path.
+A predicate signature returns a result without executing the function.
+A temporal or fairness registration enters the corresponding tail at
+one less fuel. Both path proofs take the recursive interval for that
+tail as an induction hypothesis. There are 21 open obligations.
 
 ### Checkpoint 104, recording support during model lowering
 
