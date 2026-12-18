@@ -415,8 +415,21 @@ when model settings resolve direct or generic callables, including
 behavior and action lists. The control resolves fairness in an imported
 spec at the same offsets as a header call, then moves it into the same
 unit and checks both the resolution clash and the rejected occurrence.
-Applying this invariant throughout recursive formula checks and the
-complete lowering pass remains open.
+
+The same model traversal now protects either an unwritten expression
+site or the signature at a header site. It switches to the formula's
+unit on each recursive call. For weak and strong fairness the positional
+action argument supplies the recorded path, even when the call also
+has a changes clause. `Lookup.headerSignature` composes this result
+with the late drain. In particular `Lookup.noField` and `Lookup.noMethod`
+exclude missing signature records at these header occurrences without
+a premise about the entry in the final resolution table.
+
+The two-file control checks a temporal property that calls a fairness
+formula and a spec that checks fairness directly. The nested action and
+the entry file's endpoint occupy the same offsets in different units.
+Both names survive lowering and root selection. Changing the nested
+action to a missing name fails at the action path in the imported file.
 
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without

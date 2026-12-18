@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyEndpointOrigin
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointSigned
+import Pipeline.Surface.Tr.Whole.Records.BodyModelGuard
 
 /-! F0019, #440. A signature lookup performed in an endpoint can
 precede ordinary registration. Carry the available function names
@@ -16,23 +16,14 @@ local notation "Tracks" => Keeps (Frame r)
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 
-theorem Safe.ty a : Tracks (Check.ty a) := by
-  exact (step checkDepth).tyAt a
-
 theorem Safe.namedType a : Tracks (Check.namedType a) := by
   exact (step checkDepth).namedTypeAt a
-
-theorem Safe.expr a b : Tracks (Check.expr a b) := by
-  exact (step checkDepth).exprAt a b
 
 theorem Safe.constTy a b : Tracks (Check.constTy a b) := by
   exact (step checkDepth).constTyAt a b
 
 theorem Safe.collect {f : M Unit} (h : Tracks f) : Tracks (Check.collect f) := by
   unfold Check.collect; signature_effect
-
-theorem Safe.pushType a : Tracks (Check.pushType a) := by
-  unfold Check.pushType; signature_effect
 
 theorem Safe.modelHasInductive : Tracks (Check.modelHasInductive) := by
   unfold Check.modelHasInductive; signature_effect

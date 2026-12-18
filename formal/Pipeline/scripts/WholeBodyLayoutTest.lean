@@ -347,6 +347,68 @@ open _root_.Surface in
     | throw <| IO.userError "accepted a spec path at a header name in the same file"
   IO.println "Checked imported fairness and endpoint names at equal offsets and rejected a same-unit alias"
 
+  let pathAt (name : String) (atPos : Nat) : _root_.Surface.Expr :=
+    let span : Span := ⟨atPos,atPos+name.length⟩
+    .mk (.path ⟨[⟨name,span.lo,span.hi⟩],span⟩) span
+  let stateRow : _root_.Surface.StructItem := ⟨⟨"State",218,223⟩,[],[],[],⟨211,226⟩⟩
+  let initAct := {lo with
+    name := ⟨"boot",62,66⟩, kind := .action, ret := named "State" 69,
+    body := .mk [] (.mk (.struct ⟨[⟨"State",76,81⟩],⟨76,81⟩⟩ [] [] none) ⟨76,83⟩)
+      ⟨75,84⟩, span := ⟨55,84⟩}
+  let nextAct := {initAct with
+    name := ⟨"go",90,92⟩, params := [.mk ⟨"s",93,94⟩ (named "State" 96) ⟨93,101⟩],
+    ret := named "State" 104, body := .mk [] (pathAt "s" 110) ⟨108,113⟩, span := ⟨85,113⟩}
+  let temporal (target : String) := {law with
+    name := ⟨"law",122,125⟩, ret := named "Temporal" 129,
+    body := .mk [] (.mk (.call (pathAt "always" 140)
+      [.mk none (.mk (.call (pathAt target 147) []) ⟨147,151⟩)]) ⟨140,152⟩) ⟨138,154⟩,
+    span := ⟨119,154⟩}
+  let rules : _root_.Surface.SpecItem := ⟨⟨"S",160,161⟩,
+    [.set ⟨"init",164,168⟩ (pathAt "boot" 171) ⟨164,176⟩,
+     .set ⟨"next",178,182⟩ (pathAt "go" 185) ⟨178,188⟩,
+     .set ⟨"fairness",190,198⟩ (pathAt "wf" 201) ⟨190,204⟩],⟨155,206⟩⟩
+  let moduleName : _root_.Surface.Ident := ⟨"leaf",52,56⟩
+  let useLeaf := _root_.Surface.Item.use ⟨⟨[],moduleName,moduleName.span⟩,none,.path,[],⟨48,57⟩⟩
+  let scenario (op action : String) (property : Bool) (target := "wf") : Graph :=
+    let wf := {fair with
+      name := ⟨"wf",3,5⟩, ret := named "Fairness" 8,
+      body := .mk [] (.mk (.call (pathAt op 18) [.mk none (pathAt action 32)]) ⟨18,35⟩)
+        ⟨17,36⟩, span := ⟨0,36⟩}
+    let entries : List _root_.Surface.ModelEntry :=
+      [.spec ⟨[⟨"leaf",76,80⟩,⟨"S",82,83⟩],⟨76,83⟩⟩ ⟨71,84⟩] ++
+      if property then [.set ⟨"properties",86,96⟩
+        (.mk (.path ⟨[⟨"leaf",99,103⟩,⟨"law",105,108⟩],⟨99,108⟩⟩) ⟨99,108⟩) ⟨86,109⟩] else []
+    ⟨"main.spock","",["demo"],[],
+      [⟨"main.spock",none,⟨[.fn lo,.fn row,useLeaf,.model ⟨⟨"demo",64,68⟩,none,entries,⟨58,111⟩⟩]⟩⟩,
+       ⟨"leaf.spock",some "leaf",⟨[.fn wf,.fn initAct,.fn nextAct,.fn (temporal target),.spec rules,.struct stateRow]⟩⟩]⟩
+  for (op,property) in [("weakly_fair",true),("strongly_fair",false)] do
+    let (info,final) ← IO.ofExcept ((Check.checkModelInfo (scenario op "go" property) "demo" true false)
+      |>.mapError (·.msg))
+    let .ok roots := BodyLimits.roots final
+      | throw <| IO.userError s!"{op} failed selection after lowering"
+    unless roots.initial.key == "leaf::boot" && roots.next.key == "leaf::go" &&
+        info.properties == (if property then ["leaf::law"] else []) do
+      throw <| IO.userError s!"{op} did not use the imported spec and expected properties"
+    let some (.fn "leaf::go") := final.resAt.get? (1,32,34)
+      | throw <| IO.userError s!"{op} missed the nested action"
+    let some (.fn "leaf::wf") := final.resAt.get? (1,201,203)
+      | throw <| IO.userError s!"{op} missed the spec fairness path"
+    let some (.fn "lo") := final.resAt.get? (0,32,34)
+      | throw <| IO.userError s!"{op} displaced the header name in the entry unit"
+    let some (.fn [] .int) := final.callables.get? "lo"
+      | throw <| IO.userError s!"{op} lost the header's signature"
+    let .error bad := Check.checkModel (scenario op "no" property) "demo" true
+      | throw <| IO.userError s!"{op} accepted an absent action"
+    unless bad.file == some "leaf.spock" && bad.span == ref.sp &&
+        bad.msg == "no isn't an action of `self` alone" do
+      throw <| IO.userError s!"{op} failed before the action lookup: {bad.msg}"
+  let .error nested := Check.checkModel (scenario "weakly_fair" "go" true "xx") "demo" true
+    | throw <| IO.userError "accepted a missing formula under always"
+  unless nested.file == some "leaf.spock" && nested.span == ⟨147,151⟩ &&
+      nested.msg == "xx isn't a temporal formula" do
+    throw <| IO.userError s!"failed before entering the temporal body: {nested.msg}"
+  IO.println "Checked nested temporal and fairness paths through model lowering and retained the header signature"
+
   for firstAction in [true,false] do
     let pair := if firstAction then [move,row] else [row,move]
     let main := headers ((lo :: pair ++ [law]).map _root_.Surface.Item.fn)
@@ -2259,6 +2321,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Lookup.Guard.callable,
     ``NamedDispatch.HeaderName.Lookup.Guard.behavior,
     ``NamedDispatch.HeaderName.Lookup.Guard.actionsOf,
+    ``BodyRecords.modelFairness, ``BodyRecords.modelTemporal, ``BodyRecords.modelLowering,
+    ``NamedDispatch.HeaderName.Lookup.lowered, ``NamedDispatch.HeaderName.Lookup.headerSignature,
+    ``NamedDispatch.HeaderName.Lookup.noMember, ``NamedDispatch.HeaderName.Lookup.noField,
+    ``NamedDispatch.HeaderName.Lookup.noMethod,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
