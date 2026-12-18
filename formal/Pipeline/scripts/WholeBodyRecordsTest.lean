@@ -1513,6 +1513,23 @@ example {u sp resolver info settings spec rs e} {s t : Check.St} (h : ModelInput
   obtain ⟨same,values⟩ := modelEntries h run
   exact ⟨same,Good.lookup (k := "properties") values _ lookup⟩
 
+-- Each behavior branch supplies the state type written by the checker.
+open BodyHistory.Slots in
+example {u j sp name rs} {settings : BodyHistory.Slots.Entries} {choice : SpecChoice}
+    {noSt : Bool} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) settings)
+    (selected : Good ((ordinaryName u sp).home j) choice)
+    (run : (do
+      let (_,_,ty) ← match choice with
+        | some (ss,unit,item) => Check.inUnit unit (Check.behavior ss "spec" item.name)
+        | none => if noSt then Check.noStates settings rs else Check.behavior settings "model" name
+      modify fun s => {s with stateTy := some ty} : Check.M Unit).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have checked := modelBehaviorChoice (rs := rs) (name := name) (noSt := noSt)
+    (next := fun (_,_,ty) => modify fun s => {s with stateTy := some ty}) src selected
+    (fun x => modelStateType x.2.2)
+  exact (checked.preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3311,6 +3328,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelChecks,
     ``modelSelectSpec,
     ``modelEntries,
+    ``modelBehaviorChoice, ``modelStateType,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

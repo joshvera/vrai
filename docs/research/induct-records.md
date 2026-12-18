@@ -2401,6 +2401,10 @@ The checker rejects conflicting inline init, next or fairness settings when a sp
 
 The read-only loop argument now covers both specification and model accumulators. The model proof follows lowerModel false, which rejects a contracts setting before the private resolver runs. It derives support at unit zero for the actual accumulated entries. The control obtains the properties expression by lookup in those entries.
 
+## Checkpoint 202
+
+modelBehaviorChoice composes each successful behavior branch with the same continuation. The spec branch uses settings at the returned unit, the local branch uses model settings and the assumptions-only branch invokes noStates. The control passes the actual returned type to modelStateType in all three cases.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

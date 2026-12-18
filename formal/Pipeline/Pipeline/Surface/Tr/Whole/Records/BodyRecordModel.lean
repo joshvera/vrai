@@ -957,7 +957,7 @@ private theorem checkContinuation (run : work.run s = .ok (x,t))
     (checked : ModelCheck u sp j work) : ModelInputs u sp t j :=
   checked.preserve run nd h
 
--- Saving a refinement and setting the expected result leave all
+-- Updating refinement, state type or expectation metadata leaves the
 -- registration, source and recording fields definitionally unchanged.
 local macro "model_update" : tactic => `(tactic| (
   apply modelValidation
@@ -1156,5 +1156,29 @@ theorem modelEntries {resolver out} (h : ModelInputs u sp s)
   all_goals repeat' first | split at one | contradiction
   all_goals cases one
   all_goals first | exact ⟨rfl,good⟩ | exact ⟨rfl,Good.append good (Good.cons ⟨trivial,entry⟩ Good.nil)⟩
+
+/-- The selected spec owns both behavior actions. With no spec, the
+checker uses the model's actions or its assumptions-only branch. -/
+theorem modelBehaviorChoice {settings : Slots.Entries} {choice : SpecChoice}
+    {rs : List Refinement} {name : Ident} {noSt : Bool}
+    {next : String × String × Check.Ty → M α}
+    (src : Good ((ordinaryName u sp).home j) settings)
+    (selected : Good ((ordinaryName u sp).home j) choice)
+    (after : ∀ x, ModelCheck u sp j (next x)) :
+    ModelCheck u sp j (match choice with
+      | some (ss,unit,item) => Check.inUnit unit (Check.behavior ss "spec" item.name) >>= next
+      | none => if noSt then Check.noStates settings rs >>= next
+        else Check.behavior settings "model" name >>= next) := by
+  rcases choice with _ | ⟨ss,unit,item⟩
+  · apply modelIf
+    · exact ModelCheck.bind (modelValidation (Pass.Safe.noStates _ _) (modelNoStates _ _)) after
+    exact ModelCheck.bind (modelValidation (Pass.Safe.behavior _ _ _) (modelBehavior _ _ src)) after
+  have values : Good ((ordinaryName u sp).home unit) ss := selected.unsome.1
+  exact ModelCheck.bind (ModelCheck.inUnit (modelValidation (Pass.Safe.behavior _ _ _)
+    (modelBehavior "spec" item.name values))) after
+
+theorem modelStateType (ty : Check.Ty) :
+    ModelCheck u sp j (modify fun s => {s with stateTy := some ty}) := by
+  model_update
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
