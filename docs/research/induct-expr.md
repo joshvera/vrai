@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 297
+# F0019 expression induction, #440 checkpoint 298
 
 ## Interface change request, unmarked nested Nat returns
 
@@ -430,6 +430,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 298, index keys and sequence results
+
+`VisitPath.indexDigits` relates the key's result layout to the
+index domain through the expected-type check. `VisitPath.seqDigits`
+uses the scope after the optional filter for the recording, while
+the scanner visits the value before the filter. Both use the
+expected-type scan recovered from the parent.
+
+The expression audit covers 1,019 declarations. Argument slots and
+literal set members remain in `bitDigits`. The count stays at 15.
 
 ### Checkpoint 297, direct bit-vector literals in match arms
 

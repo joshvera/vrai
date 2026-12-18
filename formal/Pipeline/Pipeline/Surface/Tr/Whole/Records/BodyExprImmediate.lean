@@ -60,4 +60,44 @@ theorem VisitPath.armDigits {arms target p u m hint fuel}
   · have owner := ((Lexical.step d).patternAt _ _ _ _ ⟨rfl,rfl⟩ pat).owner
     exact owner.trans (pre.restore.2.2.1.trans ((exprPreserves child).2.2.1.trans path.owner))
 
+/-- The key has the domain layout after expectedV, even if the
+intrinsic result needed a coercion. -/
+theorem VisitPath.indexDigits {t k}
+    (path : ValuePath rs c (d+3) b (.mk (.index x e) sp) w (n+1))
+    (selected : BodyLimits.roots st = .ok rs) (trace : ScanTrace rs c)
+    (base : (Check.exprAt d x none).run b = .ok (y,a))
+    (dom : Domain t y.ty k) (layout : Front.lay st Front.layDepth k = some τ)
+    (run : (Check.exprAt d e (some k)).run a = .ok (v,z))
+    (lit : BVLiteral τ e) : FitsLiteral τ e := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨_,seen⟩ := trace.composite path (by intro h; cases h)
+  obtain ⟨_,arg⟩ := ScanTrace.indexScan seen
+  obtain ⟨_,_,_,_,checkedKey⟩ := traceExpr run
+  obtain ⟨_,cur,owner,_⟩ := exprPreserves base
+  exact lit.scanned ((path.anchored.indexKey base dom).immediateLayout checked selected
+    (cur.trans (path.facts selected).caller) (owner.trans path.owner) run
+    (checkedKey.expectedLayout.trans layout)) arg
+
+/-- With no binders the scanner reaches the value before the filter.
+The checker reaches it after the filter in the newly entered scope. -/
+theorem VisitPath.seqDigits {filter u}
+    (path : ValuePath rs c (d+3) b (.mk (.seqOf e [] filter) sp) w (n+3))
+    (selected : BodyLimits.roots st = .ok rs) (trace : ScanTrace rs c)
+    (enter : Check.enter.run b = .ok ((),a)) (guard : FilterRun d a filter u)
+    (run : (Check.exprAt d e (seqWant w)).run u = .ok (v,z))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (lit : BVLiteral τ e) : FitsLiteral τ e := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨_,seen⟩ := trace.composite path (by intro h; cases h)
+  obtain ⟨_,_,arg⟩ := ScanTrace.seqLeafScan seen
+  have address : u.cur = c.unit ∧ u.within = some c.key := by
+    cases enter
+    cases guard with
+    | absent => exact ⟨(path.facts selected).caller,path.owner⟩
+    | present test =>
+      obtain ⟨_,cur,owner,_⟩ := exprPreserves test
+      exact ⟨cur.trans (path.facts selected).caller,owner.trans path.owner⟩
+  have site := (path.anchored.seqValue enter guard).scope (child := c) rfl
+  exact lit.scanned (site.immediateLayout checked selected address.1 address.2 run layout) arg
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
