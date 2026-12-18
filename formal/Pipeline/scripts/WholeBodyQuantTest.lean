@@ -17,6 +17,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1350,6 +1351,50 @@ theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
   exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
 
 end GeneratedStamp
+
+section ConditionalWrites
+open BodyHistory.RecordingFrame BodyHistory.Slots BodyLayout.Conditions
+
+/-- A generated chain may stamp the protected span itself. Its checks
+write to the instance table, preserving both ordinary lookups. -/
+theorem generatedConditional {u : Nat} {sp : Span} {s t : Check.St} {key : String}
+    {first vs last v}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,u,some key,true,false⟩ s)
+    (run : (close #[sp] first vs last).run s = .ok (v,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+      wantSlot ⟨u,none,sp,none,none⟩ t = wantSlot ⟨u,none,sp,none,none⟩ s := by
+  let r : Address := ⟨u,none,sp,none,none⟩
+  let k : Focus := ⟨r,u,some key,true,false⟩
+  have src : Good k #[sp] := by
+    intro _ _ live
+    have collision : some key = none := live.2
+    contradiction
+  have ty := Walks.conditionalClose (typeValues (r := r) rfl) src run start
+  have dest := Walks.conditionalClose (wantValues r) src run start
+  exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
+
+/-- The same nested span really is written in an ordinary Boolean chain.
+Dropping separation from the stamp rule would lose this distinction. -/
+theorem ordinaryConditionalCollision {sp : Span} {s t : Check.St} {v : Check.V}
+    (record : s.record = true) (mono : s.inMono = false) (syn : s.synthetic = false)
+    (run : (close #[sp] none #[some {ty := .bool}, some {ty := .bool}]
+      {ty := .bool}).run s = .ok (v,t)) :
+    ordinarySlot s.cur sp t = some .bool := by
+  unfold close at run
+  obtain ⟨ty,m,join,writes⟩ := BodyHistory.bindRun run
+  change Except.ok (Check.Ty.bool,s) = _ at join
+  cases join
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at writes
+  simp only [record,↓reduceIte] at writes
+  obtain ⟨_,_,stamp,done⟩ := BodyHistory.bindRun writes
+  rw [← Array.forIn_toList] at stamp
+  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,StateT.run_set,pure_bind,mono,syn,Bool.false_or,Bool.false_eq_true,↓reduceIte] at stamp
+  cases stamp
+  cases done
+  simp [ordinarySlot]
+
+end ConditionalWrites
 
 open BodyHistory.RecordingFrame in
 /-- After the intrinsic probe, a fixed width skips the expected call.
@@ -2895,6 +2940,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.conditionalSources, ``BodyHistory.RecordingFrame.Walks.conditionalClose,
+    ``generatedConditional, ``ordinaryConditionalCollision,
     ``BodyHistory.RecordingFrame.Walks.expectedInt, ``literalProbeInterval,
     ``BodyHistory.RecordingFrame.typeValues, ``BodyHistory.RecordingFrame.Walks.exprInnerAt,
     ``BodyHistory.RecordingFrame.Walks.exprAt, ``wantValues, ``generatedBool,
