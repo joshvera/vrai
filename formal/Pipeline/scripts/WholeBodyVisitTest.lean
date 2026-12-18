@@ -348,6 +348,67 @@ theorem wildcardBudget {c : BodyLimits.ScanCx} {d : Nat} {x : Expr} {s pos outer
       | throw <| IO.userError "an ordinary or specialized clean slot should cover the choice"
   IO.println "Checked choice binder budgets, layout, recording owner and domain visit"
 
+/-- The type dispatch and the domain step each consume one unit per set
+layer, including the final Bool. The failure belongs to the binder. -/
+theorem typedBudget {c : BodyLimits.ScanCx} {d : Nat} {te : TypeExpr} {pos outer : Span}
+    (read : c.patTyRec c.unit drawName.sp = some (.set (.set .bool))) :
+    ChildLimit (d+1) (.job c 8 (.action (.mk (.any
+      [.mk drawName (.type te) pos] (.arms [])) outer))) c pos .bodyFuel :=
+  ⟨_,_,.here,.choice (.size (i := 0) (.head _) read rfl)⟩
+
+/-- At seven units the range dispatch succeeds but the lower endpoint
+has no remaining fuel. Its recording owner need not be the caller. -/
+theorem typedEndpoint {c : BodyLimits.ScanCx} {d u : Nat} {te : TypeExpr} {pos outer : Span}
+    {lo hi : String} {e : Expr} {adj : Bool}
+    (read : c.patTyRec c.unit drawName.sp = some (.range lo hi))
+    (hit : c.st.boundExprs.get? lo = some (e,u,adj)) :
+    ChildLimit (d+2) (.job c 7 (.action (.mk (.any
+      [.mk drawName (.type te) pos] (.arms [])) outer))) (endpoint c lo u) e.sp .bodyFuel := by
+  refine ⟨_,_,.down (.control (.rangeValue (i := 0) (fuel := 0) (.head _) read ?_ hit))
+    .here,.value (.spent (Nat.zero_le _))⟩
+  change (lo,0) ∈ (Sizing.interval c 2 lo hi).targets
+  simp only [Sizing.interval,Sizing.next,Sizing.bound,hit,Option.isSome_some,↓reduceIte]
+  exact List.mem_append_left _ (.head _)
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let run := fun (st : Check.St) t te n =>
+    let st := { st with patTy := st.patTy.insert (0,5,6) t }
+    visit 10 { emptyContext with st, key := "choose" } n (.action
+      (.mk (.any [.mk drawName (.type te) ⟨5,102⟩] (.arms [])) ⟨1,110⟩))
+  let bool := TypeExpr.mk (.path ⟨[⟨"Bool",16,20⟩],⟨16,20⟩⟩ []) ⟨16,20⟩
+  let set := fun i (a : TypeExpr) => TypeExpr.mk
+    (.path ⟨[⟨"Set",i,i+3⟩],⟨i,i+3⟩⟩ [a]) ⟨i,a.sp.hi+1⟩
+  let sets := run start (.set (.set .bool)) (set 8 (set 12 bool))
+  let .error ⟨.limit .bodyFuel,0,"choose",⟨5,102⟩,_⟩ := sets 8
+    | throw <| IO.userError "a nested set should need six units after binder dispatch"
+  let .ok () := sets 9 | throw <| IO.userError "a nested set should fit at nine units"
+  let tuple := fun count => run start (.tuple (List.replicate count .bool))
+    (.mk (.tuple (List.replicate count bool)) ⟨8,100⟩) 10
+  let .ok () := tuple 12 | throw <| IO.userError "a product of exactly 4096 should fit"
+  let .error ⟨.limit .productSize,0,"choose",⟨5,102⟩,_⟩ := tuple 13
+    | throw <| IO.userError "a product of 8192 should exceed the cutoff"
+  let int := TypeExpr.mk (.path ⟨[⟨"Int",8,11⟩],⟨8,11⟩⟩ []) ⟨8,11⟩
+  let .error ⟨.limit .unenumerableType,0,"choose",⟨5,102⟩,_⟩ := run start .int int 10
+    | throw <| IO.userError "Int has a layout but no finite domain"
+  let lo := Expr.mk (.int 0) ⟨8,9⟩
+  let hi := Expr.mk (.int 1) ⟨12,13⟩
+  let range := fun st top => run st (.range "lo" "hi") (.mk (.range lo top true) ⟨8,top.sp.hi⟩)
+  let bounds := fun st => range st hi
+  let lt := { start with boundExprs := start.boundExprs.insert "lo" (lo,1,false)
+                         boundNames := start.boundNames.insert "lo" { start.boundInfo "lo" with owner := "G" } }
+  let both := { lt with boundExprs := lt.boundExprs.insert "hi" (hi,0,false) }
+  let .error ⟨.limit .bodyFuel,1,"G",⟨8,9⟩,_⟩ := bounds both 7
+    | throw <| IO.userError "a failing endpoint should retain its own unit, owner and span"
+  let .ok () := bounds both 8 | throw <| IO.userError "the two bounds should share fuel"
+  let .error ⟨.missingRecord,0,"choose",⟨5,102⟩,_⟩ := bounds lt 8
+    | throw <| IO.userError "an absent upper bound is not a limit"
+  let symbolic := Expr.mk .selfValue ⟨12,16⟩
+  let unknown := { lt with boundExprs := lt.boundExprs.insert "hi" (symbolic,0,false) }
+  let .error ⟨.limit .openEnumeration,0,"choose",⟨5,102⟩,_⟩ := range unknown symbolic 8
+    | throw <| IO.userError "a recorded but unknown upper bound should stop enumeration"
+  IO.println "Checked typed choice fuel, product cutoff and endpoint ownership"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -389,6 +450,7 @@ end Bindings
     ``pickCases, ``inputPass, ``inputFailure, ``ChoiceFault.rejects,
     ``BodyLimits.Failure.singletonRun, ``setRun, ``SetIssue.kinds, ``setPassed, ``setFailed,
     ``typeFailure, ``TypeConflict.excluded, ``wildcardBudget,
+    ``Sizing.accounts, ``typedBudget, ``typedEndpoint,
     ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
