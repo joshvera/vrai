@@ -1089,29 +1089,34 @@ theorem scannedRandom
     (sep.bind x.text) final
   exact ⟨σ,v,r,read,term⟩
 
-private theorem anyDispatch (item : SBinder) :
-    drawSite item = (mapsBinder item).map Prod.snd := by
-  unfold mapsBinder
-  split
-  · rename_i x path pat id kp fn name keys arg vals key pos
-    by_cases same : id.text = "maps" <;>
-      simp [drawSite,BodyLimits.simple,drawArgs,_root_.Surface.Expr.k,guard,same] <;> rfl
-  · rename_i miss
-    obtain ⟨p,dom,pos⟩ := item
-    cases dom with
-    | type => rfl
-    | in_ e =>
-      simp only [drawSite]
-      unfold BodyLimits.simple
-      split
-      · obtain ⟨kind,site⟩ := e
-        simp only [Option.isSome_some,↓reduceIte]
-        unfold drawArgs
-        dsimp only [_root_.Surface.Expr.k]
-        split
-        · exact False.elim (miss _ _ _ _ _ _ _ _ _ _ _ _ rfl)
-        · rfl
-      · rfl
+/-- The translator and the shared scan select the same map draw,
+including both source operands. Argument labels do not affect it. -/
+theorem choiceDispatch {item : SBinder} {keys vals : SExpr} :
+    BodyLimits.Failure.ChoiceMap item keys vals ↔
+      ∃ name, mapsBinder item = some (name,keys,vals) := by
+  constructor
+  · intro shape
+    cases shape with
+    | draw simple maps =>
+      obtain ⟨a,b,c,d,e,pos,rfl⟩ := maps
+      unfold BodyLimits.simple at simple
+      split at simple
+      · exact ⟨_,rfl⟩
+      · contradiction
+  · rintro ⟨name,hit⟩
+    unfold mapsBinder at hit
+    split at hit
+    · rename_i _ _ _ id _ _ _ _ _ _ _ _
+      split at hit
+      · rename_i same
+        cases hit
+        apply BodyLimits.Failure.ChoiceMap.draw rfl
+        obtain ⟨text,sp⟩ := id
+        have eq : text = "maps" := eq_of_beq same
+        subst text
+        exact ⟨_,_,_,_,_,_,rfl⟩
+      · contradiction
+    · contradiction
 
 /-- Source enumeration must account for every concrete key returned
 by closedElems. A symbolic fallback makes no pick requests. -/
@@ -1209,22 +1214,27 @@ theorem scannedAnyChildren {start : St}
     rw [eq,List.zipIdx_append,List.zipIdx_cons,Nat.zero_add]
     exact List.mem_append_right _ (.head _))
   change AnyEntry l _ (budget+1-prior.length) (.mk p dom pos) at entry
-  rw [show budget+1-prior.length = n+2 by omega,AnyEntry,anyDispatch] at entry
+  rw [show budget+1-prior.length = n+2 by omega] at entry
   cases hit : mapsBinder (.mk p dom pos) with
   | none =>
-    rw [hit] at children entry
-    obtain ⟨_,_,_,same,run,child⟩ := entry
+    rw [hit] at children
+    obtain ⟨_,_,_,same,run,child⟩ := entry.2 (by
+      rintro ⟨keys,vals,shape⟩
+      obtain ⟨_,yes⟩ := choiceDispatch.mp shape
+      rw [hit] at yes
+      contradiction)
     exact scannedAnyOrdinary parent here path head same run child children
   | some args =>
     obtain ⟨name,keys,vals⟩ := args
-    rw [hit] at children entry
-    change PickVisits l (BodyStmt.scanCx cx) (n+1) keys vals at entry
+    rw [hit] at children
+    have visits : PickVisits l (BodyStmt.scanCx cx) (n+1) keys vals :=
+      entry.1 keys vals (choiceDispatch.mpr ⟨name,hit⟩)
     obtain ⟨id,pathSp,pat,e,rfl,rfl,rfl⟩ := mapName hit
     obtain ⟨t,b,m,checked,note,write,_⟩ := nameRun head
     obtain ⟨i,v,depth,operand,ty⟩ := domainValue checked
     obtain ⟨frame,kt,vt,u,w,layout,left,right,reads⟩ :=
-      children e t b m i v rfl depth operand ty note write entry.left entry.right
-    exact ⟨kt,vt,u,w,left,right,scannedPicks entry reads,
+      children e t b m i v rfl depth operand ty note write visits.left visits.right
+    exact ⟨kt,vt,u,w,left,right,scannedPicks visits reads,
       fun keep => (afterNote frame note).afterChoice path.separate keep write layout⟩
 
 /-- trAny installs names and temporaries without changing the caller

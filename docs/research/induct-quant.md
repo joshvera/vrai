@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 19, shared choice dispatch
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+uses the shared `choiceRun` equation for arm fuel and indexed binder
+visits. `choiceInputsRun` gives the input at its own index. The
+ordinary branch uses `choiceOrdinary` to recover the singleton domain.
+The map branch and `one_of` use one proof of the closed-pick allowance.
+An `any` binder first pays one unit from its indexed budget.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `choiceDispatch` in both directions. The shared `ChoiceMap`
+judgment and the translator's `mapsBinder` agree on the two operands.
+This replaces the lane's copy of the scanner's map recognizer.
+Positional arguments are a separate checker obligation.
+
+The [control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+swaps a two-key map draw and an ordinary binder. Twelve units cover
+the draw in first position. In second position it needs thirteen.
+The local axiom audit covers 209 results.
+
 ## Checkpoint 18, recording at literal operands
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)

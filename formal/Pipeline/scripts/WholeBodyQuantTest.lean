@@ -166,6 +166,13 @@ private def actionFits (n : Nat) (bs : List SBinder) (body : _root_.Surface.AnyB
       !actionFits 11 [draw false] (.arms []) && actionFits 12 [draw false] (.arms []) do
     throw <| IO.userError "unexpected allowance for closed maps picks"
   IO.println "Verified any arm and closed map allowances"
+  -- The same two binders in opposite orders. Only the indexed cost
+  -- of the closed map draw is tight at twelve units.
+  unless actionFits 12 [draw false,second] (.arms []) &&
+      !actionFits 12 [second,draw false] (.arms []) &&
+      actionFits 13 [second,draw false] (.arms []) do
+    throw <| IO.userError "map draw did not spend the preceding binder's unit"
+  IO.println "Verified indexed choice draw"
 
 private def braces (type : Check.Ty) (n : Nat) : BodyLimits.Result :=
   let c := { ctx with st.tyAt := ctx.st.tyAt.insert (0,9,22) type }
@@ -840,7 +847,7 @@ theorem tupleValueContexts :
     ``quantNil, ``anyBlock, ``anyEmpty, ``noUnion,
     ``noQuantFuel, ``noAnyFuel, ``noPickFuel, ``emptySetElements,
     ``emptyMapEntries, ``armsRun, ``anyBlockRun, ``branchesCons,
-    ``ArmPrefix.advance, ``repeatedArm, ``scannedRandom, ``armScans, ``anyEntries, ``drawVisits,
+    ``ArmPrefix.advance, ``repeatedArm, ``scannedRandom, ``armScans, ``anyEntries, ``choiceDispatch, ``drawVisits,
     ``scannedPicks, ``scannedDraw, ``scannedAnyChildren, ``scannedAny,
     ``AnyPrefix.scanContext, ``armReturn,
     ``anyArms, ``scopeBinders, ``bindersRun, ``bindersCons,

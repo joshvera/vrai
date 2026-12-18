@@ -599,13 +599,14 @@ def ArmScans (d : Nat) (c : Cx) (n : Nat) : AnyBody → Prop
 theorem armScans {body : AnyBody}
     (scan : Scanned (d+1) c n (.action (.mk (.any bs body) sp))) :
     bs.length + 2 ≤ n ∧ ArmScans d c (n-2-bs.length) body := by
-  unfold Scanned at scan
-  obtain ⟨_,_,more⟩ := bindSuccess scan
-  obtain ⟨_,_,tail⟩ := bindSuccess more
-  have cost : n-1-bs.length-1 = n-2-bs.length := by omega
+  obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt scan.actionRoom)
+  change Failure.visit (d+1) _ (n+1) (.action (.mk (.any bs body) sp)) = .ok () at scan
+  rw [Failure.choiceRun] at scan
+  obtain ⟨_,_,tail⟩ := bindSuccess scan
+  have cost : n-bs.length-1 = n+1-2-bs.length := by omega
   cases body with
   | block body =>
-    have last : Scanned d c (n-1-bs.length-1) (.block true body) := tail
+    have last : Scanned d c (n-bs.length-1) (.block true body) := tail
     rw [cost] at last
     refine ⟨?_,last⟩
     cases d with
@@ -616,21 +617,21 @@ theorem armScans {body : AnyBody}
       obtain ⟨_,paid,_⟩ := bindSuccess last
       apply Decidable.byContradiction
       intro tooMany
-      rw [show n-2-bs.length = 0 by omega] at paid
+      rw [show n+1-2-bs.length = 0 by omega] at paid
       contradiction
   | arms es =>
     cases es with
     | nil =>
-      have paid : budget c sp (n-1-bs.length) "any" = .ok () := tail
+      have paid : budget c sp (n-bs.length) "any" = .ok () := tail
       refine ⟨?_,by simp [ArmScans]⟩
       apply Decidable.byContradiction
       intro tooMany
-      rw [show n-1-bs.length = 0 by omega] at paid
+      rw [show n-bs.length = 0 by omega] at paid
       contradiction
     | cons e es =>
       obtain ⟨_,loop,_⟩ := bindSuccess tail
       obtain ⟨_,each⟩ := loopSuccess loop
-        (fun x => Scanned d c (n-1-bs.length-1) (.action x)) (by
+        (fun x => Scanned d c (n-bs.length-1) (.action x)) (by
           intro x y h
           obtain ⟨_,ok,endLoop⟩ := bindSuccess h
           cases endLoop
@@ -647,91 +648,68 @@ structure PickVisits (d : Nat) (c : Cx) (n : Nat) (keys vals : Expr) : Prop wher
   paid : ∀ count, enumeration c keys = .ok (.closed count) →
     count < n-1 ∧ (0 < count → AtTypeScan d c (n-1-count) vals)
 
-def drawArgs (e : Expr) : Option (Expr × Expr) := do
-  let .call (.mk (.path ⟨[id],_⟩) _) [.mk _ d,.mk _ r] := e.k | none
-  guard (id.text == "maps")
-  return (d,r)
-
-def drawSite : Binder → Option (Expr × Expr)
-  | .mk p (.in_ e) _ => if (simple p).isSome then drawArgs e else none
-  | _ => none
-
-/-- The action scan tries a closed or symbolic maps draw before it
-checks an ordinary singleton domain. -/
-def AnyEntry (d : Nat) (c : Cx) (n : Nat) (item : Binder) : Prop :=
-  match drawSite item with
-  | some (l,r) => PickVisits d c (n-1) l r
-  | none => ∃ (a : ScanCx) (v : ValueVisit) (done : Bool), a.toCx = c ∧
-      domains v a n .set [item] = .ok done ∧
-      ∀ j e, v a j e = .ok () → Scanned d c j (.value e)
-
-theorem anyEntries {body : AnyBody}
-    (scan : Scanned (d+1) c (n+1) (.action (.mk (.any bs body) sp))) :
-    ∀ pair ∈ bs.zipIdx, AnyEntry d c (n-pair.2) pair.1 := by
-  unfold Scanned at scan
-  obtain ⟨_,_,more⟩ := bindSuccess scan
-  obtain ⟨_,loop,_⟩ := bindSuccess more
-  refine (loopSuccess loop _ ?_).2
-  rintro ⟨⟨p,dom,pos⟩,i⟩ y head
-  change AnyEntry d c (n-i) (.mk p dom pos) ∧ _
-  dsimp only at head
-  unfold AnyEntry
-  cases dom <;> cases simpleName : (simple p).isSome <;>
-    simp only [drawSite,simpleName,Bool.false_eq_true,↓reduceIte] at head ⊢
-  case' in_.true e =>
-    split at head
-    · rename_i keys vals hit
-      change drawArgs e = some (keys,vals) at hit
-      rw [hit]
-      obtain ⟨_,pick,tail⟩ := bindSuccess head
-      cases tail
-      obtain ⟨_,left,more⟩ := bindSuccess pick
-      obtain ⟨_,right,last⟩ := bindSuccess more
-      refine ⟨⟨left,right,?_⟩,rfl⟩
-      intro count found
-      erw [found] at last
-      obtain ⟨_,room,checked⟩ := bindSuccess last
-      have positive : 0 < n-i-1-1-count := by
-        apply Nat.pos_of_ne_zero
-        intro eq
-        erw [eq] at room
-        contradiction
-      refine ⟨by omega,?_⟩
-      intro nonempty
-      simp only [nonempty,↓reduceIte] at checked
-      exact checked
-    case' h_2 miss =>
-      have no : drawArgs e = none := by
-        cases h : drawArgs e with
-        | none => rfl
-        | some pair => exact False.elim (miss _ _ h)
-      rw [no]
-  all_goals
-    obtain ⟨_,entry,done⟩ := bindSuccess head
-    cases done
-    exact ⟨⟨_,_,_,rfl,entry,fun _ _ h => h⟩,rfl⟩
-
-/-- A statement draw uses the block scanner's depth. Unlike an any
-binder, one_of passes its entire remaining allowance to the draw. -/
-theorem drawVisits {keys vals : Expr} (scan : PicksScan c n keys vals) :
-    PickVisits 1000 c n keys vals := by
-  unfold PicksScan at scan
+/-- The same map draw runs in a choice binder and in a one_of let.
+The caller supplies the fuel after paying for its own dispatch. -/
+private theorem pickSuccess {a : ScanCx} {keys vals : Expr}
+    (scan : Failure.mapPicks d a n keys vals = .ok ()) :
+    Failure.visit d a (n-1) (.value keys) = .ok () ∧
+    Failure.visit d a (n-1) (.value vals) = .ok () ∧
+    ∀ count, enumeration a keys = .ok (.closed count) →
+      count < n-1 ∧ (0 < count → Failure.expected d a (n-1-count) vals = .ok ()) := by
+  rw [Failure.picksRun] at scan
   obtain ⟨_,left,more⟩ := bindSuccess scan
   obtain ⟨_,right,last⟩ := bindSuccess more
   refine ⟨left,right,?_⟩
   intro count found
-  erw [found] at last
+  rw [found] at last
   obtain ⟨_,room,checked⟩ := bindSuccess last
   have positive : 0 < n-1-count := by
     apply Nat.pos_of_ne_zero
     intro eq
-    erw [eq] at room
+    rw [eq] at room
     contradiction
   refine ⟨by omega,?_⟩
   intro nonempty
   simp only [nonempty,↓reduceIte] at checked
   exact checked
 
+/-- The shared choice judgment distinguishes a simple map draw from
+an ordinary domain. Both branches use the indexed allowance. -/
+def AnyEntry (d : Nat) (c : Cx) (n : Nat) (item : Binder) : Prop :=
+  (∀ keys vals, Failure.ChoiceMap item keys vals → PickVisits d c (n-1) keys vals) ∧
+  ((¬ ∃ keys vals, Failure.ChoiceMap item keys vals) →
+    ∃ (a : ScanCx) (v : ValueVisit) (done : Bool), a.toCx = c ∧
+      domains v a n .set [item] = .ok done ∧
+      ∀ j e, v a j e = .ok () → Scanned d c j (.value e))
+
+theorem anyEntries {body : AnyBody}
+    (scan : Scanned (d+1) c (n+1) (.action (.mk (.any bs body) sp))) :
+    ∀ pair ∈ bs.zipIdx, AnyEntry d c (n-pair.2) pair.1 := by
+  change Failure.visit (d+1) _ (n+1) (.action (.mk (.any bs body) sp)) = .ok () at scan
+  rw [Failure.choiceRun,Failure.choiceInputsRun] at scan
+  obtain ⟨_,inputs,_⟩ := bindSuccess scan
+  obtain ⟨_,loop,_⟩ := bindSuccess inputs
+  refine (loopSuccess loop _ ?_).2
+  rintro ⟨item,i⟩ y head
+  dsimp only at head
+  obtain ⟨_,entry,done⟩ := bindSuccess head
+  cases done
+  refine ⟨⟨?_,?_⟩,rfl⟩
+  · intro keys vals shape
+    rw [shape.run] at entry
+    obtain ⟨left,right,paid⟩ := pickSuccess entry
+    exact ⟨left,right,paid⟩
+  · intro plain
+    rw [Failure.choiceOrdinary plain] at entry
+    obtain ⟨_,domain,_⟩ := bindSuccess entry
+    exact ⟨_,_,_,rfl,domain,fun _ _ h => h⟩
+
+/-- The statement scanner supplies the entire remaining allowance. -/
+theorem drawVisits {keys vals : Expr} (scan : PicksScan c n keys vals) :
+    PickVisits 1000 c n keys vals := by
+  change Failure.mapPicks 1000 _ n keys vals = .ok () at scan
+  obtain ⟨left,right,paid⟩ := pickSuccess scan
+  exact ⟨left,right,paid⟩
 
 /-- Literal loops charge an additional unit at each source index.
 Repeated expressions or pairs still have different positions. -/
