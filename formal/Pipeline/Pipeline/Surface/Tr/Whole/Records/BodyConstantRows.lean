@@ -59,12 +59,15 @@ private theorem givenSame {name x} (h : (Check.givenConst name).run s = .ok (x,t
 
 def Assigned (s : St) := ∀ k d, s.consts.get? k = some d → d.value.isSome = true
 
+/-- Every value reachable through a constant lookup has a scheduled check. -/
+def Scheduled (s : St) := ∀ k d, s.consts.get? k = some d → k ∈ s.constOrder
+
 set_option maxHeartbeats 1800000 in
 /-- The assignment and dependency loops never change the table. The
 final loop inserts only indices drawn from the collected definitions. -/
-theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
+theorem schedule (h : (Check.declareConsts false).run s = .ok ((),t)) :
     t = {s with consts := t.consts, constOrder := t.constOrder} ∧
-      (Assigned s → Assigned t) := by
+      (Assigned s → Assigned t) ∧ (Scheduled s → Scheduled t) := by
   unfold Check.declareConsts at h
   rw [StateT.run_bind,StateT.run_get,pure_bind] at h
   obtain ⟨given,a,inputs,h⟩ := bindRun h
@@ -188,22 +191,34 @@ theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
   rw [← Array.forIn_toList] at inserted
   refine loop inserted (fun _ state =>
     state = {s with consts := state.consts, constOrder := state.constOrder} ∧
-      (Assigned s → Assigned state)) ?_ ?_
-  · rw [collected.2]; exact ⟨rfl,id⟩
+      (Assigned s → Assigned state) ∧ (Scheduled s → Scheduled state)) ?_ ?_
+  · rw [collected.2]; exact ⟨rfl,id,id⟩
   intro i mem _ a prev y u save
   have lt := indices i (by simpa using mem)
   dsimp only at save
   rw [getElem!_pos defs i lt] at save
   cases save
-  refine ⟨?_,?_⟩
+  refine ⟨?_,?_,?_⟩
   · exact congrArg (fun r : St =>
       {r with consts := a.consts.insert defs[i].1 defs[i].2,
               constOrder := a.constOrder ++ [defs[i].1]}) prev.1
-  intro valid k row hit
-  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
-  split at hit
-  · cases hit; exact collected.1 _ (Array.getElem_mem lt)
-  · exact prev.2 valid k row hit
+  · intro valid k row hit
+    simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
+    split at hit
+    · cases hit; exact collected.1 _ (Array.getElem_mem lt)
+    · exact prev.2.1 valid k row hit
+  · intro valid k row hit
+    simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
+    apply List.mem_append.mpr
+    split at hit
+    · rename_i eq
+      exact .inr (List.mem_singleton.mpr (eq_of_beq eq).symm)
+    · exact .inl (prev.2.2 valid k row hit)
+
+theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
+    t = {s with consts := t.consts, constOrder := t.constOrder} ∧
+      (Assigned s → Assigned t) :=
+  ⟨(schedule h).1,(schedule h).2.1⟩
 
 theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .ok ((),t)) :
     Assigned t := (install h).2 prior

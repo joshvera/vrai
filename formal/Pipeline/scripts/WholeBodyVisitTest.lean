@@ -652,6 +652,8 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       | throw <| IO.userError "forward constant reference did not check"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
+    unless checked.constOrder.contains "K" && checked.constOrder.contains "N" do
+      throw <| IO.userError "constant assignment missing from the checking schedule"
     unless row.fromModel == fromModel && row.value.isSome &&
         ((checked.consts.get? "N").bind (·.value)).isSome do
       throw <| IO.userError "constant schedule lost a value or its owner"
@@ -2139,7 +2141,7 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
-    ``ConstantRows.install, ``ConstantRows.declared, ``ConstantRows.checked, ``ConstantRows.value,
+    ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared, ``ConstantRows.checked, ``ConstantRows.value,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
