@@ -7,6 +7,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPayloads
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
@@ -87,6 +88,23 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} (input : Open Φ σ)
   change QueueAt c t input (k+2) _ (k+1) (.mk (.mk (.or [.mk .wild s]) s) body s :: rest) at first
   exact QueueAt.expand first
 
+-- Pick the second field by shorthand, then rename the first.
+-- The second projection still reads the original pair.
+example {Φ : TypedTLA.FnTyEnv} (s : Span) (c : Cx) (Γ : TypedTLA.TyEnv) :
+    BodyStmt.Ready
+      (fieldLets (Φ := Φ) c [.bool,.int] (generated "p") [(1,"y"),(0,"z")]).1
+      (Γ.extend (generated "p") (.pair .bool .int)) := by
+  let fs : List Check.Field := [⟨"x",.bool⟩,⟨"y",.int⟩]
+  let pat := Pattern.mk (.named ⟨[⟨"K",s⟩],s⟩
+    [(⟨"y",s⟩,none),(⟨"x",s⟩,some (.mk (.path ⟨[⟨"z",s⟩],s⟩) s))] false) s
+  refine payloadReady (fs := fs) (name := "K") (k := 1) (p := pat)
+    (ts := [.bool,.int]) (fun _ _ h => by unfold pat at h; cases h) rfl ?_ "p"
+  intro i t got
+  match i with
+  | 0 => cases got; exact ⟨.bool,rfl,rfl⟩
+  | 1 => cases got; exact ⟨.int,rfl,rfl⟩
+  | _+2 => contradiction
+
 -- A succeeds with one unit. B reaches the alternative with the same
 -- budget but cannot afford its wildcard. The failure stays at B.
 example (s : Span) (left right : SExpr) (c : Cx) (Γ : TypedTLA.TyEnv) :
@@ -135,6 +153,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``selectedLeaf, ``valueSelected,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
+    ``probeSlots, ``payloadReady, ``actionPayload,
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
     ``ArmScan.failure,

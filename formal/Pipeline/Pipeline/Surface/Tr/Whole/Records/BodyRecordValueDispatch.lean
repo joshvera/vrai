@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordFlat
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPayloads
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 
 /-! F0019, #440. Value matches test constructors in declaration order.
@@ -172,8 +172,7 @@ def PayloadChildren (Φ : FnTyEnv) (st : St) (d : Nat) (b : St) (e : SExpr) (xs 
       BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts →
       let x := if binds.isEmpty then generated "ignore" else generated "p"
       let pair := fieldLets (Φ := Φ) c ts x binds
-      Ready pair.1 (env.extend x p) ∧
-        ∃ v, trAt k Φ (letEnv pair.1 (env.extend x p)) pair.2 τ body = .ok v
+      ∃ v, trAt k Φ (letEnv pair.1 (env.extend x p)) pair.2 τ body = .ok v
 
 /-- A successful probe runs the branch in the context returned by
 fieldLets. A refusal never visits a later constructor. -/
@@ -201,8 +200,15 @@ theorem valueChainResult (a : Tm Φ Γ (sum cs))
       intro env ctor p rest binds body path hit
       obtain ⟨ts,mapped,slot,layouts⟩ := slots ctor p (path.member _ (.head _))
       obtain ⟨pat,pos,fuel,le,origin,checked,single,chosen⟩ := valueSelected visit recorded hit
-      obtain ⟨ready,bodyHit⟩ := child known env ctor p rest binds body pat pos fuel ts path hit
+      have bodyHit := child known env ctor p rest binds body pat pos fuel ts path hit
         origin checked single le chosen mapped slot layouts
+      have ready :
+          let x := if binds.isEmpty then generated "ignore" else generated "p"
+          Ready (fieldLets (Φ := Φ) c ts x binds).1 (env.extend x p) := by
+        rw [slot]
+        cases h : binds.isEmpty
+        · exact payloadReady single chosen layouts "p"
+        · exact payloadReady single chosen layouts "ignore"
       obtain ⟨v,done⟩ := BodyStmt.wrapValue (body := fun Δ =>
         trAt k Φ Δ (fieldLets (Φ := Φ) c ts
           (if binds.isEmpty then generated "ignore" else generated "p") binds).2 τ body)
