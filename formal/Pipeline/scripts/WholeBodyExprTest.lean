@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
+import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -523,6 +524,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``TypedOp.Spine.lexicalEq, ``VisitPath.localsOrArm,
     ``RowAt.absentBefore, ``flatLocalLoss, ``FieldWrites.boundNames,
     ``FieldWrites.reflects,
+    ``Exports.absent, ``FieldWrites.under, ``RowAt.siblingLocals,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

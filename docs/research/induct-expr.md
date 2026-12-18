@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 229
+# F0019 expression induction, #440 checkpoint 230
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 230, reverse visibility across siblings
+
+`BodyExprArmNames` uses the statement lane's `Sibling.Agrees` in
+reverse. A later alternative has a private scope above the first
+alternative's bindings. `FieldWrites.under` transports its writes
+over the arm caller's outer scopes using `Guard.underPush`.
+`RowAt.siblingLocals` then applies `Sibling.exportsOf` with the
+checker row as the source. A missing checker name is absent in
+the transported writes, so the translated payload cannot bind it.
+
+The start of `FieldWrites.reflects` is now independent of the row's
+entry, since the transported writes can start in a different state.
+The selected leaf still needs to supply these writes and the sibling
+agreement. There are 15 open obligations.
 
 ### Checkpoint 229, flat payload names
 
