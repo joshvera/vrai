@@ -16,6 +16,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1247,6 +1248,108 @@ theorem keyedGuardExit {g : Graph} {m : String} {st b z : Check.St}
 
 end ScopeFrame
 
+section ChargedAction
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A direct action covers both possible owners. Even the active
+owner needs no assumption on the sources or mode at scope exit. -/
+theorem chargedActionLookups {g : Graph} {m : String} {st b z u : Check.St}
+    {rs : BodyLimits.RequestRoots st} {w : BodyHistory.History g m st} {i : Nat}
+    {v : Visit} {q : BodyHistory.Block} {pos : Span} {xs : List SStmt} {tail e : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Cost e.sp (bodySites q.item) 1) (slot : Local q e u)
+    (direct : Slots.generated v.job = false)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z))
+    (name : Option String) (own : name = none ∨ name = some q.key) :
+    let r : Address := ⟨home v.job,name,e.sp,none,none⟩
+    Rules (wantPolicy r) r → wantSlot r b = wantSlot r w.source ∧ wantSlot r st = wantSlot r z := by
+  intro r rules
+  obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot own
+    (by intro gen; rw [direct] at gen; contradiction) action body enter loop
+  exact ⟨wantFrame pre,wantFrame post⟩
+
+end ChargedAction
+
+section GuardSchedule
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The checked membership guard pays for its own site. Even a
+generated guard supplies neither outside interval, nor an assumption
+that the unrelated return is free of coercions. -/
+theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
+    {rs : BodyLimits.RequestRoots c.st} {w : BodyHistory.History g m c.st}
+    {i : Nat} {job : Visit} {q : BodyHistory.Block} {sp stmt pos : Span} {l r tail : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : w.visits[i]? = some job) (hit : blockAt job = some q)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk [.require (.mk (.binary .in_ l r) sp) stmt] tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      [.require (.mk (.binary .in_ l r) sp) stmt] tail).run b = .ok ((),z))
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
+    (shape : DirectResult tail)
+    (rules : ∀ owner, owner = some q.key ∨ owner = none →
+      let a : Address := ⟨home job.job,owner,sp,none,none⟩
+      Rules (wantPolicy a) a)
+    (fallback : Slots.generated job.job = true → FallbackInputs w (home job.job) sp) :
+    c.wantAtRec c.unit sp = none := by
+  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  exact guardPlain (d := checkDepth-6) lhs rhs shape loop
+    (GuardSite.ofVisit p selected atPos hit unit key action body enter loop run
+      (.here run) rules fallback)
+
+end GuardSchedule
+
+section DeclarationEntry
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A declaration lookup in a generated caller uses its ordinary
+home while checking the body, then restores the caller's mode. -/
+theorem generatedDeclaration {u j : Nat} {sp : Span} {s t : Check.St} {sub}
+    {key : String} {α : Type} {f : Check.M α} {x : α}
+    (mode : Active ⟨⟨u,none,sp,none,none⟩,j,some key,true,false⟩ s)
+    (checked : Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) f)
+    (run : (Check.inDeclaration u sub f).run s = .ok (x,t)) :
+    t.within = some key ∧ t.inMono = true ∧ t.cur = j ∧
+      ordinarySlot u sp t = ordinarySlot u sp s := by
+  obtain ⟨out,interval⟩ := Walks.inDeclaration
+    (k := ⟨⟨u,none,sp,none,none⟩,j,some key,true,false⟩) (typePassive u sp) checked run mode
+  exact ⟨congrArg Mode.within out.mode,congrArg Mode.instance_ out.mode,
+    congrArg Mode.cur out.mode,ordinaryFrame interval (fun call allowed => allowed call)⟩
+
+end DeclarationEntry
+
+section GeneratedStamp
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A generated Boolean may share both unit and span with an ordinary
+type and fallback destination. Neither lookup observes its writes. -/
+theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
+    {d : Nat} {x : Bool} {w : Option Check.Ty} {y : Check.V}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,u,some key,true,false⟩ s)
+    (run : (Check.exprAt (d+3) (.mk (.bool x) sp) w).run s = .ok (y,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+      wantSlot ⟨u,none,sp,none,none⟩ t = wantSlot ⟨u,none,sp,none,none⟩ s := by
+  let r : Address := ⟨u,none,sp,none,none⟩
+  let k : Focus := ⟨r,u,some key,true,false⟩
+  have src : Good k (_root_.Surface.Expr.mk (.bool x) sp) := by
+    right
+    intro live
+    have collision : some key = none := live.2
+    contradiction
+  have raw (p : Policy) : Walks p k (Check.exprBodyAt (d+1) (.mk (.bool x) sp) w) := by
+    rw [Check.exprBodyAt.eq_def]
+    exact Walks.pure _
+  have ty := Walks.exprAt (typeValues (r := r) rfl) src (raw _) run start
+  have dest := Walks.exprAt (wantValues r) src (raw _) run start
+  exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
+
+end GeneratedStamp
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2781,6 +2884,15 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.typeValues, ``BodyHistory.RecordingFrame.Walks.exprInnerAt,
+    ``BodyHistory.RecordingFrame.Walks.exprAt, ``wantValues, ``generatedBool,
+    ``BodyHistory.RecordingFrame.Walks.attempt, ``BodyHistory.RecordingFrame.Walks.withBody,
+    ``BodyHistory.RecordingFrame.Walks.withSubst, ``BodyHistory.RecordingFrame.Walks.withSelfTy,
+    ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
+    ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
+    ``GuardSite.ofVisit, ``scheduledGuardPlain,
+    ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
+    ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,
     ``BodyHistory.RecordingFrame.Walks.inUnit, ``BodyHistory.RecordingFrame.Walks.enter,
     ``BodyHistory.RecordingFrame.Walks.leave, ``BodyHistory.RecordingFrame.Walks.scope,

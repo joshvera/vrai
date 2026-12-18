@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 
 /-! F0019, #440. Frame a single coercion destination across committed
 checker calls. A different occurrence may genuinely need a coercion. -/
@@ -144,6 +144,15 @@ theorem wantClear {j : BodyHistory.Slots.Focus} {m : St}
   · rename_i off
     rw [ite_eq_right off,owner]
 
+/-- The intrinsic stamp preserves both coercion maps, including at
+the protected address. Only the expected call needs separation. -/
+theorem wantValues (r : Address) : ValueRules (wantPolicy r) r := by
+  constructor
+  · intro sp f s mode writes _ _ b x t run
+    exact ⟨(writes run).1,(writes run).2.1⟩
+  · intro a m e x w mode _ h away
+    exact wantClear (j := ⟨r,mode⟩) h away
+
 abbrev KeepsWant (k : Address) {α : Type} (f : Check.M α) := Keeps (wantPolicy k) f
 
 theorem wantFrame (run : CommittedInterval (wantPolicy k) b z) :
@@ -236,6 +245,71 @@ structure GuardSite (c : Cx) (b z : St) (tail : SExpr) (site : Span) : Prop wher
     ∀ owner, owner = some c.key ∨ owner = none →
       let policy := wantPolicy (wantAddress c site owner)
       CommittedInterval policy start b ∧ CommittedInterval policy z c.st
+
+section CommittedGuard
+open BodyHistory
+open BodyHistory.Slots (quiet home Good statements blockSites growsVisit)
+
+variable {g : Graph} {model : String} {history : BodyHistory.History g model c.st}
+  {rs : BodyLimits.RequestRoots c.st} {job : Visit} {q : BodyHistory.Block}
+  {stmt : Span} {parent : SExpr} {out u : St} {i : Nat}
+
+/-- Only an instance needs extra source data for an ordinary miss.
+The direct-job premise never tests a generated body's spans. -/
+structure FallbackInputs {st : St} (history : BodyHistory.History g model st)
+    (unit : Nat) (site : Span) : Prop where
+  signatures : RecordingFrame.Entries (quiet ⟨unit,none,site,none,none⟩) st
+  registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) →
+    Good (quiet ⟨unit,none,site,none,none⟩ j) f.body
+  direct : ∀ a ∈ history.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
+    home a.job = unit → Slots.Apart site (Slots.bodySites block.item)
+
+/-- Both sides of the guard come from the committed schedule. The
+return is disjoint because this occurrence already spends the block's
+single source charge. -/
+theorem GuardSite.ofVisit (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true) (body : q.item.body = .mk [.require parent stmt] tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result [.require parent stmt] tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u)
+    (rules : ∀ owner, owner = some q.key ∨ owner = none →
+      let r : Address := ⟨home job.job,owner,e.sp,none,none⟩
+      Rules (wantPolicy r) r)
+    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+    GuardSite c b z tail e.sp := by
+  have mem := List.mem_of_getElem? atPos
+  have plain := BodyStmt.plainAt (atBlockOf atPos hit)
+  obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
+  constructor
+  · have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+    have room := Slots.sourceRoom (BodyLimits.roots_spanInjective selected) row.unit row.source e.sp
+    rw [← (row.block _ hit).2.1,Slots.bodySites,body,
+      show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+    change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) [.require parent stmt] tail) 1 at room
+    rw [Slots.suffixCons,statements,Slots.suffixNil] at room
+    exact ⟨checkDepth-2,((room.split (child.cost _) growsVisit).2).none growsVisit⟩
+  · refine ⟨history.source,?_,?_,?_⟩
+    · rw [recordingStartOfStable (w := history) (resolvedInputStability history)]; rfl
+    · rw [recordingStartOfStable (w := history) (resolvedInputStability history)]; rfl
+    intro owner own
+    simp only [wantAddress,unit]
+    rw [key] at own
+    rcases own with rfl | rfl
+    · exact (rules _ (.inl rfl)).charged p selected atPos hit cost slot (.inr rfl)
+        (fun _ => rfl) action body enter loop
+    · have ordinary := rules _ (.inr rfl)
+      by_cases gen : Slots.generated job.job = true
+      · have source := fallback gen
+        exact ordinary.fallback p mem hit gen source.signatures source.registered source.direct
+          action body enter loop
+      exact ordinary.charged p selected atPos hit cost slot (.inl rfl)
+        (fun h => (gen h).elim) action body enter loop
+
+end CommittedGuard
 
 theorem guardPlain {site : Span} (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) r) (shape : DirectResult tail)

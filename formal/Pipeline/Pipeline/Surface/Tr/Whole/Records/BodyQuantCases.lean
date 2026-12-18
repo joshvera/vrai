@@ -658,6 +658,21 @@ private theorem SuffixWrite.guard {parent : SExpr} {out : St} {s : Span} {v}
         cases test
         exact ⟨afterSuffix more (rest.none growsSuffix) held,saved⟩
 
+/-- Lift a checked occurrence in the first guard, including any
+nested set element or map entry, to its local type-slot proof. -/
+theorem guardLocal {q : BodyHistory.Block} {p s : Span} {parent : SExpr} {out : St} {v}
+    (plain : q.start.structLets = false) (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent s :: xs) tail p)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : InsideValue b out parent e z) :
+    Cost e.sp (bodySites q.item) 1 ∧ Local q e z := by
+  have slot := SuffixWrite.guard (ret := q.sig.result) (s := s) (xs := xs) (tail := tail) run child
+  apply fromOrdinarySuffix plain (ordinaryRoot (.inl action)) body enter (slot.cost _)
+  intro mode k h active room a value trace
+  rw [action] at trace
+  exact slot.protect h active room trace
+
 private theorem SuffixWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary e)
     (check : (Check.actionCallAt d e).run b = .ok (none,a))
     (run : (Check.exprAt d e (some ret)).run a = .ok (v,z)) :
