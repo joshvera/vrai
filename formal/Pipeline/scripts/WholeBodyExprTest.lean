@@ -862,6 +862,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``comparisonRegular,
     ``ConstantArithmeticChain.compare,
     ``constantComparisonChain,
+    ``booleanEqualityScan,
+    ``booleanEqualityTerm,
     ``ConstantBoolChain.ready,
     ``BodyUse.constantAssignment,
     ``BodyUse.constantTerm,

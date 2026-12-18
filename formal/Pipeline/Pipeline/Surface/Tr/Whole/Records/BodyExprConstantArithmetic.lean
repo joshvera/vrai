@@ -798,4 +798,39 @@ theorem ConstantNumber.regularLeft (step : ConstantNumber q l τ)
     simp only [_root_.Surface.Expr.k]
     split <;> first | rfl | contradiction
 
+private theorem booleanNoWidth (left : RecordedLayout c l.sp .bool)
+    (right : RecordedLayout c r.sp .bool) : (bvAt c l.sp <|> bvAt c r.sp) = none := by
+  unfold RecordedLayout at left right
+  rw [bvAt,bvAt,left,right]
+  rfl
+
+/-- Boolean equality infers the left value and checks the right at an
+expected type. The left visit has one more unit of fuel. -/
+theorem booleanEqualityScan (kind : EqualityOp op)
+    (plain : q.wantAtRec q.unit s = none)
+    (left : RecordedLayout q l.sp .bool) (right : RecordedLayout q r.sp .bool)
+    (regular : immediate q r = false)
+    (passed : visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ()) :
+    ∃ k, n = k+3 ∧ visit j q (k+1) (.value l) = .ok () ∧
+      visit j q k (.value r) = .ok () := by
+  obtain ⟨k,rfl,ls,rs⟩ := NumericComparison.scan (.inr (.inl kind)) plain passed
+  have width := comparisonWidth q l r
+  rw [booleanNoWidth left right] at width
+  have direct : comparisonExpected op (bits q l r) = false := by
+    rw [width]
+    cases kind <;> rfl
+  rw [direct] at ls
+  rw [BodyLimits.Failure.expectedSucc,regular] at rs
+  exact ⟨k,rfl,ls,rs⟩
+
+theorem booleanEqualityTerm {k} (kind : EqualityOp op)
+    (plain : c.wantAtRec c.unit s = none)
+    (left : RecordedLayout c l.sp .bool) (right : RecordedLayout c r.sp .bool)
+    (lhs : Ready (k+1) Φ Γ c l .bool) (rhs : Ready k Φ Γ c r .bool) :
+    Ready (k+3) Φ Γ c (.mk (.binary op l r) s) .bool := by
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  refine equalityBinary kind plain ⟨left,?_⟩ ⟨right,rhs⟩
+  simp only [equalityFuel,booleanNoWidth left right]
+  exact lhs
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
