@@ -937,6 +937,26 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
     bad.inferredOnly hc roots passed
   exact ⟨p,loc,x,s,i,a,w,y,raw,out,names,payload,body⟩
 
+-- A first conflict would leave even the path's own resolution absent
+-- at the value exit if the protected slot starts empty and the payload
+-- does not use that slot.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
+    (bad : LocalConflict rs name) (hc : Check.checkModel g model true = .ok st)
+    (roots : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ (p : _root_.Surface.Path) (loc : Span) (x : SExpr) (s : Span), ∃ d b a w v z,
+      let e : SExpr := .mk (.call (.mk (.path p) loc) [.mk none x]) s
+      (Check.actionCallAt d e).run b = .ok (none,a) ∧
+      (Check.exprAt d e w).run a = .ok (v,z) ∧
+      ∀ k : BodyHistory.Slots.FocusAt true, k.key.span = p.span →
+        BodyHistory.Slots.State k b → BodyHistory.Slots.Good k x →
+        BodyHistory.Pass.resolution z k.key.owner (k.key.unit,p.span.lo,p.span.hi) = none := by
+  obtain ⟨_,_,p,loc,x,s,_,_,_,_,_,_,_,d,b,a,w,v,z,_,_,_,_,test,expr,_,child,run,body⟩ :=
+    bad.inferredOnly hc roots passed
+  refine ⟨p,loc,x,s,d,b,a,w,v,z,test,expr,?_⟩
+  intro k eq h good
+  rw [← eq]
+  exact (inferredPreserves test child run body h good).protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2689,6 +2709,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``LocalConflict.directOnly,
     ``ValueDispatch.directOrdinary,
     ``inferredAt, ``LocalConflict.inferredOnly,
+    ``inferredPreserves,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

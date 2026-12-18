@@ -2119,6 +2119,15 @@ call body. `LocalConflict.inferredOnly` eliminates both rational names
 and contextual options. It remains to exclude an inherited resolution
 at the path when the payload is the only child checked.
 
+## Checkpoint 156
+
+For any ordinary or specialized name slot, a negative direct probe
+preserves its initial absence. The inferred option branch then runs
+only its payload before recording types. `inferredPreserves` carries
+the name slot across that exact interval given disjointness of the
+payload. Deriving the initial absence and disjointness from the
+recorded occurrence budget remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

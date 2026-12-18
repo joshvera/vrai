@@ -310,4 +310,60 @@ theorem LocalConflict.inferredOnly {g : Graph} {model : String}
   exact ⟨sc,rfl,p,loc,x,s,key,ps,t,name,hit,sig,clear,_,_,_,_,_,_,i,y,raw,out,
     test,expr,absent,child,run,body⟩
 
+open BodyHistory.Slots
+
+variable {k : FocusAt true} {p : _root_.Surface.Path}
+
+private theorem negativePath {a loc}
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) args) s)).run b = .ok (none,a))
+    (h : State k b) : State k a := by
+  cases d with
+  | zero => rw [Check.actionCallAt] at test; contradiction
+  | succ d =>
+    rw [Check.actionCallAt.eq_def] at test
+    dsimp only [_root_.Surface.Expr.k] at test
+    obtain ⟨_,_,qual,rest⟩ := bindRun test
+    obtain ⟨_,_,read,tail⟩ := bindRun rest
+    cases read
+    split at tail
+    · obtain ⟨_,_,_,more⟩ := bindRun tail
+      obtain ⟨_,_,_,done⟩ := bindRun more
+      cases done
+    cases tail
+    exact (BodyHistory.Slots.Safe.qualify _ h qual).1
+
+set_option maxHeartbeats 1400000 in
+private theorem afterInnerName {e : SExpr} {w raw out}
+    (inner : (Check.exprInnerAt (d+1) e w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt d e w).run b = .ok (raw,out))
+    (h : State k out) : State k z := by
+  rw [Check.exprInnerAt,StateT.run_bind,body,BodyHistory.okBind] at inner
+  clear body
+  repeat' first
+    | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+        pure_bind,Check.unit] at inner
+    | split at inner
+    | cases inner
+  all_goals exact ⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,
+    h.calls,h.files⟩,h.mode,h.protectedSite,h.outside,h.vacant⟩
+
+/-- Neither a negative path probe nor the enclosing type writes can
+populate an empty name slot. Only the payload needs disjointness. -/
+theorem inferredPreserves {loc i a y w raw out}
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) [.mk none x]) s)).run b =
+      .ok (none,a))
+    (payload : (Check.exprAt i x none).run a = .ok (y,out))
+    (run : BodyLayout.ValueRun (i+2) a (.mk (.call (.mk (.path p) loc) [.mk none x]) s) w z)
+    (body : (Check.exprBodyAt (i+2) (.mk (.call (.mk (.path p) loc) [.mk none x]) s) w).run a =
+      .ok (raw,out))
+    (h : State k b) (child : Good k x) : State k z := by
+  have pre := negativePath test h
+  have mid := ((BodyHistory.Slots.step i).exprAt _ _ child pre payload).1
+  obtain ⟨_,full | inner⟩ := run
+  · rw [Check.exprAt] at full
+    obtain ⟨_,_,inner,meet⟩ := bindRun full
+    exact (BodyHistory.Slots.Safe.expectedV _ _ _ (by trivial)
+      (afterInnerName inner body mid) meet).1
+  exact afterInnerName inner body mid
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
