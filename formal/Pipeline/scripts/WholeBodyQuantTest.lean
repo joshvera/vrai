@@ -13,6 +13,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1146,6 +1147,56 @@ theorem instanceReturn {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Spa
     wantFrame pre,z,body,fun exit => wantFrame (resume exit).2⟩
 
 end VisitFrame
+
+section PassFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- Instantiate the three-input registry shape for ordinary types
+conditional on the generic checker rules. The history can contain
+generated same-span blocks, even at the observed unit. -/
+theorem ordinaryPass {st : Check.St} {g : Graph} {m : String}
+    {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
+    (rules : Rules (typePolicy u sp) ⟨u,none,sp,none,none⟩) :
+    let k := quiet ⟨u,none,sp,none,none⟩
+    RecordingFrame.Entries k st →
+    (∀ j f, f ∈ (Pass.items st j).map (·.2.2) → Good (k.home j) f.body) →
+    (∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
+      home v.job = k.key.unit → Slots.Apart k.key.span (bodySites q.item)) →
+    ordinarySlot u sp p.drained = ordinarySlot u sp w.source := by
+  intro k sig registered direct
+  exact rules.typeSlot p sig registered direct
+
+/-- The signature input alone determines the resolved model and
+imported givens. An omitted method's body cannot be used here. -/
+theorem resolvedWithoutBodies {st : Check.St} {g : Graph} {m : String} {r : Address}
+    (w : BodyHistory.History g m st) (sig : RecordingFrame.Entries (quiet r) st) :
+    Good (quiet r) st.model ∧ ∀ j, Good (quiet r j) st.units[j]!.used := by
+  have initial := (RecordingFrame.start w sig).sources
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at initial
+  exact ⟨initial.model,initial.used⟩
+
+/-- A nested conditional can record a different type in the ordinary
+table. Its actual set is accepted only off the observed address. -/
+theorem nestedTypeControl (s : Check.St) (sp : Span)
+    (fresh : ordinarySlot s.cur sp s = none) (v : Check.Ty) :
+    let out := { s with
+      tyAt := s.tyAt.insert (s.cur,sp.lo,sp.hi) v
+      typeClash := s.afterType .expression none sp v }
+    let stamp : Check.M Unit := set out
+    (typePolicy (s.cur+1) sp).checked stamp s ∧ ¬ (typePolicy s.cur sp).checked stamp s := by
+  intro out stamp
+  constructor
+  · intro x t run
+    cases run
+    have diff : (s.cur,sp.lo,sp.hi) ≠ (s.cur+1,sp.lo,sp.hi) := by simp
+    simp only [ordinarySlot,out,Std.HashMap.get?_insert,beq_eq_false_iff_ne.mpr diff,
+      Bool.false_eq_true,↓reduceIte]
+  · intro allow
+    have eq := allow (x := ()) (t := out) rfl
+    rw [fresh] at eq
+    simp [ordinarySlot,out,Std.HashMap.get?_eq_getElem?] at eq
+
+end PassFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2673,6 +2724,12 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.typePassive, ``BodyHistory.RecordingFrame.Rules.typeSlot,
+    ``nestedTypeControl,
+    ``BodyHistory.RecordingFrame.start, ``BodyHistory.RecordingFrame.selectedEntries,
+    ``BodyHistory.RecordingFrame.Walks.bind, ``BodyHistory.RecordingFrame.Rules.gaps,
+    ``BodyHistory.RecordingFrame.Rules.ordinary, ``BodyHistory.RecordingFrame.Rules.selected,
+    ``ordinaryPass, ``resolvedWithoutBodies,
     ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
     ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
     ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,
