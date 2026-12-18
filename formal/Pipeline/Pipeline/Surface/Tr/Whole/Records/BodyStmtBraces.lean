@@ -297,7 +297,7 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     RowChecks i fs z rest m → TypeWrite.Survives c z e.sp → lay c.st layDepth val.ty = some τ →
     BodyLimits.Failure.immediate c e = false → ¬ BodyRecords.DirectBits f τ e →
     (∀ v s, e = .mk (.bool v) s → c.wantAtRec c.unit s ≠ none) →
-    ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) → BodyExpr.Ready j .empty Γ c e τ
+    ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) → FieldValue j Γ c e τ
 
 theorem fieldValues {a m mid : St}
     (frame : BodyExpr.Frame st b Γ c)
@@ -331,8 +331,12 @@ theorem fieldValues {a m mid : St}
       rw [Cx.lay] at layout
       split at layout <;> cases layout
       assumption
-    have ready := work bools site layout pos earlier child run later keep
+    have value := work bools site layout pos earlier child run later keep
       (trace.expectedLayout.trans laid) imm pending (fun v s eq plain => leaf v s eq plain rfl)
+    have read := rhsNumericRead run child keep (trace.expectedLayout.trans laid)
+    have ready : ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) →
+        BodyExpr.Ready j .empty Γ c e τ :=
+      fun j cost seen => fieldReady read (value j cost seen)
     rw [imm,Bool.false_or]
     split
     · rename_i active

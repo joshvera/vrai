@@ -81,6 +81,71 @@ theorem nominalRead {raw mid}
 open BodyLimits (Scanned AtTypeScan)
 open Front (lay layDepth)
 
+/-- A set field translated at its expected type gives the element
+list one more step than the ordinary literal branch. -/
+theorem moreList {k : Nat} {τ} {xs} {terms : List (Tm .empty Γ τ)}
+    (run : trListAt k .empty Γ c τ xs = .ok terms) :
+    trListAt (k+1) .empty Γ c τ xs = .ok terms := by
+  induction xs generalizing k terms with
+  | nil =>
+    cases k with
+    | zero => rw [trListAt] at run; contradiction
+    | succ => rw [trListAt] at run ⊢; exact run
+  | cons e es ih =>
+    cases k with
+    | zero => rw [trListAt] at run; contradiction
+    | succ k =>
+      rw [trListAt] at run ⊢
+      cases head : trAt k .empty Γ c τ e with
+      | error => rw [head] at run; contradiction
+      | ok t =>
+        rw [head] at run
+        rw [Fuel.atType (Nat.le_succ k) head]
+        cases tail : trListAt k .empty Γ c τ es with
+        | error => rw [tail] at run; contradiction
+        | ok ts => rw [tail] at run; rw [ih tail]; exact run
+
+theorem setList {s : Span} {k : Nat} {sign width xs}
+    (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
+    (read : BodyExpr.NumericRead c s (.set (.bv sign width)))
+    (value : ∃ a, tr k .empty Γ c (.mk (.set xs) s) = .ok ⟨.set (.bv sign width),a⟩) :
+    ∃ ts, trListAt k .empty Γ c (.bv sign width) xs = .ok ts := by
+  obtain ⟨_,run⟩ := value
+  cases k with
+  | zero => rw [tr] at run; contradiction
+  | succ k =>
+    have typed : c.tyAt s = .ok (.set (.bv sign width)) := markedRead (mark := c.met) read
+    rcases skipMeeting (mark := c.met) skip with plain | ⟨_,plain,off⟩ <;>
+      simp only [tr, *, typed,Bind.bind,Except.bind] at run
+    all_goals
+      cases list : trListAt k .empty Γ c (.bv sign width) xs with
+      | error => rw [list] at run; contradiction
+      | ok ts => exact ⟨ts,moreList list⟩
+
+/-- Only an active conversion changes the context used by ordinary
+set translation. In that case the expected-type visit still needs the
+elements translated in the caller's context. -/
+def FieldValue (k : Nat) (Γ : TyEnv) (c : Cx) (e : SExpr) (τ : Ty) : Prop :=
+  (∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩) ∧
+  ∀ {xs s sign width}, e = .mk (.set xs) s → τ = .set (.bv sign width) → xs ≠ [] →
+    c.wantAtRec c.unit s ≠ none → c.met ≠ some (c.unit,s.lo,s.hi) →
+    ∃ ts, trListAt k .empty Γ c (.bv sign width) xs = .ok ts
+
+theorem fieldReady {k τ} (read : BodyExpr.NumericRead c e.sp τ)
+    (child : FieldValue k Γ c e τ) : BodyExpr.Ready k .empty Γ c e τ := by
+  by_cases set : ∃ es, e.k = .set es
+  case neg => exact BodyExpr.readyOfValue set child.1
+  obtain ⟨kind,s⟩ := e
+  obtain ⟨es,eq⟩ := set
+  change kind = .set es at eq
+  subst kind
+  apply BodyExpr.setReady child.1
+  intro sign width layout nonempty
+  subst τ
+  by_cases skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi)
+  · exact setList skip read child.1
+  · exact child.2 rfl rfl nonempty (fun h => skip (.inl h)) (fun h => skip (.inr h))
+
 /-- A nonempty set literal has a set type and cannot check as the
 nominal spread base. An empty set uses ordinary translation even at
 a set-of-bits layout. A one-field record can have such a layout. -/
@@ -95,14 +160,7 @@ theorem baseAt {y k τ}
   change kind = .set es at eq
   subst kind
   cases es with
-  | nil =>
-    obtain ⟨a,ok⟩ := value
-    simp only [trAt.eq_def]
-    split
-    · rename_i h; cases h
-    · rename_i h; cases h
-    · rename_i h; cases h; simp [ok,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
-    · simp [ok,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  | nil => exact (BodyExpr.setReady value (by intros; contradiction)).2
   | cons =>
     obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
     have ty := nominal (trace.accepts _ rfl)

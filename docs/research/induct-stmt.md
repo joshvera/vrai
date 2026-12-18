@@ -794,8 +794,12 @@ For a nested `Nat` field without a recorded conversion, `nestedField`
 recovers the source type from the surviving write. The destination
 scan supplies the conversion for that source and declaration. The gate
 checks tuple widening without a conversion marker and narrowing with
-one. `Overrides` now asks only for smaller value translations, with
-both the ordinary and expected-type results in `BodyExpr.Ready`.
+one. `fieldReady` derives the expected-type result from the ordinary
+field translation. For nonempty bit-vector sets, `setList` extracts the
+ordinary element translations and `moreList` preserves them with one
+extra fuel step. If an active conversion changes the context, `FieldValue`
+still requires the element list in the original context. The gate
+compares both terms for a field containing 7 and 255 at unsigned width 8.
 
 `baseAt` derives the expected-type translation of a spread base from
 its ordinary translation. A nonempty set cannot check against a nominal
