@@ -310,6 +310,142 @@ theorem literalActionTables (trace : Suffixes d ret tail z true none b xs)
   obtain ⟨left,right⟩ := (last a loop).tables step
   exact ⟨left.trans ordinary,right.trans mono⟩
 
+section VisitTables
+variable {g : Graph} {model : String} {history : BodyHistory.History g model st}
+  {i : Nat} {q : BodyHistory.Block} {v : BodyHistory.Visit}
+
+/-- Restoring the outer unit and substitution does not roll back the
+coercions recorded by an ordinary job or an instance. -/
+private theorem definitionTables (done : Completed v) :
+    ∃ u, v.job.definition.run (v.job.localState v.before) = .ok ((),u) ∧
+      v.after.wantAt = u.wantAt ∧ v.after.monoWant = u.monoWant := by
+  obtain ⟨job,start,finish⟩ := v
+  cases job with
+  | ordinary unit header =>
+    obtain ⟨o,j,f⟩ := header
+    obtain ⟨u,run,rfl⟩ := Pass.inUnitEffect (i := unit) (f := Check.defineCallable o j f)
+      (s := start) (t := finish) (a := ()) done
+    exact ⟨u,run,rfl,rfl⟩
+  | instanceOf mb =>
+    obtain ⟨_,run,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
+      (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := start) (t := finish) (a := ()) done
+    simp only [Check.withSubst,StateT.run_bind,StateT.run_get,StateT.run_modify,
+      pure_bind,StateT.run_pure] at run
+    obtain ⟨⟨_,u⟩,good,last⟩ := bindResult run
+    cases last
+    exact ⟨u,Pass.uncatch good (fun _ => ⟨_,rfl⟩),rfl,rfl⟩
+
+/-- Start after owner resolution. Use the checked block at this
+position and follow its tables through body, receiver and job cleanup. -/
+private theorem visitExit (done : Completed v) (hit : blockAt v = some q) :
+    ∃ a, (checkBlock q.sig q.item).run q.start = .ok ((),a) ∧
+      v.after.wantAt = a.wantAt ∧ v.after.monoWant = a.monoWant := by
+  obtain ⟨_,run,ordinary,mono⟩ := definitionTables done
+  rw [dispatch_eq,dispatch] at run
+  obtain ⟨k,b,key,body⟩ := bindRun run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at body
+  simp only [blockAt,lookup,key,okBind] at hit
+  cases hs : signature (b.callables.get? k) with
+  | none => rw [hs] at hit; contradiction
+  | some sig =>
+    rw [hs] at hit
+    dsimp only at body
+    rw [hs] at body
+    unfold BodyHistory.call at body
+    obtain ⟨_,_,owner,rest⟩ := bindRun body
+    obtain ⟨_,_,params,marked⟩ := bindRun rest
+    change (enter v.job k sig b).toOption = some q at hit
+    simp only [enter,owner,okBind,params] at hit
+    cases hit
+    rw [StateT.run_bind,StateT.run_modify,pure_bind] at marked
+    obtain ⟨⟨⟩,_,inside,clear⟩ := bindRun marked
+    simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,
+      pure_bind,StateT.run_pure] at inside
+    obtain ⟨⟨_,_⟩,called,reset⟩ := bindResult inside
+    cases reset
+    have nested := Pass.uncatch called (fun _ => ⟨_,rfl⟩)
+    simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,
+      pure_bind,StateT.run_pure] at nested
+    obtain ⟨⟨_,a⟩,actual,restore⟩ := bindResult nested
+    cases restore
+    refine ⟨a,Pass.uncatch actual (fun _ => ⟨_,rfl⟩),?_⟩
+    rw [ordinary,mono]
+    generalize v.job = j at clear
+    cases j <;> cases clear <;> exact ⟨rfl,rfl⟩
+
+/-- No owner-lookup or later-visit law is assumed. The input is the
+block's state after scope entry. The output belongs to this
+same scheduled visit, after the checker restored the caller. -/
+theorem literalVisitTables {sp : Span} (visit : At history i q)
+    (pos : history.visits[i]? = some v)
+    (mode : q.sig.action = true ∨ q.sig.result = .bool)
+    (body : q.item.body = .mk xs tail sp)
+    (entered : Check.enter.run q.start = .ok ((),b))
+    (literal : if q.sig.action then
+      (∀ stmt ∈ xs, LiteralStep stmt) ∧
+        ∀ a, (actionHeads (checkDepth-1) xs).run b = .ok ((),a) → LiteralReturn q.sig.result a tail
+      else (∀ stmt ∈ xs, LiteralLet stmt) ∧ LiteralCheck tail) :
+    v.after.wantAt = q.start.wantAt ∧ v.after.monoWant = q.start.monoWant := by
+  have hit := visit.position
+  rw [pos] at hit
+  obtain ⟨_,run,ordinary,mono⟩ :=
+    visitExit (history.completed _ (List.mem_of_getElem? pos)) hit
+  obtain ⟨a,out,trace,exit⟩ := ordinarySuffixRun (BodyStmt.plainAt visit)
+    (ordinaryRoot mode) body entered run
+  rw [ordinary,mono]
+  suffices a.wantAt = b.wantAt ∧ a.monoWant = b.monoWant by
+    cases entered
+    cases exit
+    exact this
+  cases act : q.sig.action <;> rw [act] at trace literal
+  · obtain ⟨_,_,last⟩ := BodyLayout.TailSlot.prefixOf trace
+    cases last with
+    | value => exact literalSuffixTables trace literal.1 literal.2
+  · obtain ⟨_,_,last⟩ := BodyLayout.TailSlot.prefixOf trace
+    cases last with
+    | action => exact literalActionTables trace literal.1 literal.2
+
+/-- A selected entry fixes the committed visit, even if dispatch
+sees the same key again. This equality stops at that visit's output. -/
+theorem literalEntryTables {act : Bool} {r : BodyLimits.Root} {sp : Span}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (entry : BodyEntry.Entry rs act r b c)
+    (body : r.fn.body = .mk xs tail sp)
+    (literal : if act then
+      (∀ stmt ∈ xs, LiteralStep stmt) ∧
+        ∀ a, (actionHeads (checkDepth-1) xs).run b = .ok ((),a) → LiteralReturn rs.state a tail
+      else (∀ stmt ∈ xs, LiteralLet stmt) ∧ LiteralCheck tail) :
+    ∃ w : BodyHistory.History g model st, ∃ i q v, At w i q ∧ w.visits[i]? = some v ∧
+      q.key = r.key ∧ q.item = r.fn ∧ BodyEntry.CommittedEntry st r.key q.start (.graph g model) ∧
+      Check.enter.run q.start = .ok ((),b) ∧
+      v.after.wantAt = b.wantAt ∧ v.after.monoWant = b.monoWant := by
+  have found : ∃ args, signature (st.callables.get? r.key) =
+      some ⟨args,act,if act then rs.state else .bool⟩ := by
+    have req := entry.requested
+    cases act with
+    | true =>
+      rcases req with ⟨_,init,_⟩ | ⟨_,next,_⟩
+      · exact ⟨[],by rw [init]; rfl⟩
+      · exact ⟨[rs.state],by rw [next]; rfl⟩
+    | false =>
+      obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
+      have sig := test.property
+      unfold BodyLimits.BooleanAt at sig
+      exact ⟨[rs.state],by rw [sig]; rfl⟩
+  obtain ⟨_,call⟩ := found
+  obtain ⟨w,j,p,visit,key,item,_,sig,_,first,entered⟩ :=
+    BodyRecords.committedVisit hc selected entry call
+  obtain ⟨u,pos,_⟩ := Option.bind_eq_some_iff.mp visit.position
+  refine ⟨w,j,p,u,visit,pos,key,item,first,entered,?_⟩
+  have equal := literalVisitTables visit pos (by rw [sig]; cases act <;> simp)
+    (item ▸ body : p.item.body = .mk xs tail sp) entered
+    (by rw [sig]; cases act <;> exact literal)
+  cases entered
+  exact equal
+
+end VisitTables
+
 /-- Protect a particular expression write through the actual
 statement suffix, including pattern bindings and the tail. -/
 private structure SuffixWrite (act : Bool) (ret : Check.Ty) (d : Nat) (b : St) (xs : List SStmt)

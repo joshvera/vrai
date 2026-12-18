@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 65, committed visit outputs
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `literalVisitTables` for the checked ordinary or instance job
+at a schedule position. Both tables are preserved from block entry
+through scope exit and restoration of the caller. `literalEntryTables`
+uses selection and declaration correspondence to identify the
+committed visit of a requested predicate or action.
+
+The [entry controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+carry a missing destination through an action with a fixed-width
+membership guard and an ordinary fallback through a predicate. The
+equalities begin after owner resolution and end at that visit's output.
+Initial absence and the effects of later visits are still explicit.
+The audits cover 352 local and four integration results.
+
 ## Checkpoint 64, refutable literal guards
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

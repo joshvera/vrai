@@ -805,6 +805,58 @@ theorem matchingGuardTables {b z : Check.St} {d : Nat} {ret : Check.Ty}
       · exact .matching .integer .bitVec) (fun _ _ => .value last)
   simp only [Cx.wantAtRec,ordinary,mono]
 
+/-- A selected action with a fixed-width guard can use an initial
+miss through the end of its committed visit, even on a repeated key. -/
+theorem committedGuardAbsence {g : Graph} {model : String} {st b : Check.St}
+    {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {c : Cx}
+    {p guard probe item domain site : Span} {tail : SExpr} {i : Int}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (entry : BodyEntry.Entry rs true r b c)
+    (body : r.fn.body = .mk [.require
+      (.mk (.binary .in_ (.mk (.bitVec "1u8") probe)
+        (.mk (.set [.mk (.int i) item]) domain)) guard) site] tail p)
+    (last : LiteralCheck tail)
+    (early : ({ c with st := b } : Cx).wantAtRec c.unit item = none) :
+    ∃ w : BodyHistory.History g model st, ∃ j q v,
+      BodyHistory.At w j q ∧ w.visits[j]? = some v ∧ q.key = r.key ∧
+      BodyEntry.CommittedEntry st r.key q.start (.graph g model) ∧
+      ({ c with st := v.after } : Cx).wantAtRec c.unit item = none := by
+  obtain ⟨w,j,q,v,atQ,pos,key,_,first,_,ordinary,mono⟩ :=
+    literalEntryTables checked selected entry body (by
+      refine ⟨?_,fun _ _ => LiteralReturn.value last⟩
+      intro stmt mem
+      obtain rfl := List.mem_singleton.mp mem
+      refine LiteralStep.guard (.member (.inr ⟨_,_,rfl⟩) (.set trivial ?_))
+      intro x hx
+      obtain rfl := List.mem_singleton.mp hx
+      exact .atom .integer trivial)
+  refine ⟨w,j,q,v,atQ,pos,key,first,?_⟩
+  simpa only [Cx.wantAtRec,ordinary,mono] using early
+
+/-- A prior ordinary fallback also survives an entire predicate visit.
+No absence or emptiness assumption is made about the rest of the tables. -/
+theorem predicateVisitFallback {g : Graph} {model : String} {st b : Check.St}
+    {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {c : Cx}
+    {p pos : Span} {tail : SExpr} {xs : List SStmt} {t : Check.Ty}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (entry : BodyEntry.Entry rs false r b c)
+    (body : r.fn.body = .mk xs tail p)
+    (lets : ∀ stmt ∈ xs, LiteralLet stmt) (last : LiteralCheck tail)
+    (miss : b.monoWant.get? (c.key,c.unit,pos.lo,pos.hi) = none)
+    (prior : b.wantAt.get? (c.unit,pos.lo,pos.hi) = some t) :
+    ∃ w : BodyHistory.History g model st, ∃ j q v,
+      BodyHistory.At w j q ∧ w.visits[j]? = some v ∧ q.key = r.key ∧
+      BodyEntry.CommittedEntry st r.key q.start (.graph g model) ∧
+      ({ c with st := v.after } : Cx).wantAtRec c.unit pos = some t := by
+  obtain ⟨w,j,q,v,atQ,hit,key,_,first,_,ordinary,mono⟩ :=
+    literalEntryTables checked selected entry body (by exact ⟨lets,last⟩)
+  refine ⟨w,j,q,v,atQ,hit,key,first,?_⟩
+  change (v.after.monoWant.get? _).orElse (fun _ => v.after.wantAt.get? _) = some t
+  rw [ordinary,mono,miss,prior]
+  rfl
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2283,6 +2335,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``literalVisitTables, ``literalEntryTables, ``committedGuardAbsence, ``predicateVisitFallback,
     ``checkedProbeTables, ``matchingGuardTables,
     ``drawAfterBinding,
     ``literalActionTables, ``guardLiteralReturn,
