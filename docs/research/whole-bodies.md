@@ -354,8 +354,20 @@ signature. [`HeaderName.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whol
 splits ordinary registration around the only signature that can use
 that occurrence. Two distinct headers cannot share its resolution span,
 and the same header cannot pass the fresh-key check twice, even across
-lazy specializations. A name inherited indirectly through reusable
-declarations still needs a separate exclusion proof. The layout control makes a sibling call share the
+lazy specializations.
+
+[`HeaderName.Owner`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointReuse.lean)
+uses the checker's direct registration test to separate the header
+from generic structs, both lazy impl registries, aliases, constant
+types, model settings and imported givens. Even a derived method's
+own struct fields are separate. The layout test instantiates a generic
+struct through an alias and looks up its method twice. Giving that
+method's return bound the derived method's name span silently fills
+the ordinary slot on the first lookup. The cache retains the entry,
+and the occurrence check rejects the overlap. Transport through the
+intermediate checker states remains open.
+
+A separate control makes a sibling call share the
 name span of a nested builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
 

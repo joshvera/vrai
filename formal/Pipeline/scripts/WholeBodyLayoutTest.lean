@@ -396,6 +396,45 @@ open _root_.Surface in
     let .error (.alias 0 (.resolution,127,130)) := BodyLimits.checkSpans (pair shared)
       | throw <| IO.userError "accepted two distinct headers sharing one method name site"
   IO.println "Checked single registration of ordinary signature names in both header orders"
+  let owner : _root_.Surface.StructItem := ⟨⟨"S",110,111⟩,[],
+    [⟨⟨"x",217,218⟩,intrinsic 220,⟨217,236⟩⟩],[one],⟨110,237⟩⟩
+  let generic : _root_.Surface.StructItem := ⟨⟨"G",240,241⟩,[⟨"T",242,243⟩],
+    [⟨⟨"v",246,247⟩,named "T" 249,⟨246,250⟩⟩],[],⟨240,252⟩⟩
+  for collide in [false,true] do
+    let callee := if collide then aliasRef else again
+    let ret : _root_.Surface.TypeExpr := .mk (.range (.mk (.call callee []) ⟨62,66⟩)
+      (.mk (.int 5) ⟨69,70⟩) true) ⟨62,70⟩
+    let impl : _root_.Surface.ImplItem := ⟨[⟨"T",255,256⟩],[],none,[],⟨"G",260,261⟩,
+      [named "T" 262],[{twin with ret := ret}],⟨254,280⟩⟩
+    let src := headers [.fn lo,.type wrap,.struct generic,.struct owner,.impl impl]
+    let (_,decl) ← IO.ofExcept (Check.declareTypes.run src |>.mapError (·.msg))
+    let (_,defs) ← IO.ofExcept (Check.defineTypes.run decl |>.mapError (·.msg))
+    let (_,rows) ← IO.ofExcept (Check.declareCallables.run defs |>.mapError (·.msg))
+    unless rows.callables.contains "S::row" && rows.pending.isEmpty &&
+        (rows.resAt.get? (0,127,130)).isNone do
+      throw <| IO.userError "expected an unwritten derived name before lazy registration"
+    let target := app "Wrap" [app "G" [int]]
+    let (.def_ id,inst) ← IO.ofExcept ((Check.ty target).run rows |>.mapError (·.msg))
+      | throw <| IO.userError "generic alias missed its struct instance"
+    let (_,stamp) ← IO.ofExcept ((Check.ensureMonoAt 100 id).run inst |>.mapError (·.msg))
+    let (.def_ cached,hit) ← IO.ofExcept ((Check.ty target).run stamp |>.mapError (·.msg))
+      | throw <| IO.userError "generic alias changed its target on reuse"
+    let (_,again) ← IO.ofExcept ((Check.ensureMonoAt 100 cached).run hit |>.mapError (·.msg))
+    for state in [stamp,again] do
+      unless cached == id && state.pending.map (·.key) == ["G<Int>::again"] do
+        throw <| IO.userError "lazy method registration did not run exactly once"
+      let some (.fn "lo") := state.resAt.get? (if collide then (0,127,130) else (0,62,64))
+        | throw <| IO.userError "lazy return bound lost its ordinary name"
+      unless (state.resAt.get? (0,127,130)).isSome == collide &&
+          !state.resClash.contains (none,0,127,130) do
+        throw <| IO.userError "unexpected ordinary name at the derived method"
+    if collide then
+      let .error (.alias 0 (.resolution,127,130)) := BodyLimits.checkSpans src
+        | throw <| IO.userError "accepted a lazy signature sharing the derived method name"
+    else
+      let .ok () := BodyLimits.checkSpans src
+        | throw <| IO.userError "rejected distinct direct and lazy signature names"
+  IO.println "Checked derived endpoint names across generic aliases and cold and cached method registration"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -2015,6 +2054,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.noSecond, ``NamedDispatch.HeaderName.splitAt,
     ``NamedDispatch.HeaderName.Away.free, ``NamedDispatch.HeaderName.Away.types,
     ``NamedDispatch.HeaderName.Away.signature, ``NamedDispatch.HeaderName.checked,
+    ``BodyExpr.headerSource, ``NamedDispatch.HeaderName.usedItem,
+    ``NamedDispatch.HeaderName.Owner.apart, ``NamedDispatch.HeaderName.Owner.declaration,
+    ``NamedDispatch.HeaderName.Owner.fields, ``NamedDispatch.HeaderName.Owner.genericStruct,
+    ``NamedDispatch.HeaderName.Owner.stamped, ``NamedDispatch.HeaderName.Owner.registries,
+    ``NamedDispatch.HeaderName.Owner.registered, ``NamedDispatch.HeaderName.Owner.ofRegistration,
+    ``NamedDispatch.HeaderName.Owner.inputs,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

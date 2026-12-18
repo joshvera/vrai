@@ -68,6 +68,13 @@ private theorem smaller {xs ys : List FnItem} (sub : xs.Sublist ys) :
     simp only [total,List.map_cons,List.sum_cons]
     exact Nat.add_le_add_left ih _
 
+theorem usedItem {i : Item} (mem : f ∈ functions i) (used : Uses sp f) :
+    ¬ ByRole.Room sp (itemSites i) 0 .resolution := by
+  intro empty
+  have lower := smaller (sp := sp) (List.singleton_sublist.mpr mem)
+  have bound := Nat.le_trans lower (empty.bound (itemPrice sp i))
+  simp [total,charge,used] at bound
+
 theorem uniqueHeader (inj : SpanInjective st) (left : Valid st (u,h)) (right : Valid st (u,j))
     (one : Uses sp h.2.2) (two : Uses sp j.2.2) : h = j := by
   have limit := (ByRole.fileRoom (role := .resolution) inj
