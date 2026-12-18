@@ -506,6 +506,23 @@ private theorem typedVisit {n} (h : AtTypeScan d c (n+1) e) :
   · exact .inr ⟨(immediate tail).1,by rw [‹e.k = _›]; exact .neg,(immediate tail).2⟩
   · exact .inl tail
 
+/-- An expected-type visit may stop before spending any value fuel.
+In either branch the scanner checked the same signed magnitude. -/
+theorem literalAt {τ} (lit : BVLiteral τ e) (ok : AtTypeScan d c n e) :
+    validLiteral c e.sp e.k = true := by
+  obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (atTypeRoom ok))
+  rcases typedVisit ok with value | ⟨_,_,digits⟩
+  · cases d with
+    | zero => contradiction
+    | succ d =>
+      cases lit with
+      | @pos _ _ i sp =>
+        exact literalFlow (c := c) (s := sp) (n := n) (kind := .int i) value
+      | @neg _ _ i sp p =>
+        exact literalFlow (c := c) (s := sp) (n := n)
+          (kind := .unary .neg (.mk (.int i) p)) value
+  · exact digits
+
 private theorem scrutinee {x arms k} (plain : c.wantAtRec c.unit s = none)
     (h : Scanned (d+1) c (k+2) (.value (.mk (.match_ x arms) s))) :
     Scanned d c (k+1) (.value x) := by
