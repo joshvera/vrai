@@ -260,6 +260,25 @@ private def preserveTypes (g : MVarId) (s z : Lean.Expr) : TacticM Unit := do
         for h in ← g.apply (← mkAppM name args) do h.refl)).isSome then return
   throwError "unclassified type agreement {g}"
 
+private def preserveTrail (g : MVarId) : TacticM Unit := do
+  let t ← instantiateMVars (← g.getType)
+  if (← observing? g.assumption).isSome then return
+  let [slots,types] ← g.applyConst ``TypeTrail.mk | throwError "expected a type trail"
+  preserveTypes types t.appFn!.appArg! t.appArg!
+  for h in ← slots.applyConst ``KeepsSlots.ofTables do
+    let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
+      return (← observing? (do
+        let [] ← h.applyConst name | throwError "incomplete slot preservation"
+        pure ())).isSome
+    unless ok do throwError "unclassified expression type write {h}"
+
+private def advance (g : MVarId) (t : Lean.Expr) : TacticM Unit := do
+  if let some proof ← observing? (less t.appFn!.appArg! t.appArg!) then
+    g.assign proof
+    return
+  for h in ← g.applyConst ``Extent.write do
+    if (← h.getType).isAppOf ``Eq then h.refl else preserveTrail h
+
 private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
   let t := (← instantiateMVars (← g.getType)).consumeMData
   if t.isForall then return ← proveIndex (← g.intro1).2
@@ -267,7 +286,7 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
   if t.isAppOf ``And then
     for m in ← g.applyConst ``And.intro do proveIndex m
     return
-  if t.isAppOf ``LE.le then return ← g.assign (← less t.appFn!.appArg! t.appArg!)
+  if t.isAppOf ``LE.le then return ← advance g t
   if t.isAppOf ``Owned then
     for d in (← getLCtx).decls.toList.reverse do
       let some d := d | continue
@@ -291,14 +310,7 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
           if (← h.getType).isAppOf ``Eq then
             h.refl
             continue
-          if (← h.getType).isAppOf ``PreservesTypes then
-            preserveTypes h d.type.appArg! t.appArg!
-            continue
-          let ok ← [``keepSame,``KeepsSlots.insert,``KeepsSlots.insertIfNew].anyM fun name =>
-            return (← observing? (do
-              let [] ← h.applyConst name | throwError "incomplete slot preservation"
-              pure ())).isSome
-          unless ok do throwError "unclassified expression type write {h}"
+          preserveTrail h
         return
     throwError "missing sources for range table {values}"
   if t.isAppOf ``Homes then

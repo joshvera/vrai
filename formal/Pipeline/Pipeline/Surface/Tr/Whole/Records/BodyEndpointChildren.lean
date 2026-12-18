@@ -129,6 +129,40 @@ theorem EndpointRegion.full (r : EndpointRegion c b z)
 theorem EndpointRun.value {key} (run : EndpointRun c key x d b z v) : EndpointValue c x :=
   run.region.full run.checked (Index.Good.some (Index.Nominal.scalar trivial))
 
+/-- Successful visits preserve earlier recordings, whether they stop
+after inference or continue to the expected type. -/
+theorem ValueRun.growth (run : ValueRun d b x w z)
+    (valid : Index.State (extent b) b) (good : Index.Good (extent b) w) :
+    extent b ≤ extent z ∧ Index.State (extent z) z := by
+  obtain ⟨_,run | run⟩ := run
+  · obtain ⟨le,ok,_⟩ := (Index.step _).exprAt _ _ good (Index.Extent.refl _) valid run
+    exact ⟨le,ok⟩
+  obtain ⟨le,ok,_⟩ := (Index.step _).exprInnerAt _ _ good (Index.Extent.refl _) valid run
+  exact ⟨le,ok⟩
+
+variable {y : Expr} {i : Nat} {t : Option Check.Ty}
+
+/-- The first child needs the second's type trail. The second child
+needs the first's frame and owner preservation. -/
+theorem EndpointRegion.siblings (region : EndpointRegion c b z)
+    (first : ValueRun d b x w a) (last : ValueRun i a y t z)
+    (left : Index.Good (extent b) w) (right : Index.Good (extent a) t) :
+    EndpointValue c x ∧ EndpointValue c y := by
+  have mid := (first.growth region.valid left).2
+  have rest := Index.Extent.trail (last.growth mid right).1
+  obtain ⟨pre,mode⟩ := first.progressOwner
+  exact ⟨⟨_,_,_,_,first,left,region.before rest⟩,
+    ⟨_,_,_,_,last,right,region.after pre mode mid⟩⟩
+
+theorem EndpointRegion.pair {u : V} (region : EndpointRegion c b z)
+    (first : (Check.exprAt d x w).run b = .ok (v,a))
+    (last : (Check.exprAt i y t).run a = .ok (u,z))
+    (left : Index.Good (extent b) w) (right : Index.Good (extent a) t) :
+    EndpointValue c x ∧ EndpointValue c y := by
+  obtain ⟨_,l⟩ := ValueRun.full first
+  obtain ⟨_,r⟩ := ValueRun.full last
+  exact region.siblings l r left right
+
 namespace EndpointValue
 
 theorem checked (seen : EndpointValue c x) : CheckedValue c x := by
@@ -154,15 +188,40 @@ theorem single {kind s i n j leaf err}
   obtain ⟨_,run⟩ := form.visit scan raw
   exact ⟨_,_,Nat.lt_succ_self _,region.full run Index.Good.none,tail⟩
 
-/-- The key is checked after the collection. Its expected type comes
-from that collection's checked domain and can differ from Int. -/
-theorem indexKey {base s} (seen : EndpointValue c (.mk (.index base x) s)) :
-    EndpointValue c x := by
+/-- The key's expected type comes from the collection's checked domain. -/
+theorem indexPair {s} (seen : EndpointValue c (.mk (.index x y) s)) :
+    EndpointValue c x ∧ EndpointValue c y := by
   obtain ⟨_,_,_,_,_,body,_,region⟩ := seen.body
   obtain ⟨_,_,_,_,first,domain,last⟩ := BodyExpr.indexRun body
-  have pre := Operand.interval first Index.Good.none
-  exact (region.after pre.progress (PathVisit.exprOwner first) (pre.indices region.valid)).full
-    last (Operand.indexExpected region.valid first domain)
+  exact region.pair first last Index.Good.none (Operand.indexExpected region.valid first domain)
+
+theorem indexKey {base s} (seen : EndpointValue c (.mk (.index base x) s)) :
+    EndpointValue c x := seen.indexPair.2
+
+theorem rangePair {s closed} (seen : EndpointValue c (.mk (.range x y closed) s)) :
+    EndpointValue c x ∧ EndpointValue c y := by
+  obtain ⟨_,_,_,_,_,body,_,region⟩ := seen.body
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  obtain ⟨_,_,first,rest⟩ := bindRun body
+  obtain ⟨_,_,last,done⟩ := bindRun rest
+  cases done
+  exact region.pair first last (Index.Good.some (Index.Nominal.scalar trivial))
+    (Index.Good.some (Index.Nominal.scalar trivial))
+
+theorem paired {kind s n j leaf err} (seen : EndpointValue c (.mk kind s))
+    (shape : kind = .index x y ∨ ∃ closed, kind = .range x y closed)
+    (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f child, k < i ∧ EndpointValue c child ∧ ChildPath k (.job c f (.value child)) j leaf := by
+  rcases shape with rfl | ⟨_,rfl⟩
+  all_goals
+    obtain ⟨left,right⟩ := (by first | exact seen.indexPair | exact seen.rangePair :
+      EndpointValue c x ∧ EndpointValue c y)
+    obtain ⟨k,rfl,steps⟩ := Operand.twoStep (by constructor) ⟨_,_,rfl⟩ path gap
+    rcases steps with ⟨_,tail⟩ | ⟨_,tail⟩
+    · exact ⟨k,_,_,Nat.lt_succ_self _,left,tail⟩
+    · exact ⟨k,_,_,Nat.lt_succ_self _,right,tail⟩
 
 end EndpointValue
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
