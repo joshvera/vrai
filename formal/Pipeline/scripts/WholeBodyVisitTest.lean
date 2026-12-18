@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
+import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -637,6 +637,47 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     consts := start.consts.insert "K" item
     resAt := start.resAt.insert (0,2,3) (.const "K"), tyAt := start.tyAt.insert (0,0,5) .int }
   let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,5⟩))
+  let blank := { st with resAt := {}, tyAt := {}, constTys := start.constTys.insert "K" .int }
+  let read := Check.exprAt 20 (.mk (.path path) ⟨0,5⟩) none
+  let .ok (_,global) := read.run blank
+    | throw <| IO.userError "constant path did not check"
+  let .ok ((),localState) := (Check.bind "K" .bool).run blank
+    | throw <| IO.userError "failed to bind the shadowing local"
+  let .ok (_,localResult) := read.run localState
+    | throw <| IO.userError "local path did not check"
+  let .ok (_,instanceResult) := read.run {localState with inMono := true, within := some "g"}
+    | throw <| IO.userError "specialized path did not check"
+  unless global.resAt.get? (0,2,3) == some (.const "K") &&
+      global.tyAt.get? (0,0,5) == some .int && global.resAt.get? (0,0,5) == none &&
+      localResult.resAt.get? (0,2,3) == some (.local_ "K") &&
+      localResult.tyAt.get? (0,0,5) == some .bool &&
+      instanceResult.monoRes.get? ("g",0,2,3) == some (.local_ "K") &&
+      instanceResult.resAt.get? (0,2,3) == none do
+    throw <| IO.userError "path resolution used the wrong name, span or recording owner"
+  -- The ordinary table keeps the last write, the instance table the first.
+  -- Returning to the initial value must leave the conflict visible in both.
+  for mono in [false,true] do
+    let before := if mono then instanceResult else localResult
+    let cx := { emptyContext with st := before, key := "g" }
+    let other := Check.noteRes ⟨2,3⟩ (.fn "other")
+    let .ok (_,away) := (Check.noteRes ⟨8,9⟩ (.fn "other")).run before
+      | throw <| IO.userError "unrelated resolution failed"
+    let .ok (_,changed) := other.run away
+      | throw <| IO.userError "conflicting resolution failed"
+    let .ok (_,restored) := (Check.noteRes ⟨2,3⟩ (.local_ "K")).run changed
+      | throw <| IO.userError "restoring the original resolution failed"
+    let pos := path.span
+    unless BodyLimits.resolved {cx with st := away} pos == some (.local_ "K") &&
+        !resolutionClash {cx with st := away} pos &&
+        BodyLimits.resolved {cx with st := changed} pos ==
+          some (if mono then .local_ "K" else .fn "other") &&
+        resolutionClash {cx with st := changed} pos &&
+        BodyLimits.resolved {cx with st := restored} pos == some (.local_ "K") &&
+        resolutionClash {cx with st := restored} pos do
+      throw <| IO.userError s!"lost resolution or conflict history, instance = {mono}"
+    let .error ⟨.limit .siteConflict,0,_,⟨2,3⟩,_⟩ :=
+        visit 10 {cx with st := restored} 5 (.value (.mk (.path path) ⟨0,5⟩))
+      | throw <| IO.userError "restored resolution hid a conflicting write"
   for k in [ExprKind.path path,.genericPath path [] none] do
     let .error ⟨.limit .bodyFuel,0,_,⟨2,3⟩,_⟩ := run st 1 k
       | throw <| IO.userError "path budget belongs to the path span"
@@ -1091,6 +1132,29 @@ theorem laterConstructor {c : BodyLimits.ScanCx} {d : Nat}
   exact fact last (.or (List.mem_cons_of_mem _ List.mem_cons_self)
     (.or (List.mem_cons_of_mem _ List.mem_cons_self) .here)) why
 
+/-- Two matches between the root and a literal still protect the
+literal's own recording, independently of the two arm lists. -/
+theorem nestedLiteral {c : BodyLimits.ScanCx} {lit : CollectionLiteral}
+    {s t u : Span} {xs ys : List Arm} {p i n}
+    (ok : ValueRecording c (.mk (.match_ (.mk (.match_ (.mk lit.kind s) xs) t) ys) u)) :
+    ¬ Frontier p i (.job c n (.value (.mk lit.kind s))) :=
+  ok.scrutinee.1.scrutinee.1.checkedValue.noLiteral
+
+#eval show IO Unit from do
+  let item := Expr.mk (.bool true) ⟨23,27⟩
+  let keys := Expr.mk (.set [item]) ⟨22,28⟩
+  let branch := fun lo => Arm.mk (.mk .wild ⟨lo,lo+1⟩)
+    (.mk (.bool true) ⟨lo+5,lo+9⟩) ⟨lo,lo+9⟩
+  let inner := Expr.mk (.match_ keys [branch 31]) ⟨15,42⟩
+  let outer := Expr.mk (.match_ inner [branch 45]) ⟨8,56⟩
+  let .ok (_,st) := (Check.exprAt 34 outer none).run emptyContext.st
+    | throw <| IO.userError "nested match failed to check"
+  let cx := { emptyContext.toCx with st }
+  unless BodyLimits.typed cx keys.sp == some (.set .bool) &&
+      BodyLimits.typed cx inner.sp == some .bool && BodyLimits.typed cx outer.sp == some .bool do
+    throw <| IO.userError "nested match lost the set slot or a match result"
+  IO.println "Checked a set literal beneath two match scrutinees"
+
 /-- The leading arm needs context. Selecting index 1 first must still
 check index 0, using the sibling type inferred from index 1. -/
 theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
@@ -1158,6 +1222,22 @@ end Bindings
     ``ChildPath.directResult, ``CollectionLiteral.direct, ``CollectionLiteral.uniqueKind,
     ``CollectionLiteral.next, ``CheckedValue.literalEntry, ``RecordedSuffix.literalEntry,
     ``CollectionLiteral.Entry.notEmpty, ``RootAt.noEmptyTail,
+    ``BodyHistory.Pass.ResFrame.same, ``BodyHistory.Pass.ResFrame.refl,
+    ``BodyHistory.Pass.ResFrame.trans, ``BodyHistory.Pass.ResFrame.ordinary,
+    ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
+    ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
+    ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
+    ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
+    ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,
+    ``PathVisit.afterConst, ``PathVisit.Form.committed, ``PathVisit.selected,
+    ``PathVisit.Form.noClash,
+    ``PathVisit.plainWrites, ``PathVisit.genericWrites, ``PathVisit.Form.writes,
+    ``PathVisit.Form.recorded, ``PathVisit.Form.remaining,
+    ``MatchSlot.costOf, ``MatchSlot.separate, ``MatchSlot.wrapInner,
+    ``InsideValue.here, ``InsideValue.scrutinee, ``InsideValue.actionScrutinee,
+    ``InsideValue.returned, ``RecordedSuffix.valueRecording, ``RecordedSuffix.actionScrutinee,
+    ``ValueRecording.checkedValue, ``ValueRecording.scrutinee, ``ValueRecording.arm,
+    ``ValueRecording.localGap, ``ValueRecording.progress, ``nestedLiteral,
     ``ValueArms.Schedule.valid, ``ValueArms.Schedule.seeded, ``ValueArms.checked,
     ``ValueArms.scrutineeGap, ``ValueArms.selected, ``laterSeed,
     ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,

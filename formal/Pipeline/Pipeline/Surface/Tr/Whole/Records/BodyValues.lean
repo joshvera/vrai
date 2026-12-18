@@ -115,7 +115,9 @@ def invoke (sub : Cx → Env → Option Fact → Expr → Eval)
   if c.active.contains k then throw .unknown
   let some (f,u) := c.st.fnDefs.get? k | throw .unknown
   let some (.fn ps result) := c.st.callables.get? k | throw .unknown
-  let ts := ps.drop recv.toList.length
+  -- A substituted free variable can leave the receiver fact absent.
+  -- The signature still reserves the receiver parameter.
+  let ts := ps.drop f.selfParam.toList.length
   if ts.length != args.length || f.params.length != args.length then throw .unknown
   let values ← ((args.zip ts).zip actual).mapM fun ((.mk _ a,t),v) => declared c a t v
   let params := f.params.map fun (.mk x _ _) => x.text
@@ -131,8 +133,82 @@ def finish (c : Cx) (s : Span) (v : Fact) : Eval := do
   if (typed c s).any Check.isBv then return .unquotable
   return v
 
+/-- Only the outer term matters to rangeExcl and inlineFn. Follow
+transparent source forms without evaluating an operand a second time.
+A strict term forces the observed failure even at an exclusive end. -/
+inductive Head where
+  | literal (i : Int)
+  | var
+  | strict
+  | uncertain
+
+def variableAt (c : Cx) (e : Expr) : Bool :=
+  (c.wantAtRec c.unit e.sp).isNone && match e.k with
+    | .selfValue => true
+    | .path p | .genericPath p _ _ => (resolved c p.span).any (· matches .local_ _)
+    | _ => false
+
+def inlined (sub : Cx → Expr → Head) (c : Cx) (s : Span) (method : Bool) : Head := Id.run do
+  let some (.fn k) := resolved c s | return .uncertain
+  let some (f,u) := c.st.fnDefs.get? k | return .uncertain
+  if c.active.contains k || f.selfParam.isSome != method || !f.params.isEmpty then
+    return .uncertain
+  let .mk [] tail _ := f.body | return .strict
+  return sub (Cx.forCall c.st u k f.name.text c.active) tail
+
+def head : Nat → Cx → Expr → Head
+  | 0, _, _ => .uncertain
+  | n+1, c, e =>
+    if variableAt c e then .var else
+    match e.k with
+    | .int i => .literal i
+    | .unary .neg (.mk (.int i) _) => .literal (-i)
+    | .block (.mk [] tail _) => head n c tail
+    | .path p | .genericPath p _ _ =>
+      match resolved c p.span with
+      | some (.const key) =>
+        match c.st.consts.get? key with
+        | some d => match d.value with
+          | some v => head n {c with unit := d.valueUnit} v
+          | none => .uncertain
+        | none => .uncertain
+      | _ => .uncertain
+    | .call (.mk (.path p) _) [] | .call (.mk (.genericPath p _ _) _) [] =>
+      inlined (head n) c p.span false
+    | .method x m [] | .field x m =>
+      if variableAt c x then inlined (head n) c m.span true else .uncertain
+    | .binary .. | .unary .. | .if_ .. | .block .. => .strict
+    | _ => .uncertain
+
+/-- A variable receiver is substituted directly. If it is free, only
+an actual read in the callee fails. Other receivers are let-bound. -/
+def member (sub : Cx → Env → Option Fact → Expr → Eval) (n : Nat)
+    (c : Cx) (env : Env) (receiver : Option Fact) (x : Expr) (s : Span) (args : List Arg) : Eval :=
+  match sub c env receiver x with
+  | .ok v => invoke sub c env receiver s (some v) args
+  | .error .unknown => .error .unknown
+  | .error (.failed msg) =>
+    match resolved c s with
+    | some (.fn _) => match head n c x with
+      | .var => invoke sub c env receiver s none args
+      | .uncertain => .error .unknown
+      | _ => .error (.failed msg)
+    | _ => .error (.failed msg)
+
+/-- rangeExcl replaces just an integer literal with its checked
+predecessor. Recover the original exclusive end for counting only. -/
+def upper (n : Nat) (c : Cx) (e : Expr) (inclusive : Bool) (result : Eval) : Eval :=
+  match inclusive, result with
+  | false, .error (.failed _) =>
+    match head n c e with
+    | .literal i =>
+      if !TypedTLA.inI64b i && TypedTLA.inI64b (i-1) then .ok (.int i) else result
+    | .var | .strict => result
+    | .uncertain => .error .unknown
+  | _, _ => result
+
 /-- Unfold one constructor with `rw [observe_mk, Observation.step]`. All recursive calls use the same predecessor depth. -/
-def step (sub : Cx → Env → Option Fact → Expr → Eval)
+def step (n : Nat) (sub : Cx → Env → Option Fact → Expr → Eval)
     (c : Cx) (env : Env) (receiver : Option Fact) (s : Span) (k : ExprKind) : Eval := do
   let go := sub c env receiver
   let v ← match k with
@@ -162,7 +238,8 @@ def step (sub : Cx → Env → Option Fact → Expr → Eval)
       | .or, .bool true | .implies, .bool false => pure (.bool true)
       | _, _ => combine op x (← go b)
     | .range l h incl =>
-      match ← go l, ← go h with
+      let lower ← go l
+      match lower, ← upper n c h incl (go h) with
       | .int lo, .int hi => pure (.count (hi-lo+(if incl then 1 else 0)).toNat)
       | _, _ => throw .unknown
     | .set xs =>
@@ -178,8 +255,8 @@ def step (sub : Cx → Env → Option Fact → Expr → Eval)
       aggregate (inherited ++ vals)
     | .call (.mk (.path p) _) args | .call (.mk (.genericPath p _ _) _) args =>
       invoke sub c env receiver p.span none args
-    | .method x m args => invoke sub c env receiver m.span (some (← go x)) args
-    | .field x m => invoke sub c env receiver m.span (some (← go x)) []
+    | .method x m args => member sub n c env receiver x m.span args
+    | .field x m => member sub n c env receiver x m.span []
     | .component x .. => discard (go x); throw .unknown
     | .index (.mk (.seq xs) _) i =>
       let vs ← xs.mapM go
@@ -200,14 +277,14 @@ evaluated arguments. A lexical self shadows the receiver for paths only. -/
 def observe : Nat → Cx → Env → Option Fact → Expr → Eval
   | 0, _, _, _, _ => .error .unknown
   | n+1, c, env, receiver, e =>
-    Observation.step (observe n) c env receiver e.sp e.k
+    Observation.step n (observe n) c env receiver e.sp e.k
 
 theorem observe_zero (c : Cx) (env : Env) (receiver : Option Fact) (e : Expr) :
     observe 0 c env receiver e = .error .unknown := rfl
 
 theorem observe_succ (n : Nat) (c : Cx) (env : Env) (receiver : Option Fact) (e : Expr) :
     observe (n+1) c env receiver e =
-      Observation.step (observe n) c env receiver e.sp e.k := rfl
+      Observation.step n (observe n) c env receiver e.sp e.k := rfl
 
 section Equations
 variable (n : Nat) (c : Cx) (env : Env) (receiver : Option Fact) (s : Span)
@@ -215,7 +292,7 @@ variable (n : Nat) (c : Cx) (env : Env) (receiver : Option Fact) (s : Span)
 /-- Reduce a constructor without unfolding recursive observations.
 Unfold `Observation.step` on the right to obtain its transition. -/
 theorem observe_mk (k : ExprKind) :
-    observe (n+1) c env receiver (.mk k s) = Observation.step (observe n) c env receiver s k := rfl
+    observe (n+1) c env receiver (.mk k s) = Observation.step n (observe n) c env receiver s k := rfl
 
 theorem observe_block (b : Block) :
     observe (n+1) c env receiver (.mk (.block b) s) =
@@ -232,14 +309,12 @@ theorem observe_genericCall (p : _root_.Surface.Path) (ts : List TypeExpr) (memb
 
 theorem observe_method (x : Expr) (m : Ident) (args : List Arg) :
     observe (n+1) c env receiver (.mk (.method x m args) s) = (do
-      let recv ← observe n c env receiver x
-      let v ← Observation.invoke (observe n) c env receiver m.span (some recv) args
+      let v ← Observation.member (observe n) n c env receiver x m.span args
       Observation.finish c s v) := rfl
 
 theorem observe_field (x : Expr) (m : Ident) :
     observe (n+1) c env receiver (.mk (.field x m) s) = (do
-      let recv ← observe n c env receiver x
-      let v ← Observation.invoke (observe n) c env receiver m.span (some recv) []
+      let v ← Observation.member (observe n) n c env receiver x m.span []
       Observation.finish c s v) := rfl
 
 theorem Observation.block_nil (sub : Cx → Env → Option Fact → Expr → Eval) (tail : Expr) :

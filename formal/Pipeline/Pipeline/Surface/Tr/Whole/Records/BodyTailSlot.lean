@@ -83,7 +83,7 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
     (selected : roots c.st = .ok rs) (body : f.body = .mk ss tail sp) :
     ∃ a r z out, Suffixes (checkDepth-1) r tail z act out a [] ∧
       Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) r ∧ a.cur = c.unit ∧
-      Pass.Tables z c.st ∧ BodyStmt.Guard.Registry c.st ∧
+      Pass.During z c.st ∧ BodyStmt.Guard.Registry c.st ∧
       (c.unit < c.st.units.size ∧ c.st.opaqueTys = []) ∧
       ∀ {x u}, TailSlot.Inside (checkDepth-1) r act a tail x u →
         u.record = true ∧ BodyStmt.TypeWrite.Survives c.toCx u x.sp := by
@@ -93,14 +93,14 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
   obtain ⟨row,hit,pos⟩ := Option.bind_eq_some_iff.mp visit.position
   have mem := List.mem_of_getElem? hit
   obtain ⟨ph⟩ := phases w
-  have after := ((Pass.intervals ph).cut _ mem).2.toTables
-  obtain ⟨_,_,block,finish⟩ := callableTables (w.completed _ mem) pos
+  have after := ((Pass.intervals ph).cut _ mem).2
+  obtain ⟨_,_,block,finish⟩ := callableInterval (w.completed _ mem) pos
   obtain ⟨endState,_,loop,leave⟩ :=
     ordinarySuffixRun (BodyStmt.plainAt visit) ordinary eq enter block
-  have tables : Pass.Tables endState c.st := by
-    apply Pass.Tables.trans _ (finish.trans after)
+  have tables : Pass.During endState c.st := by
+    apply Pass.During.trans _ (finish.trans after)
     cases leave
-    exact .same rfl rfl rfl rfl rfl rfl rfl
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl⟩
   obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
   obtain ⟨start,result⟩ := Index.signatureAt visit
   obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
+import Pipeline.Surface.Tr.Whole.Records.CheckerResolution
 
 /-! F0019, #440. Effects of a successful checker subcomputation. Read
 the append-only instance log forwards for stability, and backwards for
@@ -133,12 +133,14 @@ structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t w
   located : Located s → Located t
   tables : locked = true → Tables s t
   bounds : BoundFrame s t
+  resolutions : ResFrame s t
 
-theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl⟩
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
   ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
-    y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds⟩
+    y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds,
+    x.resolutions.trans y.resolutions⟩
 
 /-- Keeping an arbitrary earlier state allows a recording write to use
 a snapshot obtained from get, including inside a conditional. -/
@@ -274,7 +276,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))
