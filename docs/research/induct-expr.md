@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 299
+# F0019 expression induction, #440 checkpoint 300
 
 ## Interface change request, unmarked nested Nat returns
 
@@ -430,6 +430,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 300, expected scans at every argument slot
+
+`SlotPath.expected` follows the enclosing scanner visit to the selected
+argument. Collection entries use the scanner's own order, including paired
+map keys and values. Membership covers both the direct literal-set shortcut
+and the ordinary container scan. Record initializers follow the explicit
+field or spread edge, allowing shorthand neighbours. Combining this with
+the committed layout gives `SlotPath.digits`. The remaining part of
+`bitDigits` is the separate literal-set member bound. All 1,029 audit
+reports passed. The sketch still has 15 named obligations.
 
 ### Checkpoint 299, layout at every immediate argument slot
 
