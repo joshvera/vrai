@@ -3750,16 +3750,16 @@ theorem optionPathRun {p : _root_.Surface.Path} {elem t i} {a b : St}
     · exact globalRun
   · exact globalRun
 
-/-- For a converting intrinsic sibling whose body really depends on
-the hint, a path can only name an option constructor. Constants use
-the unchanged-body route, and nominal tags need no conversion. -/
+/-- No path both depends on a sibling hint and needs a coercion.
+The only possible contextual type is an option. Returning the hint
+needs no conversion, and every other selection replays without it. -/
 theorem siblingPath {t : Check.Ty} {p : _root_.Surface.Path}
     (scope : BodyEntry.Scope b Γ {c with locals := [], self := none})
     (inner : (Check.exprInnerAt (d-1) (.mk (.path p) s) (some t)).run b = .ok (v,z))
     (need : Check.needsCoerce v.ty t = true)
     (depends : (Check.exprBodyAt (d-2) (.mk (.path p) s) (some t)).run b ≠
       (Check.exprBodyAt (d-2) (.mk (.path p) s) none).run b) :
-    ∃ elem, v.ty = .option elem := by
+    False := by
   have nominal : ∀ id, v.ty ≠ .def_ id := by
     intro id eq
     rw [eq,Check.needsCoerce.eq_def] at need
@@ -3788,14 +3788,28 @@ theorem siblingPath {t : Check.Ty} {p : _root_.Surface.Path}
         cases d with
         | zero => rw [Check.resolveCtorAt] at pick; contradiction
         | succ d =>
-          have tag := BodyLayout.RecordVisit.tag pick
-          generalize v.ty = ty at tag nominal ⊢
-          cases tag with
-          | globalIndex => exact (nominal _ rfl).elim
-          | localIndex decl _ =>
-            cases ty <;> try contradiction
-            case def_ => exact (nominal _ rfl).elim
-            case option => exact ⟨_,rfl⟩
+          have option : ∃ elem, v.ty = .option elem := by
+            have tag := BodyLayout.RecordVisit.tag pick
+            generalize v.ty = ty at tag nominal ⊢
+            cases tag with
+            | globalIndex => exact (nominal _ rfl).elim
+            | localIndex decl _ =>
+              cases ty <;> try contradiction
+              case def_ => exact (nominal _ rfl).elim
+              case option => exact ⟨_,rfl⟩
+          have target : ∃ elem, t = .option elem := by
+            obtain ⟨elem,eq⟩ := option
+            rw [eq,Check.needsCoerce.eq_def] at need
+            cases t <;> simp [Check.narrowsToNat] at need ⊢
+          obtain ⟨elem,rfl⟩ := target
+          have other : v.ty ≠ .option elem := by
+            intro eq
+            rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true] at need
+            contradiction
+          apply depends
+          change (Check.exprBodyAt (d+3) _ _).run b = (Check.exprBodyAt (d+3) _ _).run b
+          rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
+          exact optionPathRun pick other
 
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
@@ -3849,7 +3863,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (depends : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u ≠
         (Check.exprBodyAt (i-2) r none).run u)
       (contextual : ¬ IgnoresHint r)
-      (path : ∀ p pos, r = .mk (.path p) pos → ∃ elem, rv.ty = .option elem)
+      (notPath : ∀ p pos, r ≠ .mk (.path p) pos)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)
@@ -3910,13 +3924,13 @@ theorem Smaller.nonScalar {domain}
             exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨rfl,rhs⟩),
               rhs,Index.Good.none,right⟩ same inferred)
           have contextual : ¬ IgnoresHint r := fun h => bare (by rw [ignoresHint h])
-          have path : ∀ p pos, r = .mk (.path p) pos → ∃ elem, rv.ty = .option elem := by
+          have notPath : ∀ p pos, r ≠ .mk (.path p) pos := by
             rintro p pos rfl
             exact siblingPath (Γ := Γ) (c := q.toCx)
               (site.childScope (mark := q.met) (depth := q.tempDepth) input edge.interval.1)
               inner need bare
           exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-            bare contextual path left edge right good hit layouts)
+            bare contextual notPath left edge right good hit layouts)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need

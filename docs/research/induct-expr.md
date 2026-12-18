@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 482
+# F0019 expression induction, #440 checkpoint 483
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 483, Eliminate paths from the converting sibling residual
+
+`siblingPath` now rules out every path in the residual comparison.
+A constructor that returns the option hint has no conversion. For
+any different returned type, `optionPathRun` contradicts dependence
+on the hint. `Smaller.nonScalar` supplies `notPath` to the remaining
+comparison case. The gate checks 1,440 reports. Twelve obligations
+remain.
 
 ### Checkpoint 482, Option hints through the enclosing path
 
