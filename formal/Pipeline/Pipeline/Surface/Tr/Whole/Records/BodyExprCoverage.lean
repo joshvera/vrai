@@ -202,6 +202,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
       (same : BodyStmt.caller c = BodyStmt.caller outer) :
       DirectParent rs c d a e t
+  | ifGuard {e yes other sp w n b a hint v u}
+      (parent : ValuePath rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w n)
+      (start : IfPrefix d b w e yes other a hint)
+      (guard : (Check.exprAt d e (some .bool)).run a = .ok (v,u)) :
+      DirectParent rs c d a e (some .bool)
   | seqFilter {outer b x e sp w n a}
       (parent : ValuePath rs outer (d+3) b (.mk (.seqOf x [] (some e)) sp) w n)
       (enter : Check.enter.run b = .ok ((),a)) (scope : c = outer.deeper) :
@@ -1159,6 +1164,37 @@ theorem afterGuardSlot {acc prior y}
     cases alt
     exact (closeSafe stamps held finish).1
 
+/-- Anchor the first guard at the state left by the actual inference
+seed. The saved slot may belong to a descendant of the guard. -/
+theorem Anchored.ifGuard
+    (parent : Anchored rs c (d+4) b (.mk (.if_ e yes (some other)) sp) w)
+    (start : IfPrefix d b w e yes other a hint)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (v,u)) :
+    Enclosed rs c d a e (some .bool) := by
+  have flag := start.preserves.2.2.2.1
+  obtain ⟨rows,sites,last,chain,seed⟩ := start
+  refine parent.descend (fun _ => ⟨_,_,guard⟩) ?_
+  intro full f post slot
+  apply encloseEither full (sites := fun n => do
+      walk n (.expr e)
+      walk n (.block yes)
+      walk n (.expr other))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+    (fun n => Cost.seq (slot.cost n) (Grows.seq growsVisit growsVisit))
+  intro n m y z h active room body
+  obtain ⟨_,_,_,rest⟩ := chain.resume seed body
+  obtain ⟨paid,branches⟩ := room.split (slot.cost n) (Grows.seq growsVisit growsVisit)
+  obtain ⟨head,more⟩ := (branches.none (Grows.seq growsVisit growsVisit)).seq growsVisit growsVisit
+  have clear {k : Focus} (same : k.key.span = f.sp) :
+      Good k yes ∧ Good k rows ∧ Good k sites ∧ Good k (ifElse last) := by
+    rw [← same] at head more
+    exact ⟨child.block (d := n) fun _ => head,chain.away more⟩
+  obtain ⟨yesPre,rowsPre,_,lastPre⟩ := clear (k := focus m f.sp) rfl
+  have ready := seed.beforeGuard yesPre rowsPre lastPre h
+  obtain ⟨saved,snap⟩ := slot.keep ready (flag.trans active) paid guard
+  obtain ⟨yesPost,rowsPost,stamps,lastPost⟩ := clear (k := save (focus m f.sp) post) rfl
+  exact ⟨afterGuardSlot rest guard saved yesPost rowsPost stamps lastPost,snap⟩
+
 end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -1182,6 +1218,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
   | mapElement parent pos same =>
     exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
+  | ifGuard parent start guard =>
+    exact gap.missing ((gap.parents (by omega) parent).ifGuard start guard).anchored
   | seqFilter parent enter scope =>
     subst c
     exact gap.missing ((gap.parents (by omega) parent).seqFilter enter).anchored
