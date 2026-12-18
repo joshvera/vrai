@@ -3088,6 +3088,13 @@ control now checks both scope directions at the recorded body.
 expected budget. The frame supplies the receiver variable and its
 layout. The control derives that frame after installing a named field.
 
+## Checkpoint 304
+
+Both callbacks now require translation only for the remaining arms.
+`ArmTrace.pending` handles a plain receiver under the frame installed
+by the selected pattern. In the ordered case the final state follows
+from `patternCaller` at that same result.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

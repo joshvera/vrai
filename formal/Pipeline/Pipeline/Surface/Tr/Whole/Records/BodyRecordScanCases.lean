@@ -941,6 +941,19 @@ theorem ArmTrace.receiver {a : BodyLimits.ScanCx}
       BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨_,BodyExpr.receiver plain name bound⟩
     exact ready.2
 
+/-- Exclude plain receivers from both branch obligations. -/
+def RemainingArm (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (n : Nat) (body : SExpr) : Prop :=
+  (∀ s, body = .mk .selfValue s → c.wantAtRec c.unit s ≠ none) → PendingArm Φ τ Γ c n body
+
+theorem ArmTrace.pending {a : BodyLimits.ScanCx}
+    (trace : ArmTrace st d b e w τ) (frame : BodyStmt.Frame b Γ c) (state : c.st = st)
+    (passed : BodyLimits.Failure.expected depth a n e = .ok ())
+    (other : RemainingArm Φ τ Γ c n e) : PendingArm Φ τ Γ c n e := by
+  by_cases self : ∃ s, e = .mk .selfValue s ∧ c.wantAtRec c.unit s = none
+  · obtain ⟨s,rfl,plain⟩ := self
+    exact fun _ => trace.receiver frame state passed plain
+  exact other fun s eq free => self ⟨s,eq,free⟩
+
 /-- The remaining flat obligation is a body at the selected row, with
 the field lets already installed. -/
 def PayloadBodies (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)
@@ -958,7 +971,7 @@ def PayloadBodies (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)
     let pair := fieldLets (Φ := Φ) c ts x binds
     let Δ := BodyStmt.letEnv pair.1 (env.extend x p)
     BodyStmt.Frame m Δ pair.2 → ReflectsLocals m pair.2 → pair.2.st = st →
-    PendingArm Φ τ Δ pair.2 k body
+    RemainingArm Φ τ Δ pair.2 k body
 
 theorem Visit.payloadChildren {caller : Cx} {mark xs}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
@@ -970,8 +983,10 @@ theorem Visit.payloadChildren {caller : Cx} {mark xs}
     path hit passed branch _ _ _ _ mapped target _
   obtain ⟨orig,start,m,hint,row,_,frame,back,state⟩ :=
     path.payloadFrame (Φ := Φ) selected here context fits expr names flat hit mapped target
-  exact branch.atExpected passed (child expr same names types flat path hit mapped target passed
-    row (here.armTrace row) frame back state)
+  apply branch.atExpected passed
+  apply (here.armTrace row).pending frame state passed
+  exact child expr same names types flat path hit mapped target passed
+    row (here.armTrace row) frame back state
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
@@ -1021,7 +1036,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
       BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) →
       BodyStmt.Frame m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
       ReflectsLocals m r.cx →
-      PendingArm Φ τ (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
+      RemainingArm Φ τ (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
 
 /-- The same arm induction applies after paying for a destination.
 Replay supplies the ordered body's checker row and reverse visibility. -/
@@ -1042,8 +1057,16 @@ theorem ScanCases.matchTerm {caller : Cx} {mark fee xs} (laws : ScanCases rs Φ)
   intro v u σ expr layout a same k p body pos rest r path le single passed branch test hit ready
   obtain ⟨orig,start,m,hint,mem,route,row,frame,back⟩ :=
     path.orderedRow selected here context (by omega) expr layout test hit
-  exact branch.atExpected passed (ordered expr layout same path le single passed mem route row
-    (here.armTrace row) test hit ready frame back)
+  have state : r.cx.st = st := by
+    have same := (BodyStmt.patternCaller Φ k).1 _ _ _ _ _ _ hit
+    have eq := congrArg Cx.st same
+    change r.cx.st = c.st at eq
+    rw [eq,context]
+    exact here.finalState
+  apply branch.atExpected passed
+  apply (here.armTrace row).pending frame state passed
+  exact ordered expr layout same path le single passed mem route row
+    (here.armTrace row) test hit ready frame back
 
 /-- Supply the receiver side of the shared call interface locally.
 Only inlining on the very term returned by tr remains external. -/

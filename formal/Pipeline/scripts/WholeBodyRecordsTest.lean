@@ -2851,6 +2851,16 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (mark := c.met) selected here rfl fits expr table flat hit fields slot
   exact (here.armTrace row).receiver frame state passed plain
 
+-- A plain receiver supplies its result without the remaining-arm callback.
+open TypedTLA in
+example {st b : Check.St} {d s w τ Γ c a depth n} {Φ : FnTyEnv}
+    (trace : ArmTrace st d b (.mk .selfValue s) w τ)
+    (frame : BodyStmt.Frame b Γ c) (state : c.st = st)
+    (passed : BodyLimits.Failure.expected depth a n (.mk .selfValue s) = .ok ())
+    (plain : c.wantAtRec c.unit s = none) :
+    PendingArm Φ τ Γ c n (.mk .selfValue s) :=
+  trace.pending frame state passed fun other => False.elim (other s rfl plain)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4517,6 +4527,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueChain.payloadFrame,
     ``Visit.armTrace,
     ``ArmTrace.receiver,
+    ``ArmTrace.pending,
     ``Visit.payloadChildren,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
