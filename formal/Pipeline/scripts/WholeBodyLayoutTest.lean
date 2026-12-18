@@ -1474,6 +1474,17 @@ theorem choicePatternType {c : BodyLimits.ScanCx} {s pos : Span}
     (pat := pat) (dom := dom) (loc := pos) split pre domain clean⟩
 
 open _root_.Surface in
+/-- The second quantifier binder remains readable across all later
+declarations, including a specialized write at an ordinary site. -/
+theorem endpointSecondBinder {c : BodyLimits.ScanCx} {cut : Check.St} {q first p dom loc body s}
+    (seen : EndpointValue c cut (.mk (.quant q [first,.mk p dom loc] body) s)) :
+    ∃ t, c.patTyRec c.unit p.sp = some t := by
+  obtain ⟨_,entry,keep⟩ := seen.patternEntry
+  obtain ⟨_,_,_,_,path,known,suffix⟩ := entry.quantifierPath
+  have sites := (path.loop known suffix).sites
+  exact earlierPattern keep (sites (p := p) (dom := dom) (pos := loc) (by simp)).present
+
+open _root_.Surface in
 /-- An action under a bound can be reached through a nested probe.
 It cannot be a value leaf in the original writer's interval. -/
 theorem endpointActionBoundary {g : Graph} {model : String} {c a : BodyLimits.ScanCx}
@@ -2727,6 +2738,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``MemberChild.next, ``EndpointValue.binderStep, ``EndpointValue.advance, ``EndpointValue.route,
     ``EndpointGap.noRoot, ``EndpointValue.localFailure, ``RecursiveSite.route,
     ``requestRoutes, ``endpointActionBoundary,
+    ``BodyHistory.Index.PatternSlots.refl, ``BodyHistory.Index.PatternSlots.trans,
+    ``NamedDispatch.BinderPath.Present.resolve, ``NamedDispatch.BinderPath.Present.patternOnly,
+    ``earlierPattern, ``EndpointValue.patternEntry, ``checkedEndpointBinders,
+    ``EndpointGap.onlyRecord, ``endpointSecondBinder,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
     ``PatternFields.run, ``PatternIssue.rejects, ``patternFailure, ``PatternIssue.kinds,

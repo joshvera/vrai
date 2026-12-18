@@ -573,9 +573,16 @@ another scope. [RecursiveSite.route](../../formal/Pipeline/Pipeline/Surface/Tr/W
 recurs at a smaller depth through callee blocks, nested range writers
 and constant assignments with a committed caller. Four cases remain
 for a missing record. A committed call can lack a signature, a range
-writer can inherit a name, a nested record or binder in a bound can
+writer can inherit a name, a nested record in a bound can
 lack a lookup, or a constant can be read without a committed caller
 at the writer's key.
+
+For a binder in a computed endpoint, [EndpointValue.patternEntry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointPattern.lean)
+uses the binder loop up to the writer's exit. Later declarations keep
+both ordinary and specialized pattern slots occupied. This proves
+presence even if replay selects a different type. The layout and
+range checks use the selected type, and exact readback still requires
+the original conflict and shadowing checks.
 
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointResidual
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointPattern
 
 /-! F0019, #440. Descend from a first writer to an arbitrary failing
 job. Stay in the recorded interval until a constant, another bound or
@@ -110,6 +110,20 @@ theorem EndpointGap.noRoot {loc} (why : EndpointGap c s loc kind)
     obtain ⟨_,_,_,_,path,known,later⟩ := entry.quantifierPath
     exact (path.loop known later).checkedPatterns.noGap hc miss
 
+theorem EndpointGap.onlyRecord {cut loc} (why : EndpointGap c s loc kind)
+    (hc : Check.checkModel g m true = .ok c.st) (seen : EndpointValue c cut (.mk kind s)) :
+    RecordVisit.DeclarationGap c s kind := by
+  obtain ⟨_,entry,keep⟩ := seen.patternEntry
+  cases why with
+  | record miss => exact miss
+  | collection seq miss =>
+    obtain ⟨_,_,_,_,path,known,later⟩ := BinderPath.Entry.comprehensionPath (seq := seq) entry
+    exact (checkedEndpointBinders (path.loop known later).checkedPatterns keep hc miss).elim
+  | map miss => exact (checkedEndpointBinders entry.checkedMap keep hc miss).elim
+  | quantified miss =>
+    obtain ⟨_,_,_,_,path,known,later⟩ := entry.quantifierPath
+    exact (checkedEndpointBinders (path.loop known later).checkedPatterns keep hc miss).elim
+
 theorem EndpointValue.localFailure (seen : EndpointValue c c.st (.mk kind s))
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (gap : Frontier err j (.job c n (.value (.mk kind s))))
@@ -162,7 +176,7 @@ inductive RemainingSite (g : Graph) (m : String) (st : Check.St)
       (same : leaf = .job (endpoint a key u) f (.value (.mk kind s)))
       (seen : EndpointValue (endpoint a key u) st (.mk kind s))
       (address : Located (endpoint a key u) loc err)
-      (issue : EndpointGap (endpoint a key u) s loc kind) : RemainingSite g m st j leaf err
+      (issue : RecordVisit.DeclarationGap (endpoint a key u) s kind) : RemainingSite g m st j leaf err
   | constant {a : ScanCx} {k key row x f code root d b z v} {hist : History g m a.st} {phase : Phases hist}
       (state : a.st = st) (writer : EndpointRun a code root d b z v)
       (outside : ∀ {idx q}, At hist idx q → a.key ≠ q.key)
@@ -209,7 +223,7 @@ theorem RecursiveSite.route {st : Check.St} {chosen : RequestRoots st}
       · subst leaf
         rcases seen.localFailure hc selected gap bad with ⟨pos,head⟩ | ⟨_,address,issue⟩
         · exact (dispatch head rfl).elim again (fun failed => .inherited rfl stored rfl head failed)
-        exact .input rfl stored writer path rfl seen address issue
+        exact .input rfl stored writer path rfl seen address (issue.onlyRecord hc seen)
       exact again out
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

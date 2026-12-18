@@ -47,37 +47,40 @@ private theorem remaining
   exact Pass.Safe.progress (by unfold bindersFrom; checker_effect) run
 
 /-- The scanner may also visit ordinary constants, which have no
-callable owner. Only a specialized write requires that identity. -/
-structure Recording (c : ScanCx) (b : St) : Prop where
+callable owner. Only a specialized write requires that identity. Presence alone
+does not require the ordinary slot to be unshadowed. -/
+structure Recording (c : ScanCx) (b : St) (exactRead : Bool := true) : Prop where
   active : b.record = true
   home : b.cur = c.unit
   owner : (b.inMono || b.synthetic) = true → b.within = some c.key
-  patterns : PatternFree c b
+  patterns : exactRead = true → PatternFree c b
 
-theorem Recording.move (known : Recording c b) (progress : Pass.Progress true b a)
-    (same : PathVisit.owner a = PathVisit.owner b) : Recording c a := by
+variable {exactRead : Bool}
+
+theorem Recording.move (known : Recording c b exactRead) (progress : Pass.Progress true b a)
+    (same : PathVisit.owner a = PathVisit.owner b) : Recording c a exactRead := by
   obtain ⟨within,mode⟩ := Prod.mk.inj same
   exact ⟨progress.record.trans known.active,progress.cur.trans known.home,
     (fun on => within.trans (known.owner (mode.symm.trans on))),
-    fun off => (known.patterns (mode.symm.trans off)).imp within.trans
+    fun yes off => (known.patterns yes (mode.symm.trans off)).imp within.trans
       (fun h => ⟨within.trans h.1,h.2⟩)⟩
 
 /-- The same loop runs inside tuple maps and action choices. The
 continuation need only preserve the committed checker interval. -/
-structure Loop (c : ScanCx) (d : Nat) (seq : Bool) (bs : List Binder) (start : St) : Prop where
+structure Loop (c : ScanCx) (d : Nat) (seq : Bool) (bs : List Binder) (start : St) (exactRead : Bool := true) : Prop where
   valid : Index.State (Index.extent start) start
-  known : Recording c start
+  known : Recording c start exactRead
   run : ∃ out last, (Check.bindersAt (d+1) bs seq).run start = .ok (out,last) ∧
     Pass.During last c.st
 
 theorem Path.loop (path : Path d seq bs b z x start xs)
-    (known : Recording c b) (later : Pass.During z c.st) : Loop c d seq bs start := by
+    (known : Recording c b exactRead) (later : Pass.During z c.st) : Loop c d seq bs start exactRead := by
   obtain ⟨_,_,checked,tail⟩ := path.checked
   exact ⟨path.valid,known.move (Pass.Safe.enter.progress path.enter) (by cases path.enter; rfl),
     _,_,checked,tail.progress.during.trans later⟩
 
 theorem Loop.write {prior rest : List Binder}
-    (loop : Loop c d seq bs start)
+    (loop : Loop c d seq bs start exactRead)
     (split : bs = prior ++ .mk pat dom loc :: rest) :
     ∃ acc r t a m, (bindersFrom d seq ([],[]) prior).run start = .ok (acc,r) ∧
       (domainAt d seq dom).run r = .ok (t,a) ∧
@@ -91,7 +94,7 @@ theorem Loop.write {prior rest : List Binder}
   exact ⟨_,_,_,_,_,pre,domain,note,(finish.trans (remaining last)).during.trans tail⟩
 
 private theorem beforeNote {prior : List Binder} {r m : St} {t : Check.Ty}
-    (loop : Loop c d seq bs start)
+    (loop : Loop c d seq bs start exactRead)
     (pre : (bindersFrom d seq ([],[]) prior).run start = .ok (acc,r))
     (domain : (domainAt d seq dom).run r = .ok (t,a))
     (note : (Check.notePat pat.sp t).run a = .ok ((),m)) :
@@ -110,26 +113,26 @@ private theorem beforeNote {prior : List Binder} {r m : St} {t : Check.Ty}
     last.frame.safe (visits.safe (m := 0) (fun _ _ on => (off on).elim) h)⟩
 
 theorem Loop.recorded {prior rest : List Binder}
-    (loop : Loop c d seq bs start)
+    (loop : Loop c d seq bs start exactRead)
     (split : bs = prior ++ .mk pat dom loc :: rest) :
     ∃ acc r t a m, (bindersFrom d seq ([],[]) prior).run start = .ok (acc,r) ∧
       (domainAt d seq dom).run r = .ok (t,a) ∧
-      (Check.notePat pat.sp t).run a = .ok ((),m) ∧ Recording c m ∧ Pass.During m c.st := by
+      (Check.notePat pat.sp t).run a = .ok ((),m) ∧ Recording c m exactRead ∧ Pass.During m c.st := by
   obtain ⟨_,_,_,_,_,pre,domRun,note,finish⟩ := loop.write split
   obtain ⟨progress,same⟩ := beforeNote loop pre domRun note
   exact ⟨_,_,_,_,_,pre,domRun,note,loop.known.move progress same,finish⟩
 
-def Noted (c : ScanCx) (sp : Span) : Prop :=
-  ∃ t a m, (Check.notePat sp t).run a = .ok ((),m) ∧ Recording c m ∧ Pass.During m c.st
+def Noted (c : ScanCx) (sp : Span) (exactRead : Bool := true) : Prop :=
+  ∃ t a m, (Check.notePat sp t).run a = .ok ((),m) ∧ Recording c m exactRead ∧ Pass.During m c.st
 
-theorem Noted.present (marked : Noted c sp) : ∃ t, c.patTyRec c.unit sp = some t := by
+theorem Noted.present (marked : Noted c sp exactRead) : ∃ t, c.patTyRec c.unit sp = some t := by
   obtain ⟨_,_,_,note,atSite,post⟩ := marked
   exact BodyQuant.patternPresent (c := c.toCx) note atSite.active atSite.home atSite.owner post.patterns
 
-def Recorded (c : ScanCx) (bs : List Binder) :=
-  ∀ ⦃p dom pos⦄, Binder.mk p dom pos ∈ bs → Noted c p.sp
+def Recorded (c : ScanCx) (bs : List Binder) (exactRead : Bool := true) :=
+  ∀ ⦃p dom pos⦄, Binder.mk p dom pos ∈ bs → Noted c p.sp exactRead
 
-theorem Loop.sites (loop : Loop c d seq bs start) : Recorded c bs := by
+theorem Loop.sites (loop : Loop c d seq bs start exactRead) : Recorded c bs exactRead := by
   intro pat dom loc hit
   obtain ⟨_,_,split⟩ := List.append_of_mem hit
   obtain ⟨_,_,_,_,_,_,_,note,atSite,post⟩ := loop.recorded split
@@ -152,7 +155,7 @@ theorem choice {body : AnyBody} (trace : Choices.Trace c bs body s) :
   | zero => rw [Check.bindersAt] at domains; contradiction
   | succ d =>
     exact ⟨d,_,⟨reg.valid,⟨scope.active,reg.home,(fun _ => scope.within),
-      fun off => .inr ⟨scope.within,(scope.tables off).patterns⟩⟩,
+      fun _ off => .inr ⟨scope.within,(scope.tables off).patterns⟩⟩,
       _,_,domains,visit.segment.progress.during.trans reg.tables⟩,scope.within⟩
 
 variable {m : St} {t : Check.Ty} {prior rest : List Binder}
@@ -167,7 +170,7 @@ theorem Recording.history {cx : Cx} (known : Recording c m)
   obtain ⟨state,unit,key⟩ := Prod.mk.inj source |>.imp_right Prod.mk.inj
   refine ⟨state.symm ▸ later.patterns,?_⟩
   intro off
-  rcases known.patterns off with outside | clear
+  rcases known.patterns rfl off with outside | clear
   · exact nomatch (within.symm.trans outside)
   rw [state,unit,key]
   exact clear.2 _
@@ -175,7 +178,7 @@ theorem Recording.history {cx : Cx} (known : Recording c m)
 theorem Recording.origin (known : Recording c m) :
     m.within = none ∨ m.within = some c.key := by
   cases flag : (m.inMono || m.synthetic) with
-  | false => exact (known.patterns flag).imp_right And.left
+  | false => exact (known.patterns rfl flag).imp_right And.left
   | true => exact .inr (known.owner flag)
 
 /-- Reuse the quantified binder check after introducing a local, even
@@ -227,10 +230,10 @@ variable {bs : List Binder} {seq : Bool} {filter : Option Expr}
 
 /-- Only the outer slot is needed to recover the binder's recording
 mode. A repeated receiver need not supply a frame for every child. -/
-def BinderPath.Entry (c : ScanCx) (x : Expr) : Prop :=
+def BinderPath.Entry (c : ScanCx) (x : Expr) (exactRead : Bool := true) : Prop :=
     ∃ d b v w z, (Check.exprBodyAt (d+1) x w).run b = .ok (v,z) ∧
       Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧
-      Recording c b ∧ Pass.During z c.st
+      Recording c b exactRead ∧ Pass.During z c.st
 
 theorem BinderPath.entryOfSaved (run : ValueRun d b x w z)
     (valid : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) w)
@@ -241,7 +244,7 @@ theorem BinderPath.entryOfSaved (run : ValueRun d b x w z)
   obtain ⟨_,_,_,_,hit,rest⟩ := StatementSlot.checkedBody run
   exact ⟨_,_,_,_,_,hit,valid,good,⟨pass.record.symm.trans saved.active,home,
     (fun on => within.symm.trans (saved.stable.1 (flags.trans on)).1),
-    fun off => (saved.patterns (flags.trans off)).imp within.symm.trans
+    fun _ off => (saved.patterns (flags.trans off)).imp within.symm.trans
       (fun h => ⟨within.symm.trans h.1,h.2⟩)⟩,rest.trans later⟩
 
 theorem Framed.patternEntry (seen : Framed c x) :
@@ -275,10 +278,12 @@ theorem BinderPath.collectionRun {start : St}
       contradiction
   | succ d => exact ⟨d,BinderPath.collection valid good enter hit⟩
 
+variable {exactRead : Bool}
+
 theorem BinderPath.Entry.comprehensionPath
-    (seen : BinderPath.Entry c (.mk (BinderVisit.collect seq x bs filter) s)) :
+    (seen : BinderPath.Entry c (.mk (BinderVisit.collect seq x bs filter) s) exactRead) :
     ∃ d b z start, BinderPath.Path d seq bs b z (.mk (BinderVisit.collect seq x bs filter) s)
-      start (BinderVisit.result filter x) ∧ Recording c b ∧ Pass.During z c.st := by
+      start (BinderVisit.result filter x) ∧ Recording c b exactRead ∧ Pass.During z c.st := by
   obtain ⟨d,b,_,_,_,hit,valid,good,known,later⟩ := seen
   obtain ⟨_,path⟩ := BinderPath.collectionRun valid good (b := b) rfl hit
   exact ⟨_,_,_,_,path,known,later⟩
@@ -288,9 +293,9 @@ theorem Framed.comprehensionPath (seen : Framed c (.mk (BinderVisit.collect seq 
       start (BinderVisit.result filter x) ∧ Recording c b ∧ Pass.During z c.st :=
   BinderPath.Entry.comprehensionPath seen.patternEntry
 
-theorem BinderPath.Entry.quantifierPath (seen : BinderPath.Entry c (.mk (.quant q bs body) s)) :
+theorem BinderPath.Entry.quantifierPath (seen : BinderPath.Entry c (.mk (.quant q bs body) s) exactRead) :
     ∃ d b z start, BinderPath.Path d (BinderPath.sequence q) bs b z (.mk (.quant q bs body) s)
-      start [.block body] ∧ Recording c b ∧ Pass.During z c.st := by
+      start [.block body] ∧ Recording c b exactRead ∧ Pass.During z c.st := by
   obtain ⟨d,b,_,_,_,hit,valid,_,known,later⟩ := seen
   cases d with
   | zero =>

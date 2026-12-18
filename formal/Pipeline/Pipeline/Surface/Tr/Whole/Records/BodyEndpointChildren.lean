@@ -31,7 +31,7 @@ structure EndpointRegion (c : ScanCx) (cut : Check.St) (b z : St) : Prop where
   /-- The original endpoint exit can precede further declarations.
   Nested argument visits can allocate rows before reaching that exit. -/
   exit : ∃ key root depth start last result,
-    EndpointRun c key root depth start last result ∧ Pass.Tables z last
+    EndpointRun c key root depth start last result ∧ Pass.During z last
 
 theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v)
     (later : Pass.CallFrame z cut) :
@@ -52,7 +52,7 @@ theorem before (r : EndpointRegion c cut b z) (suffix : TypeTrail a z)
     (step : Pass.During a z) : EndpointRegion c cut b a := by
   obtain ⟨_,_,_,_,_,_,run,rows⟩ := r.exit
   exact {r with later := suffix.trans r.later, calls := step.calls.trans r.calls,
-                exit := ⟨_,_,_,_,_,_,run,step.toTables.trans rows⟩}
+                exit := ⟨_,_,_,_,_,_,run,step.trans rows⟩}
 
 theorem after (r : EndpointRegion c cut b z) (pre : Pass.Progress true b a)
     (same : PathVisit.owner a = PathVisit.owner b) (valid : Index.State (extent a) a) :
