@@ -161,14 +161,52 @@ theorem ReplayOperand.storedScan
     cases hit; cases ret
     exact replayExpected read same child close
 
-/-- Projection checks have no expected type. The committed root
-therefore identifies the exact source even when another check left
-a destination. Keep its resolution protection for a nested path. -/
-theorem Enclosed.replayRead {g model}
-    (atSite : Enclosed rs c i b x none)
+/-- A conditional checks its guard against Bool and can pass the
+nominal receiver type to a sibling. Neither check admits a distinct
+source type or changes the checked value. -/
+inductive ReplayHint : Option Check.Ty → Prop where
+  | free : ReplayHint none
+  | guard : ReplayHint (some .bool)
+  | owner {id} : ReplayHint (some (.def_ id))
+
+theorem ReplayHint.exactType {t u : Check.Ty} (hint : ReplayHint (some t))
+    (ok : Check.compatible u t = true) : u = t := by
+  rw [Check.compatible.eq_def] at ok
+  split at ok
+  · exact eq_of_beq (by assumption)
+  · cases hint <;> cases u <;> contradiction
+
+theorem ReplayHint.result {w v z} (hint : ReplayHint w)
+    (trace : Trace i b x w v z y a) : y = v := by
+  rw [trace.resultEq]
+  cases w with
+  | none => rfl
+  | some t =>
+    change Check.coerce v t = v
+    have ty := hint.exactType (trace.accepts t rfl)
+    have skip : Check.needsCoerce v.ty t = false := by
+      rw [ty,Check.needsCoerce.eq_def]
+      simp
+    simp [Check.coerce,skip]
+
+theorem ReplayHint.recorded {w t} (hint : ReplayHint w)
+    (run : (Check.exprAt i x w).run b = .ok (y,a))
+    (ok : Check.compatible t y.ty = true) (free : w = none → t = y.ty) : t = y.ty := by
+  cases w with
+  | none => exact free rfl
+  | some u =>
+    obtain ⟨_,_,_,_,trace⟩ := traceExpr run
+    have ty : y.ty = u := by rw [hint.result trace]; exact hint.exactType (trace.accepts u rfl)
+    rw [ty] at ok ⊢
+    exact hint.exactType ok
+
+/-- Recover the exact source at the committed root, including a guard
+or nominal sibling. Keep its resolution protection for a nested path. -/
+theorem Enclosed.replayRead {g model w}
+    (atSite : Enclosed rs c i b x w) (hint : ReplayHint w)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
-    (run : (Check.exprAt i x none).run b = .ok (y,a))
+    (run : (Check.exprAt i x w).run b = .ok (y,a))
     (site : BodyLimits.site c x.sp = .ok ()) :
     c.tyAtRec c.unit x.sp = some y.ty ∧
     (∀ dst, c.wantAtRec c.unit x.sp = some dst → BodyRecords.ConversionPair y.ty dst) ∧
@@ -180,8 +218,8 @@ theorem Enclosed.replayRead {g model}
   have key : c.key = q.key := Option.some.inj ((owner.trans frame.owner).symm.trans saved.owner)
   have caller := unit.trans frame.unit
   have keep := (saved.full run).survives state caller.symm key
-  obtain ⟨t,read,_,exactTy⟩ := BodyStmt.TypeWrite.agreement run frame.recording keep
-  have source : c.tyAtRec c.unit x.sp = some y.ty := (exactTy rfl) ▸ read
+  obtain ⟨t,read,compat,exactTy⟩ := BodyStmt.TypeWrite.agreement run frame.recording keep
+  have source : c.tyAtRec c.unit x.sp = some y.ty := (hint.recorded run compat exactTy) ▸ read
   refine ⟨source,fun dst hit => ?_,fun plain => ?_⟩
   · exact saved.conversion history selected state caller key site (by rw [Cx.checkTy,source]; rfl) hit
   · rw [state,key]
@@ -190,11 +228,11 @@ theorem Enclosed.replayRead {g model}
 /-- Pay for a conversion only on re-entry at a different marker.
 The scanner reserves that step even when two equal spans share a
 marker, so the raw translation may have one spare step. -/
-theorem Enclosed.replayValue {g model kind} {mark : Option (Nat × Nat × Nat)}
-    (atSite : Enclosed rs c i b (.mk kind s) none)
+theorem Enclosed.replayValue {g model w kind} {mark : Option (Nat × Nat × Nat)}
+    (atSite : Enclosed rs c i b (.mk kind s) w) (hint : ReplayHint w)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
-    (run : (Check.exprAt i (.mk kind s) none).run b = .ok (y,a))
+    (run : (Check.exprAt i (.mk kind s) w).run b = .ok (y,a))
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
     (scan : Scanned j c n (.value (.mk kind s))) (room : n ≤ k)
     (raw : ∀ (m : Option (Nat × Nat × Nat)) fuel, n - charge c s ≤ fuel →
@@ -212,7 +250,7 @@ theorem Enclosed.replayValue {g model kind} {mark : Option (Nat × Nat × Nat)}
     obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
     have site := (BodyLimits.Failure.valueSite ok).1
     rw [eq] at site
-    obtain ⟨source,pair,_⟩ := atSite.replayRead checked selected frame run site
+    obtain ⟨source,pair,_⟩ := atSite.replayRead hint checked selected frame run site
     have lay := (compatibleLayout (pair dst hit).compatible).symm.trans layout
     have parts : BodyRecords.PartsAt {c with met := mark} 64 y.ty dst ρ :=
       BodyRecords.PartsAt.ofSite (c := {c with met := mark}) (s := s) site source hit lay
@@ -223,20 +261,20 @@ open BodyHistory.Pass (ResFrame)
 
 /-- A local path and a derived-field miss both finish their body
 with noteRes. The post-body recording protects the same owner. -/
-theorem Enclosed.replayName {g model d v z u sp r}
-    (atSite : Enclosed rs c (d+2) b x none)
+theorem Enclosed.replayName {g model w d v z u sp r}
+    (atSite : Enclosed rs c (d+2) b x w) (hint : ReplayHint w)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit)
-    (trace : Trace d b x none v z y a)
+    (trace : Trace d b x w v z y a)
     (later : BodyHistory.Pass.During z st)
     (site : BodyLimits.site c x.sp = .ok ())
     (note : (Check.noteRes sp r).run u = .ok ((),z))
     (clean : ScanTrace.CleanName c sp) :
     c.resAtRec c.unit sp = some r := by
   obtain ⟨_,_,_,run⟩ := trace.continuation
-  obtain ⟨_,_,free⟩ := atSite.replayRead checked selected frame run site
-  have value : BodyLayout.ValueRun d b x none a := ⟨_,.inl run⟩
+  obtain ⟨_,_,free⟩ := atSite.replayRead hint checked selected frame run site
+  have value : BodyLayout.ValueRun d b x w a := ⟨_,.inl run⟩
   have same := (Prod.mk.inj (value.afterBody trace.body).2).2
   have post := (facts.body trace.body).recording
   have key := (((Lexical.step d).exprBodyAt _ _).run trace.body).2.trans frame.owner
@@ -257,10 +295,53 @@ theorem Enclosed.replayName {g model d v z u sp r}
 already matches. Keep the actual checker exit for resolution writes. -/
 def ProjectionReplay (rs : BodyLimits.RequestRoots st) (b : St) (c : Cx)
     (Γ : TyEnv) (Φ : FnTyEnv) (x : SExpr) : Prop :=
-  ∀ {i y a ρ j n k mark}, Enclosed rs c i b x none →
-    (Check.exprAt i x none).run b = .ok (y,a) → BodyHistory.Pass.During a st →
+  ∀ {i y a ρ j n k mark w}, ReplayHint w → Enclosed rs c i b x w →
+    (Check.exprAt i x w).run b = .ok (y,a) → BodyHistory.Pass.During a st →
     Front.lay c.st Front.layDepth y.ty = some ρ → Scanned j c n (.value x) → n ≤ k →
     Ready k Φ Γ {c with met := mark} x ρ
+
+/-- On a non-bitvector result the expected-type wrapper spends a
+step before translating the child. Recover the source from the
+committed occurrence even when the retry changes the signature. -/
+theorem ProjectionReplay.atExpected {g model w} {mark : Option (Nat × Nat × Nat)}
+    (replay : ProjectionReplay rs b c Γ Φ x) (hint : ReplayHint w)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (edge : Enclosed rs c i b x w)
+    (run : (Check.exprAt i x w).run b = .ok (y,a))
+    (later : BodyHistory.Pass.During a st)
+    (noBits : ∀ sg width, y.ty ≠ .bv sg width)
+    (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
+    (scan : BodyLimits.AtTypeScan j c n x) (room : n ≤ k) :
+    ∃ t, trAt k Φ Γ {c with met := mark} ρ x = .ok t := by
+  obtain ⟨q,same,job,atType,_⟩ := BodyRecords.contextOf c
+  have passed := (atType _ _ _).mpr scan
+  have regular := ReplayOperand.regular (fun site sg width => by
+    rw [(edge.replayRead hint checked selected frame run site).1]
+    exact fun eq => noBits sg width (Option.some.inj eq)) same passed
+  obtain ⟨m,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (ScanTrace.atTypeRoom scan))
+  rw [BodyLimits.Failure.expectedSucc,regular] at passed
+  obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show k ≠ 0 by omega)
+  exact (replay (mark := mark) (k := l) hint edge run later layout
+    ((job _ _ _).mp passed) (by omega)).2
+
+/-- Replay the actual Bool check, including its expected-type step.
+The first guard may begin after an inference seed. -/
+theorem ProjectionReplay.guard {g model yes other} {mark : Option (Nat × Nat × Nat)}
+    (replay : ProjectionReplay rs b c Γ Φ x)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (edge : Enclosed rs c i b x (some .bool))
+    (run : (Check.exprAt i x (some .bool)).run b = .ok (y,a))
+    (later : BodyHistory.Pass.During a st)
+    (scan : IfScan j c n x yes other) (room : n ≤ k) :
+    ∃ t, trAt k Φ Γ {c with met := mark} .bool x = .ok t := by
+  obtain ⟨_,_,_,_,trace⟩ := traceExpr run
+  have ty : y.ty = .bool := by
+    rw [ReplayHint.guard.result trace]
+    exact ReplayHint.guard.exactType (trace.accepts _ rfl)
+  exact replay.atExpected .guard checked selected frame edge run later
+    (by intros; rw [ty]; simp) trace.boolLayout scan.guard room
 
 private theorem replayBound {v : Var} (bound : Γ v = some ρ) :
     ∃ t, Tm.var (Φ := Φ) (Γ := Γ) v = .ok ⟨ρ,t⟩ := by
@@ -275,9 +356,9 @@ theorem ReplayOperand.directProjection {g model}
     (facts : VisitFacts b st c.unit) : ProjectionReplay rs b c Γ Φ x := by
   cases direct with
   | @self s =>
-    intro i y a ρ j n k mark atSite run later layout scan room
+    intro i y a ρ j n k mark w hint atSite run later layout scan room
     apply readyOfValue (by simp [_root_.Surface.Expr.k])
-    apply atSite.replayValue checked selected frame run layout scan room
+    apply atSite.replayValue hint checked selected frame run layout scan room
     intro m fuel enough skip
     obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
     have raw := trace.body
@@ -285,7 +366,7 @@ theorem ReplayOperand.directProjection {g model}
     | zero => rw [Check.exprBodyAt] at raw; contradiction
     | succ d =>
       obtain ⟨v,σ,name,lay,bound⟩ := frame.selfPresent (Δ := Γ) raw (fun _ _ h => h)
-      rw [frame.finalState,trace.resultEq] at layout
+      rw [frame.finalState,hint.result trace] at layout
       cases lay.symm.trans layout
       obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
       obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
@@ -303,9 +384,9 @@ theorem ReplayOperand.directProjection {g model}
       simp only [same,Bool.false_eq_true,↓reduceIte,name]
       split <;> exact replayBound bound
   | @path p s seen =>
-    intro i y a ρ j n k mark atSite run later layout scan room
+    intro i y a ρ j n k mark w hint atSite run later layout scan room
     apply readyOfValue (by simp [_root_.Surface.Expr.k])
-    apply atSite.replayValue checked selected frame run layout scan room
+    apply atSite.replayValue hint checked selected frame run layout scan room
     intro m fuel enough skip
     obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
     obtain ⟨name,t,info,seg,hit⟩ := seen
@@ -321,11 +402,11 @@ theorem ReplayOperand.directProjection {g model}
     obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
     have site := (BodyLimits.Failure.valueSite ok).1
     rw [eq] at site
-    have res := atSite.replayName checked selected frame facts trace
+    have res := atSite.replayName hint checked selected frame facts trace
       ((BodyRecords.bodyInterval trace).trans later) site step.2 clean
     obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     obtain ⟨v,σ,read,lay,bound⟩ := frame.scope.visible _ _ _ hit
-    rw [trace.resultEq] at layout
+    rw [hint.result trace] at layout
     rw [← step.1] at lay
     cases lay.symm.trans layout
     let cx := {c with met := m}
@@ -362,9 +443,9 @@ theorem ReplayOperand.componentProjection {g model idx pos}
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
     ProjectionReplay rs b c Γ Φ (.mk (.component x idx pos) s) := by
-  intro i y a ρ j n k mark atSite run later layout scan room
+  intro i y a ρ j n k mark w hint atSite run later layout scan room
   apply readyOfValue (by simp [_root_.Surface.Expr.k])
-  apply atSite.replayValue checked selected frame run layout scan room
+  apply atSite.replayValue hint checked selected frame run layout scan room
   intro m fuel enough skip
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
@@ -374,17 +455,17 @@ theorem ReplayOperand.componentProjection {g model idx pos}
     obtain ⟨v,cs,child,ty,item⟩ := componentRun raw
     have edge := atSite.component
     obtain ⟨k',cost,seen⟩ := componentScan (fun site sg w => by
-      rw [(edge.replayRead checked selected frame child site).1,ty]
+      rw [(edge.replayRead .free checked selected frame child site).1,ty]
       simp) scan
     obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     have site := replaySite seen
-    have read := (edge.replayRead checked selected frame child site).1
+    have read := (edge.replayRead .free checked selected frame child site).1
     obtain ⟨_,lay⟩ := siteLayout site read
-    obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) edge child
+    obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) .free edge child
       ((BodyRecords.bodyInterval trace).trans later) lay seen (by omega)).2
     rw [ty] at read lay
     obtain ⟨ts,σ,rfl,mapped,index,field⟩ := projectionLayout lay item
-    rw [trace.resultEq] at layout
+    rw [hint.result trace] at layout
     cases field.symm.trans layout
     rcases skip with plain | rfl
     · exact componentValue (cx := {c with met := m}) plain read mapped index ok
@@ -408,9 +489,9 @@ theorem ReplayOperand.storedProjection {g model}
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit) :
     ProjectionReplay rs b c Γ Φ (.mk (.field x f) s) := by
-  intro i y a ρ j n k mark atSite run later layout scan room
+  intro i y a ρ j n k mark w hint atSite run later layout scan room
   apply readyOfValue (by simp [_root_.Surface.Expr.k])
-  apply atSite.replayValue checked selected frame run layout scan room
+  apply atSite.replayValue hint checked selected frame run layout scan room
   intro m fuel enough skip
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
@@ -420,13 +501,13 @@ theorem ReplayOperand.storedProjection {g model}
     obtain ⟨v,u,owner,fs,child,ty,kind,finish⟩ := fieldRun raw
     have edge := atSite.field
     obtain ⟨clean,k',cost,seen⟩ := storedScan (fun site sg w => by
-      rw [(edge.replayRead checked selected frame child site).1,ty]
+      rw [(edge.replayRead .free checked selected frame child site).1,ty]
       simp) stored scan
     obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     have tail := (BodyRecords.bodyInterval trace).trans later
     cases finish with
     | derived _ _ note =>
-      have hit := atSite.replayName checked selected frame facts trace tail (replaySite scan) note clean
+      have hit := atSite.replayName hint checked selected frame facts trace tail (replaySite scan) note clean
       rw [stored] at hit
       contradiction
     | stored hit result last =>
@@ -439,12 +520,12 @@ theorem ReplayOperand.storedProjection {g model}
         rw [frame.finalState,BodyHistory.Pass.noOpaque history]; rfl
       rw [← frame.finalState] at decl
       have site := replaySite seen
-      have read := (edge.replayRead checked selected frame child site).1
+      have read := (edge.replayRead .free checked selected frame child site).1
       obtain ⟨_,lay⟩ := siteLayout site read
-      obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) edge child tail lay seen (by omega)).2
+      obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) .free edge child tail lay seen (by omega)).2
       rw [ty] at read lay
       obtain ⟨ts,σ,idx,rfl,mapped,index,item,field⟩ := storedLayout visible decl lay hit
-      rw [trace.resultEq] at layout
+      rw [hint.result trace] at layout
       rw [← result] at field
       cases field.symm.trans layout
       obtain ⟨t,proj⟩ := fieldAt item term
@@ -482,7 +563,7 @@ theorem Enclosed.nominalPlain {g model id}
   cases hit : c.wantAtRec c.unit x.sp with
   | none => rfl
   | some dst =>
-    have pair := (atSite.replayRead checked selected frame run (replaySite scan)).2.1 dst hit
+    have pair := (atSite.replayRead .free checked selected frame run (replaySite scan)).2.1 dst hit
     rw [ty] at pair
     exact (BodyRecords.nominalSource pair.source).elim
 
@@ -495,9 +576,9 @@ theorem ReplayOperand.blockProjection {g model p u}
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
     ProjectionReplay rs b c Γ Φ (.mk (.block (.mk [] x p)) s) := by
-  intro i y a ρ j n k mark atSite run later layout scan room
+  intro i y a ρ j n k mark w hint atSite run later layout scan room
   apply readyOfValue (by simp [_root_.Surface.Expr.k])
-  apply atSite.replayValue checked selected frame run layout scan room
+  apply atSite.replayValue hint checked selected frame run layout scan room
   intro m fuel enough skip
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
@@ -512,8 +593,8 @@ theorem ReplayOperand.blockProjection {g model p u}
     obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
     have post := ((BodyHistory.Pass.Safe.leave.progress (b := true) leave).during).trans
       ((BodyRecords.bodyInterval trace).trans later)
-    rw [trace.resultEq] at layout
-    obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) edge child post layout seen (by omega)).1
+    rw [hint.result trace] at layout
+    obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) hint edge child post layout seen (by omega)).1
     refine ⟨term,?_⟩
     rcases skip with plain | rfl
     · exact BodyStmt.valueBlock p s plain (BodyStmt.valueNil ok)
@@ -555,7 +636,7 @@ theorem Items.replayTuple {d xs vs ts z depth} {mark : Option (Nat × Nat × Nat
       simp only [List.map_cons] at layout
       obtain ⟨σ,_,head,tail,rfl⟩ := layoutCons layout
       obtain ⟨edge,seen,replay⟩ := children .here frame facts
-      obtain ⟨t,term⟩ := (replay (mark := mark) (k := q) edge run
+      obtain ⟨t,term⟩ := (replay (mark := mark) (k := q) .free edge run
         (rest.interval.trans later) (layoutMore (Nat.le_of_succ_le le) head) seen (by omega)).1
       have step := ((BodyHistory.Pass.step d).exprAt _ _).progress (b := true) run
       obtain ⟨terms,more,types⟩ := ih (frame.transport (exprPreserves run)) (facts.advance step) later
@@ -574,9 +655,9 @@ theorem ReplayOperand.tupleProjection {g model xs}
     (selected : BodyLimits.roots st = .ok rs)
     (frame : Frame st b Γ c) (facts : VisitFacts b st c.unit) :
     ProjectionReplay rs b c Γ Φ (.mk (.tuple xs) s) := by
-  intro i y a ρ j n k mark atSite run later layout scan room
+  intro i y a ρ j n k mark w hint atSite run later layout scan room
   apply readyOfValue (by simp [_root_.Surface.Expr.k])
-  apply atSite.replayValue checked selected frame run layout scan room
+  apply atSite.replayValue hint checked selected frame run layout scan room
   intro m fuel enough skip
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
@@ -584,7 +665,15 @@ theorem ReplayOperand.tupleProjection {g model xs}
   | zero => rw [Check.exprBodyAt] at raw; contradiction
   | succ d =>
     obtain ⟨vs,items,ty⟩ := tupleRun raw
-    rw [trace.resultEq] at layout
+    have free : w = none := by
+      cases w with
+      | none => rfl
+      | some t =>
+        have eq := hint.exactType (trace.accepts t rfl)
+        rw [ty] at eq
+        cases hint <;> contradiction
+    subst w
+    rw [hint.result trace] at layout
     change Front.lay c.st Front.layDepth r.ty = some ρ at layout
     rw [ty] at layout
     obtain ⟨ts,lay,rfl⟩ := tupleLayout layout
@@ -607,15 +696,15 @@ theorem ReplayOperand.tupleProjection {g model xs}
 
 /-- No successful conversion write starts at Bool or a fixed-width
 type. Use the source of this occurrence, including a keyed recording. -/
-theorem Enclosed.scalarPlain {g model}
-    (edge : Enclosed rs c i b x none)
+theorem Enclosed.scalarPlain {g model w}
+    (edge : Enclosed rs c i b x w) (hint : ReplayHint w)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
-    (run : (Check.exprAt i x none).run b = .ok (y,a))
+    (run : (Check.exprAt i x w).run b = .ok (y,a))
     (scalar : y.ty = .bool ∨ ∃ sg w, y.ty = .bv sg w)
     (scan : Scanned j c n (.value x)) :
     c.wantAtRec c.unit x.sp = none ∧ c.tyAtRec c.unit x.sp = some y.ty := by
-  obtain ⟨read,pairs,_⟩ := edge.replayRead checked selected frame run (replaySite scan)
+  obtain ⟨read,pairs,_⟩ := edge.replayRead hint checked selected frame run (replaySite scan)
   refine ⟨?_,read⟩
   cases hit : c.wantAtRec c.unit x.sp with
   | none => rfl
@@ -631,7 +720,7 @@ theorem ReplayOperand.booleanProjection {g model val}
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
     ProjectionReplay rs b c Γ Φ (.mk (.bool val) s) := by
-  intro i y a ρ j n k mark edge run _ layout scan room
+  intro i y a ρ j n k mark w hint edge run _ layout scan room
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
   rw [Check.exprBodyAt.eq_def] at raw
@@ -640,8 +729,8 @@ theorem ReplayOperand.booleanProjection {g model val}
   | succ d =>
     change Except.ok (ε := Check.Diag) (({ ty := .bool } : V),b) = .ok (r,z) at raw
     cases raw
-    have ty : y.ty = .bool := by rw [trace.resultEq]
-    have plain := (edge.scalarPlain checked selected frame run (.inl ty) scan).1
+    have ty : y.ty = .bool := by rw [hint.result trace]
+    have plain := (edge.scalarPlain hint checked selected frame run (.inl ty) scan).1
     rw [ty] at layout
     cases layout
     obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
@@ -652,14 +741,14 @@ theorem ReplayOperand.suffixProjection {g model text}
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
     ProjectionReplay rs b c Γ Φ (.mk (.bitVec text) s) := by
-  intro i y a ρ j n k mark edge run _ layout scan room
+  intro i y a ρ j n k mark w hint edge run _ layout scan room
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
   cases d with
   | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
   | succ d =>
-    have ty : ∃ sg w, y.ty = .bv sg w := by rw [trace.resultEq]; exact bitRun raw
-    obtain ⟨plain,read⟩ := edge.scalarPlain checked selected frame run (.inr ty) scan
+    have ty : ∃ sg w, y.ty = .bv sg w := by rw [hint.result trace]; exact bitRun raw
+    obtain ⟨plain,read⟩ := edge.scalarPlain hint checked selected frame run (.inr ty) scan
     obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
       (Nat.lt_of_lt_of_le (BodyRecords.valueRoom scan).2 room))
     obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
@@ -675,30 +764,31 @@ theorem ReplayOperand.suffixProjection {g model text}
       change q.toCx.tyAtRec q.unit s = _ at read
       rw [read]
       exact layout
-    rw [trace.resultEq] at layout
+    rw [hint.result trace] at layout
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) (suffixTerm raw layout recorded plain valid)
 
-theorem ReplayOperand.intSource {value}
-    (run : (Check.exprAt i (.mk (.int value) s) none).run b = .ok (y,a)) :
+theorem ReplayOperand.intSource {w} (hint : ReplayHint w) {value}
+    (run : (Check.exprAt i (.mk (.int value) s) w).run b = .ok (y,a)) :
     y.ty = .int := by
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
-  rw [trace.resultEq]
+  rw [hint.result trace]
   cases d with
   | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
   | succ d =>
-    rcases intRun raw with eq | ⟨_,_,_,bad⟩
+    rcases intRun raw with eq | ⟨_,_,bits,bad⟩
     · exact eq
-    contradiction
+    rw [bits] at bad
+    cases hint <;> cases bad
 
 /-- With no expected width the negative literal checks its magnitude.
 The retry still translates the whole literal in one step. -/
-theorem ReplayOperand.negSource {value p}
-    (run : (Check.exprAt i (.mk (.unary .neg (.mk (.int value) p)) s) none).run b =
+theorem ReplayOperand.negSource {w} (hint : ReplayHint w) {value p}
+    (run : (Check.exprAt i (.mk (.unary .neg (.mk (.int value) p)) s) w).run b =
       .ok (y,a)) : y.ty = .int := by
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
-  rw [trace.resultEq]
+  rw [hint.result trace]
   rw [Check.exprBodyAt.eq_def] at raw
   cases d with
   | zero => contradiction
@@ -706,11 +796,12 @@ theorem ReplayOperand.negSource {value p}
     simp only [_root_.Surface.Expr.k,show (UnaryOp.neg == .neg) = true from rfl,
       Bool.true_and,↓reduceIte] at raw
     obtain ⟨opt,u,probe,rest⟩ := BodyHistory.bindRun raw
-    cases probe
-    obtain ⟨v,t,child,finish⟩ := BodyHistory.bindRun rest
-    rw [intSource child] at finish
-    cases finish
-    rfl
+    cases hint <;> cases probe
+    all_goals
+      obtain ⟨v,t,child,finish⟩ := BodyHistory.bindRun rest
+      rw [intSource .free child] at finish
+      cases finish
+      rfl
 
 /-- Tuple elements are checked without a hint. An unsuffixed
 integer therefore keeps its Int source even with a recorded conversion. -/
@@ -719,16 +810,16 @@ theorem ReplayOperand.integerProjection {g model kind}
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
     ProjectionReplay rs b c Γ Φ (.mk kind s) := by
-  intro i y a ρ j n k mark edge run _ layout scan room
+  intro i y a ρ j n k mark w hint edge run _ layout scan room
   rw [Check.untypedLiteral.eq_def] at lit
   apply readyOfValue (by
     split at lit <;> first | contradiction | (rename_i eq; cases eq; simp [_root_.Surface.Expr.k]))
-  apply edge.replayValue checked selected frame run layout scan room
+  apply edge.replayValue hint checked selected frame run layout scan room
   intro m fuel enough skip
   have ty : y.ty = .int := by
     split at lit
-    · rename_i eq; cases eq; exact intSource run
-    · rename_i eq; cases eq; exact negSource run
+    · rename_i eq; cases eq; exact intSource hint run
+    · rename_i eq; cases eq; exact negSource hint run
     · contradiction
   rw [ty] at layout
   cases layout
@@ -738,7 +829,7 @@ theorem ReplayOperand.integerProjection {g model kind}
   rw [eq] at site paid
   change charge c s < n at paid
   obtain ⟨l,rfl⟩ : ∃ l, fuel = l+1 := ⟨fuel-1,by omega⟩
-  have read := (edge.replayRead checked selected frame run site).1
+  have read := (edge.replayRead hint checked selected frame run site).1
   let cx := {c with met := m}
   change cx.tyAtRec cx.unit s = some y.ty at read
   have ordinary : bvAt cx s = none := by rw [bvAt,read,ty]; rfl
@@ -785,7 +876,7 @@ theorem ReplayOperand.notProjection {g model}
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
     ProjectionReplay rs b c Γ Φ (.mk (.unary .not x) s) := by
-  intro i y a ρ j n k mark edge run later layout scan room
+  intro i y a ρ j n k mark w hint edge run later layout scan room
   obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
   have raw := trace.body
   cases d with
@@ -795,18 +886,18 @@ theorem ReplayOperand.notProjection {g model}
     obtain ⟨v,u,child,shape⟩ := notRun raw
     have site := edge.unary (by intro eq; contradiction)
     rcases shape with bits | ⟨arg,ty⟩
-    · have read := (site.replayRead checked selected frame child (replaySite seen)).1
+    · have read := (site.replayRead .free checked selected frame child (replaySite seen)).1
       simp only [BodyLimits.typed,read,Option.any_some,bits] at off
       contradiction
     obtain ⟨_,last⟩ := unaryEnd (by intro eq; contradiction) raw
     rw [child] at last
     cases last
-    have out : y.ty = .bool := by rw [trace.resultEq]; exact ty
-    have plain := (edge.scalarPlain checked selected frame run (.inl out) scan).1
+    have out : y.ty = .bool := by rw [hint.result trace]; exact ty
+    have plain := (edge.scalarPlain hint checked selected frame run (.inl out) scan).1
     rw [out] at layout
     cases layout
     obtain ⟨l,rfl⟩ : ∃ l, k = l+2 := ⟨k-2,by omega⟩
-    obtain ⟨term,ok⟩ := (ih (mark := mark) (k := l) (ρ := .bool) site child
+    obtain ⟨term,ok⟩ := (ih (mark := mark) (k := l) (ρ := .bool) .free site child
       ((BodyRecords.bodyInterval trace).trans later) (by rw [arg]; rfl) seen (by omega)).2
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain ok⟩
 

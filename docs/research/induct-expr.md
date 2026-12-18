@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 308
+# F0019 expression induction, #440 checkpoint 309
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,22 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 309, conditional guard replay
+
+`ProjectionReplay` accepts the original unhinted checks, Bool guards
+and nominal siblings. For the latter two, checker compatibility
+forces equality, so the expected-value wrapper returns the original
+value and the committed read still recovers its exact type.
+`ProjectionReplay.guard` pays the expected-type step at the actual
+guard visit under an arbitrary function environment.
+
+The selected recursive getter with receiver
+`if !false { self } else { self }` runs out of fuel at four and succeeds
+at five. This control exercises the translator. The parent conditional
+still needs to supply the visit and both branches to the proof.
+The gate verifies 1,052 expression axiom reports. There are 14 open
+obligations.
 
 ### Checkpoint 308, Boolean negation in getter receivers
 

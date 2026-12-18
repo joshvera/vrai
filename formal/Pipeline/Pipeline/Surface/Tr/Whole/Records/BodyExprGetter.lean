@@ -673,7 +673,7 @@ theorem BodyUse.replayComputed {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
     have post := ((Pass.Safe.noteRes _ _).progress (b := true) note).during
     have later := post.trans (here.path.afterExit here.selected here.finish.body)
     exact (chain.ready (Φ := Φ.extend key σ ret) checked here.selected here.toFrame
-      (here.path.facts here.selected) (mark := mark) here.path.anchored.field child later
+      (here.path.facts here.selected) (mark := mark) .free here.path.anchored.field child later
       (ρ := ρ) (by rw [ty]; exact site.layout) scan (Nat.le_refl _)).1
   exact rest chain
 
