@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 146
+# F0019 expression induction, #440 checkpoint 147
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 147, match arm recording
+
+`matchOperands` handles guarded matches and the checker's embedding
+of plain arms with absent guards. The context probe can change which
+arm runs first. Its returned index is in range, and filtering the
+remaining indices preserves that bound. The scoped pattern, optional
+guard and body therefore use the source arm at each iteration.
+Exhaustiveness only sees unguarded patterns. There are 22 open
+obligations.
 
 ### Checkpoint 146, named and generic calls
 

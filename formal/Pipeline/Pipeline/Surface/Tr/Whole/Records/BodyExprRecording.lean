@@ -607,4 +607,114 @@ theorem callOperands {callee args pos w}
       recording_pattern
     · exact namedPath
 
+/-- Both match forms run the same loop after checking the scrutinee.
+The context probe can promote a later arm. Its successful index still
+belongs to the source list, so the guard and body are supported inside
+the scope opened for that arm's pattern. -/
+theorem matchOperands {kind x arms pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k x) (rows : Good k (arms : List (Arm × Option _root_.Surface.Expr)))
+    (form : kind = ExprKind.guardedMatch x arms ∨
+      ∃ plain, kind = ExprKind.match_ x plain ∧ arms = plain.map (·,none)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk kind pos) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp -zeta only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  extract_lets expr _ _ _ _ _ _ _ _ _ _ pattern _ _ _ _ checkMatch
+  have checked : Walks pol k (checkMatch x arms) := by
+    unfold checkMatch
+    apply Walks.bind (ih.expression values k.mode n (Nat.le_refl _) x none src)
+    intro sv
+    extract_lets order visit
+    have loop : ∀ indices : List Nat, (∀ i ∈ indices, i ∈ order) →
+        Walks pol k (visit () indices) := by
+      intro indices valid
+      unfold visit
+      apply Walks.bind
+      · apply Walks.loop
+        intro i mem acc
+        have bound := List.mem_range.mp (valid i mem)
+        have row : Good k arms[i]! := by
+          rw [getElem!_pos arms i bound]
+          exact rows _ (List.getElem_mem bound)
+        dsimp only
+        split
+        rename_i pat body pos guard shape
+        rw [shape] at row
+        have parts : Good k body ∧ Good k guard := ⟨row.1.takeArm_mk,row.2⟩
+        apply Walks.bind
+        · apply Walks.scope ok
+          apply Walks.bind (Walks.patternAt ok n
+            (fun j lt => Below.constructorAt (k := k) ih ok values j (by omega)) _ _ _)
+          intro pv
+          apply Walks.fromEmpty
+          intro start
+          have tail : ∀ hint, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+              (expr body hint) :=
+            fun _ => (ih.expression values k.mode n (Nat.le_refl _) body _ parts.1).extend
+          split
+          · rename_i g
+            have test : Lexical.Keeps (RecordingFrame.Prefix pol k start)
+                (discard (expr g (some .bool))) :=
+              Lexical.seq (ih.expression values k.mode n (Nat.le_refl _) g
+                (some .bool) parts.2.unsome).extend (fun _ => Lexical.ret)
+            recording_pattern
+          · recording_pattern
+        · intro _
+          split <;> exact Walks.pure _
+      · intro _
+        apply Walks.fromEmpty
+        intro start
+        have cover : ∀ pats p, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+            (Check.exhaustive sv.ty pats p) :=
+          fun _ _ => (Walks.exhaustive _ _ _).extend
+        recording_pattern
+    split
+    · intro b v t run
+      obtain ⟨choice,z,pick,rest⟩ := bindRun run
+      let probe := (List.range arms.length).findM? fun (i : Nat) => do
+        return !(← Check.needsContext (armBody arms[i]!.1))
+      have same : probe = ((List.range arms.length).findM? fun (i : Nat) => do
+          let .mk _ body _ := arms[i]!.1
+          return !(← Check.needsContext body)) := by
+        unfold probe
+        congr 1
+        funext i
+        cases arms[i]!.1
+        rfl
+      have picked : probe.run b = .ok (choice,z) := same.symm ▸ pick
+      obtain ⟨rfl,member⟩ := contextIndexRun (fun i => armBody arms[i]!.1) picked
+      cases choice with
+      | none => exact loop order (fun _ h => h) rest
+      | some i =>
+        refine loop (i :: order.filter (· != i)) ?_ rest
+        intro j mem
+        rcases List.mem_cons.mp mem with rfl | tail
+        · exact member _ rfl
+        · exact (List.mem_filter.mp tail).1
+    · exact loop order (fun _ h => h)
+  rcases form with rfl | ⟨plain,rfl,rfl⟩
+  · apply Walks.read
+    intro _ _
+    split
+    · intro _ _ _ run; contradiction
+    · exact checked
+  · exact checked
+
+theorem plainMatchOperands {x plain pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.match_ x plain) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.match_ x plain) pos) w) := by
+  obtain ⟨input,rows⟩ := src.ofExpr.takeExprKind_match_
+  refine matchOperands ih ok values input ?_ (.inr ⟨plain,rfl,rfl⟩)
+  intro row mem
+  obtain ⟨arm,member,rfl⟩ := List.mem_map.mp mem
+  exact ⟨rows _ member,fun _ h => by contradiction⟩
+
+theorem guardedMatchOperands {x arms pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.guardedMatch x arms) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.guardedMatch x arms) pos) w) := by
+  obtain ⟨input,rows⟩ := src.ofExpr.takeExprKind_guardedMatch
+  exact matchOperands ih ok values input rows (.inl rfl)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary
