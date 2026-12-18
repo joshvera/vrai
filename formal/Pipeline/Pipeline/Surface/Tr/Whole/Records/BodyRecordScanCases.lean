@@ -239,6 +239,23 @@ theorem Visit.destination {dst}
 
 /-- The site charges every recursive conversion except the scalar
 Nat case. For Nat the comparison terminates at the first step. -/
+theorem PartsAt.ofSite {src dst}
+    (site : BodyLimits.site c s = .ok ()) (stored : c.tyAtRec c.unit s = some src)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (layout : Front.lay c.st Front.layDepth dst = some τ) : PartsAt c 64 src dst τ := by
+  refine PartsAt.ofScan (sc := c) (s := s) ?_ layout
+  by_cases nat : dst = .nat
+  · subst dst
+    cases src <;> rfl
+  have clean := BodyExpr.siteNoClash site
+  unfold BodyLimits.site at site
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun site
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun rest
+  simp only [clean,Bool.false_eq_true,↓reduceIte,
+    BodyLimits.typed,stored] at rest
+  obtain ⟨_,_,last⟩ := BodyLimits.splitRun rest
+  simpa only [hit,bne_iff_ne.mpr nat,↓reduceIte] using last
+
 theorem Visit.conversionParts {dst}
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
@@ -246,18 +263,23 @@ theorem Visit.conversionParts {dst}
     ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
       Front.lay c.st Front.layDepth dst = some τ ∧ PartsAt c 64 src dst τ := by
   obtain ⟨src,stored,pair,layout⟩ := here.destination selected kind frames hit
-  refine ⟨src,stored,pair,layout,PartsAt.ofScan (sc := c) (s := e.sp) ?_ layout⟩
-  by_cases nat : dst = .nat
-  · subst dst
-    cases src <;> rfl
-  have site := here.site
-  unfold BodyLimits.site at site
-  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun site
-  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun rest
-  simp only [BodyExpr.siteNoClash here.site,Bool.false_eq_true,↓reduceIte,
-    BodyLimits.typed,stored] at rest
-  obtain ⟨_,_,last⟩ := BodyLimits.splitRun rest
-  simpa only [hit,bne_iff_ne.mpr nat,↓reduceIte] using last
+  exact ⟨src,stored,pair,layout,PartsAt.ofSite here.site stored hit layout⟩
+
+/-- The tuple operand has its own conversion address. Even under
+a marked projection, its actual pair must have the operand layout. -/
+theorem Visit.tupleDestination {x j pos v σ k dst}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (hit : c.wantAtRec c.unit x.sp = some dst) :
+    ConversionPair v.ty dst ∧ Front.lay c.st Front.layDepth dst = some σ ∧
+      PartsAt c 64 v.ty dst σ := by
+  obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+  have site := scannedValueSite same ((job _ _ _).mpr base.scan)
+  have read : c.checkTy x.sp = .ok v.ty := by rw [Cx.checkTy,base.read]; rfl
+  have pair := here.slotPair selected trivial frames (ValueSlot.here base.run).component site hit read
+  have layout := (BodyExpr.compatibleLayout pair.compatible).symm.trans base.layout
+  exact ⟨pair,layout,PartsAt.ofSite site base.read hit layout⟩
 
 /-- Reassemble the translator's conversion wrapper from its marked
 recursive call. Scalar Nat and nested conversions share the same

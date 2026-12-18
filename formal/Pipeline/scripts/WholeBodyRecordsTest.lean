@@ -2154,6 +2154,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   intro v σ cs base ty item
   exact (here.directTuple (Φ := Φ) roots base (.path seen plain)).2
 
+-- A second destination at the operand uses the operand's layout,
+-- independent of the projected component's destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth k v σ dst}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (hit : c.wantAtRec c.unit x.sp = some dst) (a : Tm Φ Γ σ) :
+    ∃ term, natMeet c v.ty dst ⟨σ,a⟩ = .ok ⟨σ,term⟩ :=
+  PartsAt.meet (here.tupleDestination roots frames base hit).2.2 a
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3995,6 +4007,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.componentBranch,
     ``Visit.projectComponent, ``Visit.markedComponent,
     ``Visit.directTuple,
+    ``PartsAt.ofSite, ``Visit.tupleDestination,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

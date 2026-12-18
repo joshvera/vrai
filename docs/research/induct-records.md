@@ -2719,6 +2719,14 @@ to the same receiver run. `Visit.directTuple` discharges a direct
 operand whose own destination is absent. A tuple-valued local can
 itself have a conversion, so that case remains separate.
 
+## Checkpoint 249
+
+A tuple operand can have a destination independently of its
+component. `Visit.tupleDestination` follows its protected slot
+and recovers both the checked pair and its layout. The nested
+comparison follows from the operand's own scan using the same
+`PartsAt.ofSite` proof as the outer conversion.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
