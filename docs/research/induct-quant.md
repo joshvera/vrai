@@ -1,5 +1,30 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 14, membership layouts
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+indexes `ProbeOrder` by both results, their post-states and the source
+element type. Each constructor retains the exact operand checks and
+their order. The literal-set branch uses the inner write before
+`expectedV`. A fixed-width literal probe can skip that expectation.
+
+* `ProbeOrder.domain` and `ProbeOrder.probe` transport recording through
+  the context test, the first operand and the literal width check.
+  The final reads still require `TypeWrite.Survives` for those writes.
+* `ProbeOrder.layouts` derives the common element layout from the
+  right-hand scan and its surviving type. The parent no longer chooses
+  that layout. `bitSetLayout` also covers the direct literal path.
+* `ProbeOrder.bits` proves that the recorded width belongs to the
+  left operand. The right layout is a set. The recursive premises
+  now receive both checked layouts at the selected width.
+
+The [six controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exercise each order at an ordinary and a fixed-width type. They check
+the dispatch predicates, both recorded types and Boolean translation.
+The local audit covers 196 results. The remaining premises include
+write survival, the nonliteral child translations and shared induction
+inputs. The five integration checks still need the whole-model imports.
+
 ## Checkpoint 13, range and key probes
 
 [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)

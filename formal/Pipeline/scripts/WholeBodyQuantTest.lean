@@ -260,6 +260,32 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
   IO.println "Verified fixed-width membership arguments"
 
 #eval show IO Unit from do
+  let start := { ctx.st with units := #[default], record := true }
+  let test := fun (probe : _root_.Surface.ExprKind) (items : List SExpr)
+      (literal contextual : Bool) (ty : Check.Ty) => do
+    let l : SExpr := .mk probe ⟨30,33⟩
+    let r : SExpr := .mk (.set items) ⟨37,45⟩
+    let e : SExpr := .mk (.binary .in_ l r) ⟨30,45⟩
+    let (needs,_) ← IO.ofExcept (((Check.needsContext r).run start).mapError (·.msg))
+    unless Check.literalSet r == literal && needs == contextual do
+      throw (IO.userError "membership control reached the wrong checker order")
+    let (v,z) ← IO.ofExcept (((Check.exprAt 32 e none).run start).mapError (·.msg))
+    let c := { ctx with st := z }
+    unless v.ty == .bool && c.tyAtRec c.unit l.sp == some ty &&
+        c.tyAtRec c.unit r.sp == some (.set ty) do
+      throw (IO.userError "membership lost an operand type")
+    let result ← IO.ofExcept (tr 12 .empty (fun _ => none) c e)
+    unless result.ty == .bool do throw (IO.userError "membership did not translate at Bool")
+  let integers : List SExpr := [.mk (.int 1) ⟨38,39⟩,.mk (.int 2) ⟨41,42⟩]
+  test (.int 1) integers true false .int
+  test (.bitVec "1u8") integers true false (.bv false 8)
+  test (.bool true) [] false true .bool
+  test (.bitVec "1u8") [] false true (.bv false 8)
+  test (.bool true) [.mk (.bool false) ⟨38,43⟩] false false .bool
+  test (.int 1) [.mk (.bitVec "1u8") ⟨38,41⟩] false false (.bv false 8)
+  IO.println "Verified all membership check orders"
+
+#eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
   for q in [_root_.Surface.Quant.all, .exists_] do
     unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
@@ -643,7 +669,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
-    ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
+    ``ProbeOrder.domain, ``ProbeOrder.probe, ``ProbeOrder.layouts, ``ProbeOrder.bits,
+    ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
     ``scannedMembership, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,

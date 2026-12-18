@@ -18,23 +18,32 @@ def literalType (l : SExpr) (v : V) : Check.M Check.Ty := do
     let _ ← Check.expectedV l v (some (Check.probeTy .int))
     pure Check.Ty.int
 
-inductive ProbeRun (d : Nat) (b : St) (l r : SExpr) (z : St) : Prop where
+/-- Index both operand writes in source order, regardless of which one
+ran first. The middle index is the source element type. -/
+inductive ProbeOrder (d : Nat) (b : St) (l r : SExpr) (z : St) :
+    V → St → Check.Ty → V → St → Prop where
   | literal {v m a t u}
       (lit : Check.literalSet r = true)
       (left : (Check.exprInnerAt d l (some (Check.probeTy .int))).run b = .ok (v,m))
       (width : (literalType l v).run m = .ok (t,u))
-      (right : (Check.exprAt d r (some (.set t))).run u = .ok (a,z))
+      (right : (Check.exprAt d r (some (.set t))).run u = .ok (a,z)) :
+      ProbeOrder d b l r z v m t a z
   | infer {s v m a}
       (lit : Check.literalSet r ≠ true)
       (test : (Check.needsContext r).run b = .ok (true,s))
       (left : (Check.exprAt d l none).run s = .ok (v,m))
-      (right : (Check.exprAt d r (some (.set v.ty))).run m = .ok (a,z))
+      (right : (Check.exprAt d r (some (.set v.ty))).run m = .ok (a,z)) :
+      ProbeOrder d b l r z v m v.ty a z
   | known {s v m a t}
       (lit : Check.literalSet r ≠ true)
       (test : (Check.needsContext r).run b = .ok (false,s))
       (right : (Check.exprAt d r none).run s = .ok (v,m))
       (element : v.ty = .set t)
-      (left : (Check.exprAt d l (some (Check.probeTy t))).run m = .ok (a,z))
+      (left : (Check.exprAt d l (some (Check.probeTy t))).run m = .ok (a,z)) :
+      ProbeOrder d b l r z a z t v m
+
+def ProbeRun (d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
+  ∃ x m t y u, ProbeOrder d b l r z x m t y u
 
 theorem literalProbe {v : V} {t : Check.Ty}
     (run : (literalType l v).run before = .ok (t,after)) :
@@ -58,13 +67,13 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
     · rename_i bv
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun more
       cases done
-      refine ⟨rfl,.literal lit left ?_ right⟩
+      refine ⟨rfl,_,_,_,_,_,.literal lit left ?_ right⟩
       rw [literalType,ite_eq_left bv] <;> rfl
     · rename_i int
       obtain ⟨_,u,expect,rest⟩ := BodyHistory.bindRun more
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun rest
       cases done
-      refine ⟨rfl,.literal lit left ?_ right⟩
+      refine ⟨rfl,_,_,_,_,_,.literal lit left ?_ right⟩
       rw [literalType,ite_eq_right int,StateT.run_bind,expect] <;> rfl
   · simp only [lit,pure_bind] at run
     obtain ⟨test,s,probe,more⟩ := BodyHistory.bindRun run
@@ -74,7 +83,7 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
       obtain ⟨v,m,left,rest⟩ := BodyHistory.bindRun more
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun rest
       cases done
-      exact ⟨rfl,.infer lit probe left right⟩
+      exact ⟨rfl,_,_,_,_,_,.infer lit probe left right⟩
     | false =>
       simp only [Bool.false_eq_true,↓reduceIte] at more
       obtain ⟨v,m,right,rest⟩ := BodyHistory.bindRun more
@@ -83,9 +92,126 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
         try simp only [bind_assoc,pure_bind] at rest
         obtain ⟨a,z,left,done⟩ := BodyHistory.bindRun rest
         cases done
-        exact ⟨rfl,.known lit probe right elem left⟩
+        exact ⟨rfl,_,_,_,_,_,.known lit probe right elem left⟩
       · obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest
         first | contradiction | (obtain ⟨_,_,bad,_⟩ := BodyHistory.bindRun bad; contradiction)
+
+variable {x y : V} {m u : St} {t : Check.Ty}
+
+private theorem recorded {e : SExpr} {w : Option Check.Ty}
+    (run : (Check.exprAt d e w).run before = .ok (x,m))
+    (active : before.record = true) (keep : BodyStmt.TypeWrite.Survives cx m e.sp) :
+    ∃ a, cx.tyAtRec cx.unit e.sp = some a ∧
+      Front.lay cx.st Front.layDepth a = Front.lay cx.st Front.layDepth x.ty := by
+  obtain ⟨a,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement run active keep
+  exact ⟨a,hit,BodyExpr.compatibleLayout ok⟩
+
+private theorem contextRecord {test : Bool}
+    (run : (Check.needsContext r).run before = .ok (test,u))
+    (active : before.record = true) : u.record = true :=
+  ((BodyHistory.Pass.Safe.needsContext r).run (b := true) run).record.trans active
+
+private theorem exprRecord {e : SExpr} {w : Option Check.Ty}
+    (run : (Check.exprAt d e w).run before = .ok (x,m))
+    (active : before.record = true) : m.record = true :=
+  (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) run).record.trans active
+
+/-- With a known set the right operand is read before the probe. In
+the two remaining orders it is checked under the element expectation. -/
+theorem ProbeOrder.domain (order : ProbeOrder d before l r after x m t y u)
+    (record : before.record = true) (keep : BodyStmt.TypeWrite.Survives cx u r.sp) :
+    (∃ a, cx.tyAtRec cx.unit r.sp = some a ∧
+      Front.lay cx.st Front.layDepth a = Front.lay cx.st Front.layDepth y.ty) ∧
+    Front.lay cx.st Front.layDepth y.ty = Front.lay cx.st Front.layDepth (.set t) := by
+  cases order with
+  | literal _ left width right =>
+    have start := (((BodyHistory.Pass.step d).exprInnerAt _ _).run
+      (b := true) left).record.trans record
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr right
+    refine ⟨recorded right ?_ keep,trace.expectedLayout⟩
+    rcases literalProbe width with ⟨_,_,eq⟩ | ⟨_,_,_,meet⟩
+    · rw [eq]; exact start
+    · exact ((BodyHistory.Pass.Safe.expectedV _ _ _).run (b := true) meet).record.trans start
+  | infer _ test left right =>
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr right
+    exact ⟨recorded right (exprRecord left (contextRecord test record)) keep,trace.expectedLayout⟩
+  | known _ test right ty _ =>
+    exact ⟨recorded right (contextRecord test record) keep,by rw [ty]⟩
+
+/-- A literal set uses the inner probe write. In particular a fixed-width
+probe in this order need never pass an integer expectation. -/
+theorem ProbeOrder.probe (order : ProbeOrder d before l r after x m t y u)
+    (record : before.record = true) :
+    (BodyStmt.TypeWrite.Survives cx m l.sp → ∃ a, cx.tyAtRec cx.unit l.sp = some a ∧
+      Front.lay cx.st Front.layDepth a = Front.lay cx.st Front.layDepth x.ty) ∧
+    ∀ σ, Front.lay cx.st Front.layDepth t = some σ →
+      Front.lay cx.st Front.layDepth x.ty = some σ := by
+  cases order with
+  | literal _ left width _ =>
+    constructor
+    · intro keep
+      cases d with
+      | zero => rw [Check.exprInnerAt.eq_1] at left; contradiction
+      | succ i =>
+        obtain ⟨_,body⟩ := BodyExpr.innerRun left
+        have start := (((BodyHistory.Pass.step (i+1)).exprInnerAt _ _).run
+          (b := true) left).record.trans record
+        exact ⟨_,keep.2.trans (BodyStmt.TypeWrite.inner body left _ start keep.1),rfl⟩
+    · intro σ layout
+      rcases literalProbe width with ⟨_,rfl,_⟩ | ⟨_,rfl,_,meet⟩
+      · exact layout
+      · exact (BodyExpr.compatibleLayout ((BodyExpr.expectedResult meet).1 _ rfl)).trans layout
+  | infer _ test left _ =>
+    exact ⟨recorded left (contextRecord test record),fun _ => id⟩
+  | known _ test right _ left =>
+    exact ⟨recorded left (exprRecord right (contextRecord test record)),fun _ => probeLayout left⟩
+
+/-- Even when the scanner skips the outer set translation, it checks
+the set's own site before visiting the individual elements. -/
+theorem bitSetLayout {j} {a : Check.Ty} (scan : BitSetScan j cx k r)
+    (read : cx.tyAtRec cx.unit r.sp = some a) :
+    ∃ τ, Front.lay cx.st Front.layDepth a = some τ := by
+  unfold BitSetScan at scan
+  split at scan
+  · exact BodyExpr.siteLayout scan.1 read
+  · unfold BodyLimits.AtTypeScan at scan
+    obtain ⟨_,_,visit⟩ := BodyLimits.splitRun scan
+    split at visit
+    · exact BodyExpr.siteLayout visit read
+    · exact BodyExpr.siteLayout visit read
+    · exact scannedLayout (j := j) (k := k-1) visit read
+
+/-- The domain scan supplies the set layout for every probe,
+including a left-driven or literal set whose checker result is coerced. -/
+theorem ProbeOrder.layouts {j : Nat} (order : ProbeOrder d before l r after x m t y u)
+    (record : before.record = true) (keep : BodyStmt.TypeWrite.Survives cx u r.sp)
+    (scan : BodyLimits.Scanned j cx k (.value r) ∨ BitSetScan j cx k r) :
+    ∃ σ, Front.lay cx.st Front.layDepth x.ty = some σ ∧
+      Front.lay cx.st Front.layDepth y.ty = some (.set σ) := by
+  obtain ⟨⟨_,hit,read⟩,domain⟩ := order.domain record keep
+  obtain ⟨τ,layout⟩ := scan.elim (fun scan => scannedLayout scan hit)
+    (fun scan => bitSetLayout scan hit)
+  rw [read,domain] at layout
+  obtain ⟨σ,rfl,element⟩ := setLayout layout
+  exact ⟨σ,(order.probe (cx := cx) record).2 σ element,domain.trans layout⟩
+
+/-- The recorded set layout cannot select a width. The first width
+therefore comes from the probe, including in the literal-first order. -/
+theorem ProbeOrder.bits {j s w} (order : ProbeOrder d before l r after x m t y u)
+    (record : before.record = true)
+    (domain : BodyStmt.TypeWrite.Survives cx u r.sp)
+    (probe : BodyStmt.TypeWrite.Survives cx m l.sp)
+    (scan : BitSetScan j cx k r) (bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w)) :
+    Front.lay cx.st Front.layDepth x.ty = some (.bv s w) ∧
+    Front.lay cx.st Front.layDepth y.ty = some (.set (.bv s w)) := by
+  obtain ⟨σ,lhs,rhs⟩ := order.layouts record domain (.inr scan)
+  obtain ⟨_,left,lp⟩ := (order.probe record).1 probe
+  obtain ⟨_,right,rp⟩ := (order.domain record domain).1
+  simp only [bvAt,left,right,Bind.bind,Option.bind,lp,rp,lhs,rhs] at bits
+  cases σ <;> try contradiction
+  change some (_,_) = some (s,w) at bits
+  cases bits
+  exact ⟨lhs,rhs⟩
 
 def PlainProbe (k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (l r : SExpr) : Prop :=
   match r with
@@ -235,10 +361,11 @@ theorem rangeVisit (run : ProbeRun d before l (.mk (.range lo hi inc) pos) after
     Nonempty (RangeVisit d before after l lo hi inc pos) := by
   have test : (Check.needsContext (.mk (.range lo hi inc) pos)).run before =
       .ok (false,before) := rfl
-  cases run with
+  obtain ⟨a,_,t,v,mid,order⟩ := run
+  cases order with
   | literal lit => contradiction
   | infer _ check => rw [test] at check; cases check
-  | @known s v mid a t _ check right element left =>
+  | known _ check right element left =>
     rw [test] at check
     cases check
     obtain ⟨i,raw,z,depth,trace⟩ := BodyExpr.traceExpr right
@@ -262,8 +389,8 @@ theorem RangeVisit.noBits (visit : RangeVisit d before after l lo hi inc pos)
     (probe : BodyStmt.TypeWrite.Survives cx after l.sp) :
     (bvAt cx l.sp <|> bvAt cx pos) = none := by
   obtain ⟨_,read,_,exactType⟩ := BodyStmt.TypeWrite.agreement visit.right record domain
-  have active := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) visit.right).record
-  obtain ⟨t,left,compat,_⟩ := BodyStmt.TypeWrite.agreement visit.left (active.trans record) probe
+  obtain ⟨t,left,compat,_⟩ :=
+    BodyStmt.TypeWrite.agreement visit.left (exprRecord visit.right record) probe
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr visit.left
   have int : Front.lay cx.st Front.layDepth t = some .int :=
     (BodyExpr.compatibleLayout compat).trans trace.intLayout
@@ -283,15 +410,19 @@ def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx .int l = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k lo → ∃ u, trAt k Φ Γ cx .int lo = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k hi → ∃ u, trAt k Φ Γ cx .int hi = .ok u)
-  | _ =>
+  | _ => ∀ x m t y u, ProbeOrder d before l r after x m t y u →
+    BodyStmt.TypeWrite.Survives cx u r.sp ∧
     match bvAt cx l.sp <|> bvAt cx r.sp with
-    | some (s,w) =>
-        (BodyLimits.AtTypeScan j cx k l → ¬ BodyExpr.BVLiteral (.bv s w) l →
-          ∃ u, trAt k Φ Γ cx (.bv s w) l = .ok u) ∧
-        (Check.literalSet r ≠ true → BitChildren j k Φ Γ cx (.bv s w) r)
-    | none => ∃ σ,
-        (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx σ l = .ok u) ∧
-        (BodyLimits.Scanned j cx k (.value r) → ∃ u, tr k Φ Γ cx r = .ok ⟨.set σ,u⟩)
+    | some (s,w) => BodyStmt.TypeWrite.Survives cx m l.sp ∧
+        (Front.lay cx.st Front.layDepth x.ty = some (.bv s w) →
+          BodyLimits.AtTypeScan j cx k l → ¬ BodyExpr.BVLiteral (.bv s w) l →
+          ∃ a, trAt k Φ Γ cx (.bv s w) l = .ok a) ∧
+        (Front.lay cx.st Front.layDepth y.ty = some (.set (.bv s w)) →
+          Check.literalSet r ≠ true → BitChildren j k Φ Γ cx (.bv s w) r)
+    | none => ∀ σ, Front.lay cx.st Front.layDepth x.ty = some σ →
+        Front.lay cx.st Front.layDepth y.ty = some (.set σ) →
+        (BodyLimits.AtTypeScan j cx k l → ∃ a, trAt k Φ Γ cx σ l = .ok a) ∧
+        (BodyLimits.Scanned j cx k (.value r) → ∃ b, tr k Φ Γ cx r = .ok ⟨.set σ,b⟩)
 
 theorem probeChildren {j} (scan : ProbeScans j cx k l r)
     (record : before.record = true) (run : ProbeRun d before l r after)
@@ -311,18 +442,24 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
       change kind = _ at eq
       subst kind
       exact False.elim (ordinary _ _ _ _ rfl)
-    · rw [probeBits_eq] at right
+    · obtain ⟨x,m,t,y,u,order⟩ := run
+      obtain ⟨domain,terms⟩ := children x m t y u order
+      rw [probeBits_eq] at right
       cases hit : (bvAt cx l.sp <|> bvAt cx r.sp) with
       | some pair =>
         obtain ⟨s,w⟩ := pair
-        rw [hit] at children right
-        refine ⟨probeArgument left (children.1 left),bitSetTerm right ?_⟩
+        rw [hit] at terms right
+        obtain ⟨probe,lhs,rhs⟩ := terms
+        obtain ⟨lt,rt⟩ := order.bits record domain probe right hit
+        refine ⟨probeArgument left (lhs lt left),bitSetTerm right ?_⟩
         by_cases literal : Check.literalSet r = true
         · exact literalChildren literal
-        · exact children.2 literal
+        · exact rhs rt literal
       | none =>
-        rw [hit] at children right
-        obtain ⟨σ,lhs,rhs⟩ := children
+        rw [hit] at terms right
+        change BodyLimits.Scanned j cx k (.value r) at right
+        obtain ⟨σ,lt,rt⟩ := order.layouts record domain (.inl right)
+        obtain ⟨lhs,rhs⟩ := terms σ lt rt
         change PlainProbe k Φ Γ cx l r
         unfold PlainProbe
         split
