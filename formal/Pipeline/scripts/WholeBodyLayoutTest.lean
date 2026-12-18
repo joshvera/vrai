@@ -731,6 +731,30 @@ open _root_.Surface in
       throw <| IO.userError "stale Int predecessor did not conflict with the narrowed Nat"
   IO.println "Checked clean narrowing and stale predecessor conflicts in both endpoint tables"
 
+open _root_.Surface in
+/-- A specialized endpoint with an empty owner would occupy a slot
+which no committed visit could have written. -/
+theorem noEmptyWriter {c : BodyLimits.ScanCx} {g m key e d b z v}
+    (hc : Check.checkModel g m true = .ok c.st) (run : EndpointRun c key e d b z v)
+    (empty : c.key = "") : (z.inMono || z.synthetic) = false := by
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  apply Bool.eq_false_iff.mpr
+  intro on
+  exact (emptyEndpointOwner run on empty).2 (BodyHistory.Slots.emptyKey w c.unit e.sp).1
+
+open _root_.Surface in
+/-- Under the default key a failed visit and its children use ordinary
+slots even when their expression, path and pattern spans differ. -/
+theorem ordinaryEndpointReads {c : BodyLimits.ScanCx} {g m key e d b z v}
+    (hc : Check.checkModel g m true = .ok c.st) (run : EndpointRun c key e d b z v)
+    (empty : c.key = "") (clean : BodyLimits.site c.toCx e.sp = .ok ()) (p q : Span) :
+    BodyHistory.Index.Agrees v.ty (c.st.tyAt.get? (c.unit,e.sp.lo,e.sp.hi)) ∧
+    c.toCx.resAtRec c.unit p = c.st.resAt.get? (c.unit,p.lo,p.hi) ∧
+    c.toCx.patTyRec c.unit q = c.st.patTy.get? (c.unit,q.lo,q.hi) := by
+  have read := run.ordinaryReads hc (noEmptyWriter hc run empty)
+  rw [← (read e.sp).1]
+  exact ⟨run.agreement hc clean,(read p).2.1,(read q).2.2⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -891,6 +915,9 @@ open _root_.Surface in
     ``BodyHistory.Index.PreservesTypes.expected, ``EndpointRun.written, ``EndpointRun.physical,
     ``EndpointRun.agreement, ``EndpointRun.specializedAgreement, ``EndpointRun.exactType,
     ``EndpointRun.layoutType, ``stableNatEndpoint,
+    ``BodyHistory.Index.Good.qualifiedKey, ``BodyHistory.Slots.Chain.vacantAt,
+    ``BodyHistory.Slots.specializedOwner, ``BodyHistory.Slots.emptyKey,
+    ``EndpointRun.noShadow, ``EndpointRun.ordinaryReads, ``noEmptyWriter, ``ordinaryEndpointReads,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

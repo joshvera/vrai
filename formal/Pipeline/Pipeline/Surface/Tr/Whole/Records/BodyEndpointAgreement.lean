@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointFallback
 
 /-! F0019, #440. A range endpoint is checked against Int. The scanner
 reads the first writer's intrinsic type, up to literal narrowing on a later
@@ -50,7 +50,7 @@ theorem physical (run : EndpointRun c key e d b z v)
 
 /-- A specialized visit selects its own entry. An ordinary visit reads
 the fallback only if no specialized entry masks it. -/
-theorem agreement (run : EndpointRun c key e d b z v)
+private theorem readSlot (run : EndpointRun c key e d b z v)
     (ok : site c.toCx e.sp = .ok ())
     (fallback : (z.inMono || z.synthetic) = false →
       c.st.monoTy.get? (c.key,c.unit,e.sp.lo,e.sp.hi) = none) :
@@ -80,27 +80,35 @@ theorem agreement (run : EndpointRun c key e d b z v)
 theorem specializedAgreement (run : EndpointRun c key e d b z v)
     (ok : site c.toCx e.sp = .ok ()) (on : (z.inMono || z.synthetic) = true) :
     Agrees v.ty (typed c.toCx e.sp) :=
-  run.agreement ok (fun off => nomatch on.symm.trans off)
+  run.readSlot ok (fun off => nomatch on.symm.trans off)
+
+variable {g : Graph} {m : String}
+
+/-- The checker history rules out masking the ordinary table, without
+assuming a fresh specialization key or restricting the input names. -/
+theorem agreement (run : EndpointRun c key e d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (ok : site c.toCx e.sp = .ok ()) :
+    Agrees v.ty (typed c.toCx e.sp) :=
+  run.readSlot ok (run.noShadow hc)
 
 /-- Literal narrowing is the only alternative. In particular a slot
 already narrowed to Nat can never revert to a provisional Int. -/
 theorem exactType (run : EndpointRun c key e d b z v)
+    (hc : Check.checkModel g m true = .ok c.st)
     (ok : site c.toCx e.sp = .ok ())
-    (fallback : (z.inMono || z.synthetic) = false →
-      c.st.monoTy.get? (c.key,c.unit,e.sp.lo,e.sp.hi) = none)
     (fixed : Check.narrowsToNat v.ty .nat ≠ true) :
     typed c.toCx e.sp = some v.ty := by
-  rcases run.agreement ok fallback with same | ⟨bad,_⟩
+  rcases run.agreement hc ok with same | ⟨bad,_⟩
   · exact same
   exact False.elim (fixed bad)
 
 theorem layoutType (run : EndpointRun c key e d b z v)
-    (ok : site c.toCx e.sp = .ok ())
-    (fallback : (z.inMono || z.synthetic) = false →
-      c.st.monoTy.get? (c.key,c.unit,e.sp.lo,e.sp.hi) = none) :
+    (hc : Check.checkModel g m true = .ok c.st)
+    (ok : site c.toCx e.sp = .ok ()) :
     ∃ t, typed c.toCx e.sp = some t ∧
       Front.lay c.st Front.layDepth t = Front.lay c.st Front.layDepth v.ty := by
-  rcases run.agreement ok fallback with same | ⟨can,nat⟩
+  rcases run.agreement hc ok with same | ⟨can,nat⟩
   · exact ⟨_,same,rfl⟩
   refine ⟨_,nat,?_⟩
   generalize h : v.ty = t at can ⊢

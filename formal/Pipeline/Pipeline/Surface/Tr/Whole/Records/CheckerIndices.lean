@@ -96,8 +96,11 @@ instance : Bound Check.TypeName := ⟨fun n x => match x with
   | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Nat.lt_of_lt_of_le p h.1⟩
 instance : Bound Check.Body :=
   ⟨fun n b => Good n (b.scopes,b.selfTy,b.owner), fun h p => Bound.more h p⟩
+/-- Pending methods are registered with a qualified key. The empty
+key is reserved for lookup after an ordinary endpoint check. -/
 instance : Bound Check.Pending :=
-  ⟨fun n p => Good n (p.owner,p.subst), fun h p => Bound.more h p⟩
+  ⟨fun n p => Good n (p.owner,p.subst) ∧ p.key ≠ "",
+    fun h p => ⟨Bound.more h p.1,p.2⟩⟩
 instance : Bound Check.Callable := ⟨fun n c => match c with
   | .fn ps r | .action ps r => Good n (ps,r)
   | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Bound.more h p⟩

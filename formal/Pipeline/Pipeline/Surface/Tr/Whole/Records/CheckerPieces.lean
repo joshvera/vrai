@@ -39,8 +39,8 @@ theorem kind {d : Check.TypeDef} (h : Good n d) : Good n d.kind := h
 theorem scopes {b : Check.Body} (h : Good n b) : Good n b.scopes := h.1
 theorem selfTy {b : Check.Body} (h : Good n b) : Good n b.selfTy := h.2.1
 theorem owner {b : Check.Body} (h : Good n b) : Good n b.owner := h.2.2
-theorem jobOwner {p : Check.Pending} (h : Good n p) : Good n p.owner := h.1
-theorem jobSubst {p : Check.Pending} (h : Good n p) : Good n p.subst := h.2
+theorem jobOwner {p : Check.Pending} (h : Good n p) : Good n p.owner := h.1.1
+theorem jobSubst {p : Check.Pending} (h : Good n p) : Good n p.subst := h.1.2
 theorem params {p : Check.ActionCall} (h : Good n p) : Good n p.params := h.1
 theorem result {p : Check.ActionCall} (h : Good n p) : Good n p.state := h.2
 theorem makePair (x : Good n a) (y : Good n b) : Good n (a,b) := ⟨x,y⟩
@@ -59,8 +59,14 @@ theorem makeRecords {fs} (h : Good n fs) : Good n (Check.DefKind.struct fs) := h
 theorem makeVariants {cs} (h : Good n cs) : Good n (Check.DefKind.variant cs) := h
 theorem makeBody {sc haveSelf t owner ctx} (s : Good n sc) (x : Good n t) (y : Good n owner) :
     Good n (Check.Body.mk sc haveSelf t owner ctx) := ⟨s,x,y⟩
-theorem makeJob {u k f sub} (v : Good n t) (s : Good n sub) :
-    Good n (Check.Pending.mk u t k f sub) := ⟨v,s⟩
+theorem qualifiedKey (owner name : String) : s!"{owner}::{name}" ≠ "" := by
+  intro empty
+  have suffix := (String.append_eq_empty_iff.mp empty).1
+  exact (by decide : ("::" : String) ≠ "") (String.append_eq_empty_iff.mp suffix).2
+
+theorem makeJob {u sub} {owner : String} {f : FnItem} (v : Good n t) (s : Good n sub) :
+    Good n (Check.Pending.mk u t s!"{owner}::{f.name.text}" f sub) :=
+  ⟨⟨v,s⟩,qualifiedKey _ _⟩
 theorem makeAction {ts} (h : Good n ts) (r : Good n t) : Good n (Check.Callable.action ts t) := ⟨h,r⟩
 theorem makeFn {ts} (h : Good n ts) (r : Good n t) : Good n (Check.Callable.fn ts t) := ⟨h,r⟩
 theorem makeCall {s ts} (h : Good n ts) (r : Good n t) : Good n (Check.ActionCall.mk s ts t) := ⟨h,r⟩
