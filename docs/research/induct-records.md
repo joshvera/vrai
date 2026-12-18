@@ -2485,6 +2485,15 @@ visit. The expression lane's saved address and registry proofs reduce
 a double hit to a queued method with formula return syntax omitted from
 direct headers. The control excludes this overlap for a direct body.
 
+## Checkpoint 222
+
+A conversion source must either support a checker coercion or have
+been retyped in place to Nat. Under this table invariant, a conversion
+at a nominal visit must be ordinary with a specialized type. The
+successful site check excludes both kinds of conflicting type write.
+`Visit.nominalOverlap` reduces this case to the queued formula overlap.
+The invariant still needs transport through the recording run.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

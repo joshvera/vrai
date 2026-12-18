@@ -53,6 +53,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordWant
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -1801,6 +1802,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     c.st.tyAt.get? (c.unit,s.lo,s.hi) = none := by
   apply Classical.byContradiction
   exact fun ordinary => direct (here.typeOverlap roots trivial specific ordinary).apart
+
+-- A nominal type cannot support a conversion in its own table.
+-- Integer narrowing and an in-place Nat rewrite remain allowed.
+example : ¬ CoveredWant (some (.def_ 3)) (some .nat) false := by
+  intro h
+  obtain ⟨_,eq,ok⟩ := h (by decide)
+  cases eq
+  exact nominalSource (ok rfl)
+example : CoveredWant (some .int) (some .nat) false :=
+  fun _ => ⟨_,rfl,fun _ => .inr ⟨.nat,rfl⟩⟩
+example : CoveredWant (some .nat) (some .nat) false :=
+  fun _ => ⟨_,rfl,fun _ => .inl rfl⟩
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3620,6 +3633,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.orderedVariant,
     ``Visit.orderedStruct,
     ``Visit.typeOverlap,
+    ``nominalSource, ``ConversionSources.crossed, ``Visit.nominalOverlap,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
