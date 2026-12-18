@@ -608,6 +608,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterOwner.parameter,
     ``GetterSite.parameterLayout,
     ``ReplayOperand.regular,
+    ``replayBlockScan,
+    ``ReplayOperand.blockProjection,
     ``ReplayOperand.componentScan,
     ``ReplayOperand.storedScan,
     ``ReplayOperand.ready,
@@ -707,7 +709,8 @@ private def ident (x : String) (i : Nat) : Ident := ⟨x,i,i+x.length⟩
 private def path (x : String) (i : Nat) : Path := ⟨[ident x i],(ident x i).span⟩
 private def ty (x : String) (i : Nat) := TypeExpr.mk (.path (path x i) []) (ident x i).span
 
-private def graph (pred : Expr) (extra : List Item := []) (settings : List ModelEntry := []) : Graph :=
+private def graph (pred : Expr) (extra : List Item := []) (settings : List ModelEntry := [])
+    (derivedTest := false) : Graph :=
   let method (x : String) (i : Nat) :=
     let p : Path := ⟨[ident "State" i,ident x (i+7)],⟨i,i+7+x.length⟩⟩
     Expr.mk (.path p) p.span
@@ -719,9 +722,10 @@ private def graph (pred : Expr) (extra : List Item := []) (settings : List Model
   let test : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
     .mk [] pred ⟨378,409⟩,⟨347,409⟩,[]⟩
   let items : List Item := [
-    .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,48⟩⟩],[],⟨26,62⟩⟩,
+    .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,48⟩⟩],
+      if derivedTest then [test] else [],⟨26,62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
-            tyArgs := [], span := ⟨63,410⟩, items := [init,next,test] },
+            tyArgs := [], span := ⟨63,410⟩, items := if derivedTest then [init,next] else [init,next,test] },
     .model ⟨ident "demo" 425,none,settings ++ [.set (ident "init" 432) (method "init" 440) ⟨432,452⟩,
       .set (ident "next" 460) (method "next" 468) ⟨460,480⟩,
       .set (ident "invariants" 500) (.mk (.seq [method "test" 515]) ⟨514,527⟩) ⟨500,528⟩],
@@ -749,6 +753,33 @@ private def graph (pred : Expr) (extra : List Item := []) (settings : List Model
   unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.bool true) do
     throw <| IO.userError "nested range membership did not evaluate to true"
   IO.println "Checked a receiver predicate with range membership after a nested let"
+
+example (b : Check.St) (c : Cx) (s p q : Span) :
+    ReplayOperand b c (.mk (.block (.mk [] (.mk .selfValue s) p)) q) := by
+  exact .block rfl (.direct .self)
+
+-- State::test(self) { { self }.test }. The active getter installs
+-- its own signature and translates the block receiver again.
+#eval show IO Unit from do
+  let receiver := Expr.mk (.block (.mk [] (.mk .selfValue ⟨384,388⟩) ⟨382,390⟩)) ⟨382,390⟩
+  let field := ident "test" 391
+  let pred := Expr.mk (.field receiver field) ⟨382,395⟩
+  let st ← IO.ofExcept ((Check.checkModel (graph pred (derivedTest := true)) "demo" true).mapError (·.msg))
+  let .ok rs := BodyLimits.roots st | throw <| IO.userError "recursive getter lost selection"
+  let .ok () := BodyLimits.scan st | throw <| IO.userError "recursive getter scan failed"
+  let [⟨r,_⟩] := rs.tests | throw <| IO.userError "missing recursive predicate"
+  let cx := (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+  unless cx.resAtRec r.unit field.span == some (.fn r.key) && cx.active.contains r.key do
+    throw <| IO.userError "expected getter dispatch back to the active predicate"
+  let (_,layout) ← IO.ofExcept (stateOf st)
+  let env := TypedTLA.FnTyEnv.empty.extend r.key layout .bool
+  let vars := Pipeline.Model.selfTy layout
+  let .error "translator: out of fuel" := tr 2 env vars cx receiver
+    | throw <| IO.userError "empty receiver block skipped a fuel charge"
+  let value ← IO.ofExcept (tr 3 env vars cx receiver)
+  unless value.ty == layout do throw <| IO.userError "replayed receiver lost the state layout"
+  let _ ← IO.ofExcept (statePredFn st layout (fun _ => none) (r.fn,r.unit,r.key))
+  IO.println "Checked empty-block receiver replay at the recursive getter fuel boundary"
 
 -- A type parameter can resolve before the reserved formula spelling.
 -- The registered watch property resolves State::test. The queued
