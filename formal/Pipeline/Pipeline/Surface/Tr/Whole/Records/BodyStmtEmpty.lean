@@ -22,17 +22,13 @@ inductive EmptyRhs : ExprKind → Prop where
 
 private theorem literalScan {depth : Nat} {a : CollectionLiteral}
     (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk a.kind s))) :
+    {b : BodyLimits.ScanCx} (eq : b.toCx = scanCx c)
+    (ok : visit (depth+1) b n (.value (.mk a.kind s)) = .ok ()) :
     a.count < n - charge c s - 1 ∧
       ∀ seq, a.requiresType = some seq →
        (match seq, some σ with
         | true, some (.seq _) | false, some (.set _) | false, some (.map ..) => true
         | _, _ => false) = true := by
-  have scan : ∃ b : BodyLimits.ScanCx, b.toCx = scanCx c ∧
-      visit (depth+1) b n (.value (.mk a.kind s)) = .ok () := by
-    unfold Scanned at seen
-    exact ⟨_,rfl,seen⟩
-  obtain ⟨b,eq,ok⟩ := scan
   constructor
   · have enough : a.count < valueBudget b n s :=
       Nat.lt_of_not_ge fun h => (CollectionLiteral.Issue.spent (a := a) h).rejects (d := depth) ok
@@ -86,13 +82,14 @@ private def EmptyLayout (σ : Ty) : ExprKind → Prop
 
 private theorem emptyLayout {depth : Nat} {k : ExprKind} (empty : EmptyRhs k)
     (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s)))
+    {q : BodyLimits.ScanCx} (eq : q.toCx = scanCx c)
+    (seen : visit (depth+1) q n (.value (.mk k s)) = .ok ())
     (run : (Check.exprBodyAt (d+1) (.mk k s) w).run z = .ok (v,u))
     (layout : lay st layDepth v.ty = some σ) :
     1 < n - charge c s ∧ EmptyLayout σ k := by
-  have room {a : CollectionLiteral} (ok : Scanned (depth+1) (scanCx c) n (.value (.mk a.kind s))) :
+  have room {a : CollectionLiteral} (ok : visit (depth+1) q n (.value (.mk a.kind s)) = .ok ()) :
       1 < n - charge c s := by
-    have := (literalScan (a := a) read ok).1
+    have := (literalScan (a := a) read eq ok).1
     omega
   cases empty with
   | tuple =>
@@ -107,12 +104,12 @@ private theorem emptyLayout {depth : Nat} {k : ExprKind} (empty : EmptyRhs k)
   | map => exact ⟨room (a := .pairs []) seen,mapShape run layout⟩
   | seq =>
     refine ⟨room (a := .values .seq []) seen,?_⟩
-    have fits := (literalScan (a := .values .seq []) read seen).2 true rfl
+    have fits := (literalScan (a := .values .seq []) read eq seen).2 true rfl
     cases σ <;> try contradiction
     exact ⟨_,rfl⟩
   | set =>
     refine ⟨room (a := .values .set []) seen,?_⟩
-    have fits := (literalScan (a := .values .set []) read seen).2 false rfl
+    have fits := (literalScan (a := .values .set []) read eq seen).2 false rfl
     cases σ <;> try contradiction
     · exact Or.inl ⟨_,rfl⟩
     · exact Or.inr ⟨_,_,rfl⟩
@@ -146,15 +143,16 @@ private theorem emptyTerm {k : ExprKind} (empty : EmptyRhs k)
 
 /-- The same literal works unmarked or as the recursive call under
 a recorded destination. The scan has already charged that conversion. -/
-theorem rhsEmpty {depth : Nat} {m : Option (Nat × Nat × Nat)}
+theorem visitedEmpty {depth j : Nat} {m : Option (Nat × Nat × Nat)}
     (empty : EmptyRhs e.k)
     (skip : c.wantAtRec c.unit e.sp = none ∨ m = some (c.unit,e.sp.lo,e.sp.hi))
     (run : (Check.exprAt d e w).run z = .ok (v,u))
-    (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
-    (seen : Scanned (depth+1) (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
-    ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := m } e = .ok ⟨σ,t⟩ := by
+    (read : BodyExpr.NumericRead c e.sp σ)
+    {q : BodyLimits.ScanCx} (eq : q.toCx = scanCx c)
+    (seen : visit (depth+1) q n (.value e) = .ok ()) (layout : lay st layDepth v.ty = some σ)
+    (enough : n - charge c e.sp ≤ j) :
+    ∃ t, tr j .empty Γ { c with met := m } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,s⟩ := e
-  have read := rhsNumericRead run frame slot layout
   obtain ⟨i,raw,mid,_,trace⟩ := BodyExpr.traceExpr run
   cases i with
   | zero =>
@@ -162,10 +160,24 @@ theorem rhsEmpty {depth : Nat} {m : Option (Nat × Nat × Nat)}
     rw [Check.exprBodyAt] at bad
     contradiction
   | succ i =>
-    obtain ⟨room,shape⟩ := emptyLayout (c := c) (n := n) (s := s) empty read seen
+    obtain ⟨room,shape⟩ := emptyLayout (c := c) (n := n) (s := s) empty read eq seen
       trace.body (trace.intrinsicLayout.trans layout)
-    change ∃ t, tr (n - charge c s) .empty Γ { c with met := m } (.mk k s) = .ok ⟨σ,t⟩
-    rw [show n - charge c s = (n - charge c s - 2) + 2 by omega]
+    change n - charge c s ≤ j at enough
+    rw [show j = j - 2 + 2 by omega]
     exact emptyTerm empty skip read shape
+
+theorem rhsEmpty {depth : Nat} {m : Option (Nat × Nat × Nat)}
+    (empty : EmptyRhs e.k)
+    (skip : c.wantAtRec c.unit e.sp = none ∨ m = some (c.unit,e.sp.lo,e.sp.hi))
+    (run : (Check.exprAt d e w).run z = .ok (v,u))
+    (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
+    (seen : Scanned (depth+1) (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
+    ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := m } e = .ok ⟨σ,t⟩ := by
+  have scan : ∃ q : BodyLimits.ScanCx, q.toCx = scanCx c ∧
+      visit (depth+1) q n (.value e) = .ok () := by
+    unfold Scanned at seen
+    exact ⟨_,rfl,seen⟩
+  obtain ⟨_,eq,ok⟩ := scan
+  exact visitedEmpty empty skip run (rhsNumericRead run frame slot layout) eq ok layout (Nat.le_refl _)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

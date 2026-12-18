@@ -1521,6 +1521,13 @@ in assignments and in ordinary let initializers. In the constant match
 control the translator folds the sign at six fuel. The scanner needs
 seven to visit the digits, where it rejects `__i8`.
 
+`visitedEmpty` uses the scanner visit at the assignment or the let
+initializer to pay for the collection terminator. `definitionEmpty`
+then translates at the assigned type. The match controls need seven
+scan fuel for the empty tuple, sequence, bit-vector set, explicit map
+and empty braces checked as a map. They check the translated layout
+and evaluated value at that budget.
+
 `definitionChild` follows a nested path by induction on the scanner
 depth. Each `ConstantLink` uses the inner name resolution and outer
 source layout. For these paths and ordinary scalar literals, `definitionTarget`

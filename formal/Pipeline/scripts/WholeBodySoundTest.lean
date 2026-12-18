@@ -2093,6 +2093,33 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         BodyLimits.Failure.visit 1000 ⟨BodyStmt.scanCx busy,Thunk.mk fun _ => some back⟩
           24 (.value (matched nameA))
       | throw <| IO.userError "scanner missed the nested constant cycle site"
+  for (kind,ty,answer) in
+      [(ExprKind.tuple [],Check.Ty.tuple [],TypedTLA.Val.bool true),
+       (.seq [],.seq .bool,.seq []),(.set [],.set (.bv true 8),.set []),
+       (.set [],.map .int .bool,.map []),(.map [],.map .int .bool,.map [])] do
+    let value : SExpr := .mk kind ⟨1877,1879⟩
+    let setup := { table with
+      body := Check.freshBody (.const false), inMono := false, within := none
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "empty constant failed to check at its declared type"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let subject := matched nameN
+    let .ok (_,post) := (Check.exprAt 32 subject none).run back
+      | throw <| IO.userError "match on empty constant did not check"
+    let cx := Cx.forCall post 0 "test" "test"
+    let scan := fun fuel => BodyLimits.Failure.visit 1000
+      ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some back⟩ fuel (.value subject)
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := scan 6
+      | throw <| IO.userError "empty constant skipped the terminator budget"
+    let .ok () := scan 7 | throw <| IO.userError "empty constant scan exceeded seven fuel"
+    let .ok result := tr 7 .empty (fun _ => none) cx subject
+      | throw <| IO.userError "empty constant translation exceeded seven fuel"
+    let .ok actual := TypedTLA.evalM elabCfg .empty (fun _ => none) result.tm.e
+      | throw <| IO.userError "empty constant did not evaluate"
+    unless actual == answer && some result.ty == Front.lay post Front.layDepth ty do
+      throw <| IO.userError "empty constant lost its assigned collection type or value"
   -- The translator folds the suffixed operand. The scanner still
   -- charges the child's site, where malformed digits must be rejected.
   for (raw,valid) in [("5i8",true),("__i8",false)] do
@@ -5216,6 +5243,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.resultLayout,
   ``BodyStmt.Paths.assignmentRead,
   ``BodyStmt.Paths.pathGap,
+  ``BodyStmt.visitedEmpty,
+  ``BodyStmt.Paths.definitionEmpty,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

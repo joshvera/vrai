@@ -221,6 +221,38 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
         rcases bypass with eq | ⟨_,eq,off⟩ <;>
           simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
 
+/-- Empty collections pay for their terminator even when their
+element type is fixed by the assignment. Empty bit-vector sets take
+the ordinary translation path too. -/
+theorem definitionEmpty {w z v}
+    (empty : EmptyRhs e.k) (numeric : BodyExpr.NumericRead c e.sp σ)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (ok : Check.compatible src v.ty = true)
+    (read : c.tyAtRec c.unit e.sp = some src)
+    {outer} (same : q.toCx = scanCx { c with met := outer })
+    (pass : expected depth q (n+1) e = .ok ())
+    (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
+    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
+  obtain ⟨kind,s⟩ := e
+  change EmptyRhs kind at empty
+  have regular : BodyLimits.Failure.immediate q (.mk kind s) = false := by
+    cases empty <;> simp only [BodyLimits.Failure.immediate,Expr.k] <;>
+      split <;> first | rfl | contradiction
+  rw [BodyLimits.Failure.expectedSucc,regular] at pass
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have value : ∃ a, tr n .empty Γ c (.mk kind s) = .ok ⟨σ,a⟩ := by
+      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+      intro j inner enough _ skip
+      exact visitedEmpty (c := { c with met := outer }) (m := inner) empty skip run
+        numeric same pass (resultLayout read ok numeric) enough
+    by_cases isSet : ∃ xs, kind = .set xs
+    · obtain ⟨xs,rfl⟩ := isSet
+      cases empty
+      exact (BodyExpr.setReady value (fun _ _ _ nonempty => (nonempty rfl).elim)).2
+    exact (BodyExpr.readyOfValue (e := .mk kind s) isSet value).2
+
 /-- The expected-type visit can consume the last unit of fuel on
 a fixed-width literal. Both the positive operand and signed result
 must fit, including the minimum signed value. -/
@@ -518,8 +550,8 @@ theorem pathGap {g model} {h : History g model st} {phase : Phases h} {key item}
     exact Classical.byContradiction fun wrong => noAtom ⟨plain,tid,i,hit,wrong⟩
 
 /-- Follow each recorded constant edge at the smaller scan depth.
-Only a terminal expression outside the literal, constructor and atom cases needs an
-expected-type translation. Keep the actual assignment recording
+Only a terminal expression outside the scalar, empty collection and
+member cases needs an expected-type translation. Keep the actual assignment recording
 and visit as premises for that translation. -/
 def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
     (n : Nat) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop :=
@@ -532,6 +564,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
     ¬ ImmediateDefinition (home q key item) value σ →
     ¬ DirectDefinition own value σ →
+    ¬ (EmptyRhs value.k ∧ BodyExpr.NumericRead own value.sp σ) →
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
@@ -584,6 +617,9 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
           (c := own) state owner rfl).2
       exact direct.term (d := checkDepth) assignment.run (active.record.symm.trans assignment.active)
         slots ok eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
+    by_cases empty : EmptyRhs value.k ∧ BodyExpr.NumericRead own value.sp σ
+    · exact definitionEmpty (c := own) (d := checkDepth) empty.1 empty.2 assignment.run
+        ok read eq pass (target empty.2)
     by_cases member : MemberDefinition own value σ
     · exact member.term assignment selected state rfl ok read eq pass (target member.1)
     have record : BodyLayout.ValueRecording (home q key item) value := by
@@ -593,7 +629,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass bits direct member
+      work same hit free found assigned slot layout length record pass bits direct empty member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested (pathGap (c := base) assignment state read ok member nested)
