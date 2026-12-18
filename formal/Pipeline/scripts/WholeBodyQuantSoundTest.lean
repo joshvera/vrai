@@ -108,6 +108,31 @@ private theorem sumKeep {st : St} {rs : RequestRoots st} {d n : Nat} {c : Cx}
   intro s e i a u enter kind depth checked
   exact (singleDomainWrites here valid enter kind depth checked).2 (.here checked)
 
+open BodyHistory in
+/-- Start with the sum itself. No child BodyUse, surviving writes
+or equality between the parent's two exits is supplied. -/
+private theorem sumFromParent {st b start mid z u : St} {rs : RequestRoots st}
+    {d j n k : Nat} {xs : List SExpr} {sp pos loc name path : Span} {x : _root_.Surface.Ident}
+    {w raw result Φ Γ τ} {c : Cx} {σ : Ty} {t : Check.Ty} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant .sum
+      [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set xs) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (domain : (checkDomain d (.in_ (.mk (.set xs) pos))).run start = .ok (t,u))
+    (layout : Front.lay c.st Front.layDepth t = some σ)
+    (scan : BodyLimits.Scanned j c k (.value (.mk (.set xs) pos)))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set xs) pos)) :
+    (∃ a, tr k Φ Γ c (.mk (.set xs) pos) = .ok ⟨.set σ,a⟩) ∧
+    (∃ a, tr k (Φ.extend (c.temp "sum") (.pair .int (.set σ)) .int) Γ c.deeper
+      (.mk (.set xs) pos) = .ok ⟨.set σ,a⟩) := by
+  obtain ⟨i,v,depth,checked,kind⟩ := domainValue domain
+  have both (Ω : FnTyEnv) (target : Cx) (same : BodyStmt.caller target = BodyStmt.caller c) :
+      DomainIH j d k Ω Γ c target start u (.in_ (.mk (.set xs) pos)) t :=
+    singleLiteralDomain here valid enter domain tree same
+  exact ⟨both Φ c rfl σ layout i v depth checked kind scan,
+    both _ c.deeper rfl σ layout i v depth checked kind scan⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -117,6 +142,8 @@ private theorem sumKeep {st : St} {rs : RequestRoots st} {d n : Nat} {c : Cx}
     ``BinderPath.quantified, ``BinderPath.collection, ``filteredCall, ``sumPath,
     ``savedInRuns, ``sliceWrites, ``domainWrites, ``quantifiedWrites, ``collectionWrites,
     ``BinderPath.Path.atValue, ``singleDomainWrites, ``sumKeep,
+    ``singleLiteralDomain, ``literalNamedDomain, ``literalAtPrefix, ``literalProjectionDomain,
+    ``sumFromParent,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

@@ -111,6 +111,70 @@ theorem singleDomainWrites {q : _root_.Surface.Quant} {body : SBlock}
     (path.atValue (prior := []) (rest := []) (pat := pat) (loc := loc)
       (acc := ([],[])) rfl rfl run)
 
+variable {items : List SExpr} {pos : Span} {l k budget : Nat} {Δ : TyEnv} {target : Cx}
+  {body : SBlock} {q : _root_.Surface.Quant}
+
+/-- A choose or sum domain is checked as a set for translation.
+Match its expression step with the actual checker mode, which also
+allows sequences for sum. Both uses may change the function environment. -/
+theorem singleLiteralDomain {Ψ : FnTyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk pat (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run start = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos))
+    (scope : BodyStmt.caller target = BodyStmt.caller c) :
+    DomainIH l d k Ψ Δ c target start u (.in_ (.mk (.set items) pos)) t := by
+  obtain ⟨_,_,depth,checked,_⟩ := domainValue domain
+  obtain ⟨active,keep⟩ := singleDomainWrites here valid enter rfl depth checked
+  exact DomainIH.literalSet tree scope active keep
+
+theorem literalNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last : St}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
+    NamedDomain l d k Φ Γ c start last x name (.in_ (.mk (.set items) pos)) t := by
+  intro u m domain _ _
+  exact ⟨singleLiteralDomain here valid enter domain tree rfl,by intro _ bad; contradiction⟩
+
+/-- Select the domain at the checked suffix, including after a
+shadowing binder. Its target caller is consumed separately. -/
+theorem literalAtPrefix {xs}
+    (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
+    (quiet : ∀ {i a u}, (Check.actionCallAt i root).run a = .ok (none,u) → u = a)
+    (path : BinderPath.Path d false bs b mid root start xs)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos))
+    (scope : BodyStmt.caller target = BodyStmt.caller c) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  obtain ⟨prior,split,pre,_⟩ := suffix.prefixRun
+  obtain ⟨active,keep⟩ := domainWrites here quiet path split pre domain
+  exact DomainIH.literalSet tree scope active keep
+
+theorem literalProjectionDomain {value : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have path := BinderPath.collection (seq := false) (bs := bs) (g := g) (e := value) (s := sp)
+    valid dest enter here.body
+  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    path suffix domain tree translation.caller
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.

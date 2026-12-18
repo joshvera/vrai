@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 180, translate literal domains from the reached parent
+
+`literalNamedDomain` supplies the named-domain obligation for a
+plain literal set in choose or sum. `sumFromParent` checks both the
+ordinary and recursive sum translations with no separate child
+visit. `literalProjectionDomain` combines the checked prefix in
+`LocalBinders` and the caller proof from `UnionPrefix` for any set
+comprehension suffix. These results keep the entry index, applicable
+destination validity and the literal tree's plain reads explicit.
+
+The focused checks verified 691 quantifier reports, 53 expected
+output lines, 34 integration reports and both method controls.
+A later Boolean quantifier binder can change the function name.
+`literalAtPrefix` still requires caller equality there. The general
+nonliteral translations, pattern history, tuple targets, temporary
+freshness, picks and final soundness assembly remain open.
+
 ## Checkpoint 179, follow domain writes past distinct parent exits
 
 `savedInRuns` protects one snapshot through the intrinsic and full
