@@ -2175,6 +2175,14 @@ at every input after popping a job and at the final state. This
 covers new instances scheduled by earlier jobs in the same drain.
 A late-drain control uses the exact recorded block entry.
 
+## Checkpoint 163
+
+The direct schedule threads the exact states through the recorded
+header lists and compilation units. `resolutionPrefix` asks for
+preservation only for earlier visits. `resolutionDirect` applies the
+same induction to the entire list before the first queue drain. The
+control discharges the prefix for visits from different units.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

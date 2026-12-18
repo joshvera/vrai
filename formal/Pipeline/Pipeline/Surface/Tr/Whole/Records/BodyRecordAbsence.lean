@@ -284,4 +284,72 @@ theorem resolutionDrain {n b z xs} (run : (queue n).run b = .ok (xs,z))
   cases List.mem_singleton.mp right
   exact popped
 
+private def contiguous (b z : St) : List BodyHistory.Visit → Prop
+  | [] => b = z
+  | j :: js => b = j.before ∧ contiguous j.after z js
+
+variable {b a z : St} {xs ys : List BodyHistory.Visit}
+
+private theorem appendVisits (left : contiguous b a xs) (right : contiguous a z ys) :
+    contiguous b z (xs ++ ys) := by
+  induction xs generalizing b with
+  | nil => cases (show b = a from left); exact right
+  | cons j js ih => exact ⟨left.1,ih left.2⟩
+
+private theorem headerVisits {hs} (run : (headers u hs).run b = .ok (xs,z)) :
+    contiguous b z xs := by
+  unfold headers at run
+  induction hs generalizing b xs with
+  | nil => rw [List.mapM_nil] at run; cases run; rfl
+  | cons hd hs ih =>
+    rw [List.mapM_cons] at run
+    obtain ⟨_,_,head,rest⟩ := bindRun run
+    obtain ⟨_,_,tail,last⟩ := bindRun rest
+    cases last
+    rw [BodyHistory.visit,StateT.run_bind,StateT.run_get,pure_bind] at head
+    obtain ⟨⟨⟩,_,_,done⟩ := bindRun head
+    cases done
+    exact ⟨rfl,ih tail⟩
+
+private theorem directVisits {us} (run : (ordinary us).run b = .ok (xs,z)) :
+    contiguous b z xs := by
+  induction us generalizing b xs with
+  | nil => rw [ordinary] at run; cases run; rfl
+  | cons unit us ih =>
+    rw [ordinary,StateT.run_bind,Pass.localItems,okBind] at run
+    obtain ⟨_,_,first,more⟩ := bindRun run
+    obtain ⟨_,_,rest,last⟩ := bindRun more
+    cases last
+    exact appendVisits (headerVisits first) (ih rest)
+
+private theorem preservedPrefix {zs : List BodyHistory.Visit}
+    (order : contiguous b z (xs ++ zs)) (initial : State (ordinaryName u sp) b)
+    (keep : ∀ j ∈ xs, State (ordinaryName u sp) j.before → State (ordinaryName u sp) j.after) :
+    ∃ start, State (ordinaryName u sp) start ∧ contiguous start z zs := by
+  induction xs generalizing b with
+  | nil => exact ⟨_,initial,order⟩
+  | cons j js ih =>
+    obtain ⟨rfl,rest⟩ := order
+    exact ih rest (keep _ (.head _) initial) (fun v mem => keep v (.tail _ mem))
+
+/-- Cut the actual list of direct declarations immediately before a
+selected visit. No assumption about the post-state of that visit or
+any later visit enters the prefix proof. -/
+theorem resolutionPrefix (p : Phases w) (schedule : p.direct = xs ++ v :: ys)
+    (hit : blockAt v = some q) (initial : State (ordinaryName u sp) p.declared)
+    (keep : ∀ j ∈ xs, State (ordinaryName u sp) j.before → State (ordinaryName u sp) j.after) :
+    State (ordinaryAt v q u sp) q.start := by
+  have order := directVisits p.calls
+  rw [schedule] at order
+  obtain ⟨_,start,same,_⟩ := preservedPrefix order initial keep
+  exact resolutionEntry hit (same ▸ start)
+
+theorem resolutionDirect (p : Phases w) (initial : State (ordinaryName u sp) p.declared)
+    (keep : ∀ j ∈ p.direct, State (ordinaryName u sp) j.before → State (ordinaryName u sp) j.after) :
+    State (ordinaryName u sp) p.beforeEarly := by
+  have order := directVisits p.calls
+  rw [← List.append_nil p.direct] at order
+  obtain ⟨start,held,last⟩ := preservedPrefix order initial keep
+  exact (show start = p.beforeEarly from last) ▸ held
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

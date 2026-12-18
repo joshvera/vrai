@@ -1026,6 +1026,25 @@ example {g model st} {w : History g model st} {v : BodyHistory.Visit} {u} {sp : 
     (fun j m => w.completed j (by rw [p.visits]; exact List.mem_append_right _ m)) initial
   exact (resolutionEntry hit (held.2 v mem)).protectedSite
 
+-- The first visit in a file inherits an empty ordinary slot even
+-- after arbitrary completed visits in other files.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span} {xs ys}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (schedule : p.direct = xs ++ v :: ys) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution)
+    (other : ∀ j ∈ xs, home j.job ≠ home v.job) :
+    q.start.resAt.get? (home v.job,sp.lo,sp.hi) = none := by
+  have mem : ∀ j ∈ xs ++ v :: ys, j ∈ w.visits := by
+    rw [p.visits,schedule]
+    exact fun _ m => List.mem_append_left _ (List.mem_append_left _ m)
+  have initial := resolutionSetup p roots (mem v (by simp)) hit cost
+  refine (resolutionPrefix p schedule hit initial ?_).protectedSite
+  intro j before start
+  exact resolutionInactive (w.completed j (mem j (List.mem_append_left _ before)))
+    start (.inl (other j before))
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2785,6 +2804,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``resolutionEntry,
     ``resolutionVisit, ``resolutionInactive,
     ``resolutionDrain,
+    ``resolutionPrefix, ``resolutionDirect,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
