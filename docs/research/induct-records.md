@@ -2321,6 +2321,10 @@ A successful fairAt returns the fairness tag and preserves the model inputs for 
 
 Temporal path qualification is read-only. Its successful dispatch either returns directly for a state or step predicate or enters the formula at its registered unit. The fairness target already has an unconditional budget induction. The predicate closure case uses the enclosing expression for both capture and parameter support. Its control observes a step closure under a temporal operator.
 
+## Checkpoint 182
+
+Negation and statement-free blocks preserve the inner check's model inputs for each returned tag. A within block replaces any outer bound before checking its tail, then validates the returned state formula. Its control starts with an existing bound and uses a different nested bound.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

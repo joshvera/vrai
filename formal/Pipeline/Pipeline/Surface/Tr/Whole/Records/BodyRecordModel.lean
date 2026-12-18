@@ -312,4 +312,61 @@ theorem temporalClosure {n ty d around changes ps body loc result}
   generalize Check.liftFn = fn at lift ⊢
   checker_slots
 
+theorem temporalNot {n ty d around changes e loc result} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.unary .not e) loc))
+    (run : (Check.temporalAt (n+1) (.mk (.unary .not e) loc) ty d around changes).run s =
+      .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.temporalAt.eq_def] at run
+  simp only [Expr.k] at run
+  split at run
+  · contradiction
+  obtain ⟨_,_,inner,rest⟩ := bindRun run
+  split at rest <;> cases rest <;> exact ih src.ofExpr.takeExprKind_unary inner nd h
+
+theorem temporalBlock {n ty d around changes e bsp loc result} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.block (.mk [] e bsp)) loc))
+    (run : (Check.temporalAt (n+1) (.mk (.block (.mk [] e bsp)) loc) ty d around changes).run s =
+      .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.temporalAt.eq_def] at run
+  simp only [Expr.k] at run
+  split at run
+  · contradiction
+  exact ih src.ofExpr.takeExprKind_block.unwrapBlock.2 run nd h
+
+private theorem stateFormula (k : FocusAt true) (p loc) :
+    Slots.Safe k (Check.stateFormula p loc) := by
+  unfold Check.stateFormula
+  generalize checkDepth = n
+  induction n generalizing p with
+  | zero => rw [Check.stateFormulaAt.eq_def]; dsimp only; checker_slots
+  | succ n ih =>
+    rw [Check.stateFormulaAt.eq_def]
+    dsimp only
+    generalize Check.stateFormulaAt n = check at ih ⊢
+    checker_slots
+
+theorem temporalWithin {n ty d around changes bound stmts e bsp loc result}
+    (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.within bound (.mk stmts e bsp)) loc))
+    (run : (Check.temporalAt (n+1) (.mk (.within bound (.mk stmts e bsp)) loc)
+      ty d around changes).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.temporalAt.eq_def] at run
+  simp only [Expr.k] at run
+  split at run
+  · contradiction
+  split at run
+  case isFalse =>
+    obtain ⟨_,_,bad,_⟩ := bindRun run
+    contradiction
+  obtain ⟨p,_,inner,rest⟩ := bindRun run
+  obtain ⟨⟨⟩,_,validate,last⟩ := bindRun rest
+  cases last
+  have eff := Pass.Safe.stateFormula p e.sp
+  have before := (eff.run (b := true) validate).order.sublist.nodup nd
+  have next := ih src.ofExpr.takeExprKind_within.unwrapBlock.2 inner before h
+  exact (next.step validate nd eff (stateFormula _ _ _)).1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
