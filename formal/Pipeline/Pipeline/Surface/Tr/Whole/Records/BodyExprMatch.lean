@@ -195,6 +195,94 @@ theorem matchRun {x : SExpr}
     | some i =>
       exact schedule (.inr ⟨i,rfl,probe,rfl⟩) loop
 
+section
+variable {a u : St} {target : Check.Ty}
+
+private theorem armBind {α β : Type} {x : Check.M α} {k : α → Check.M β} {r : α} {q : β}
+    (run : x.run b = .ok (r,a)) (next : (k r).run a = .ok (q,z)) :
+    (x >>= k).run b = .ok (q,z) := by
+  rw [StateT.run_bind,run]
+  exact next
+
+private theorem armScope {α : Type} {x : Check.M α} {r : α}
+    (entered : Check.enter.run b = .ok ((),a))
+    (hit : x.run a = .ok (r,u)) (left : Check.leave.run u = .ok ((),z)) :
+    (Check.scope x).run b = .ok (r,z) := by
+  unfold Check.scope
+  refine armBind entered (armBind (r := r) (a := u) ?_ (armBind left rfl))
+  change tryCatch (x.run a) _ = _
+  rw [hit]
+  rfl
+
+private theorem ArmSteps.loop {rows}
+    (steps : ArmSteps d arms input target b indices w a rows)
+    (ready : indices ≠ [] ∨ w ≠ none)
+    (cover : (Check.exhaustive input ((sourceRows arms (out ++ rows)).map (·.2.1)) sp).run a =
+      .ok ((),z)) :
+    ∃ y, (armLoop d arms input sp indices w first out).run b = .ok (y,z) := by
+  induction steps generalizing first out with
+  | nil =>
+    simp only [armLoop,List.forIn_nil,pure_bind]
+    rw [List.append_nil] at cover
+    obtain ⟨t,rfl⟩ := Option.ne_none_iff_exists'.mp (ready.resolve_left (by simp))
+    cases first <;> exact ⟨_,armBind cover rfl⟩
+  | @cons b a u m j z i is w pat y rows entered pattern checked left layout tail ih =>
+    obtain ⟨v,next⟩ := ih (first := if w.isNone then some y.ty else first)
+      (out := out ++ [(i,pat,y)]) (.inr (by simp)) (by simpa [List.append_assoc] using cover)
+    refine ⟨v,?_⟩
+    unfold armLoop at *
+    cases eq : arms[i]! with
+    | mk p e s =>
+      rw [eq] at pattern checked
+      simp only [List.forIn_cons,eq,bind_assoc]
+      refine armBind (r := (pat,y)) (armScope entered
+        (armBind pattern (armBind checked rfl)) left) ?_
+      cases w <;> simp only [Option.isNone_none,Option.isNone_some,Bool.false_eq_true,
+        ↓reduceIte,pure_bind] <;> exact next
+
+/-- The schedule retains the actual checker exit even though it
+only records layout agreement for each branch result. Reconstruct the
+return value from the loop instead of assuming its precise type. -/
+theorem ArmSchedule.exit {x : SExpr} {y : V}
+    (schedule : ArmSchedule d arms y.ty sp a w v z)
+    (child : (Check.exprAt d x none).run b = .ok (y,a)) (live : arms ≠ []) :
+    ∃ result, (Check.exprBodyAt (d+1) (.mk (.match_ x arms) sp) w).run b = .ok (result,z) := by
+  obtain ⟨order,rows,m,route,steps,cover,_⟩ := schedule
+  have nonempty : order ≠ [] := by
+    intro empty
+    have len := route.perm.length_eq
+    rw [empty,List.length_nil,List.length_range] at len
+    exact live (List.length_eq_zero_iff.mp len.symm)
+  obtain ⟨result,loop⟩ := steps.loop (out := []) (first := none) (.inl nonempty) cover
+  refine ⟨result,?_⟩
+  rw [Check.exprBodyAt.eq_def]
+  have unguarded (xs : List ArmRow) : xs.filter (fun _ => true) = xs :=
+    List.filter_eq_self.mpr (fun _ _ => rfl)
+  simp only [_root_.Surface.Expr.k,List.length_map,plainArmAt,Option.isNone_none,unguarded]
+  refine armBind child ?_
+  have same : armProbe arms = ((List.range arms.length).findM? fun i => do
+      let .mk _ body _ := arms[i]!
+      return !(← Check.needsContext body)) := by
+    unfold armProbe
+    congr 1
+    funext i
+    cases arms[i]! <;> rfl
+  rcases route with ⟨rfl,has | picked⟩ | ⟨i,rfl,picked,rfl⟩
+  · obtain ⟨t,rfl⟩ := Option.ne_none_iff_exists'.mp has
+    simp only [Option.isNone_some,Bool.false_eq_true,↓reduceIte]
+    exact loop
+  · cases w with
+    | some => simp only [Option.isNone_some,Bool.false_eq_true,↓reduceIte]; exact loop
+    | none =>
+      simp only [Option.isNone_none,↓reduceIte]
+      rw [same] at picked
+      exact armBind picked loop
+  · simp only [Option.isNone_none,↓reduceIte]
+    rw [same] at picked
+    exact armBind picked loop
+
+end
+
 theorem ArmSteps.rowIndices {ty rows}
     (steps : ArmSteps d arms input ty b indices w z rows) : rows.map Prod.fst = indices := by
   induction steps with
