@@ -43,7 +43,7 @@ def exercise(panel: str, requested: str, folder: Path, seed: int | None = None) 
             "drive": data["drive"], "engine": data["engine"], "orbit": data.get("orbit")}
 
 
-def campaign() -> None:
+def deterministic() -> tuple[Json, Counter[str]]:
     inventory, answers = {}, {}
     counts: Counter[str] = Counter()
     for name, panel in PANELS.items():
@@ -67,16 +67,26 @@ def campaign() -> None:
         equal(lower, [list(POSITIONS[i]) for i in sequence], label)
     save(OUT / "inventory.json", inventory)
     print("deterministic", counts, "12 obligations")
+    return inventory, counts
+
+
+def seeds(inventory: Json, numbers: range) -> Json:
     seeded = {}
-    for seed in range(64):
+    for seed in numbers:
         # Choose the fixture round-robin. Drive picks each delivery from the
-        # enabled slots on a fresh instance, using the actual development seed.
+        # enabled slots on a fresh instance, using the actual seed.
         name = list(PANELS)[seed % len(PANELS)]
         offered = "".join(map(str, sorted(PANELS[name].columns)))
         record = exercise(name, offered, OUT / f"seed-{seed}", seed)
         equal(record, inventory[name + "-" + record["order"]], f"seed {seed} replay")
         seeded[str(seed)] = record
-    equal(len(seeded), 64, "development seed count")
+    equal(len(seeded), len(numbers), "seed count")
+    return seeded
+
+
+def campaign() -> None:
+    inventory, counts = deterministic()
+    seeded = seeds(inventory, range(64))
     save(OUT / "seeded.json", seeded)
     reports = matrix(BINARY, OUT / "matrix")
     save(OUT / "normalized.json", {"inventory": inventory, "seeds": seeded, "reports": reports,
