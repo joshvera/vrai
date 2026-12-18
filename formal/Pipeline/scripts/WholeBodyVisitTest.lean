@@ -1519,6 +1519,44 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
         unless pos == e.sp do throw <| IO.userError "branch type failure at the wrong span"
   IO.println "Checked conditional inference from a later branch and a peeled final block"
 
+/- A nested block shadows the input after reading it on the RHS. The
+last two reads are below the block tail, beyond both bindings. -/
+#eval show IO Unit from do
+  let path := fun name off =>
+    _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let bind := fun name off => Pattern.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind nested block input"
+  let boolTy := TypeExpr.mk (.path ⟨[⟨"Bool",9,13⟩],⟨9,13⟩⟩ []) ⟨9,13⟩
+  let outer := Stmt.let_ (bind "y" 6) (some boolTy) (read "x" 16) ⟨2,18⟩
+  let pair := Expr.mk (.tuple [read "y" 34,read "x" 37]) ⟨33,39⟩
+  let pat := Pattern.mk (.tuple [bind "x" 25,bind "z" 28]) ⟨24,30⟩
+  let inner := Stmt.let_ pat none pair ⟨20,40⟩
+  let tail := Expr.mk (.binary .and (read "x" 41) (read "z" 46)) ⟨41,47⟩
+  let body := Expr.mk (.block (.mk [inner] tail ⟨19,49⟩)) ⟨19,49⟩
+  let root := Expr.mk (.block (.mk [outer] body ⟨0,51⟩)) ⟨0,51⟩
+  for want in [none,some Check.Ty.bool] do
+    let .ok (v,st) := (Check.exprAt 64 root want).run start
+      | throw <| IO.userError "nested value block failed to check"
+    let cx := { emptyContext with st }
+    unless v.ty == .bool do throw <| IO.userError "nested block returned the wrong type"
+    for name in ["y","z"] do
+      let .ok (none,_) := (Check.lookup name).run st
+        | throw <| IO.userError "nested block leaked a binding"
+    let .ok () := visit 48 cx 96 (.value root)
+      | throw <| IO.userError "scanner rejected recorded let inputs or block tail"
+    for off in [16,34,37,41,46] do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.value root)
+        | throw <| IO.userError "scanner missed a deleted nested resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "nested resolution failure at the wrong span"
+    let broken := { cx with st := { st with tyAt := st.tyAt.erase (0,33,39) } }
+    let .error ⟨.missingRecord,0,_,⟨33,39⟩,_⟩ := visit 48 broken 96 (.value root)
+      | throw <| IO.userError "tuple unpacking missed the deleted input type"
+  IO.println "Checked nested block inputs, tuple unpacking and tail reads across shadowing"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1591,6 +1629,9 @@ end Bindings
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
     ``Conditions.Scheduled.select, ``Conditions.Region.value, ``Conditions.Chain.covered,
     ``Conditions.covered, ``Conditions.block, ``Conditions.Covered.follow, ``Conditions.reduce,
+    ``Conditions.valueSequence, ``Conditions.BlockRecording.children,
+    ``Conditions.LetRecording.noIssue, ``Conditions.LetRecording.follow,
+    ``Conditions.BlockRecording.descend,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
