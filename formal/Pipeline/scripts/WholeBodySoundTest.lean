@@ -4530,6 +4530,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.Walk.inUnit,
   ``BodyStmt.Guard.Observed.Model.fairness,
   ``BodyStmt.Guard.Observed.Model.fair,
+  ``BodyStmt.Guard.Observed.Model.registryAtModel,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

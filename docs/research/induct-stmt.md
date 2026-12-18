@@ -1293,8 +1293,15 @@ intermediate state, then applies `BodyRecords.FormulaLog.progress`.
 `Model.fairness` follows imported paths and calls, lists, quantified
 domains and both primitives under that registry. The gate checks both
 closure writes with `changes` first, and rejects a nonempty argument
-list on a named fairness call. Initial formula support at model entry
-and the rest of model lowering still need composition.
+list on a named fairness call. The remaining model settings and
+temporal formulas still need composition.
+
+`Model.registryAtModel` supplies the initial registry for the charged
+visit. An imported body has a different home. For a distinct local
+function, the paid pattern rules out another occurrence. Queued
+methods cannot occur in the direct headers. For the direct function
+itself, charging its tail expression distinguishes a checked block
+from a formula body even when the pattern has no resolution site.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
