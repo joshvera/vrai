@@ -1757,6 +1757,25 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some e)) s) τ :=
   here.orderedRecord roots plain fits scan smaller ty start decl rows (.update check)
 
+-- Constructor identity comes from the recorded path, including for
+-- payload rows whose shorthand fields require a destination conversion.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs s w raw mid result after fuel Γ c τ depth n id a m u i cs}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (complete : CompleteRow (cs.getD [])[i]!.fields gs)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
+    ∃ term, trAt (n+1) Φ Γ c τ (.mk (.struct p args gs none) s) = .ok term :=
+  (here.orderedVariant (Φ := Φ) roots plain fits scan smaller ty start ctor ctors rows complete note).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3572,6 +3591,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortSource, ``ShortSource.deeper,
     ``RecordScan.orderedRow,
     ``Visit.orderedRecord,
+    ``Visit.orderedVariant,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

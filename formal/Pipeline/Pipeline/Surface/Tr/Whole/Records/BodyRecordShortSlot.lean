@@ -383,4 +383,74 @@ theorem Visit.orderedRecord
       fields,tupOf,dite_eq_left types,pure,Except.pure,Tm.at?,dite_eq_left rfl]
     rfl
 
+set_option maxHeartbeats 1600000 in
+/-- A named payload uses the tag selected by the checker, even if
+another constructor has fields with the same names. The declaration
+index determines both the row and the final sum injection. -/
+theorem Visit.orderedVariant {u i cs}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (complete : CompleteRow (cs.getD [])[i]!.fields gs)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
+  obtain ⟨read,lookup⟩ := here.namedRead selected scan ty start ctor ctors rows note
+  have atIndex : ∃ owner decl item, c.st.types[id]? = some ⟨owner,.variant decl⟩ ∧
+      decl[i]? = some item ∧ item.fields = (cs.getD [])[i]!.fields := by
+    rw [read] at lookup
+    cases decl : c.st.types[id]? with
+    | none => simp [Cx.literalCtor,Cx.ctorInfo,decl] at lookup
+    | some item =>
+      obtain ⟨name,kind⟩ := item
+      cases kind <;> simp [Cx.literalCtor,Cx.ctorInfo,decl,guard,pure,Except.pure] at lookup
+      rename_i constructors
+      cases hit : constructors[i]? with
+      | none => simp [hit] at lookup
+      | some value =>
+        refine ⟨name,constructors,value,rfl,hit,?_⟩
+        simpa [List.getElem?_map,hit] using lookup
+  obtain ⟨_,decl,item,table,index,same⟩ := atIndex
+  have names := here.publications.variant table _ (List.mem_of_getElem? index)
+  have tag : (BodyStmt.Guard.rows decl)[i]? = some (item.name,item.fields) := by
+    rw [BodyStmt.Guard.rows,List.getElem?_map,index]; rfl
+  rw [same] at names tag
+  have clear : c.st.opaqueTys = [] := by
+    obtain ⟨_,_,hc⟩ := here.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+    rw [here.finalState]
+    exact BodyHistory.Pass.noOpaque history
+  have layout : Front.lay c.st Front.layDepth (.def_ id) = some τ := by
+    rw [here.finalState,← ty]; exact here.rawLayout
+  have info : c.ctorInfo (.def_ id) = .ok (BodyStmt.Guard.rows decl) := by
+    rw [Cx.ctorInfo,table]; rfl
+  obtain ⟨pts,rfl,types,all⟩ := flatLayouts clear info layout
+  obtain ⟨ts,fields,slot,_⟩ := all _ i (List.mk_mem_zipIdx_iff_getElem?.mpr tag)
+  change (cs.getD [])[i]!.fields.mapM (c.lay ·.ty) = .ok ts at fields
+  have recorded : c.checkTy s = .ok (.def_ id) := here.readDef selected trivial ty
+  obtain ⟨k,rfl,pass⟩ := namedBudget plain recorded lookup scan
+  have route : FieldRoute d b p args gs w id none (cs.getD [])[i]!.fields u m mid :=
+    .named start ctor ctors complete note
+  have children : FieldValues d (depth-1) k Φ Γ c u m (cs.getD [])[i]!.fields gs :=
+    closeWritten here plain fits smaller ty route
+      (here.indexedOther (depth := depth-1) selected plain fits smaller ty route names)
+  obtain ⟨xs,run,ordered⟩ := pass.orderedRow (id := id)
+    (term := (none : Option (Tm Φ Γ (Front.tupTy ts)))) fields here.frame.scope rows
+    (.whole complete) rfl children names
+    (fun first found lay => here.shortSource selected pass route rows first found lay)
+  obtain ⟨value,payload⟩ := rowPayload ordered
+  obtain ⟨term,hit⟩ := injectAt slot value
+  have lay : c.lay (.def_ id) = .ok (Front.sumTy pts) := by rw [Cx.lay,layout]; rfl
+  apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+  refine ⟨term,?_⟩
+  rw [tr,plain]
+  simp only [recorded,lay,table,lookup,fields,types,run,payload,hit,
+    Bind.bind,Except.bind,pure,Except.pure,Option.isSome_none,Bool.false_eq_true,↓reduceIte,
+    Tm.at?,dite_eq_left rfl,Tm.cast] <;> rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
