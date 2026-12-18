@@ -62,7 +62,7 @@ theorem writesDuring (ws : List BodyBindings.Write) (b : St) :
   | nil => exact .refl _
   | cons w _ ih =>
     refine BodyHistory.Pass.During.trans ?_ (ih (BodyBindings.push b w))
-    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩
 
 open BodyHistory in
 /-- The probe ends before the step edge. Follow the remaining writes,
