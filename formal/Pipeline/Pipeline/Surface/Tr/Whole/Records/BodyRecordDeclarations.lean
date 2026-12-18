@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 
 /-! F0019, #440. The ordinary declaration pass and generic
@@ -133,5 +134,49 @@ theorem freshStructNames {key : String} {tys : List Check.Ty} {sp : Span}
   change (m.types.modify b.types.size fun t => {t with kind := .struct fs})[b.types.size]? = _
   rw [Array.getElem?_modify,ite_eq_left rfl,slot]
   rfl
+
+/-- The run that determined a particular struct row. The table
+extension may include further instantiations or a cache hit. -/
+inductive FieldOrigin (z : St) (id : Nat) : Prop where
+  | ordinary {b m a decls fields row}
+      (slot : b.types[id]? = some row)
+      (checked : (Check.fields decls).run b = .ok (fields,m))
+      (posted : (Check.setKind id (.struct fields)).run m = .ok ((),a))
+      (later : Tables a z) : FieldOrigin z id
+  | generic {b a d key tys sp item unit}
+      (miss : b.monoTypes.lookup (key,tys) = none)
+      (found : b.genericStructs.get? key = some (item,unit))
+      (checked : (Check.instTysAt (d+1) key tys sp).run b = .ok (.def_ id,a))
+      (later : Tables a z) : FieldOrigin z id
+
+variable {id : Nat}
+
+theorem FieldOrigin.names (origin : FieldOrigin z id)
+    (decl : z.types[id]!.kind = .struct fs) : (fs.map (·.name)).Nodup := by
+  suffices ∃ name fields, z.types[id]? = some ⟨name,.struct fields⟩ ∧
+      (fields.map (·.name)).Nodup by
+    obtain ⟨name,fields,slot,unique⟩ := this
+    rw [getElem!_def,slot] at decl
+    cases decl
+    exact unique
+  cases origin with
+  | @ordinary b m a ds fields row slot checked posted later =>
+    obtain ⟨unique,_,tables⟩ := declaredRows (d := checkDepth) (decls := ds) (b := b)
+      (z := m) (fs := fields) checked
+    refine ⟨row.name,fields,later.slot ?_,unique⟩
+    cases posted
+    change (m.types.modify id fun t => {t with kind := .struct fields})[id]? = _
+    rw [Array.getElem?_modify,ite_eq_left rfl,tables.slot slot]
+    rfl
+  | generic miss found checked later =>
+    obtain ⟨eq,name,fields,slot,unique,_⟩ := freshStructNames miss found checked
+    cases eq
+    exact ⟨name,fields,later.slot slot,unique⟩
+
+theorem FieldOrigin.later {a : St} (origin : FieldOrigin b id) (tables : Tables b a) :
+    FieldOrigin a id := by
+  cases origin with
+  | ordinary slot checked posted later => exact .ordinary slot checked posted (later.trans tables)
+  | generic miss found checked later => exact .generic miss found checked (later.trans tables)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

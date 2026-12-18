@@ -237,6 +237,19 @@ example {b z a m q : Check.St} {d depth k : Nat} {c : Cx}
   cases (later.slot slot).symm.trans decl
   exact site.sameDeclaration names
 
+-- Ordinary declarations and subsequent allocations determine
+-- the exact field chosen by a later record update.
+example {b m a z u v : Check.St} {id d depth k : Nat} {c : Cx}
+    {row decls fields fs gs f g x e}
+    (slot : b.types[id]? = some row)
+    (checked : (Check.fields decls).run b = .ok (fields,m))
+    (posted : (Check.setKind id (.struct fields)).run m = .ok ((),a))
+    (later : BodyHistory.Pass.Tables a z)
+    (decl : z.types[id]!.kind = .struct fs)
+    (site : ExplicitSite d depth k c u v fs gs f g x e) : f = g := by
+  have published : FieldOrigin a id := .ordinary slot checked posted (.refl _)
+  exact site.sameDeclaration ((published.later later).names decl)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1872,6 +1885,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``declaredNames, ``fieldNames,
     ``declarationRun, ``genericFieldNames,
     ``freshStructNames,
+    ``FieldOrigin.names, ``FieldOrigin.later,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

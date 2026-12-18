@@ -1467,6 +1467,16 @@ has unique names in the source order. The control transports that
 row through later checker tables and proves agreement between the
 requested and first matching declarations at an explicit site.
 
+## Checkpoint 82
+
+`FieldOrigin` records the specific checker run that installed a row,
+either a successful ordinary declaration and `setKind`, or a fresh
+generic instantiation. `FieldOrigin.names` reads uniqueness from that
+run at the selected index, using the shared table extension to retain
+the row. The ordinary control proves agreement after later allocations.
+Recovering this origin for every selected row from whole-model history
+remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
