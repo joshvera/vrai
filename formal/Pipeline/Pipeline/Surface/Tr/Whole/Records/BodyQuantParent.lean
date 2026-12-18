@@ -1256,6 +1256,46 @@ private theorem sumRun
   · cases ret
     exact ⟨_,_,_,_,_,entry,binders,body,num,rfl,leave⟩
 
+/-- A successful quantifier body fixes the result before the expected
+type continuation runs, including for an intrinsic visit. -/
+theorem booleanResult (all : Bool)
+    (run : (Check.exprBodyAt (d+1)
+      (.mk (.quant (if all then .all else .exists_) whole block) sp) w).run before =
+        .ok (raw,after)) : raw.ty = .bool := by
+  rw [booleanRun] at run
+  obtain ⟨_,_,_,inside,_⟩ := BodyHistory.scopeRun run
+  obtain ⟨⟨_,_⟩,_,_,more⟩ := bindRun inside
+  obtain ⟨_,_,_,ret⟩ := bindRun more
+  have eq : ({ty := .bool} : V) = raw := (Prod.mk.inj (Except.ok.inj ret)).1
+  rw [← eq]
+
+theorem sumResult
+    (run : (Check.exprBodyAt (d+1) (.mk (.quant .sum whole block) sp) w).run before =
+      .ok (raw,after)) : raw.ty = .nat ∨ raw.ty = .int := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,result,_⟩ := sumRun run
+  rw [result]
+  split <;> simp
+
+/-- Use the scanned key shape to invert both routes of the map checker.
+Neither route needs the later survival of the comprehension's recording. -/
+theorem mapProjectionResult {e : SExpr}
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.mapOf e value whole) sp)))
+    (run : (Check.exprBodyAt (d+1) (.mk (.mapOf e value whole) sp) w).run before =
+      .ok (raw,after)) : ∃ k t, raw.ty = .map k t := by
+  cases d with
+  | zero =>
+    rw [Check.exprBodyAt.eq_def] at run
+    simp only [_root_.Surface.Expr.k,Check.mapOfAt.eq_1] at run
+    contradiction
+  | succ d =>
+    cases mapShape scan with
+    | name same =>
+      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,result,_⟩ := mapNameRun same run
+      exact ⟨_,_,result⟩
+    | tuple ok =>
+      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,result,_⟩ := tupleMapRun ok run
+      exact ⟨_,_,result⟩
+
 /-- With a non-sequence operand the successful sum run also checks
 as an ordinary set binder. Both runs start with the very same exprAt. -/
 private theorem sumAsSet {u : St}

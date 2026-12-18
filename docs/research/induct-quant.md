@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 149, intrinsic result types before the membership continuation
+
+The raw checker run gives `booleanResult` for universal and
+existential expressions and `sumResult` for sums. `mapProjectionResult`
+uses the actual scan to distinguish a name key from a tuple key,
+then inverts the corresponding checker run. Alongside `setRun`,
+these facts exclude fixed-width results for these constructors
+without assuming any later type-table survival or term translation.
+The focused audit verified 646 reports and 53 output checks.
+
 ## Checkpoint 148, collection calls under a width probe
 
 A method named `contains` or `contains_key` can dispatch to a
