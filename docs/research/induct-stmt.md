@@ -816,6 +816,13 @@ write. The shared-wildcard fixture exercises the local checker lemma.
 The occurrence control separately verifies that selection rejects
 parent and sibling span collisions for all three forms.
 
+`MatchRhs.replayPositional`, `replayNamed` and `replayTuple` combine
+this separation with the row's actual pattern check and the arm plan.
+The constructor cases take a successful flat pick at the checked
+fields. The tuple case takes the child shapes and final misses directly.
+They recover the recording context from the checked row and use only
+the intervals outside the sibling list.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

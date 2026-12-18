@@ -499,6 +499,123 @@ theorem replayBinding {path : _root_.Surface.Path} {pos loc : Span}
     (by rw [same]; exact opened.unit) (by rw [same]; exact opened.owner)
     before later (replayMember ok mem)
 
+open Guard.Observed (probes)
+
+private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {p : _root_.Surface.Pattern} {loc : Span} {target hint}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (same : q.toCx = scanCx { c with met := none })
+    (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false t n arms).run scanDepth q false t = .ok ())
+    (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
+    (row : BodyExpr.RowAt d arms t target a w p e u z hint) :
+    (∀ sp, BodyHistory.Slots.ByRole.Room sp
+      (BodyLimits.Occurrence.visit ((checkDepth-4)+1) (.pat p)) 1 .pattern) ∧
+    BodyLimits.replayPattern q.toCx checkDepth t p = none ∧
+    q.toCx.unit < q.toCx.st.units.size ∧ u.record = true ∧ u.cur = q.toCx.unit ∧
+    u.within = some q.toCx.key := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  have bound := (here.path.matchBounds history selected).1
+  obtain ⟨_,_,_,_,_,_,pre,_,enter⟩ := row.start
+  have opened := (after.transport pre.restore).entered enter
+  exact ⟨Guard.Observed.selectedArmRoom selected here slot mem,replayMember ok mem,
+    by rw [same]; exact bound,opened.recording,by rw [same]; exact opened.unit,
+    by rw [same]; exact opened.owner⟩
+
+theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {path : _root_.Surface.Path} {ps : List _root_.Surface.Pattern} {pos loc : Span}
+    {target hint i r v name depth binds} {qs : List (_root_.Surface.Pattern × Check.Ty)}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (same : q.toCx = scanCx { c with met := none })
+    (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false t n arms).run scanDepth q false t = .ok ())
+    (mem : _root_.Surface.Arm.mk (.mk (.positional path ps) pos) e loc ∈ arms)
+    (row : BodyExpr.RowAt (d+3) arms t target a w (.mk (.positional path ps) pos) e u z hint)
+    (site : Guard.Observed.PositionalVisit (d+2) u path ps pos t i r v z)
+    (clear : c.st.opaqueTys = [])
+    (payload : ∀ label fs, q.toCx.lookupCtor t path = some (i,label,fs) →
+      fs = Guard.Observed.selectedFields r t i)
+    (pick : patBinds name ((Guard.Observed.selectedFields r t i).map q.toCx.patternField)
+      (depth+1) (.mk (.positional path ps) pos) = some (.ok binds))
+    (order : ps.zip ((Guard.Observed.selectedFields r t i).map (·.ty)) = qs)
+    (before : ∀ sp ∈ pos :: probes qs,
+      Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) r)
+    (later : ∀ sp ∈ pos :: probes qs, Guard.Observed.Interval q.toCx sp z q.toCx.st) :
+    Guard.Lookups q.toCx (d+3) u (.mk (.positional path ps) pos) t := by
+  obtain ⟨room,replayed,valid,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨_,run⟩ := row.pattern
+  subst qs
+  obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
+    (Guard.Observed.positionalDistinct (us := (Guard.Observed.selectedFields r t i).map (·.ty)) room)
+  exact Guard.Observed.positionalBindings (n := checkDepth-2) run site replayed
+    (by rw [same]; exact clear) payload active unit owner rfl
+    (Guard.Observed.positionalPick valid distinct pick) apart before later
+
+theorem replayNamed {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {path : _root_.Surface.Path} {fields : Guard.Named} {rest : Bool} {pos loc : Span}
+    {target hint i r v name depth binds} {qs : List (_root_.Surface.Pattern × Check.Ty)}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (same : q.toCx = scanCx { c with met := none })
+    (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false t n arms).run scanDepth q false t = .ok ())
+    (mem : _root_.Surface.Arm.mk (.mk (.named path fields rest) pos) e loc ∈ arms)
+    (row : BodyExpr.RowAt (d+3) arms t target a w (.mk (.named path fields rest) pos) e u z hint)
+    (site : Guard.Observed.NamedVisit (d+2) u path fields pos t i r v z)
+    (clear : c.st.opaqueTys = [])
+    (miss : (Check.structFields t).run u = .ok (none,u))
+    (variant : (q.toCx.structFields t).isOk = false)
+    (payload : ∀ label fs, q.toCx.lookupCtor t path = some (i,label,fs) →
+      fs = Guard.Observed.selectedFields r t i)
+    (pick : patBinds name ((Guard.Observed.selectedFields r t i).map q.toCx.patternField)
+      (depth+1) (.mk (.named path fields rest) pos) = some (.ok binds))
+    (order : Guard.namedSites (Guard.Observed.selectedFields r t i) fields = qs)
+    (before : ∀ sp ∈ pos :: probes qs,
+      Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) r)
+    (later : ∀ sp ∈ pos :: probes qs, Guard.Observed.Interval q.toCx sp z q.toCx.st) :
+    Guard.Lookups q.toCx (d+3) u (.mk (.named path fields rest) pos) t := by
+  obtain ⟨room,replayed,valid,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨_,run⟩ := row.pattern
+  subst qs
+  obtain ⟨apart,distinct⟩ := List.nodup_cons.mp
+    (Guard.Observed.namedDistinct (fs := Guard.Observed.selectedFields r t i) room)
+  exact Guard.Observed.namedBindings (n := checkDepth-2) run miss site replayed
+    (by rw [same]; exact clear) variant payload active unit owner rfl
+    (Guard.Observed.namedPick valid distinct pick) apart before later
+
+theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {ps : List _root_.Surface.Pattern} {us : List Check.Ty} {pos loc : Span} {target hint}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (same : q.toCx = scanCx { c with met := none })
+    (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false (.tuple us) n arms).run
+      scanDepth q false (.tuple us) = .ok ())
+    (mem : _root_.Surface.Arm.mk (.mk (.tuple ps) pos) e loc ∈ arms)
+    (row : BodyExpr.RowAt (d+3) arms (.tuple us) target a w (.mk (.tuple ps) pos) e u z hint)
+    (simple : ∀ r ∈ ps.zip us, Guard.Observed.Simple r.1)
+    (miss : ∀ p sp ty, (_root_.Surface.Pattern.mk (.path p) sp,ty) ∈ ps.zip us →
+      q.toCx.lookupCtor ty p = none)
+    (before : ∀ sp ∈ probes (ps.zip us),
+      Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) u)
+    (later : ∀ sp ∈ probes (ps.zip us), Guard.Observed.Interval q.toCx sp z q.toCx.st) :
+    Guard.Lookups q.toCx (d+3) u (.mk (.tuple ps) pos) (.tuple us) := by
+  obtain ⟨room,replayed,_,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨_,run⟩ := row.pattern
+  exact Guard.Observed.tupleBindings (n := checkDepth-2) run replayed
+    ⟨simple,Guard.Observed.tupleDistinct room,miss⟩ active unit owner before later
+
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })
     (visible : c.st.opaqueTys = [])
