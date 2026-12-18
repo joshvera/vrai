@@ -105,7 +105,7 @@ theorem Number.translate (tree : Number (resolved s h ns) e w flat n)
     rfl
   | negative v p sp =>
     obtain ⟨d,rfl⟩ : ∃ j, fuel = j+1 := ⟨fuel-1,by omega⟩
-    refine ⟨Tm.intLit (-v),?_⟩
+    refine ⟨negIntLit v,?_⟩
     rw [tr,plain.want]
     simp only [safe _ ok.span]
     rfl

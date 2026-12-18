@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodySlot
 import Pipeline.Surface.Tr.Whole.Records.BodySound
@@ -161,6 +162,7 @@ def OtherPattern : _root_.Surface.Pattern → Ty → Prop
   | _, _ => True
 
 theorem guardPattern {p : _root_.Surface.Pattern} {σ : Ty} {t : Check.Ty} (x : Var)
+    (fits : ∀ i sp sg w, p = .mk (.int i) sp → σ = .bv sg w → inBvBounds sg w i = true)
     (rest : OtherPattern p σ → BodyRecords.Matched (Γ.extend x σ) c (n+1) p t
       (fun _ => varAt (Φ := .empty) x σ)) :
     BodyRecords.Matched (Γ.extend x σ) c (n+1) p t (fun _ => varAt (Φ := .empty) x σ) := by
@@ -171,7 +173,7 @@ theorem guardPattern {p : _root_.Surface.Pattern} {σ : Ty} {t : Check.Ty} (x : 
   | int i =>
     cases σ with
     | int => exact BodyRecords.intPattern (x := a) (by exact read) i
-    | bv => exact BodyRecords.fixedPattern (x := a) (by exact read) i
+    | bv => exact BodyRecords.fixedPattern (x := a) (by exact read) i (fits i sp _ _ rfl rfl)
     | _ => exact rest trivial
   | bool b =>
     cases σ with
@@ -221,7 +223,16 @@ theorem actionBindings (modes : Modes) (selected : BodyLimits.roots st = .ok rs)
         obtain ⟨t,value⟩ := (laws.atVisit selected here.site.scan path
           (modes.expressionFrame selected here.site) rhs layout).1
         obtain ⟨rest,post⟩ := guards.pattern here.site rhs (.guard here.site rhs) pattern missing layout
-        obtain ⟨r,matched,ready,test⟩ := guardPattern (c.temp "l") rest
+        have fits : ∀ i sp sg w, p = .mk (.int i) sp → σ = .bv sg w → inBvBounds sg w i = true := by
+          rintro i sp sg w rfl rfl
+          cases d with
+          | zero => rw [Check.patternAt] at pattern; contradiction
+          | succ =>
+            rcases (BodyStmt.Guard.intRun pattern layout).2 with bad | ⟨_,_,eq,bound⟩
+            · contradiction
+            cases eq
+            exact bound
+        obtain ⟨r,matched,ready,test⟩ := guardPattern (c.temp "l") fits rest
         exact ⟨_,_,σ,t,r,rhs,layout,value,matched,test,ready,post matched⟩
 
 /-- Binding rules, remaining patterns and action forms which do not

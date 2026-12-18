@@ -57,7 +57,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     cases rawLayout
     exact read
   have digits : Digits rs c := by
-    sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
+    sorry -- [bitDigits] recover checked literal bounds and suffixes, including direct index keys
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
     sorry -- [setElements] sibling join, EmptyLiteralType and trAt on nonempty bit-vector sets
@@ -73,9 +73,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨_,ty,h⟩ := checkedBool (Φ := Φ) (Γ := Γ) (k := n) checked plain
     exact ⟨.bool,by rw [ty] <;> rfl,_,h⟩
   | int _ =>
-    exact ⟨target,rawLayout,integerTerm checked rawLayout (numeric trivial) plain⟩
+    exact ⟨target,rawLayout,integerTerm checked rawLayout (numeric trivial) plain (digits.valid reached.path)⟩
   | bitVec _ =>
-    exact ⟨target,rawLayout,suffixTerm checked rawLayout (numeric trivial) plain (digits reached.path)⟩
+    exact ⟨target,rawLayout,suffixTerm checked rawLayout (numeric trivial) plain (digits.valid reached.path)⟩
   | selfValue =>
     obtain ⟨x,τ,name,layout,bound⟩ :=
       reached.selfPresent (Δ := Γ) (fun _ _ bound => bound)
@@ -109,7 +109,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
   | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
   | index =>
-    exact ⟨target,rawLayout,go.indexTerm bases plain reached.toFrame reached.path checked rawLayout⟩
+    exact ⟨target,rawLayout,go.indexTerm digits bases plain reached.toFrame reached.path checked rawLayout⟩
   | unary op x =>
     cases op with
     | not =>
@@ -120,7 +120,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg =>
       exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked
-        rawLayout (numeric trivial) digits⟩
+        rawLayout (numeric trivial) digits recording⟩
   | binary op l h =>
     cases op with
     | implies | or | and =>

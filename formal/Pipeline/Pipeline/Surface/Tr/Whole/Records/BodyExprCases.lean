@@ -300,8 +300,8 @@ theorem Cases.translate (laws : Cases rs c)
     rw [ty] at layout
     cases layout
     exact ⟨_,h⟩
-  | int => exact integerTerm checked layout (numeric trivial) plain
-  | bitVec => exact suffixTerm checked layout (numeric trivial) plain (laws.digits here.path)
+  | int => exact integerTerm checked layout (numeric trivial) plain (laws.digits.valid here.path)
+  | bitVec => exact suffixTerm checked layout (numeric trivial) plain (laws.digits.valid here.path)
   | selfValue =>
     obtain ⟨x,σ,name,lay,bound⟩ := here.selfPresent (Δ := Γ) (fun _ _ h => h)
     rw [layout] at lay
@@ -331,7 +331,7 @@ theorem Cases.translate (laws : Cases rs c)
     rw [layout] at lay
     cases lay
     exact term
-  | index => exact go.indexTerm laws.bases plain here.toFrame here.path checked layout
+  | index => exact go.indexTerm laws.digits laws.bases plain here.toFrame here.path checked layout
   | tuple => exact go.tupleTerm plain here.toFrame here.path checked layout
   | range =>
     obtain ⟨ty,term⟩ := go.intervalTerm plain here.toFrame here.path checked
@@ -346,7 +346,7 @@ theorem Cases.translate (laws : Cases rs c)
       cases layout
       exact term
     | neg =>
-      exact go.negativeTerm plain here.toFrame here.path checked layout (numeric trivial) laws.digits
+      exact go.negativeTerm plain here.toFrame here.path checked layout (numeric trivial) laws.digits laws.scalar
   | binary op l h =>
     cases op with
     | implies | or | and =>

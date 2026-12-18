@@ -31,10 +31,15 @@ private theorem boolRun {value}
     obtain ⟨_,_,_,bad⟩ := bindRun rest
     contradiction
 
-private theorem intRun {i : Int}
+private theorem checkedBounds {i : Int} {signed : Bool} {w : IntWidth}
+    (h : Check.bvFits (.bv signed w.bits) i = true) :
+    inBvBounds (if signed then .signed else .unsigned) w i = true := by
+  cases signed <;> simp [Check.bvFits,inBvBounds,bvMin,bvMax] at h ⊢ <;> omega
+
+theorem intRun {i : Int} {st : St}
     (h : (Check.patternAt (d+1) (.mk (.int i) s) t none).run b = .ok (pat,z))
-    (layout : lay a.st layDepth t = some τ) :
-    z = b ∧ (τ = .int ∨ ∃ sign width, τ = .bv sign width) := by
+    (layout : lay st layDepth t = some τ) :
+    z = b ∧ (τ = .int ∨ ∃ sign width, τ = .bv sign width ∧ inBvBounds sign width i = true) := by
   rw [Check.patternAt.eq_def] at h
   obtain ⟨v,m,probe,rest⟩ := bindRun h
   clear h
@@ -44,16 +49,16 @@ private theorem intRun {i : Int}
     · cases probe
       cases rest
       refine ⟨rfl,Or.inr ?_⟩
-      rename_i signed bits eq _
+      rename_i signed bits eq fits
       cases Option.some.inj eq
       by_cases h8 : bits = 8
-      · subst bits; cases layout; exact ⟨_,_,rfl⟩
+      · subst bits; cases layout; exact ⟨_,_,rfl,checkedBounds fits⟩
       by_cases h16 : bits = 16
-      · subst bits; cases layout; exact ⟨_,_,rfl⟩
+      · subst bits; cases layout; exact ⟨_,_,rfl,checkedBounds fits⟩
       by_cases h32 : bits = 32
-      · subst bits; cases layout; exact ⟨_,_,rfl⟩
+      · subst bits; cases layout; exact ⟨_,_,rfl,checkedBounds fits⟩
       by_cases h64 : bits = 64
-      · subst bits; cases layout; exact ⟨_,_,rfl⟩
+      · subst bits; cases layout; exact ⟨_,_,rfl,checkedBounds fits⟩
       rw [show layDepth = (layDepth-1)+1 from rfl,lay] at layout <;> first | assumption | contradiction
     · obtain ⟨_,_,_,bad⟩ := bindRun probe
       contradiction
@@ -333,9 +338,13 @@ theorem checked (a : Cx) (d : Nat) : Induction a d := by
       cases n
       · rw [BodyLimits.pattern.eq_def] at scan; contradiction
       · rw [matchPat.eq_def]
-        rcases ty with rfl | ⟨sg,w,rfl⟩
+        rcases ty with rfl | ⟨sg,w,rfl,fits⟩
         · exact ⟨_,rfl,literal input (fun _ => Tm.intLit value) "an integer"⟩
-        · exact ⟨_,rfl,literal input (fun _ => Tm.bvLit sg w value) "a fixed-width integer"⟩
+        · refine ⟨_,rfl,?_⟩
+          apply unchanged _ (by simp)
+          intro Δ get
+          obtain ⟨val,h⟩ := input get
+          simp [h,Tm.at?,checkedBvLit,fits,Bind.bind,Except.bind,pure,Except.pure]
     | bitVec | or =>
       intro Φ c x ξ τ v n same unit layout safe input scan
       cases n <;> rw [BodyLimits.pattern.eq_def] at scan <;> contradiction

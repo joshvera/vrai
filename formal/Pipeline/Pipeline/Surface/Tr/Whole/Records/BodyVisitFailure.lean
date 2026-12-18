@@ -143,7 +143,7 @@ variable {s : Span} {pat : Pattern}
 
 inductive ExpectedLimit (a : Cx) (x : Expr) : Nat → BodyLimits.Tag → Prop where
   | spent : ExpectedLimit a x 0 .bodyFuel
-  | direct (fast : immediate a x = true) (why : SiteLimit a x.sp 64 t) :
+  | direct (fast : immediate a x = true) (why : ImmediateLimit a x t) :
       ExpectedLimit a x (k+1) t
   | value (slow : immediate a x = false) (why : ValueLimit a k x t) :
       ExpectedLimit a x (k+1) t
@@ -176,7 +176,7 @@ theorem expectedFailure (hc : Check.checkModel g m true = .ok c.st)
     rw [BodyLimits.Failure.expectedSucc] at bad
     split at bad
     · rename_i fast
-      obtain ⟨loc,t,eq,why⟩ := siteFailure hc bad
+      obtain ⟨loc,t,eq,why⟩ := immediateFailure hc bad
       exact .inl ⟨loc,t,eq,.direct fast why⟩
     rename_i slow
     have off := Bool.eq_false_iff.mpr slow

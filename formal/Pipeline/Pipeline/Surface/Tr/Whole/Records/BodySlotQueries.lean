@@ -108,7 +108,8 @@ theorem Safe.text (d : Nat) (e : Expr) : Safe k (Check.boundText.text d e) := by
 
 theorem Safe.boundText a b : Safe k (Check.boundText a b) := by
   unfold Check.boundText
-  checker_slots
+  repeat' split
+  all_goals checker_slots
 
 theorem Safe.scope {α} [Support α] {f : M α}
     (run : Safe k f) : Safe k (Check.scope f) := by

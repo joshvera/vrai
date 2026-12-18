@@ -13,6 +13,8 @@ variable {g : Graph} {m : String} {p : Problem} {c : ScanCx} {n d : Nat}
 inductive ValueLimit (a : Cx) (fuel : Nat) (x : Expr) : BodyLimits.Tag → Prop where
   | recorded (why : SiteLimit a x.sp 64 t) : ValueLimit a fuel x t
   | spent (le : fuel ≤ charge a x.sp) : ValueLimit a fuel x .bodyFuel
+  | invalid (leaf : BodyLimits.Failure.Leaf x.k none)
+      (bad : BodyLimits.validLiteral a x.sp x.k = false) : ValueLimit a fuel x .bitDigits
   | terminal (leaf : BodyLimits.Failure.Leaf x.k (some t)) : ValueLimit a fuel x t
 
 theorem ValueLimit.rejects (why : ValueLimit c n e tag) :
@@ -22,6 +24,11 @@ theorem ValueLimit.rejects (why : ValueLimit c n e tag) :
   cases why with
   | recorded bad => exact bad.rejects clean
   | spent le => exact Nat.not_le_of_lt room le
+  | invalid leaf bad =>
+    have run := BodyLimits.Failure.leafRun (d := d) leaf clean room
+    change visit (d+1) c n (.value e) = BodyLimits.literalCheck c e.sp e.k at run
+    rw [ok,BodyLimits.literalCheck,bad] at run
+    contradiction
   | terminal leaf =>
     obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := d) leaf clean room
     exact nomatch (ok.symm.trans bad)
@@ -44,13 +51,44 @@ theorem valueFailure (hc : Check.checkModel g m true = .ok c.st)
     have run := BodyLimits.Failure.leafRun (d := d) leaf clean room
     cases t with
     | none =>
-      change visit (d+1) c n (.value e) = .ok () at run
-      exact nomatch (run.symm.trans bad)
+      change visit (d+1) c n (.value e) = BodyLimits.literalCheck c e.sp e.k at run
+      rw [run,BodyLimits.literalCheck] at bad
+      cases h : BodyLimits.validLiteral c e.sp e.k <;> rw [h] at bad
+      · cases bad
+        exact .inl ⟨⟨rfl,rfl,rfl⟩,_,rfl,.invalid leaf h⟩
+      contradiction
     | some t =>
       obtain ⟨_,run⟩ := run
       cases Except.error.inj (bad.symm.trans run)
       exact .inl ⟨⟨rfl,rfl,rfl⟩,t,rfl,.terminal leaf⟩
   exact .inr ⟨clean,room,fun t ht => simple ⟨t,ht⟩⟩
+
+inductive ImmediateLimit (a : Cx) (x : Expr) : BodyLimits.Tag → Prop where
+  | recorded (why : SiteLimit a x.sp 64 t) : ImmediateLimit a x t
+  | invalid (bad : BodyLimits.validLiteral a x.sp x.k = false) : ImmediateLimit a x .bitDigits
+
+theorem ImmediateLimit.rejects (why : ImmediateLimit c e tag) :
+    BodyLimits.immediateCheck c e ≠ .ok () := by
+  intro ok
+  obtain ⟨_,clean,lit⟩ := BodyLimits.splitRun ok
+  cases why with
+  | recorded why => exact why.rejects clean
+  | invalid h => rw [BodyLimits.literalCheck,h] at lit; contradiction
+
+theorem immediateFailure (hc : Check.checkModel g m true = .ok c.st)
+    (bad : BodyLimits.immediateCheck c e = .error p) :
+    Located c e.sp p ∧ ∃ t, p.kind = .limit t ∧ ImmediateLimit c e t := by
+  unfold BodyLimits.immediateCheck at bad
+  cases h : site c e.sp <;> rw [h] at bad
+  · cases bad
+    obtain ⟨loc,_,eq,why⟩ := siteFailure hc h
+    exact ⟨loc,_,eq,.recorded why⟩
+  change BodyLimits.literalCheck c e.sp e.k = .error p at bad
+  rw [BodyLimits.literalCheck] at bad
+  cases test : BodyLimits.validLiteral c e.sp e.k <;> rw [test] at bad
+  · cases bad
+    exact ⟨⟨rfl,rfl,rfl⟩,_,rfl,.invalid test⟩
+  contradiction
 
 def IsCall (x : Expr) : Prop := ∃ pos recv args, BodyLimits.Failure.CallForm x pos recv args
 
