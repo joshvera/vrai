@@ -388,6 +388,17 @@ that name separately from the first writer of the bound. The control
 removes a signature while retaining the definition, then substitutes
 an invalid constructor index that neither form should dereference.
 
+During type definition, ordinary registration and constant checking,
+each ordinary function resolution has a function or action signature.
+The induction remembers the lookup across argument checks that can
+install additional methods. A formula can only take a fresh key.
+Consequently an uncontested member name whose final signature is
+missing must have had an empty slot at the end of declarations.
+The control checks a forward call in a field bound, an attempted
+formula replacement and a constant calling an earlier function in
+both source orders. Later body visits and model lowering remain
+separate obligations.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
