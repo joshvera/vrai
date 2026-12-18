@@ -158,24 +158,24 @@ theorem Origin.written (h : Origin c e) :
         exact (ResFrame.specialized note on special within).later tables.resolutions
       · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later tables.resolutions
 
-/-- A value fallback from a successful action probe would have to lose
-the signature altogether. Even a different action would still dispatch. -/
-def LostSignature (c : ScanCx) (e : Expr) : Prop :=
-  ∃ sp recv args key ps t, ∃ r z : St, CallSite e sp recv args ∧
-    r.callables.get? key = some (.action ps t) ∧ BodyStmt.Calls.Link r z ∧ Pass.During z c.st ∧
-    resolved c sp = some (.fn key) ∧
-    ∀ params result, c.st.callables.get? key ≠ some (.action params result)
+/-- The signature read before argument checking is still present after
+both job drains. Selection supplies uniqueness only at the final state. -/
+theorem Origin.committed {rs} (h : Origin c e) (selected : BodyLimits.roots c.st = .ok rs) :
+    ∃ sp recv args key ps t, CallSite e sp recv args ∧
+      c.st.callables.get? key = some (.action ps t) ∧
+      (resolutionClash c sp = false → resolved c sp = some (.fn key)) := by
+  obtain ⟨sp,recv,args,key,ps,t,r,z,site,sig,link,tables,read⟩ := h.written
+  have final := (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order
+  have calls := link.toCallFrame.trans tables.calls
+  exact ⟨_,_,_,_,_,_,site,calls.read final sig,read⟩
 
-theorem Origin.missing (h : Origin c e)
-    (miss : boundKey c e = none ∧ ∀ s, ¬ BodyLimits.Failure.Collision c e s) :
-    LostSignature c e := by
-  obtain ⟨sp,recv,args,key,ps,t,r,z,site,sig,link,tables,select⟩ := h.written
+theorem Origin.noFallback {rs} (h : Origin c e) (selected : BodyLimits.roots c.st = .ok rs)
+    (miss : boundKey c e = none ∧ ∀ s, ¬ BodyLimits.Failure.Collision c e s) : False := by
+  obtain ⟨sp,recv,args,key,ps,t,site,sig,select⟩ := h.committed selected
   have pos : keySite e = some sp := by cases site <;> rfl
   have read := select (Bool.eq_false_iff.mpr (fun clash => miss.2 sp ⟨pos,.inl clash⟩))
-  refine ⟨_,_,_,_,_,_,_,_,site,sig,link,tables,read,?_⟩
-  intro params result same
   have none := miss.1
-  simp only [boundKey,pos,Option.bind_eq_bind,Option.bind,read,same] at none
+  simp only [boundKey,pos,Option.bind_eq_bind,Option.bind,read,sig] at none
   contradiction
 
 end ActionPredicate
