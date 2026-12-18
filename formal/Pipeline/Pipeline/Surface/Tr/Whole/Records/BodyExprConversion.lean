@@ -276,6 +276,35 @@ theorem recorded (visit : Visit st phase.declared key item x)
     rw [state,name,unit]
     exact free
 
+/-- A direct alias pays for its name in the assignment unit. The
+resolution key and the cache lookup refer to the very same write,
+even when the source and target declarations have different units. -/
+theorem alias {p : _root_.Surface.Path} {raw : V} {depth j target loc}
+    (visit : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (note : (Check.noteRes p.span (.const target)).run (entering visit.before item) = .ok ((),a))
+    (lookup : (Check.constTyAt depth target loc).run a = .ok (raw.ty,z))
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ()) :
+    q.resAtRec q.unit p.span = some (.const target) ∧
+      ∀ {row value} (other : Visit st phase.declared target row value),
+        other.before.constTys.get! target = raw.ty := by
+  refine ⟨?_,fun other => ConstantCache.atAlias visit other trace lookup⟩
+  obtain ⟨_,_,_,full⟩ := trace.continuation
+  have run : BodyLayout.ValueRun d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) visit.after := ⟨_,.inl full⟩
+  obtain ⟨post,mode⟩ := run.afterBody trace.body
+  have later := ((Pass.step depth).constTyAt _ _).progress (b := true) lookup
+  have same := (BodyLayout.PathVisit.constOwner lookup).trans (BodyLayout.PathVisit.resOwner note)
+  exact recorded visit selected assigned caller state name unit
+    (BodyLayout.PathVisit.Form.plain.resolutionCost checkDepth)
+    (.refl _) note (later.trans post) (mode.trans same)
+    (Bool.eq_false_iff.mpr fun clash =>
+      (BodyLayout.PathVisit.Issue.conflict clash).rejects .plain scan)
+
 end ConstantPath
 
 /-- Conversion writes are compatible at every expression slot of

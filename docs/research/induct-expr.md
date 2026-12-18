@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 376
+# F0019 expression induction, #440 checkpoint 377
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 377, Direct alias lookup
+
+`ConstantPath.alias` uses the clash check from the actual path scan,
+the committed result continuation and the intervening type lookup.
+It recovers the referenced key at the name span and the cached
+intrinsic type for any committed visit of that same target. The audit
+checks 1223 reports. 13 obligations remain.
 
 ### Checkpoint 376, Alias cache agreement
 
