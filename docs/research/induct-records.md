@@ -2824,6 +2824,44 @@ frame argument rules out a conversion there too. Stored and
 derived projections now exclude the same scope-bound operands.
 For a direct getter receiver only inlining remains.
 
+## Checkpoint 261
+
+Moved the existing field resolution split and `fieldCallScan` into
+`BodyRecordLocalScan` so path descent can use the same recorded key as
+field dispatch. A control extracts the receiver scan at one less unit
+without assuming the receiver is a direct read.
+
+## Checkpoint 262
+
+The records induction now follows a getter receiver at one less
+translation unit. The edge requires an unconverted parent and a
+function resolution at its field name. Slot, scope, table and scan
+transport follow the same checker child as a stored projection.
+The control descends through two getters with independent keys.
+
+## Checkpoint 263
+
+`DerivedSite.operand` reconstructs the checked receiver with the
+layout used by dispatch. The child ends in the state consumed by
+`noteRes`. The control uses two units of slack between the selected
+path and the local scan, as at a let destination.
+
+## Checkpoint 264
+
+`DerivedSite.receiverReady` instantiates the smaller value induction
+at the exact receiver scan. This derives both `tr` and `trAt` with
+no restriction on receiver syntax. The control projects the computed
+receiver term when the selected path has extra fuel.
+
+## Checkpoint 265
+
+`ScanCases.derived` now requests only inlining on the exact typed
+receiver term. `ScanCases.pending` builds the shared `PendingCall` from
+the smaller checked visit and that inlining obligation. This preserves
+the interface used by the expression lane at `2171883b8`. The ordinary
+getter case uses this proof in `ScanCases.translate`. Conversion-marked
+getter calls and the inline body proof remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -2265,6 +2265,70 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   intro _ ps sig
   exact ⟨fun absent => (absent direct).elim,invoke sig⟩
 
+-- A getter uses tr on its receiver, so no trAt charge intervenes.
+example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key}
+    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (hit : c.resAtRec c.unit f.span = some (.fn key)) :
+    BodyLimits.Scanned d (BodyStmt.scanCx c) n (.value e) :=
+  ((fieldResolution scan).2.1 plain hit).1
+
+-- Each function field consumes one unit even when its receiver
+-- is another getter. The innermost value retains the caller's scan.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x w Γ c n outer inner} {g f : Ident} {s t : Span}
+    (roots : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c (d+6) b (.mk (.field (.mk (.field x f) t) g) s) w (n+2))
+    (a : c.wantAtRec c.unit s = none) (b' : c.wantAtRec c.unit t = none)
+    (first : c.resAtRec c.unit g.span = some (.fn outer))
+    (second : c.resAtRec c.unit f.span = some (.fn inner))
+    (regular : BodyLimits.Failure.immediate c x = false)
+    (free : BodyLimits.Failure.boundKey c x = none) :
+    LocalScan c n x := by
+  have child : ValuePath rs Γ c (d+3) b (.mk (.field x f) t) none (n+1) :=
+    .getter path a first
+  exact ValuePath.scanned roots (.getter (i := d) child b' second) regular free
+
+-- Recover the pre-write state and keep the two units of path slack.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x f s w raw mid result after Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (k+3) Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (site : DerivedSite c d b x f raw mid depth k id key σ) :
+    ∃ i p m v u, d = i+2 ∧ Visit rs i b x none p m v u (k+2) Γ c σ ∧
+      (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) :=
+  site.operand here plain (by omega)
+
+-- A getter on another field can pass the translated term directly.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f g s t w raw mid result after Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field (.mk (.field x g) t) f) s) w
+      raw mid result after (k+3) Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (site : DerivedSite c d b (.mk (.field x g) t) f raw mid depth k id key σ)
+    (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, tr k Φ Γ c (.mk (.field x g) t) = .ok ⟨σ,a⟩ :=
+  (site.receiverReady here plain (by omega) go).1
+
+-- An arbitrary unconverted getter needs no translation hypothesis
+-- for its receiver beyond the induction on smaller checked values.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f s w raw mid result after Γ c τ depth n id key σ}
+    (laws : ScanCases rs Φ) (roots : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (n+2) Γ c τ)
+    (scan : BodyLimits.Scanned (depth+1) (BodyStmt.scanCx c) (n+2)
+      (.value (.mk (.field x f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (site : DerivedSite c d b x f raw mid depth (n+1) id key σ)
+    (go : SmallerValues rs Φ Γ c d) :
+    DerivedCall Φ Γ c (n+1) id x f key σ τ := by
+  refine site.finish roots here ?_
+  intro free ps sig
+  exact laws.pending here (by omega) scan plain (by omega) site free sig go
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3920,6 +3984,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
+    ``fieldResolution,
     ``ValueBranch.sourceRun, ``ValueBranch.atExpected, ``closePayloadArms, ``closeOrderedArms,
     ``booleanArms,
     ``valueRoom, ``scannedSelf,
@@ -4136,6 +4201,9 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``DerivedSite.dispatch,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
+    ``DerivedSite.operand,
+    ``DerivedSite.receiverReady,
+    ``ScanCases.pending,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,

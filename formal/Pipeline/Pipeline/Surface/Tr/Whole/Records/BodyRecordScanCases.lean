@@ -39,7 +39,7 @@ theorem ValuePath.unmarked (path : ValuePath rs Γ c d b e w fuel) : c.met = non
   induction path with
   | predicate site | returned site _ _ | rhs site _ | guard site =>
     exact unmarkedStatements site.path
-  | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih | spread _ _ _ ih
+  | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | component _ _ ih | spread _ _ _ ih
   | written _ _ _ ih | computed _ _ _ _ ih | firstField _ _ _ _ _ ih
   | element _ _ _ _ ih => exact ih
 
@@ -170,6 +170,35 @@ theorem DerivedSite.receiverPlain {f k j id key σ}
     c.wantAtRec c.unit e.sp = none := by
   obtain ⟨_,_,_,_,run,_⟩ := site.checked
   exact nominalReceiver here selected run site.scan.1 site.base
+
+/-- The child finishes immediately before the field writes its key.
+The path budget can exceed the local scan budget at a let binding. -/
+theorem DerivedSite.operand {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+1 ≤ fuel) :
+    ∃ i p m v u, d = i+2 ∧ Visit rs i b e none p m v u (fuel-1) Γ c σ ∧
+      (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) := by
+  obtain ⟨v,u,_,_,run,ty,_,_,_,note,_⟩ := site.checked
+  have path : ValuePath rs Γ c d b e none (fuel-1) := by
+    refine .getter (f := f) (s := s) (w := w) ?_ plain site.resolved
+    rw [Nat.sub_add_cancel (by omega : 1 ≤ fuel)]
+    exact here.path
+  obtain ⟨i,p,m,ρ,dep,sub⟩ := here.operand path run (by rw [ty]; exact site.base) site.scan.1
+  have layout := site.layout
+  rw [here.finalState,← ty,sub.layout] at layout
+  cases layout
+  exact ⟨_,_,_,_,_,dep,sub,note⟩
+
+/-- The smaller checked value supplies both translations at the
+scanner's budget, including when the receiver is itself a call. -/
+theorem DerivedSite.receiverReady {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+1 ≤ fuel)
+    (go : SmallerValues rs Φ Γ c d) : BodyExpr.Ready k Φ Γ c e σ := by
+  obtain ⟨i,p,m,v,u,dep,sub,_⟩ := site.operand here plain fits
+  exact go (by omega) sub (by omega) site.scan.1
 
 theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
     (site : DerivedSite c d b e f raw mid j k id key σ)
@@ -623,12 +652,27 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
     c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
-    SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) e key σ τ
+    ∀ base : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,base⟩ →
+      ∃ a, inlineFn (n-1) Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
   arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
     ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
     OrderedValueChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ)
+
+/-- Supply the receiver side of the shared call interface locally.
+Only inlining on the very term returned by tr remains external. -/
+theorem ScanCases.pending {f id key σ ps} (laws : ScanCases rs Φ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none) (enough : 1 < n)
+    (site : DerivedSite c d b e f raw mid (depth-1) (n-1) id key σ)
+    (free : c.wantAtRec c.unit e.sp = none)
+    (sig : c.st.callables.get? key = some (.fn ps raw.ty))
+    (go : SmallerValues rs Φ Γ c d) : PendingCall Φ Γ c b (n-1) e key σ τ :=
+  ⟨fun _ => (site.receiverReady here plain (by omega) go).1,
+    laws.derived here fits scan plain enough site free sig⟩
 
 theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
     (selected : BodyLimits.roots st = .ok rs)
@@ -717,7 +761,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
       exact site.finish selected visit fun free _ sig =>
-        laws.derived visit room test plain enough site free sig go
+        laws.pending visit room test plain enough site free sig go
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case component =>
