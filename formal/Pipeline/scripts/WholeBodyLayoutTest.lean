@@ -3931,6 +3931,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.cut, ``NamedDispatch.HeaderName.indexedCut,
     ``NamedDispatch.HeaderName.sides, ``NamedDispatch.HeaderName.writer,
     ``NamedDispatch.HeaderName.committed, ``NamedDispatch.HeaderName.Registered.interval,
+    ``BodyHistory.Index.registrationEnv, ``ConstantRows.headersValid,
     ``BodyHistory.Index.registrationInput, ``NamedDispatch.HeaderName.registrationCases,
     ``NamedDispatch.HeaderName.Prefix.early, ``NamedDispatch.HeaderName.Prefix.before,
     ``NamedDispatch.HeaderName.Prefix.after, ``NamedDispatch.HeaderName.Prefix.sameResolution,
