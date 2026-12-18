@@ -991,6 +991,20 @@ example {c : Cx} {g model i} {w : History g model c.st}
   rw [Cx.resAtRec,key,specializedAbsent roots pos keep]
   rfl
 
+-- At the first callable the declaration result directly supplies
+-- the premise for entry, including a potentially effectful owner lookup.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q) (first : v.before = p.declared)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    q.start.resAt.get? (home v.job,sp.lo,sp.hi) = none := by
+  have initial : State (ordinaryName (home v.job) sp) v.before := by
+    rw [first]
+    exact resolutionSetup p roots mem hit cost
+  exact (resolutionEntry hit initial).protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2747,6 +2761,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``directCost, ``directArguments,
     ``resolutionSetup,
     ``specializedStart, ``specializedAbsent,
+    ``resolutionEntry,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

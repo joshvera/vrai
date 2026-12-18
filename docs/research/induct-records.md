@@ -2152,6 +2152,14 @@ preserved backwards by the checker resolution frame. Given preservation
 through the recorded block, `specializedAbsent` leaves the translator
 with only the ordinary fallback.
 
+## Checkpoint 160
+
+At a recorded visit, `resolutionEntry` carries the ordinary name slot
+through callable lookup, owner resolution and parameter installation.
+It handles direct and queued jobs, using the mode installed by that
+job. The remaining obligation is to carry the declaration-pass result
+across preceding visits and the intervening model pass.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

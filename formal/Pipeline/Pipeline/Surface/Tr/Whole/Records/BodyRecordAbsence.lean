@@ -109,4 +109,60 @@ theorem specializedAbsent {i} (selected : BodyLimits.roots st = .ok rs) (pos : A
     (List.mem_of_getElem? idx) body hit).created
   exact present (keep z run (specializedStart selected pos)).protectedSite
 
+def ordinaryAt (v : BodyHistory.Visit) (q : BodyHistory.Block) (u : Nat) (sp : Span) :
+    FocusAt true := ⟨(ordinaryName u sp).key,localMode v.job q.key⟩
+
+private theorem beforeLookup (h : State (ordinaryName u sp) v.before) :
+    State ((ordinaryName u sp).home (home v.job)) (v.job.localState v.before) := by
+  cases v.job
+  · exact h.atUnit _
+  · exact h.restore (by simp [Mode.ofState,Job.localState,home,h.within,h.instance_,
+      h.synthetic,ordinaryName]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      rfl rfl rfl rfl rfl (.plain rfl)
+
+private theorem afterLookup {key sig a} (h : State (ordinaryName u sp) v.before)
+    (read : lookup v = .ok (key,sig,a)) :
+    State ((ordinaryName u sp).home (home v.job)) a := by
+  have safe : Slots.Safe ((ordinaryName u sp).home (home v.job)) v.job.key := by
+    cases v.job
+    · exact Slots.Safe.callableKey _ _ _
+    · exact ret trivial
+  obtain ⟨⟨_,_⟩,run,last⟩ := bindResult read
+  cases last
+  exact (safe (beforeLookup h) run).1
+
+/-- Follow the exact visit into its body. Owner resolution may
+instantiate declarations before the checker installs the parameters. -/
+theorem resolutionEntry (hit : blockAt v = some q)
+    (h : State (ordinaryName u sp) v.before) : State (ordinaryAt v q u sp) q.start := by
+  cases read : lookup v with
+  | error => rw [blockAt,read] at hit; contradiction
+  | ok data =>
+    obtain ⟨key,sig,a⟩ := data
+    have start := afterLookup h read
+    rw [blockAt,read] at hit
+    cases sig with
+    | none => contradiction
+    | some sig =>
+      change (enter v.job key sig a).toOption = some q at hit
+      cases run : enter v.job key sig a with
+      | error => rw [run] at hit; contradiction
+      | ok row =>
+        rw [run] at hit
+        cases hit
+        obtain ⟨⟨_,_⟩,owner,rest⟩ := bindResult run
+        obtain ⟨⟨_,_⟩,pars,done⟩ := bindResult rest
+        cases done
+        cases parametersUnchanged pars
+        have safe : Slots.Safe ((ordinaryName u sp).home (home v.job)) v.job.owner := by
+          cases v.job
+          · exact optMap (fun _ _ => trivial) (fun _ _ => Slots.Safe.namedType _)
+          · exact ret (fun _ _ => trivial)
+        have prior := (safe start owner).1
+        unfold ordinaryAt
+        generalize v.job = job at prior ⊢
+        cases job <;> refine prior.restore ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
+        all_goals simp [Mode.ofState,Job.mark,localMode,prior.cur,prior.instance_,
+          ordinaryName,FocusAt.home,home]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
