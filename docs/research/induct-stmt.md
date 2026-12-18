@@ -1159,9 +1159,13 @@ the intervals for setup, model lowering and the other jobs.
 `Log.VisitRoute` preserves the owner input, mark, block run and scope
 restoration. `aroundBlock` uses that route for the selected job and
 both lists of neighbors. The job wrappers are discharged, leaving the
-neighboring block runs and source support for each receiver.
+neighboring block runs under the shared declaration support premise.
 `ownerAtVisit` checks the receiver at full checker depth, including
-uncached alias targets. The extra three steps in `Bounds.type` count
+uncached alias targets. `expressionFocus` keeps the unrelated expression
+slot inactive by choosing a different unit and a specialized owner.
+Declarations reset the owner at home. The pattern address stays fixed.
+`annotationInterval` and `expressionInterval` therefore need only the
+actual pattern-site support and the checked call. The extra three steps in `Bounds.type` count
 the enclosing calls in the proof. The checker and scanner limits are
 unchanged.
 

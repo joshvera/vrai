@@ -27,13 +27,69 @@ def OwnerSteps (c : Cx) (sp : Span) (v : Visit) : Prop :=
     (Check.namedType name).run (v.job.localState v.before) = .ok (t,z) →
     Interval c sp (v.job.localState v.before) z
 
+/-- This observer watches pattern roles only. Use an expression focus
+in another unit with a specialized owner. The unit rules out a local
+expression hit, and declarations reset the owner at their home. -/
+def expressionFocus (c : Cx) (s : St) : Focus :=
+  ⟨⟨s.cur+1,some c.key,default,none,none⟩,Mode.ofState s⟩
+
+theorem expressionOff (c : Cx) (s : St) : ¬ (expressionFocus c s).live := by
+  intro h
+  exact Nat.ne_of_lt (Nat.lt_succ_self s.cur) h.1
+
+theorem expressionActive (c : Cx) (s : St) :
+    BodyHistory.RecordingFrame.Active (expressionFocus c s) s := by
+  apply Want.resumeSources _ rfl
+  apply Tables.inactive
+  intro u h
+  have bad : (none : Option String) = some c.key := h.2
+  contradiction
+
+/-- A checked type can use the full depth, including an annotation
+that reaches a range through an uncached alias. Only the watched
+pattern site needs a disjointness proof. -/
+theorem typeInterval {s t : St} {d term ty}
+    (support : Tables (site c sp) c.st) (backed : Backed c s)
+    (good : Good ((site c sp).home s.cur) (term : _root_.Surface.TypeExpr))
+    (limit : d ≤ checkDepth) (run : (Check.tyAt d term).run s = .ok (ty,t)) :
+    Backed c t ∧ Interval c sp s t := by
+  let k := expressionFocus c s
+  have work := Alias.supportedBounds (k := k) (d := checkDepth+3) support (by omega)
+  have src : Good k term := .source (fun h => (expressionOff c s h).elim)
+  have walk : SiteWalk c sp k (Check.tyAt d term) :=
+    work.type (mode := Mode.ofState s) support (by omega) (by omega) src good
+  obtain ⟨next,steps⟩ := walk run ⟨expressionActive c s,backed⟩
+  exact ⟨next.2,steps⟩
+
+theorem annotationInterval {s t : St} {d ann ty}
+    (support : Tables (site c sp) c.st) (backed : Backed c s)
+    (good : Good ((site c sp).home s.cur) (ann : Ann))
+    (limit : d ≤ checkDepth) (run : (ann.mapM (Check.tyAt d)).run s = .ok (ty,t)) :
+    Backed c t ∧ Interval c sp s t := by
+  cases ann with
+  | none => cases run; exact ⟨backed,.empty⟩
+  | some term =>
+    rw [Option.mapM_some,← bind_pure_comp] at run
+    obtain ⟨_,_,check,last⟩ := bindRun run
+    cases last
+    exact typeInterval support backed (good _ rfl) limit check
+
+theorem expressionInterval {s t : St} {d e hint val}
+    (support : Tables (site c sp) c.st) (backed : Backed c s)
+    (good : Good ((site c sp).home s.cur) (e : SExpr))
+    (limit : d ≤ checkDepth) (run : (Check.exprAt d e hint).run s = .ok (val,t)) :
+    Backed c t ∧ Interval c sp s t := by
+  have src : Good (expressionFocus c s) e := .inr (fun h => (expressionOff c s h).elim)
+  have intrinsic := Alias.supportedIntrinsic (w := hint) support limit src good
+  obtain ⟨next,steps⟩ := intrinsic.walk run ⟨expressionActive c s,backed⟩
+  exact ⟨next.2,steps⟩
+
 /-- The receiver uses namedType at the full checker depth. Only an
 uncached alias target can demand a recursive type check here. -/
-theorem ownerAtVisit {g m} {w : History g m c.st} {k : Focus}
-    (mem : v ∈ w.visits) (support : Tables (site c sp) c.st)
-    (active : BodyHistory.RecordingFrame.Active k (v.job.localState v.before)) :
-    OwnerSteps c sp v := by
+theorem ownerAtVisit {g m} {w : History g m c.st}
+    (mem : v ∈ w.visits) (support : Tables (site c sp) c.st) : OwnerSteps c sp v := by
   intro name pair t z _ run
+  let k := expressionFocus c (v.job.localState v.before)
   have walk : SiteWalk c sp k (Check.namedType name) := by
     unfold Check.namedType
     apply Alias.byName
@@ -43,7 +99,7 @@ theorem ownerAtVisit {g m} {w : History g m c.st} {k : Focus}
     | succ i =>
       have work := Alias.supportedBounds (k := k) (d := checkDepth+3) support (by omega)
       exact atSite ((work.targets support (by omega)).chain support (by omega) (by omega))
-  exact (walk run ⟨active,backedOfReady (Sites.Ready.visit mem)⟩).2
+  exact (walk run ⟨expressionActive c _,backedOfReady (Sites.Ready.visit mem)⟩).2
 
 theorem OwnerSteps.owner {o y} (steps : OwnerSteps c sp v)
     (run : v.job.owner.run (v.job.localState v.before) = .ok (o,y)) :
@@ -105,15 +161,13 @@ theorem aroundBlock {g m} {w : History g m c.st} {rs : BodyLimits.RequestRoots c
     (setup : Interval c sp w.source ph.declared)
     (model : Interval c sp ph.defined ph.lowered)
     (support : Tables (site c sp) c.st)
-    (active : ∀ j ∈ w.visits, ∃ k, BodyHistory.RecordingFrame.Active k (j.job.localState j.before))
     (others : ∀ j ∈ w.visits, Neighbor c.unit c.key sp j → ∀ r, blockAt j = some r →
       ∀ d, (checkBlock r.sig r.item).run r.start = .ok ((),d) → Interval c sp r.start d) :
     Interval c sp (BodyEntry.recordingStart c.st) q.start ∧
       ∃ d, (checkBlock q.sig q.item).run q.start = .ok ((),d) ∧ Interval c sp d c.st := by
   have own : ∀ j ∈ w.visits, OwnerSteps c sp j := by
     intro j mem
-    obtain ⟨_,ready⟩ := active j mem
-    exact ownerAtVisit mem support ready
+    exact ownerAtVisit mem support
   have jobs := aroundJobs ph selected atQ pos cost setup model (by
     intro j mem apart
     rw [← unit,← key] at apart
