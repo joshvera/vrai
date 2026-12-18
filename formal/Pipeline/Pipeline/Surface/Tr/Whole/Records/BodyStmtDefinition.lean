@@ -729,6 +729,8 @@ inductive ProductDefinition : SExpr → Prop where
   | chain {op l r pos} : ((op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op) →
       BodyExpr.sameLeft op l = true → (∀ x, Want.ChainLeaf op l x → ProductDefinition x) →
       ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
+  | typed {op l r pos} : BodyLayout.Operand.Chain.Typed op → BodyExpr.sameLeft op l ≠ true →
+      ProductDefinition l → ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
   | comparison {op l r pos} : (Binary.Equality op ∨ op = .le) →
       ProductDefinition l → ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
   | paired {op l r pos} : BodyExpr.Paired op l → ProductDefinition l → ProductDefinition r →
@@ -761,7 +763,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index | paired | chain | logical | comparison =>
+    | tuple | interval | map | component | index | paired | chain | logical | comparison | typed =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -971,6 +973,55 @@ theorem ChainSites.term {outer op z} (tree : ChainSites q op d t b e z)
           (Binary.wrap (.inl plain) room (combineChain kind layout lhs rhs))).2
 
 open BodyLayout BodyLayout.ValueOperands BodyLimits.Failure in
+theorem typedValue {outer z v w op l r}
+    (kind : Operand.Chain.Typed op) (single : BodyExpr.sameLeft op l ≠ true)
+    (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.binary op l r) s))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : visit depth q n (.value (.mk (.binary op l r) s)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (lf : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i l)
+    (rf : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i r) :
+    ∃ x, tr n .empty Γ c (.mk (.binary op l r) s) = .ok ⟨σ,x⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,_⟩ := valueSite pass
+    obtain ⟨_,read,_,_,target⟩ := DefinitionSites.root (c := c) sites run active same site layout
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      have intrinsic := trace.intrinsicLayout.trans layout
+      obtain ⟨room,left,right⟩ := Binary.inferredScan (i := depth) (Binary.inferred kind) pass
+      obtain ⟨j,rfl,step⟩ := Binary.typedRun kind body
+      rw [ite_eq_right single] at step
+      obtain ⟨p,h,a,pair,next⟩ := Binary.firstRun kind step
+      cases j with
+      | zero => rw [Check.binaryValuesAt] at next; contradiction
+      | succ j =>
+        obtain ⟨rfl,result⟩ := Binary.typedResult kind next
+        obtain ⟨ly,allowed⟩ := result intrinsic
+        obtain ⟨_,ls,rs⟩ := DefinitionSites.initial sites (.full ⟨_,.inl run⟩ body) active pair
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro k m enough _ skip
+        let cx := { c with met := m }
+        have le : n - charge q s ≤ k := by rw [same]; exact enough
+        obtain ⟨_,ty,rl,rr,lhs,rhs⟩ := ls.inferred rs (c := cx) (Γ := Γ)
+          same left right (lf same) (rf same)
+        cases Option.some.inj (ty.symm.trans ly)
+        have scanner : ({ q with met := none } : ScanCx).toCx = scanCx { cx with met := none } := by
+          change { q.toCx with met := none } = _
+          rw [same]
+          rfl
+        have bare : ∃ x, tr (n - charge q s) .empty Γ cx (.mk (.binary op l r) s) = .ok ⟨σ,x⟩ :=
+          Binary.wrap (c := cx) skip room (Binary.typedTerms allowed scanner (.inl rl) rr lhs rhs)
+        obtain ⟨_,term⟩ := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+        exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
+          (Fuel.atType (Nat.succ_le_succ le) term)
+
+open BodyLayout BodyLayout.ValueOperands BodyLimits.Failure in
 theorem comparisonValue {outer z v w op l r}
     (kind : Binary.Equality op ∨ op = .le)
     (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
@@ -1121,6 +1172,11 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
           ⟨rf,fun check flag sub seen ty => ir check flag sub same seen ty⟩
         exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
           (combineChain mode ly ⟨rl,_,Fuel.atType cost lt⟩ ⟨rr,_,Fuel.atType cost rt⟩)
+  | typed kind single lf rf il ir =>
+    exact BodyExpr.readyOfValue (by simp [Expr.k])
+      (typedValue kind single run active sites same pass layout
+        (fun eq => ⟨lf,fun check flag sub seen ty => il check flag sub eq seen ty⟩)
+        (fun eq => ⟨rf,fun check flag sub seen ty => ir check flag sub eq seen ty⟩))
   | comparison kind lf rf il ir =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
       (comparisonValue kind run active sites same pass layout

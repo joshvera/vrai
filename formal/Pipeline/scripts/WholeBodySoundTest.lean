@@ -2553,6 +2553,33 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
           throw <| IO.userError "set comparison lost its Boolean element type"
       checkTyped (matched nameN) none (.bool answer) (start := back)
   IO.println "Checked equality and subset ordering on constant sets in both inference orders"
+  let lnum : SExpr := .mk (.int 3) ⟨1881,1882⟩
+  let rnum : SExpr := .mk (.int 5) ⟨1891,1892⟩
+  let lset : SExpr := .mk (.set [lnum]) ⟨1880,1883⟩
+  let rset : SExpr := .mk (.set [rnum]) ⟨1890,1893⟩
+  let lbyte : SExpr := .mk (.bitVec "7u8") ⟨1880,1883⟩
+  let rbyte : SExpr := .mk (.bitVec "5u8") ⟨1890,1893⟩
+  let u8 := fun i => TypedTLA.Val.bv .unsigned .w8 (BitVec.ofNat 8 i)
+  for (op,l,r,ty,answer) in
+      [(_root_.Surface.BinaryOp.sub,lnum,rnum,Check.Ty.int,TypedTLA.Val.int (-2)),
+       (.sub,lbyte,rbyte,.bv false 8,u8 2),(.union,lbyte,rbyte,.bv false 8,u8 7),
+       (.intersect,lbyte,rbyte,.bv false 8,u8 5),
+       (.sub,lset,rset,.set .int,.set [.int 3]),
+       (.intersect,lset,rset,.set .int,.set []),
+       (.union,lset,rset,.set .int,.set [.int 3,.int 5]),
+       (.union,.mk (.set []) ⟨1880,1882⟩,.mk (.set []) ⟨1890,1892⟩,.set .int,.set []),
+       (.concat,.mk (.seq [lnum]) ⟨1880,1883⟩,.mk (.seq [rnum]) ⟨1890,1893⟩,
+         .seq .int,.seq [.int 3,.int 5])] do
+    let value : SExpr := .mk (.binary op l r) ⟨1880,1893⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "typed binary constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    checkTyped (matched nameN) none answer (start := back)
+  IO.println "Checked constant subtraction, union, intersection and concatenation with typed operands"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5804,6 +5831,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.SiblingSite.equality,
   ``BodyStmt.Paths.SiblingSite.order,
   ``BodyStmt.Paths.comparisonValue,
+  ``BodyStmt.Paths.DefinitionSites.initial,
+  ``BodyStmt.Paths.SiblingSite.inferred,
+  ``BodyStmt.Paths.typedValue,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1683,6 +1683,15 @@ where both operands have a target. For set inclusion the left operand
 is translated under the generated set temporary. The controls check
 an empty set on either side and two equal singleton sets.
 
+For a single subtraction, union, intersection or concatenation,
+`DefinitionSites.initial` splits the operand intervals in checker order.
+Set and sequence expectations reach both children. Other assignments
+use sibling inference. The `typed` case of `ProductDefinition` uses the
+recorded layout to dispatch subtraction on integers, sets and bit
+vectors, union and intersection on sets and bit vectors, and sequence
+concatenation. Controls include two empty sets that need the declared
+type and concatenation with distinguishable elements.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple
