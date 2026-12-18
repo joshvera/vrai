@@ -3388,6 +3388,20 @@ example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
   cases finish
   exact ⟨a,r,child,hit,ok⟩
 
+-- The empty set needs a sibling type. The second body supplies it
+-- before the checker visits the first source arm.
+example (s t : Span) {u b : Check.St} {order : List Nat} :
+    let xs : Arms := [.mk (.mk (.bool true) s) (.mk (.set []) s) s,
+      .mk (.mk (.bool false) t) (.mk (.set [.mk (.bool true) t]) t) t]
+    InferenceOrder xs none u b order → order = [1,0] ∧ b = u := by
+  intro xs picked
+  obtain ⟨seed,run,eq⟩ := picked.probes
+  have probe : ((List.range xs.length).findM? (armCandidate xs)).run u =
+      .ok (some 1,u) := by rfl
+  rw [probe] at run
+  cases run
+  exact ⟨eq,rfl⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5010,6 +5024,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``LiteralTree.lookups, ``structPatternLimit, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``inferFirst, ``sourceRowAt,
     ``InferenceOrder.perm,
+    ``InferenceOrder.probes,
     ``InferenceOrder.state, ``ValueRuns.indices, ``valueMatch, ``ValueRuns.source,
     ``ValueRuns.layout, ``valueArmLayout,
     ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,

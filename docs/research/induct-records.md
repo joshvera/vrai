@@ -3496,6 +3496,13 @@ prefix, selected check and suffix. Replay descends one level per tuple.
 The control reaches the second element of a nested pair and recovers
 its actual input after both preceding checks.
 
+## Checkpoint 356
+
+`InferenceOrder.probes` identifies the source-arm search used by
+the pattern path with the checker's search over unguarded inputs.
+Only in-range indices enter the comparison. The empty-set control
+selects the second body and then returns to the first source arm.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

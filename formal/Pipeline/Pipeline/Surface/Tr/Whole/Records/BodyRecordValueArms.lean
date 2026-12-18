@@ -56,6 +56,37 @@ theorem InferenceOrder.perm (h : InferenceOrder xs want u b order) :
   | none => exact .refl _
   | some _ => exact inferFirst (chosen run)
 
+def armCandidate (xs : Arms) (i : Nat) : M Bool := do
+  let .mk _ body _ := xs[i]!
+  return !(← Check.needsContext body)
+
+/-- The checker wraps each source arm with an absent guard. On
+in-range indices this makes exactly the same needsContext probes as
+the value pattern path, even if the first usable body comes later. -/
+theorem InferenceOrder.probes (picked : InferenceOrder xs none u b order) :
+    ∃ seed, ((List.range xs.length).findM? (armCandidate xs)).run u = .ok (seed,b) ∧
+      order = match seed with
+        | none => List.range xs.length
+        | some i => i :: (List.range xs.length).filter (· != i) := by
+  rcases picked with ⟨bad,_⟩ | ⟨_,seed,run,eq⟩
+  · contradiction
+  refine ⟨seed,?_,eq⟩
+  suffices same : ∀ is : List Nat, (∀ i ∈ is, i < xs.length) →
+      is.findM? (candidate xs) = is.findM? (armCandidate xs) by
+    rw [← same _ (fun _ h => List.mem_range.mp h)]
+    exact run
+  intro is
+  induction is with
+  | nil => intro; rfl
+  | cons i is ih =>
+    intro bounds
+    obtain ⟨lt,rest⟩ := List.forall_mem_cons.mp bounds
+    have item : (inputs xs)[i]!.1 = xs[i]! := by
+      rw [getElem!_pos _ _ (by simp [inputs,lt]),getElem!_pos xs i lt]
+      simp only [inputs,List.getElem_map]
+    rw [List.findM?,List.findM?,ih rest]
+    simp only [candidate,armCandidate,item]
+
 open BodyHistory.Index (extent Extent)
 
 private theorem ctorQuery {p : _root_.Surface.Path} {flag}
