@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 94
+# F0019 expression induction, #440 checkpoint 95
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,33 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 95, applying the shared traversal
+
+For induct-quant, the consumer is
+[`BodyExpr.OrdinaryFrame`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean).
+It is a proposition parameterized by the observation and final checker
+state. The generic traversal can remain independent of this file.
+The expression lane will specialize it to the following endpoints.
+
+* Use `p : BodyHistory.Phases w` for the actual committed run.
+  Set `k := Slots.quiet ⟨unit,none,sp,none,none⟩` and take the three
+  inputs from checkpoint 94.
+* Preserve `read p.drained unit sp = read w.source unit sp`.
+  `ordinaryType` reads `tyAt` and `ordinaryWant` reads `wantAt`.
+  No claim about an unrelated span or an instance table is needed.
+
+`Registry.FormulaOverlap.absent` supplies all three inputs from
+selection and the overlapping source's history. It proves initial
+absence from resolution and handles the read-only recursion check
+and final effects replacement. The type instance then discharges
+`SkippedWrites` via `skippedWritesOfFrame`. It also suffices for
+`BooleanFallback` via `booleanFallbackOfTypeFrame` using coercion
+coverage. If the coercion instance lands first, `booleanFallbackOfFrame`
+uses it directly.
+
+These implications are proved. The frame itself is still needed.
+The sketch retains both named obligations, 21 in all.
 
 ### Checkpoint 94, committed interval inputs for induct-quant
 

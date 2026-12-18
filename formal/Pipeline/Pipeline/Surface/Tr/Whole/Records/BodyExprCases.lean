@@ -718,6 +718,79 @@ theorem booleanOfWrites (selected : BodyLimits.roots st = .ok rs)
   exact (VisitSites.boolean sites selected path flat).noMeet
     (by rw [state]; exact Coercion.checked checked) (writes path flat tree)
 
+section
+open BodyHistory BodyHistory.Slots
+
+/-- Endpoints for the shared traversal. It suffices to preserve one
+ordinary observation from resolution to the end of the second drain. -/
+def OrdinaryFrame (read : St → Nat → Span → Option Check.Ty) (st : St) : Prop :=
+  ∀ {g m} {w : History g m st} (p : Phases w) (unit : Nat) (sp : Span),
+    let k := quiet ⟨unit,none,sp,none,none⟩
+    Registry.SignatureSupport k st → Registry.RegisteredBodySupport k st →
+    Registry.DirectWritesApart k w → read p.drained unit sp = read w.source unit sp
+
+def ordinaryType (s : St) (j : Nat) (sp : Span) := s.tyAt.get? (j,sp.lo,sp.hi)
+def ordinaryWant (s : St) (j : Nat) (sp : Span) := s.wantAt.get? (j,sp.lo,sp.hi)
+
+/-- A frame for either observed table suffices at the omitted source.
+The start is empty and neither the recursion check nor the effects
+update can install a recording after the second drain. -/
+theorem Registry.FormulaOverlap.absent {key j sp read}
+    (overlap : Registry.FormulaOverlap st key j sp)
+    (selected : BodyLimits.roots st = .ok rs)
+    (table : read = ordinaryType ∨ read = ordinaryWant)
+    (frame : OrdinaryFrame read st) : read st j sp = none := by
+  obtain ⟨_,_,w,_⟩ := overlap.source
+  obtain ⟨p⟩ := phases w
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have keep := frame p j sp (overlap.signatureSupport inj rfl rfl)
+    (overlap.registeredBodySupport inj rfl rfl) (overlap.directWritesApart p uniq rfl rfl)
+  have finish : read st j sp = read p.drained j sp := by
+    rw [← p.finished]
+    rcases table with rfl | rfl
+    · have out := congrArg (fun s => ordinaryType s j sp) w.output
+      exact out
+    · have out := congrArg (fun s => ordinaryWant s j sp) w.output
+      exact out
+  rw [finish,keep]
+  have start := w.input
+  generalize w.source = source at start ⊢
+  unfold resolve at start
+  split at start <;> try contradiction
+  obtain ⟨_,_,a⟩ := bindResult start
+  obtain ⟨_,_,b⟩ := bindResult a
+  obtain ⟨⟨_,_⟩,_,c⟩ := bindResult b
+  obtain ⟨_,_,d⟩ := bindResult c
+  obtain ⟨_,_,last⟩ := bindResult d
+  cases last
+  rcases table with rfl | rfl <;> simp [ordinaryType,ordinaryWant]
+
+theorem skippedWritesOfFrame (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) (frame : OrdinaryFrame ordinaryType st) : SkippedWrites rs c := by
+  intro i b op l r sp w n path kind queued overlap
+  rw [state] at overlap ⊢
+  exact overlap.absent selected (.inl rfl) frame
+
+theorem booleanFallbackOfFrame (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) (frame : OrdinaryFrame ordinaryWant st) : BooleanFallback rs c := by
+  intro i b op l r sp w n z path flat tree queued overlap
+  rw [state] at overlap ⊢
+  exact overlap.absent selected (.inr rfl) frame
+
+/-- A type frame alone also rules out ordinary coercions. -/
+theorem booleanFallbackOfTypeFrame (selected : BodyLimits.roots st = .ok rs)
+    (state : c.st = st) (frame : OrdinaryFrame ordinaryType st) : BooleanFallback rs c := by
+  intro i b op l r sp w n z path flat tree queued overlap
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  rw [state] at overlap ⊢
+  have empty := overlap.absent selected (.inl rfl) frame
+  have miss := mt ((Coercion.checked checked).1 (c.unit,sp.lo,sp.hi))
+    (by simpa [ordinaryType] using empty)
+  simpa using miss
+
+end
+
 /-- Shared facts at actual visits. A left-first comparison visits its
 right operand through the inner check and sibling join. BodyUse keeps
 that continuation as well as the full traces supplied by ExprReached. -/

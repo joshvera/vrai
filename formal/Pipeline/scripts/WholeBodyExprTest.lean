@@ -317,6 +317,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.FormulaOverlap.signatureSupport, ``Registry.SignatureSupport.registries, ``Registry.SignatureSupport.method,
     ``Registry.SignatureSupport.pending, ``Registry.SignatureSupport.generated, ``Registry.FormulaOverlap.registeredBodySupport,
     ``Registry.RegisteredBodySupport.table, ``Registry.FormulaOverlap.directWritesApart, ``Registry.DirectWritesApart.body,
+    ``Registry.FormulaOverlap.absent, ``skippedWritesOfFrame, ``booleanFallbackOfFrame,
+    ``booleanFallbackOfTypeFrame,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
