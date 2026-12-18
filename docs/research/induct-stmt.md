@@ -754,8 +754,14 @@ supplied type and with a later branch chosen for inference.
 For literal domains, the bit-vector case stops at the intrinsic stamp
 and the integer case also checks the expected value. The gate checks
 a conversion inside the element for both literal cases, the empty set
-and a range checked before the element. Other non-leaves still need
-the interval before the outer stamp.
+and a range checked before the element.
+
+`Want.comparisonWalk` follows both sibling orders for equality,
+inequality and `<=`. After the left operand runs first, the right
+operand stops at the intrinsic stamp. When the right runs first, both
+calls run the full expected-value check. The control pairs a nested
+conversion with an integer literal or an empty set on either side.
+Other non-leaves still need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can

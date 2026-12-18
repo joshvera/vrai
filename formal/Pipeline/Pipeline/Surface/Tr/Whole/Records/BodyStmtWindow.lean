@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtOrder
 
 /-! F0019, #440. Apply shared recording rules to the checked heads on
 either side of an initializer, keeping the expression call out of both. -/
@@ -310,7 +311,38 @@ theorem membershipWalk {l r : SExpr} (rules : LocalRules k)
       cases BodyExpr.contextProbe test
       exact (check r _ right rhs).trans (check l _ left lhs)
 
+/-- The sibling checker may infer the right side first. In the other
+order its last call stops before the expected-value check. -/
+theorem pairWalk {l r : SExpr} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (left : Good k l) (right : Good k r) :
+    Walks (wantPolicy k.key) k (Check.pairAt d l r) := by
+  cases d with
+  | zero => rw [Check.pairAt]; exact Walks.failure _
+  | succ d =>
+    rintro b ⟨p,h⟩ z run
+    have check := rules.expr d (by omega)
+    cases Binary.siblings run with
+    | left _ lhs rhs _ _ =>
+      exact (check l _ left lhs).trans (rules.inner (by omega) right rhs)
+    | right _ rhs lhs _ _ =>
+      exact (check r _ right rhs).trans (check l _ left lhs)
+
+theorem comparisonWalk {op l r} (kind : Binary.Equality op ∨ op = .le)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  obtain ⟨left,right⟩ := src.takeExprKind_binary
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    intro b value z run
+    rcases kind with eq | rfl
+    · obtain ⟨i,_,_,rfl,_,pair⟩ := Binary.equalityRun eq run
+      exact pairWalk rules (by omega) left right pair
+    · obtain ⟨i,_,_,rfl,_,pair,_⟩ := Binary.orderRun run
+      exact pairWalk rules (by omega) left right pair
+
 inductive FramedBody : SExpr → Prop where
+  | comparison {op l r sp} : (Binary.Equality op ∨ op = .le) → FramedBody (.mk (.binary op l r) sp)
   | membership {l r sp} : FramedBody (.mk (.binary .in_ l r) sp)
   | conditional {test yes other sp} : FramedBody (.mk (.if_ test yes (some other)) sp)
   | scope {e : SExpr} : ScopedBody e → FramedBody e
@@ -321,6 +353,7 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     (src : Good k e.k) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
   cases shape with
+  | comparison kind => exact comparisonWalk kind rules src le
   | membership => exact membershipWalk rules src le
   | conditional => exact conditionalWalk rules src le
   | scope h => exact h.walk rules src le
