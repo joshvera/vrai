@@ -84,13 +84,7 @@ abbrev alternatives (n : Nat) (ps : List _root_.Surface.Pattern) : Collect :=
 
 theorem charged (mem : p ∈ ps) (cost : ByRole.Cost sp (visit n (.pat p)) 1 .pattern) :
     ByRole.Cost sp (alternatives n ps) 1 .pattern := by
-  induction ps with
-  | nil => contradiction
-  | cons q qs ih =>
-    change ByRole.Cost sp (visit n (.pat q) >>= fun _ => alternatives n qs) 1 .pattern
-    rcases List.mem_cons.mp mem with rfl | later
-    · exact ByRole.Cost.seq (i:=1) (j:=0) cost (ByRole.growsList (fun _ => ByRole.growsVisit))
-    · exact ByRole.Cost.seq (i:=0) (j:=1) ByRole.growsVisit (ih later)
+  exact chargeAt mem (fun _ => ByRole.growsVisit) cost
 
 /-- The occurrence spent by the selected child leaves no room on
 either side, including earlier alternatives that failed to match. -/
@@ -166,11 +160,6 @@ private theorem branchMember (step : MatchRhs.Sibling.BranchAt d t b z p ps a m)
     obtain ⟨pre,post,_,_,_,rfl,_⟩ := atChild
     exact List.mem_cons_of_mem _ (List.mem_append_right pre (.head _))
 
-/-- The scanner charges this role whenever it finishes the pattern.
-Using every depth lets a parent spend the charge at its own child depth. -/
-def Charged (sp : Span) (p : _root_.Surface.Pattern) : Prop :=
-  ∀ n, ByRole.Cost sp (visit n (.pat p)) 1 .pattern
-
 theorem descentCharge (path : MatchRhs.Sibling.Descent t leaf j s u d p b z)
     (cost : Charged sp leaf) : Charged sp p := by
   induction path with
@@ -209,5 +198,31 @@ theorem descentIntervals (walk : WalksPatternRoles)
       obtain ⟨opened,l,r⟩ := branchIntervals walk res step group (descentCharge below cost n) start
       obtain ⟨active,left,right⟩ := ih res child opened
       exact ⟨active,.seq l left,.seq right r⟩
+
+theorem descentDepth (path : MatchRhs.Sibling.Descent t leaf j s u d p b z) : j ≤ d := by
+  induction path with
+  | here => exact Nat.le_refl _
+  | expand _ _ ih => exact Nat.le.step ih
+
+/-- A failed bare constructor lookup rolls back to the state at
+entry. Only a successful resolver run contributes to the prefix. -/
+theorem bareInterval {path : _root_.Surface.Path} {result}
+    (resolve : Walks (policy c sp) k (Check.resolveCtorAt d path (some t)))
+    (run : (bare d path t).run s = .ok (result,u)) (start : Active k s) :
+    Interval c sp s u := by
+  rw [bare,StateT.run_bind,variantRun,BodyHistory.okBind] at run
+  cases decl : variants s t with
+  | none => rw [decl] at run; cases run; exact .empty
+  | some cs =>
+    rw [decl] at run
+    change tryCatch ((Check.resolveCtorAt d path (some t)).run s)
+      (fun _ => Except.ok (none,s)) = _ at run
+    cases hit : (Check.resolveCtorAt d path (some t)).run s with
+    | error => rw [hit] at run; cases run; exact .empty
+    | ok pair =>
+      obtain ⟨x,m⟩ := pair
+      rw [hit] at run
+      cases run
+      exact (resolve hit start).2
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

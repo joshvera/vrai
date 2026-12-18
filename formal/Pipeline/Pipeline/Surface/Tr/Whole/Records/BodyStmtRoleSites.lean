@@ -28,6 +28,23 @@ theorem patternCost (q : _root_.Surface.Pattern) :
     apply ByRole.Cost.seq (j := 0) (addCost s)
     cases kind <;> dsimp only <;> grow_keys
 
+/-- The scanner charges this role whenever it finishes the pattern.
+Using every depth lets a parent spend the charge at its own child depth. -/
+def Charged (sp : Span) (p : _root_.Surface.Pattern) : Prop :=
+  ∀ n, ByRole.Cost sp (visit n (.pat p)) 1 .pattern
+
+theorem chargeAt {x : α} (mem : x ∈ items)
+    (grow : ∀ y, ByRole.Grows sp (walk y) .pattern)
+    (cost : ByRole.Cost sp (walk x) 1 .pattern) :
+    ByRole.Cost sp (items.forM walk) 1 .pattern := by
+  induction items with
+  | nil => contradiction
+  | cons y ys ih =>
+    change ByRole.Cost sp (walk y >>= fun _ => ys.forM walk) 1 .pattern
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact ByRole.Cost.seq (i:=1) (j:=0) cost (ByRole.growsList grow)
+    · exact ByRole.Cost.seq (i:=0) (j:=1) (grow y) (ih later)
+
 private theorem absent (cost : ∀ x, ByRole.Cost (site x) (walk x) 1 .pattern)
     (grow : ∀ s x, ByRole.Grows s (walk x) .pattern)
     (zero : ByRole.Room sp (items.forM walk) 0 .pattern) :
@@ -71,6 +88,21 @@ private theorem zipSubset : (probes (ps.zip us)).Sublist (ps.map (·.sp)) := by
       cases kind <;> first
         | exact List.Sublist.cons_cons s (ih (us := us))
         | exact List.Sublist.cons s (ih (us := us))
+
+theorem positionalCharge {s : Span} (mem : s ∈ sp :: probes (ps.zip us)) :
+    Charged s (.mk (.positional p ps) sp) := by
+  rcases List.mem_cons.mp mem with rfl | probe
+  · exact fun _ => patternCost _
+  obtain ⟨q,member,rfl⟩ := List.mem_map.mp (zipSubset.subset probe)
+  intro depth
+  cases depth with
+  | zero => intro x y run; rw [visit] at run; contradiction
+  | succ n =>
+    rw [visit.eq_def]
+    change ByRole.Cost q.sp
+      (add .pattern sp >>= fun _ => ps.forM (fun r => visit n (.pat r))) 1 .pattern
+    exact ByRole.Cost.seq (i:=0) (j:=1) ByRole.growsAdd
+      (chargeAt member (fun _ => ByRole.growsVisit) (patternCost q))
 
 theorem positionalDistinct
     (room : ∀ s, ByRole.Room s (visit (d+1) (.pat (.mk (.positional p ps) sp))) 1 .pattern) :
@@ -123,28 +155,42 @@ private theorem namedSubset :
       obtain ⟨kind,s⟩ := shorthand x o
       cases kind <;> first | exact List.Sublist.cons_cons s ih | exact List.Sublist.cons s ih
 
+private theorem fieldCost (row) : ByRole.Cost (fieldRoot row) (fieldWalk d row) 1 .pattern := by
+  obtain ⟨x,_|q⟩ := row
+  · exact addCost x.span
+  · exact patternCost q
+
+private theorem fieldGrow (s : Span) (row) : ByRole.Grows s (fieldWalk d row) .pattern := by
+  obtain ⟨x,_|q⟩ := row
+  · exact ByRole.growsAdd
+  · exact ByRole.growsVisit
+
+private theorem namedWalk {other : Bool} :
+    visit (d+1) (.pat (.mk (.named p xs other) sp)) =
+      (add .pattern sp >>= fun _ => xs.forM (fieldWalk d)) := by
+  rw [visit.eq_def]
+  dsimp only
+  rw [loop (g := fieldWalk d) (by rintro ⟨x,_|q⟩ <;> rfl)]
+  rw [show (xs.forM (fieldWalk d) >>= fun _ => pure ()) = xs.forM (fieldWalk d) from bind_pure _]
+
+theorem namedCharge {s : Span} {other : Bool} (mem : s ∈ sp :: probes (namedSites fs xs)) :
+    Charged s (.mk (.named p xs other) sp) := by
+  rcases List.mem_cons.mp mem with rfl | probe
+  · exact fun _ => patternCost _
+  obtain ⟨row,member,rfl⟩ := List.mem_map.mp (namedSubset.subset probe)
+  intro depth
+  cases depth with
+  | zero => intro x y run; rw [visit] at run; contradiction
+  | succ n =>
+    rw [namedWalk]
+    exact ByRole.Cost.seq (i:=0) (j:=1) ByRole.growsAdd
+      (chargeAt member (fieldGrow _) (fieldCost row))
+
 theorem namedDistinct {other : Bool}
     (room : ∀ s, ByRole.Room s (visit (d+1) (.pat (.mk (.named p xs other) sp))) 1 .pattern) :
     (sp :: probes (namedSites fs xs)).Nodup := by
-  have atFields (s : Span) :
-      ByRole.Room s (add .pattern sp >>= fun _ => xs.forM (fieldWalk d)) 1 .pattern := by
-    specialize room s
-    rw [visit.eq_def] at room
-    dsimp only at room
-    rw [loop (g := fieldWalk d) (by rintro ⟨x,_|q⟩ <;> rfl)] at room
-    have done : (xs.forM (fieldWalk d) >>= fun _ => pure ()) = xs.forM (fieldWalk d) :=
-      bind_pure _
-    rw [done] at room
-    exact room
-  have cost : ∀ row, ByRole.Cost (fieldRoot row) (fieldWalk d row) 1 .pattern := by
-    rintro ⟨x,_|q⟩
-    · exact addCost x.span
-    · exact patternCost q
-  have grow : ∀ s row, ByRole.Grows s (fieldWalk d row) .pattern := by
-    rintro s ⟨x,_|q⟩
-    · exact ByRole.growsAdd
-    · exact ByRole.growsVisit
-  exact (parentDistinct cost grow atFields).sublist (.cons_cons sp namedSubset)
+  simp only [namedWalk] at room
+  exact (parentDistinct fieldCost fieldGrow room).sublist (.cons_cons sp namedSubset)
 
 /-- The match expression pays for every source arm once, even when
 flat dispatch chooses a different execution order. -/

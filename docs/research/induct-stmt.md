@@ -894,6 +894,10 @@ itself only has to preserve the active sources and recording mode.
 For nested groups `descentCharge` lifts the cost of a watched leaf
 site to the original arm. `descentIntervals` composes both sides along
 the actual checker path, passing the active state down to the leaf.
+`positionalCharge` and `namedCharge` account for the constructor and
+all fields read by a successful probe, including shorthand fields.
+`bareInterval` handles a short name. A caught resolver error restores
+the entry state, so only a successful lookup contributes writes.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
