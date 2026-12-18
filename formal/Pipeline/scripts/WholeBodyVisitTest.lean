@@ -458,6 +458,43 @@ theorem orderedLimit {c : BodyLimits.ScanCx} {d : Nat} {x : Expr}
     | throw <| IO.userError "a flat probe should fit with one more unit"
   IO.println "Checked action match scrutinee, flat prefix and ordered retry"
 
+/-- A recorded conversion consumes one unit before a value match.
+The final check of the arm at its expected type consumes another. -/
+theorem valueMatchLimit {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr}
+    {s pos z : Span} (slot : BodyLimits.typed c x.sp = some .bool)
+    (converted : charge c s = 1) (slow : immediate c y = false) :
+    ChildLimit (d+3) (.job c 4 (.value (.mk (.match_ x
+      [.mk (.mk .wild pos) y z]) s))) c y.sp .bodyFuel := by
+  refine ⟨_,_,.down (.branch (.selected (m := 1) slot ?_))
+    (.down (.expected slow) .here),.value (.spent (Nat.zero_le _))⟩
+  rw [valueBudget,converted]
+  exact .test .here
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let src := Expr.mk (.bool true) ⟨6,10⟩
+  let out := Expr.mk (.int 7) ⟨18,19⟩
+  let st := { start with tyAt := (start.tyAt.insert (0,6,10) .bool).insert (0,0,21) .int }
+  let converted := { st with wantAt := st.wantAt.insert (0,0,21) .nat }
+  let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,21⟩))
+  let matchVal := ExprKind.match_ src [.mk (.mk .wild ⟨13,14⟩) out ⟨13,19⟩]
+  for (ctx,n) in [(st,3),(converted,4)] do
+    let .error ⟨.limit .bodyFuel,_,_,⟨18,19⟩,_⟩ := run ctx n matchVal
+      | throw <| IO.userError "expected type should leave no fuel for the arm"
+    let .ok () := run ctx (n+1) matchVal
+      | throw <| IO.userError "a value match should fit one unit above the arm boundary"
+  let yes := Block.mk [] (.mk (.int 0) ⟨12,13⟩) ⟨11,14⟩
+  let branch := ExprKind.if_ src yes (some out)
+  for (n,lo) in [(2,6),(3,12)] do
+    let .error ⟨.limit .bodyFuel,_,_,sp,_⟩ := run st n branch
+      | throw <| IO.userError "expected conditional value to fail in its test or positive block"
+    unless sp.lo == lo do throw <| IO.userError "incorrect conditional value failure site"
+  let .ok () := run st 4 branch
+    | throw <| IO.userError "a conditional value should fit at four units"
+  let .error ⟨.limit .bodyFuel,_,_,⟨12,13⟩,_⟩ := run st 2 (.block yes)
+    | throw <| IO.userError "the block expression must pay for entering the value block"
+  IO.println "Checked match conversion, expected arm and conditional value budgets"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -502,6 +539,8 @@ end Bindings
     ``Sizing.accounts, ``typedBudget, ``typedEndpoint,
     ``ArmPlan.orderedRun, ``ArmPlan.matchRun, ``ArmPlan.Issue.kinds, ``ArmPlan.Issue.rejects,
     ``ArmPlan.Reaches.passes, ``ArmPlan.failure, ``ArmPlan.passed, ``orderedLimit,
+    ``ValueBranch.run, ``BranchIssue.kinds, ``BranchIssue.rejects,
+    ``BranchChild.passes, ``branchFailure, ``valueMatchLimit,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
