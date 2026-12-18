@@ -931,14 +931,14 @@ theorem constantOfReady {q : BodyLimits.ScanCx} {key item mark t j fuel}
 /-- No effective conversion can target a Boolean literal, including
 a read through a specialized caller. The assignment check determines
 the nominal type before the layout is used. -/
-theorem constantBool {q : BodyLimits.ScanCx} {key item mark j flag}
+theorem constantBool {q : BodyLimits.ScanCx} {depth : Nat} {key item mark j flag}
     (same : q.toCx = c)
     (checked : (Check.exprAt d (.mk (.bool flag) s) w).run a = .ok (v,z))
     (source : ConstantSource (BodyLayout.PathVisit.home q key item) s v.ty)
     (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item)
       n (.value (.mk (.bool flag) s)) = .ok ()) :
-    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark, tempDepth := depth} key item.valueUnit)
       (.mk (.bool flag) s) τ := by
   subst c
   let home := BodyLayout.PathVisit.home q key item
@@ -1030,7 +1030,7 @@ theorem scalarConversion {t} (ty : scalar src = some t)
 /-- The scalar source prevents a singleton record from masquerading
 as an integer. The expected-type shortcut already handled all digits
 whose recorded type is a bit-vector. -/
-theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j m kind}
+theorem constantDigits {q : BodyLimits.ScanCx} {depth : Nat} {key item mark j m kind}
     (same : q.toCx = c) (lit : ScanLiteral kind)
     (checked : (Check.exprAt d (.mk kind s) w).run a = .ok (v,z))
     (source : ConstantSource (BodyLayout.PathVisit.home q key item) s v.ty)
@@ -1038,7 +1038,7 @@ theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j m kind}
     (regular : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) (.mk kind s) = false)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
       (.value (.mk kind s)) = .ok ()) (le : n ≤ m) :
-    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark, tempDepth := depth} key item.valueUnit)
       (.mk kind s) τ := by
   subst c
   let home := BodyLayout.PathVisit.home q key item
@@ -1092,14 +1092,14 @@ theorem ConstantSource.bitsPlain {c : Cx} {result sign width}
 
 /-- A suffix gets its width from the checked literal and its parsed
 magnitude from the scanner in the assignment unit. -/
-theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j m text}
+theorem constantSuffix {q : BodyLimits.ScanCx} {depth : Nat} {key item mark j m text}
     (same : q.toCx = c)
     (checked : (Check.exprAt d (.mk (.bitVec text) s) w).run a = .ok (v,z))
     (source : ConstantSource (BodyLayout.PathVisit.home q key item) s v.ty)
     (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
       (.value (.mk (.bitVec text) s)) = .ok ()) (le : n ≤ m) :
-    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark, tempDepth := depth} key item.valueUnit)
       (.mk (.bitVec text) s) τ := by
   subst c
   obtain ⟨i,raw,_,_,trace⟩ := traceExpr checked
@@ -1123,7 +1123,7 @@ theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j m text}
       apply readyOfValue (by simp [_root_.Surface.Expr.k])
       exact suffixTerm body lay layout (source.bitsPlain layout site) (suffixDigits scan)
 
-theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j m text p result}
+theorem constantMinusSuffix {q : BodyLimits.ScanCx} {depth : Nat} {key item mark j m text p result}
     (same : q.toCx = c)
     (saved : BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item)
       (.mk (.unary .neg (.mk (.bitVec text) p)) s))
@@ -1131,7 +1131,7 @@ theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j m text p re
     (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
       (.value (.mk (.unary .neg (.mk (.bitVec text) p)) s)) = .ok ()) (le : n ≤ m) :
-    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {c with met := mark, tempDepth := depth} key item.valueUnit)
       (.mk (.unary .neg (.mk (.bitVec text) p)) s) τ := by
   subst c
   obtain ⟨⟨_,_,rfl⟩,child⟩ := constantMinusRead saved layout
@@ -1489,14 +1489,15 @@ theorem ConstantBoolChain.regular {q : Cx} (chain : ConstantBoolChain x) :
   | some t => cases t <;> first | rfl | cases chain <;> rfl
 
 /-- Operand translation must allow the extra unit left when a caller
-already marked the parent conversion. -/
+already marked the parent conversion. A guarded map entry changes
+the temporary depth of translation but keeps the same scan. -/
 def NumberReplay (q : BodyLimits.ScanCx) (key : String) (item : Check.ConstDef)
     (Φ : FnTyEnv) (Γ : TyEnv) (e : SExpr) : Prop :=
   let home := BodyLayout.PathVisit.home q key item
-  ∀ {τ j n m mark}, ConstantNumber home e τ → ConstantPairs home e →
+  ∀ {τ j n m mark depth}, ConstantNumber home e τ → ConstantPairs home e →
     BodyLimits.Failure.immediate home e = false →
     BodyLimits.Failure.visit j home n (.value e) = .ok () → n ≤ m →
-    Ready m Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) e τ
+    Ready m Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark, tempDepth := depth} key item.valueUnit) e τ
 
 theorem ConstantPairs.numericConversion {q : BodyLimits.ScanCx}
     (pairs : ConstantPairs q x) (site : BodyLimits.site q x.sp = .ok ())
@@ -1516,7 +1517,7 @@ theorem NumberReplay.typed {q key item op l r} (kind : TypedOp op)
     (numeric : NumericChecks l) (il : NumberReplay q key item Φ Γ l)
     (ir : NumberReplay q key item Φ Γ r) :
     NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
-  intro τ j n m mark step pairs _ scan room
+  intro τ j n m mark depth step pairs _ scan room
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
@@ -1527,14 +1528,14 @@ theorem NumberReplay.typed {q key item op l r} (kind : TypedOp op)
     refine constantArithmeticValue (k := k) room
       (pairs.numericConversion (BodyLimits.Failure.valueSite scan).1 dispatch) ?_
     intro next fuel le
-    let cx := BodyStmt.Picks.constantCx {q.toCx with met := next} key item.valueUnit
+    let cx := BodyStmt.Picks.constantCx {q.toCx with met := next, tempDepth := depth} key item.valueUnit
     obtain ⟨_,rhs⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) rs
       (fun regular seen => ir right rp regular seen le)
     refine typedAt (c := cx) form left.width read (comparisonWidth home l r) ?_ rhs
     cases flag : BodyLayout.ValueOperands.bits home l r with
     | false =>
       rw [flag] at ls
-      exact (il (mark := next) left lp (left.regularLeft flag) ls (Nat.succ_le_succ le)).1
+      exact (il (depth := depth) (mark := next) left lp (left.regularLeft flag) ls (Nat.succ_le_succ le)).1
     | true =>
       rw [flag] at ls
       exact left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
@@ -1543,7 +1544,7 @@ theorem NumberReplay.typed {q key item op l r} (kind : TypedOp op)
 theorem NumberReplay.bitwise {q key item op l r}
     (kind : ScalarOp op false) (il : NumberReplay q key item Φ Γ l)
     (ir : NumberReplay q key item Φ Γ r) : NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
-  intro τ j n m mark step pairs _ scan room
+  intro τ j n m mark depth step pairs _ scan room
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
@@ -1553,7 +1554,7 @@ theorem NumberReplay.bitwise {q key item op l r}
     obtain ⟨lp,rp⟩ := pairs.split .binary
     obtain ⟨fuel,rfl⟩ : ∃ fuel, m = fuel+3 := ⟨m-3,by omega⟩
     have le : k ≤ fuel := by omega
-    let cx := BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit
+    let cx := BodyStmt.Picks.constantCx {q.toCx with met := mark, tempDepth := depth} key item.valueUnit
     obtain ⟨_,lhs⟩ := left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
       (fun regular seen => il left lp regular seen le)
     obtain ⟨_,rhs⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) rs
@@ -1563,7 +1564,7 @@ theorem NumberReplay.bitwise {q key item op l r}
 theorem NumberReplay.binary {q key item op l r}
     (kind : Arithmetic op) (il : NumberReplay q key item Φ Γ l)
     (ir : NumberReplay q key item Φ Γ r) : NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
-  intro τ j n m mark step pairs _ scan room
+  intro τ j n m mark depth step pairs _ scan room
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
@@ -1574,7 +1575,7 @@ theorem NumberReplay.binary {q key item op l r}
     · apply pairs.numericConversion (BodyLimits.Failure.valueSite scan).1
       exact dispatch.imp_right fun ⟨src,hit,ty⟩ => ⟨src,t,hit,ty,layout⟩
     · intro next fuel le
-      let cx := BodyStmt.Picks.constantCx {q.toCx with met := next} key item.valueUnit
+      let cx := BodyStmt.Picks.constantCx {q.toCx with met := next, tempDepth := depth} key item.valueUnit
       obtain ⟨_,lhs⟩ := left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
         (fun regular seen => il left lp regular seen le)
       obtain ⟨_,rhs⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) rs
@@ -1585,18 +1586,18 @@ theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticC
     NumberReplay q key item Φ Γ x := by
   induction chain with
   | digits lit =>
-    intro τ j n m mark step pairs regular scan room
+    intro τ j n m mark depth step pairs regular scan room
     cases step with
     | actual run _ reg read =>
       exact constantDigits rfl lit run (pairs.source reg run) read regular scan room
     | flattened | typedFold => cases lit
   | suffix =>
-    intro τ j n m mark step pairs _ scan room
+    intro τ j n m mark depth step pairs _ scan room
     cases step with
     | actual run _ reg read =>
       exact constantSuffix rfl run (pairs.source reg run) read scan room
   | minusSuffix =>
-    intro τ j n m mark step pairs _ scan room
+    intro τ j n m mark depth step pairs _ scan room
     cases step with
     | actual run good reg read =>
       exact constantMinusSuffix rfl (reg.slots.checked run good) (pairs.source reg run) read scan room
@@ -1609,19 +1610,19 @@ theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticC
 /-- Replay a comparison at the constant's own source unit.
 The right scan supplies the common layout. An integer equality
 uses one more unit for the left value than an expected-type edge. -/
-theorem ConstantArithmeticChain.compare {q key item op l r j mark}
+theorem ConstantArithmeticChain.compare {q key item op l r j mark depth}
     (kind : NumericComparison op) (lhs : ConstantArithmeticChain l) (rhs : ConstantArithmeticChain r)
     (step : ConstantBoolRun (BodyLayout.PathVisit.home q key item) (.mk (.binary op l r) s) τ)
     (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) (.mk (.binary op l r) s))
     (passed : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
       (.value (.mk (.binary op l r) s)) = .ok ()) :
-    Ready n Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark, tempDepth := depth} key item.valueUnit)
       (.mk (.binary op l r) s) τ := by
   cases j with
   | zero => rw [BodyLimits.Failure.visit] at passed; contradiction
   | succ j =>
     let home := BodyLayout.PathVisit.home q key item
-    let cx := BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit
+    let cx := BodyStmt.Picks.constantCx {q.toCx with met := mark, tempDepth := depth} key item.valueUnit
     obtain ⟨rfl,layout,t,source,one,two⟩ := step.comparison kind lhs
     have plain := pairs.plain .boolean layout (BodyLimits.Failure.valueSite passed).1
     obtain ⟨k,rfl,ls,rs⟩ := kind.scan plain passed
@@ -1637,20 +1638,20 @@ theorem ConstantArithmeticChain.compare {q key item op l r j mark}
     cases flag : comparisonExpected op (BodyLayout.ValueOperands.bits home l r) with
     | false =>
       rw [flag] at ls
-      exact (lhs.replay (mark := mark) (Φ := Φ) (Γ := Γ) left lp
+      exact (lhs.replay (depth := depth) (mark := mark) (Φ := Φ) (Γ := Γ) left lp
         (comparisonRegular rl flag) ls (Nat.le_refl (k+1))).1
     | true =>
       rw [flag] at ls
       exact left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := k) ls
         (fun regular seen => lhs.replay left lp regular seen (Nat.le_refl _))
 
-theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
+theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j depth}
     (same : q.toCx = c) (chain : ConstantBoolChain x)
     (step : ConstantBoolRun (BodyLayout.PathVisit.home q key item) x τ)
     (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) x)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
       (.value x) = .ok ()) :
-    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) x τ := by
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark, tempDepth := depth} key item.valueUnit) x τ := by
   subst c
   induction chain generalizing n j τ with
   | literal =>
@@ -1751,7 +1752,7 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     | cons => exact ComponentReplay.collection (.inr rfl) ih
   | boolean chain =>
     intro d b w v z τ j n mark run good reg pairs lay scan
-    exact chain.ready (q := q) (key := key) (item := item) (mark := mark) rfl
+    exact chain.ready (q := q) (key := key) (item := item) (depth := q.tempDepth) (mark := mark) rfl
       (.actual run good reg (reg.resultLayout run lay)) pairs scan
   | @number e chain =>
     intro d b w v z τ j n mark run good reg pairs lay scan
@@ -1759,7 +1760,7 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) e with
     | true => exact componentDigits (mark := mark) pairs read imm scan
     | false =>
-      exact chain.replay (q := q) (key := key) (item := item) (mark := mark)
+      exact chain.replay (q := q) (key := key) (item := item) (depth := q.tempDepth) (mark := mark)
         (.actual run good reg read) pairs imm scan (Nat.le_refl _)
 
 namespace ConstantPath
@@ -1815,10 +1816,10 @@ theorem ConstantPath.destination {q : BodyLimits.ScanCx} {key item value declare
     apply constantOfReady rfl saved layout scan imm
     by_cases flag : ConstantBoolChain value
     · intro k _ seen
-      exact flag.ready rfl (.actual visit.run visit.indices.2 region read) pairs seen
+      exact flag.ready (depth := q.tempDepth) rfl (.actual visit.run visit.indices.2 region read) pairs seen
     by_cases numeric : ConstantArithmeticChain value
     · intro k _ seen
-      exact numeric.replay (q := q) (key := key) (item := item)
+      exact numeric.replay (depth := q.tempDepth) (q := q) (key := key) (item := item)
         (.actual visit.run visit.indices.2 region read) pairs imm seen (Nat.le_refl k)
     exact work saved imm flag numeric
 

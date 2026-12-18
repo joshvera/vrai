@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 412
+# F0019 expression induction, #440 checkpoint 413
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 413, replay scalar constants under map temporaries
+
+Numeric and Boolean replay now quantify over the translator's
+temporary depth, independently of the original scan. The Boolean
+equality control exercises that stronger conclusion. Ordinary
+assignments specialize it to the caller's depth. All 1,276 expression
+reports pass with 13 obligations remaining.
 
 ### Checkpoint 412, preserve both map columns
 
