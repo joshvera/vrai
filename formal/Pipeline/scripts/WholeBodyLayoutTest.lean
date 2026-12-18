@@ -585,6 +585,40 @@ private def checkWriterNames (named : String → Nat → _root_.Surface.TypeExpr
   IO.println "Checked shared endpoint names in nested callable and constant annotations"
 
 open _root_.Surface in
+private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  let x := _root_.Surface.Expr.mk (.int 1) ⟨250,251⟩
+  let y := _root_.Surface.Expr.mk (.int 2) ⟨254,255⟩
+  let z := _root_.Surface.Expr.mk (.int 3) ⟨258,259⟩
+  -- Only the left spine is flattened. A right child still records its own type.
+  for left in [true,false] do
+    let child := if left then _root_.Surface.Expr.mk (.binary .add x y) ⟨250,255⟩
+      else _root_.Surface.Expr.mk (.binary .add y z) ⟨254,259⟩
+    let sum := _root_.Surface.Expr.mk
+      (if left then .binary .add child z else .binary .add x child) ⟨250,259⟩
+    let ty := _root_.Surface.TypeExpr.mk (.range sum (.mk (.int 9) ⟨263,264⟩) true) ⟨250,264⟩
+    let field : _root_.Surface.FieldDecl := ⟨⟨"x",246,247⟩,ty,⟨246,264⟩⟩
+    let name : _root_.Surface.Ident := ⟨"Cell",222,226⟩
+    let decl (body : _root_.Surface.TypeDef) := _root_.Surface.Item.type ⟨name,[],body,⟨217,269⟩⟩
+    let variant (payload : _root_.Surface.Payload) := decl (.variant [
+      ⟨⟨"A",235,236⟩,.none,⟨235,236⟩⟩,⟨⟨"B",239,240⟩,payload,⟨239,268⟩⟩])
+    for (label,item) in [("struct",_root_.Surface.Item.struct ⟨name,[],[field],[],⟨217,269⟩⟩),
+        ("named",variant (.named [field])),("positional",variant (.positional [ty])),
+        ("alias",decl (.alias ty))] do
+      let st ← IO.ofExcept ((Check.checkModel (scenario item) "demo" true).mapError (·.msg))
+      let .ok _ := BodyLimits.roots st | throw <| IO.userError s!"{label} lost root selection"
+      let (_,defs) ← IO.ofExcept ((BodyHistory.Index.beforeHeaders.run
+        (BodyEntry.recordingStart st)).mapError (·.msg))
+      for phase in [defs,st] do
+        let c := BodyLimits.stateScope phase 0
+        for e in [x,y,z,sum] do
+          unless (BodyLimits.typed c e.sp).isSome do
+            throw <| IO.userError s!"{label} failed to record operand or root at {repr e.sp}"
+        unless (BodyLimits.typed c child.sp).isNone == left &&
+            (c.wantAtRec 0 child.sp).isNone do
+          throw <| IO.userError s!"{label} recorded the wrong child at {repr child.sp}"
+  IO.println "Checked skipped and visited arithmetic children across four declaration forms"
+
+open _root_.Surface in
 private def checkDeclarationNames (pathAt : String → Nat → _root_.Surface.Expr)
     (scenario : _root_.Surface.Item → Graph) : IO Unit := do
   let inferred := _root_.Surface.Expr.mk (.call (pathAt "Some" 250)
@@ -622,6 +656,7 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     .mk (.component pair 1 ⟨i+23,i+24⟩) ⟨i-1,i+24⟩
   checkBinderNames pathAt named project scenario
   checkWriterNames named project scenario
+  checkDefinitionSlots scenario
   checkDeclarationNames pathAt scenario
   let getter : _root_.Surface.FnItem := ⟨false,.fn,⟨"extra",148,153⟩,
     some ⟨.move,154,158⟩,[],named "Int" 159,.mk [] (project 165) ⟨163,190⟩,⟨147,190⟩,[]⟩
@@ -3365,6 +3400,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.scheduled, ``Early.passes, ``Early.Passes.initial, ``Early.Passes.metadata,
     ``Early.Passes.writer, ``Early.declarationCases, ``ConstantRows.Visit.skipped,
     ``Accumulator.constant, ``assignedFour, ``beforeAnnotation,
+    ``Early.Seen.one, ``Early.Seen.fields, ``Early.Seen.positional, ``Early.Seen.variants,
+    ``Early.Written.typeNamed, ``Early.Written.named, ``Early.Written.definitions,
+    ``Early.Passes.fills, ``Early.Passes.definitionWriter, ``Early.FillWriter.visit, ``Early.beforeBodies,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
