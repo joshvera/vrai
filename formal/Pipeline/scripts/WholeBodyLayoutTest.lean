@@ -2460,6 +2460,30 @@ theorem stableNatEndpoint {c key e d b z v}
 
 open _root_.Surface in
 #eval show IO Unit from do
+  let a := _root_.Surface.Expr.mk (.int 64) ⟨10,12⟩
+  let b := _root_.Surface.Expr.mk (.int 9) ⟨15,16⟩
+  let c := _root_.Surface.Expr.mk (.int 3) ⟨19,20⟩
+  let d := _root_.Surface.Expr.mk (.int 2) ⟨23,24⟩
+  let bin (op : _root_.Surface.BinaryOp) (l r : _root_.Surface.Expr) :=
+    _root_.Surface.Expr.mk (.binary op l r) ⟨l.sp.lo,r.sp.hi⟩
+  let start : Check.St := { units := #[default], model := default, record := true }
+  let slot (s : Check.St) (e : _root_.Surface.Expr) := s.tyAt.get? (0,e.sp.lo,e.sp.hi)
+  for op in ([.add,.sub,.mul,.div,.rem] : List _root_.Surface.BinaryOp) do
+    let left := bin op a b
+    let mid := bin op left c
+    let right := bin op c d
+    let other := bin (if op == .add then .sub else .add) a b
+    for (root,visited,skipped) in
+        [(bin op mid d,[],[left,mid]), (bin op left right,[right],[left]),
+         (bin op other right,[other,right],[])] do
+      let (_,body) ← IO.ofExcept ((Check.exprBodyAt 40 root (some .int)).run start |>.mapError (·.msg))
+      unless ([a,b,c,d] ++ visited).all (fun x => slot body x == some .int) &&
+          (root :: skipped).all (fun x => (slot body x).isNone) do
+        throw <| IO.userError s!"{Check.opText op} wrote a skipped prefix or missed an operand"
+  IO.println "Checked first writes at arithmetic operands across flattened and typed chains"
+
+open _root_.Surface in
+#eval show IO Unit from do
   let x := _root_.Surface.Expr.mk (.int 1) ⟨18,19⟩
   let y := _root_.Surface.Expr.mk (.int 2) ⟨22,23⟩
   let z := _root_.Surface.Expr.mk (.int 3) ⟨26,27⟩
@@ -3687,6 +3711,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.stamp, ``Early.Written.notExpected, ``Early.Written.inner,
     ``Early.Written.beforeExpected, ``Early.Written.value, ``Early.Written.below,
     ``Early.declarationExpression,
+    ``BodyExpr.contextState, ``Early.ChildWrite.under, ``Early.Written.pair,
+    ``Early.Written.defaultPair, ``Early.Written.spine, ``Early.Written.typedChain,
+    ``Early.Written.arithmetic,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
