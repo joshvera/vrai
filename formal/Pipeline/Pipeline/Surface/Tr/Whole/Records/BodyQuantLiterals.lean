@@ -917,4 +917,149 @@ theorem scannedSetLiteral
     exact setLiteral plain read enough
       (setElementTerms here.recording here.finalState run kind lay each (children j rfl nil))
 
+private theorem sameDestination (t : Check.Ty) : Check.needsCoerce t t = false := by
+  rw [Check.needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
+
+/-- A map expectation fixes both loop targets before the first pair.
+Any conversions of computed children happen inside the body. -/
+theorem mapNoDestination
+    (body : (Check.exprBodyAt (d+1) (.mk (.map pairs) sp) w).run before = .ok (raw,after)) :
+    NoDestination raw w := by
+  intro target eq
+  subst w
+  left
+  obtain ⟨_,_,r,shape,loop⟩ := mapPairsRun body
+  rw [shape]
+  cases target <;> try rfl
+  rename_i k t
+  obtain ⟨keys,values,_⟩ := pairTargets (kt := k) (vt := t) loop rfl rfl
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  obtain ⟨res,s,actual,last⟩ := bindRun body
+  change (pairLoop d pairs (firstPair (some (.map k t)))).run before = .ok (res,s) at actual
+  rw [loop] at actual
+  cases actual
+  rcases head : r.2.2.head? with _ | ⟨_,_⟩ <;>
+    simp only [keys,values,head] at last <;> cases last <;> cases shape <;> exact sameDestination _
+
+/-- An expected set element type is already the loop target. Empty
+braces take the expectation directly, including a map expectation. -/
+theorem setNoDestination
+    (body : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) w).run before = .ok (raw,after)) :
+    NoDestination raw w := by
+  intro target eq
+  subst w
+  left
+  by_cases empty : xs = []
+  · subst xs
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at body
+    cases target <;> cases body <;> exact sameDestination _
+  obtain ⟨_,_,run,shape⟩ := nonemptySetRun empty body
+  rw [shape]
+  cases target <;> try rfl
+  rename_i t
+  cases d with
+  | zero => rw [Check.sameTypeAt] at run; contradiction
+  | succ d =>
+    obtain ⟨p,s,r,init,loop,done⟩ := setLoopRun run
+    cases init
+    have known := setTarget (t := t) loop rfl
+    cases done
+    change Check.needsCoerce (.set r.1.get!) (.set t) = false
+    rw [known]
+    exact sameDestination _
+
+private theorem firstAtomic {x : SExpr} (atom : Atomic x) :
+    (findPivot (x::xs)).run before = .ok (some 0,before) := by
+  unfold findPivot
+  rw [List.length_cons,List.range_succ_eq_map,List.findM?]
+  cases atom <;> rfl
+
+private theorem loopTables {p : Pivot} {indices : List Nat} {a r : SetHistory}
+    (atoms : ∀ i ∈ indices, Atomic xs[i]!)
+    (loop : (setLoop d xs p indices a).run before = .ok (r,after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  induction indices generalizing a before with
+  | nil => cases loop; exact ⟨rfl,rfl⟩
+  | cons i rest ih =>
+    obtain ⟨v,u,read,last⟩ := setCons.mp loop
+    obtain ⟨ordinary,instanceEq⟩ := ih (fun j mem => atoms j (List.mem_cons_of_mem _ mem)) last
+    have leaf := atoms i (by simp)
+    rw [ordinary,instanceEq]
+    unfold readElement at read
+    split at read
+    · split at read
+      · cases read; exact ⟨rfl,rfl⟩
+      · exact atomicTables leaf read
+    · exact atomicTables leaf read
+
+/-- In an inferred nonempty scalar set the first element supplies
+the pivot. The loop reuses it without changing either table. -/
+theorem setTables {vs : List V} {t : Check.Ty}
+    (atoms : ∀ x ∈ xs, Atomic x)
+    (run : (Check.sameTypeAt (d+1) xs w).run before = .ok ((vs,t),after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  obtain ⟨p,s,r,init,loop,_⟩ := setLoopRun run
+  have leaves : ∀ i ∈ List.range xs.length, Atomic xs[i]! := by
+    intro i mem
+    rw [getElem!_pos xs i (List.mem_range.mp mem)]
+    exact atoms _ (List.getElem_mem _)
+  obtain ⟨ordinary,instanceEq⟩ := loopTables leaves loop
+  rw [ordinary,instanceEq]
+  cases init with
+  | expected => exact ⟨rfl,rfl⟩
+  | absent find =>
+    cases xs with
+    | nil =>
+      unfold findPivot at find
+      rw [List.length_nil,List.range_zero,List.findM?] at find
+      cases find
+      exact ⟨rfl,rfl⟩
+    | cons x xs =>
+      rw [firstAtomic (atoms x (by simp))] at find
+      cases find
+  | found find check =>
+    cases xs with
+    | nil =>
+      unfold findPivot at find
+      rw [List.length_nil,List.range_zero,List.findM?] at find
+      cases find
+    | cons x xs =>
+      have atom := atoms x (by simp)
+      rw [firstAtomic atom] at find
+      cases find
+      exact atomicTables atom check
+
+/-- Pointwise preservation for a whole literal includes the
+ordinary fallback and every instance key at every unit. -/
+theorem atomicMapTables
+    (visit : BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) w raw after v z)
+    (atoms : ∀ p ∈ pairs, Atomic p.1 ∧ Atomic p.2) :
+    z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
+  obtain ⟨_,_,_,_,loop⟩ := mapPairsRun visit.body
+  obtain ⟨base,mono⟩ := pairTables atoms loop
+  obtain ⟨ordinary,instanceEq⟩ := destinationTables visit (mapNoDestination visit.body)
+  exact ⟨ordinary.trans base,instanceEq.trans mono⟩
+
+theorem atomicSetTables
+    (visit : BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw after v z)
+    (atoms : ∀ x ∈ xs, Atomic x) :
+    z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
+  obtain ⟨ordinary,instanceEq⟩ := destinationTables visit (setNoDestination visit.body)
+  rw [ordinary,instanceEq]
+  by_cases empty : xs = []
+  · subst xs
+    have body := visit.body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at body
+    split at body
+    · cases body; exact ⟨rfl,rfl⟩
+    · cases body; exact ⟨rfl,rfl⟩
+    · contradiction
+  obtain ⟨_,_,run,_⟩ := nonemptySetRun empty visit.body
+  cases d with
+  | zero => rw [Check.sameTypeAt] at run; contradiction
+  | succ d => exact setTables atoms run
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

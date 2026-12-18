@@ -286,6 +286,33 @@ theorem atomicStatementSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   obtain ⟨leaf,fresh⟩ := items x (List.mem_of_getElem? hit)
   exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur leaf fresh)⟩
 
+/-- An expected map, even with nested types, leaves all previously
+absent operand destinations absent through the whole visit. -/
+theorem expectedMapWithoutDestination {c : Cx} {d : Nat} {sp pos : Span}
+    {before mid z : Check.St} {raw v : Check.V} {pairs : List (SExpr × SExpr)}
+    {k t : Check.Ty}
+    (visit : BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) (some (.map k t)) raw mid v z)
+    (atoms : ∀ p ∈ pairs, Atomic p.1 ∧ Atomic p.2)
+    (fresh : ({ c with st := before } : Cx).wantAtRec c.unit pos = none) :
+    ({ c with st := z } : Cx).wantAtRec c.unit pos = none := by
+  obtain ⟨ordinary,mono⟩ := atomicMapTables visit atoms
+  simpa only [Cx.wantAtRec,ordinary,mono] using fresh
+
+/-- A missing instance key alone does not establish absence. An
+ordinary destination from before a set visit remains visible. -/
+theorem setKeepsFallback {c : Cx} {d : Nat} {sp pos : Span}
+    {before mid z : Check.St} {raw v : Check.V} {xs : List SExpr}
+    {w : Option Check.Ty} {t : Check.Ty}
+    (visit : BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw mid v z)
+    (atoms : ∀ x ∈ xs, Atomic x)
+    (miss : before.monoWant.get? (c.key,c.unit,pos.lo,pos.hi) = none)
+    (fallback : before.wantAt.get? (c.unit,pos.lo,pos.hi) = some t) :
+    ({ c with st := z } : Cx).wantAtRec c.unit pos = some t := by
+  obtain ⟨ordinary,mono⟩ := atomicSetTables visit atoms
+  change (z.monoWant.get? _).orElse (fun _ => z.wantAt.get? _) = some t
+  rw [ordinary,mono,miss,fallback]
+  rfl
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1678,6 +1705,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
     ``setChildrenAtVisit, ``atomicStatementSet,
     ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,
     ``entryWritesAtVisit, ``inferredMapEntries,

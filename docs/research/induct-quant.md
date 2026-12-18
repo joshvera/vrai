@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 43, coercion tables across literal checks
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves `mapNoDestination` and `setNoDestination` for arbitrary
+children. The outer checks add no coercion after the body. In a
+scalar literal collection, `atomicMapTables` and `atomicSetTables`
+also cover the entire body, including pivot selection and reuse.
+Both the ordinary and instance tables equal their input tables.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+preserve absence for an expected map and preserve a prior ordinary
+destination when an instance lookup misses. The audits cover 290
+local results and four integration results. Actual absence before
+entry, protection after the visit, and computed child effects still
+need proofs. Type-slot survival by itself does not provide these.
+
 ## Checkpoint 42, specialize set children
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
