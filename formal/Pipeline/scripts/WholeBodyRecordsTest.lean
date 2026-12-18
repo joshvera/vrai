@@ -13,6 +13,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordPayloads
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueues
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeFuel
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -62,6 +63,24 @@ example (s : Span) (body : SExpr) (name : String) (fields : List PatternField) :
     ctorArm name fields 1 arms = .error exhausted ∧
       ctorArm name fields 2 arms = .ok ([],body) := by
   exact ⟨rfl,rfl⟩
+
+-- Both the first arm and the first alternative miss B. The nested
+-- wildcard has no fuel left. Neither later wildcard can win.
+example (s inner arm : Span) (left right : SExpr) :
+    let a := _root_.Surface.Pattern.mk (.path ⟨[⟨"A",s⟩],s⟩) s
+    let leaf := _root_.Surface.Pattern.mk .wild inner
+    let nested := _root_.Surface.Pattern.mk (.or [leaf]) s
+    let xs : Arms := [.mk a left s, .mk (.mk (.or [a,nested,.mk .wild s]) s) right arm,
+      .mk (.mk .wild s) left s]
+    SpentArm "B" [] 2 xs leaf right arm ∧ ctorArm "B" [] 2 xs = .error exhausted ∧
+      ctorArm "B" [] 3 xs = .ok ([],right) := by
+  intro a leaf nested xs
+  have site : SpentArm "B" [] 2 xs leaf right arm := by
+    refine ⟨[.mk a left s],.mk (.or [a,nested,.mk .wild s]) s,[.mk (.mk .wild s) left s],
+      rfl,?_,.alt (pre := [a]) (q := nested) (rest := [.mk .wild s]) ?_
+        (.alt (pre := []) (q := leaf) (rest := []) (by simp) .here)⟩
+    all_goals intro x mem; cases List.mem_singleton.mp mem; rfl
+  exact ⟨site,spentArm.mpr ⟨_,_,_,site⟩,rfl⟩
 
 -- An ordinary refusal in an earlier alternative stops this probe,
 -- even if later alternatives and arms would supply a body.
@@ -222,6 +241,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueRuns.layout, ``valueArmLayout,
     ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,
     ``selectedLeaf, ``valueSelected,
+    ``ArmLeaf.origin, ``ArmLeaf.valueBranch, ``spentArm, ``SpentArm.leaf,
+    ``FirstRefusal.spent, ``ValueRefusal.spent,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

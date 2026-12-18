@@ -58,6 +58,14 @@ private theorem sourceBranches
   subst t
   exact .source index expr rfl picked runs row prior enter pattern child lay
 
+theorem ArmLeaf.valueBranch {arm : _root_.Surface.Arm} (leaf : ArmLeaf xs arm)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after n Γ c τ)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t) :
+    ValueBranch st d b e xs want t τ arm := by
+  induction leaf with
+  | source mem => exact sourceBranches visit recorded _ mem
+  | expand _ member ih => exact .expand ih member
+
 /-- The successful constructor probe selects a checked value branch,
 even when inference visited the arm out of order. -/
 theorem valueSelected {name fields fuel binds body}
@@ -68,12 +76,7 @@ theorem valueSelected {name fields fuel binds body}
       CheckedHead d t p ∧ (∀ ps sp, p ≠ Pattern.mk (.or ps) sp) ∧
       patBinds name fields k p = some (.ok binds) := by
   obtain ⟨q,pos,k,le,leaf,single,chosen⟩ := selectedLeaf hit
-  have toBranch : ∀ {arm}, ArmLeaf xs arm → ValueBranch st d b e xs want t τ arm := by
-    intro arm h
-    induction h with
-    | source mem => exact sourceBranches visit recorded _ mem
-    | expand _ member ih => exact .expand ih member
-  have branch := toBranch leaf
+  have branch := leaf.valueBranch visit recorded
   exact ⟨q,pos,k,le,branch,branch.checked,single,chosen⟩
 
 /-- Record the fuel at each queue reached from the original arms.

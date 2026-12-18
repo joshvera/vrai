@@ -517,6 +517,13 @@ theorem selectedLeaf (hit : ctorArm name fields fuel src = .ok (binds,body)) :
   obtain ⟨q,k,le,origin,single,chosen⟩ := probeOrigin (.source mem) test
   exact ⟨q,pos,k,le,origin,single,chosen⟩
 
+theorem ArmLeaf.origin {seen : List IPat} {arm : _root_.Surface.Arm}
+    (leaf : ArmLeaf src arm) (runs : ArmRuns d t state s b seen src z) :
+    Origin d t state b src arm := by
+  induction leaf with
+  | source mem => exact runs.origins _ mem
+  | expand _ member ih => exact .expand ih member
+
 /-- The body and projected bindings both come from a checked arm.
 Keep its origin for the branch induction, even when its successful
 probe was inside several or-patterns. -/
@@ -525,12 +532,7 @@ theorem ArmRuns.selected {seen : List IPat} (runs : ArmRuns d t state s b seen s
     ∃ p pos k, k ≤ fuel ∧ Origin d t state b src (.mk p body pos) ∧ CheckedHead d t p ∧
       (∀ xs sp, p ≠ Pattern.mk (.or xs) sp) ∧ patBinds name fields k p = some (.ok binds) := by
   obtain ⟨q,pos,k,le,leaf,single,chosen⟩ := selectedLeaf hit
-  have toOrigin : ∀ {arm}, ArmLeaf src arm → Origin d t state b src arm := by
-    intro arm h
-    induction h with
-    | source mem => exact runs.origins _ mem
-    | expand _ member ih => exact .expand ih member
-  have origin := toOrigin leaf
+  have origin := leaf.origin runs
   exact ⟨q,pos,k,le,origin,Origin.checked origin,single,chosen⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

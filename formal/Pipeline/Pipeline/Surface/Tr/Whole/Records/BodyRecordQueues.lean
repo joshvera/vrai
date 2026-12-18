@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeFuel
 
 /-! F0019, #440. Ordered arm translation at a checked match.
 The checker visits every source branch. The translator only needs
@@ -165,8 +165,8 @@ theorem orderedStepMatch {v : V} {a : Tm Φ Γ σ}
 open Families.Matching (Constructor)
 
 /-- Ordered fallback uses the original queue, and only after an
-ordinary refusal. Keep the first failed flat probe even when it
-exhausts its budget, so that its source can be located separately. -/
+ordinary refusal. An exhausted probe identifies the checked pattern
+where the flat search ran out of fuel. -/
 theorem flatStepMatch {v : V} {a : Tm Φ Γ σ} {cs : List Constructor}
     (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
@@ -201,7 +201,7 @@ theorem flatStepMatch {v : V} {a : Tm Φ Γ σ} {cs : List Constructor}
     (∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result) ∨
     ∃ pts msg, c.payloadTys v.ty = .ok pts ∧
       FirstRefusal (Γ.extend c.matchVar σ) c alg out n xs pts cs msg ∧
-      (msg = exhausted ∨ (msg ≠ exhausted ∧
+      ((msg = exhausted ∧ ∃ loc, StepSpent c n xs cs d v.ty rs.state u loc) ∨ (msg ≠ exhausted ∧
         ∃ loc tag, QueueLimit c e.sp c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n xs loc tag)) := by
   obtain ⟨_,_,check,runs⟩ := stepMatch selected reached
   rw [expr] at check
@@ -231,7 +231,10 @@ theorem flatStepMatch {v : V} {a : Tm Φ Γ σ} {cs : List Constructor}
   · intro pts' same msg failed
     rw [types] at same
     cases same
-    have paid : msg ≠ exhausted := fun eq => no (.inr ⟨pts,msg,types,failed,.inl eq⟩)
+    have paid : msg ≠ exhausted := by
+      intro eq
+      subst msg
+      exact no (.inr ⟨pts,exhausted,types,failed,.inl ⟨rfl,failed.spent runs⟩⟩)
     refine ⟨paid,?_⟩
     rcases stepQueue selected reached expr layout
         (fun path single => retry types failed paid path path.budget single) with plans | limit
