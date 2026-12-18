@@ -589,6 +589,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``resultAt, ``ValuePath.index,
     ``ValuePath.scanned, ``ValuePath.matchScan,
     ``expectedValueStart,
+    ``tupleElementRun, ``firstFieldRun,
     ``ValueSlot.here, ``ValueSlot.scrutinee, ``ValueSlot.field, ``ValueSlot.component, ``ValueSlot.element, ``ValueSlot.firstField,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,

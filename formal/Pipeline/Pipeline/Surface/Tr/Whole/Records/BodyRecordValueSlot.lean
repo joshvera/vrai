@@ -144,6 +144,30 @@ private theorem otherComponents {ps : List (SExpr × Option Check.Ty)}
   exact (step d).exprAt _ _ (child.expr (fun _ =>
     apart.each (fun _ => growsVisit) p.1 (List.mem_map_of_mem mem)))
 
+theorem tupleElementRun {val : V} {y : St} {xs : List SExpr} {a : Option Check.Ty} {vs : List V}
+    {pre rest : List (SExpr × Option Check.Ty)}
+    (position : componentChecks xs w = pre ++ (e,a)::rest)
+    (earlier : (pre.mapM fun p => Check.exprAt d p.1 p.2).run b = .ok (vs,z))
+    (run : (Check.exprBodyAt (d+1) (.mk (.tuple xs) s) w).run b = .ok (val,y)) :
+    ∃ v m tail, (Check.exprAt d e a).run z = .ok (v,m) ∧
+      (rest.mapM fun p => Check.exprAt d p.1 p.2).run m = .ok (tail,y) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  obtain ⟨vals,_,loop,last⟩ := bindRun run
+  cases last
+  change ((componentChecks xs w).mapM fun p => Check.exprAt d p.1 p.2).run b = _ at loop
+  rw [position,List.mapM_append] at loop
+  obtain ⟨_,_,first,after⟩ := bindRun loop
+  rw [earlier] at first
+  cases first
+  obtain ⟨_,_,check,finish⟩ := bindRun after
+  cases finish
+  rw [List.mapM_cons] at check
+  obtain ⟨_,_,expr,more⟩ := bindRun check
+  obtain ⟨_,_,tail,done⟩ := bindRun more
+  cases done
+  exact ⟨_,_,_,expr,tail⟩
+
 theorem ValueSlot.element {xs : List SExpr} {a : Option Check.Ty} {vs : List V}
     {pre rest : List (SExpr × Option Check.Ty)}
     (slot : ValueSlot x u d z e a)
@@ -177,22 +201,8 @@ theorem ValueSlot.element {xs : List SExpr} {a : Option Check.Ty} {vs : List V}
     fun flag r => BodyHistory.Pass.listMap fun p _ =>
       (BodyHistory.Pass.step d).exprAt _ _ flag r
   have record := (effects.run (b := true) earlier).record.trans active
-  rw [Check.exprBodyAt.eq_def] at run
-  dsimp only [Expr.k] at run
-  obtain ⟨vals,_,loop,last⟩ := bindRun run
-  cases last
-  change ((componentChecks xs w).mapM fun p => Check.exprAt d p.1 p.2).run b = _ at loop
-  rw [position,List.mapM_append] at loop
-  obtain ⟨_,_,first,after⟩ := bindRun loop
-  rw [earlier] at first
-  cases first
-  obtain ⟨_,_,check,finish⟩ := bindRun after
-  cases finish
-  rw [List.mapM_cons] at check
-  obtain ⟨_,_,expr,more⟩ := bindRun check
+  obtain ⟨_,_,_,expr,tail⟩ := tupleElementRun position earlier run
   obtain ⟨h,saved⟩ := slot.protect start record one expr
-  obtain ⟨_,_,tail,done⟩ := bindRun more
-  cases done
   exact ⟨(otherComponents later h tail).1,saved⟩
 
 private def rowSites (n : Nat) : Ident × Option Expr → Collect
@@ -204,42 +214,21 @@ private theorem rowGrowth {sp : Span} : ∀ row, Grows sp (rowSites n row) := by
   · exact Grows.seq growsAdd growsAdd
   · exact growsVisit
 
-theorem ValueSlot.firstField {owner : _root_.Surface.Path} {f : Ident}
+theorem firstFieldRun {val : V} {y : St} {owner : _root_.Surface.Path} {f : Ident}
     {fs : List (Ident × Option SExpr)} {id : Nat} {name : String}
     {decls : List Check.Field} {field : Check.Field}
-    (slot : ValueSlot x u d b e (some field.ty))
     (record : b.types[id]? = some ⟨name,.struct decls⟩)
     (resolved :
       (∃ x, owner.segments = [x] ∧ x.text = "Self" ∧ b.body.owner = some (.def_ id)) ∨
       (∃ u x, (Check.scopedPath owner).run b = .ok ((u,[x]),b) ∧
         x.text ≠ "Self" ∧ b.genericStructs.contains (b.units[u]!.pre ++ x.text) = false ∧
         b.names.get? (b.units[u]!.pre ++ x.text) = some (.def_ id)))
-    (lookup : decls.find? (·.name == f.text) = some field) :
-    ValueSlot x u (d+4) b (.mk (.struct owner [] ((f,some e)::fs) none) s) w := by
-  refine enclose (d := d+2) (sites := fun n => do
-    add .resolution owner.span
-    visit n (.expr e)
-    fs.forM (rowSites n)) ?_ (fun n =>
-      Cost.seq growsAdd (Cost.seq (slot.cost n) (growsList rowGrowth))) ?_
-  · intro n
-    rw [visit.eq_def]
-    dsimp only
-    rw [loop (g := rowSites n) (by rintro ⟨i,_|a⟩ <;> simp only [rowSites,bind_assoc])]
-    simp only [show List.forM ([] : List TypeExpr) (fun t => visit n (.ty t)) =
-        (pure () : Collect) from rfl, pure_bind,
-      show Option.forM (none : Option SExpr) (fun a => visit n (.expr a)) =
-        (pure () : Collect) from rfl,
-      show ∀ p : Collect, (do p; pure ()) = p from fun p => bind_pure p]
-    rfl
-  intro mode n v y k initial active room run
-  have after := (room.split growsAdd (Cost.seq (slot.cost n) (growsList rowGrowth))).2
-  obtain ⟨one,rest⟩ := after.split (slot.cost n) (growsList rowGrowth)
-  have good : Good (save k u) fs := by
-    rintro ⟨i,value⟩ mem
-    refine ⟨trivial,?_⟩
-    rintro a rfl
-    exact child.expr (d := n) (fun _ =>
-      (rest.none (growsList rowGrowth)).each rowGrowth _ mem)
+    (lookup : decls.find? (·.name == f.text) = some field)
+    (run : (Check.exprBodyAt (d+2) (.mk (.struct owner [] ((f,some e)::fs) none) s) w).run b =
+      .ok (val,y)) :
+    ∃ v m, ∃ rest : M V, (Check.exprAt d e (some field.ty)).run b = .ok (v,m) ∧
+      rest.run m = .ok (val,y) ∧ BodyHistory.Pass.Safe rest ∧
+      ∀ {k : Focus}, Good k fs → BodyHistory.Slots.Safe k rest := by
   have defn : (Check.defOf id).run b = .ok (⟨name,.struct decls⟩,b) := by
     obtain ⟨lt,eq⟩ := Array.getElem?_eq_some_iff.mp record
     change Except.ok (b.types[id]!,b) = _
@@ -280,9 +269,51 @@ theorem ValueSlot.firstField {owner : _root_.Surface.Path} {f : Ident}
     rw [List.forIn_cons,lookup] at body
     simp only [List.contains_nil,Bool.false_eq_true,↓reduceIte,pure_bind,bind_assoc] at body
     obtain ⟨_,_,expr,tail⟩ := bindRun body
-    obtain ⟨h,saved⟩ := slot.protect initial active one expr
-    refine ⟨keepTail h tail ?_,saved⟩
+    refine ⟨_,_,_,expr,tail,?_,?_⟩
+    · have _ih := BodyHistory.Pass.step d
+      checker_effect
+    intro k good
     have _ih := step d
     checker_slots
+
+theorem ValueSlot.firstField {owner : _root_.Surface.Path} {f : Ident}
+    {fs : List (Ident × Option SExpr)} {id : Nat} {name : String}
+    {decls : List Check.Field} {field : Check.Field}
+    (slot : ValueSlot x u d b e (some field.ty))
+    (record : b.types[id]? = some ⟨name,.struct decls⟩)
+    (resolved :
+      (∃ x, owner.segments = [x] ∧ x.text = "Self" ∧ b.body.owner = some (.def_ id)) ∨
+      (∃ u x, (Check.scopedPath owner).run b = .ok ((u,[x]),b) ∧
+        x.text ≠ "Self" ∧ b.genericStructs.contains (b.units[u]!.pre ++ x.text) = false ∧
+        b.names.get? (b.units[u]!.pre ++ x.text) = some (.def_ id)))
+    (lookup : decls.find? (·.name == f.text) = some field) :
+    ValueSlot x u (d+4) b (.mk (.struct owner [] ((f,some e)::fs) none) s) w := by
+  refine enclose (d := d+2) (sites := fun n => do
+    add .resolution owner.span
+    visit n (.expr e)
+    fs.forM (rowSites n)) ?_ (fun n =>
+      Cost.seq growsAdd (Cost.seq (slot.cost n) (growsList rowGrowth))) ?_
+  · intro n
+    rw [visit.eq_def]
+    dsimp only
+    rw [loop (g := rowSites n) (by rintro ⟨i,_|a⟩ <;> simp only [rowSites,bind_assoc])]
+    simp only [show List.forM ([] : List TypeExpr) (fun t => visit n (.ty t)) =
+        (pure () : Collect) from rfl, pure_bind,
+      show Option.forM (none : Option SExpr) (fun a => visit n (.expr a)) =
+        (pure () : Collect) from rfl,
+      show ∀ p : Collect, (do p; pure ()) = p from fun p => bind_pure p]
+    rfl
+  intro mode n v y k initial active room run
+  have after := (room.split growsAdd (Cost.seq (slot.cost n) (growsList rowGrowth))).2
+  obtain ⟨one,rest⟩ := after.split (slot.cost n) (growsList rowGrowth)
+  have good : Good (save k u) fs := by
+    rintro ⟨i,value⟩ mem
+    refine ⟨trivial,?_⟩
+    rintro a rfl
+    exact child.expr (d := n) (fun _ =>
+      (rest.none (growsList rowGrowth)).each rowGrowth _ mem)
+  obtain ⟨_,_,_,expr,tail,_,safe⟩ := firstFieldRun record resolved lookup run
+  obtain ⟨h,saved⟩ := slot.protect initial active one expr
+  exact ⟨keepTail h tail (safe good),saved⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
