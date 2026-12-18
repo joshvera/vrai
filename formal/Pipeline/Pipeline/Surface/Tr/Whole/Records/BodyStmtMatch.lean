@@ -46,6 +46,13 @@ theorem StmtReached.rhsIndices {rs : BodyLimits.RequestRoots st} {step p ann xs 
     obtain ⟨le,post,_⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) pre probe
     exact ⟨post,Index.Bound.more le dest⟩
 
+theorem StmtReached.matchScope {rs : BodyLimits.RequestRoots st} {step xs tail}
+    (here : StmtReached rs step d b xs tail n Γ c) : BodyExpr.MatchScope c := by
+  obtain ⟨ms,flat⟩ := here.path.matchFresh
+  refine ⟨here.frame.active,here.path.separate,here.path.spare,?_,?_,flat⟩
+  · intro eq; exact ms (by simp [Cx.live,eq])
+  · intro x mem; exact ms (by simp [Cx.live]; exact .inl ⟨x,mem⟩)
+
 namespace MatchRhs
 
 /-- Every source arm was checked, including arms visited before their
@@ -294,7 +301,8 @@ The arm translation can use both the actual schedule and the recorded
 windows in source order, even for a context-dependent first arm. -/
 def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) (s : Span) (w : Option Check.Ty) (τ : Ty) : Prop :=
-  ∀ {q : ScanCx} {y a r m σ}, BodyExpr.Frame c.st b Γ c →
+  ∀ {q : ScanCx} {y a r m σ}, BodyExpr.MatchScope c → BodyExpr.Frame c.st b Γ c →
+    BodyExpr.Frame c.st a Γ c →
     (Check.exprAt d x none).run b = .ok (y,a) →
     BodyExpr.ArmSchedule d arms y.ty s a w r m →
     q.toCx = scanCx { c with met := none } →
@@ -305,7 +313,7 @@ def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
        (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
        Branches q Γ c y.ty σ τ (n-2) arms x.sp)
 
-theorem rhsMatch (fresh : c.met = none)
+theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
@@ -342,7 +350,10 @@ theorem rhsMatch (fresh : c.met = none)
     obtain ⟨ρ,layout⟩ := BodyExpr.siteLayout site typed
     have checked : c.checkTy x.sp = .ok y.ty := by rw [Cx.checkTy,read]; rfl
     have all : ArmVisits c b m x s arms := visits eq run body frame (tables.body run body) valid slots
-    obtain ⟨term,child,branches⟩ := children caller first schedule scanner pass layout
+    have marked : BodyExpr.MatchScope { c with met := mark } :=
+      ⟨scope.active,scope.separate,scope.spare,scope.self,scope.locals,scope.flat⟩
+    have after := caller.transport (BodyExpr.exprPreserves first)
+    obtain ⟨term,child,branches⟩ := children marked caller after first schedule scanner pass layout
     have work := branches all plan
     rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at child plan
     have armsOk := dispatch (term := term) scanner tables.visible layout plan work

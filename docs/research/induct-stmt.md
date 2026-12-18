@@ -581,6 +581,11 @@ under all earlier bindings. This leaves only `trAt` for a selected flat
 body. The gate reads the second field before the first, binds a source
 variable named `p`, and checks that the resulting term evaluates to 42.
 
+`StmtReached.matchScope` derives freshness for both dispatch paths
+from the statement path. The ordered scrutinee uses `ms` and the flat
+chain uses `m`, `ignore` and `p`. Checking the scrutinee preserves the
+caller's scope through the arm schedule, including a conversion retry.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

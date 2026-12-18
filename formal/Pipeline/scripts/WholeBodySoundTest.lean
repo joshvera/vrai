@@ -1449,6 +1449,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Probe.pattern, ``BodyStmt.MatchRhs.Probe.arm,
   ``BodyStmt.MatchRhs.flatChain,
   ``BodyStmt.MatchRhs.Probe.bound, ``BodyStmt.MatchRhs.projections,
+  ``BodyStmt.StmtPath.matchFresh, ``BodyStmt.StmtReached.matchScope,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

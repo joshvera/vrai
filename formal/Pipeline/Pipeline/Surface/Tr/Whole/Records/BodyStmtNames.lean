@@ -516,4 +516,25 @@ theorem StmtPath.entryFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step 
     simp only [generated,String.toList_append] at first
     cases first
 
+/-- Ordered matching saves the scrutinee under ms. Flat matching
+uses m for a sum suffix and p or ignore for the payload. -/
+theorem StmtPath.matchFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) :
+    c.temp "ms" ∉ c.live ∧ ∀ role ∈ ["m","ignore","p"], generated role ∉ c.live := by
+  constructor
+  · apply path.unusedRole
+    all_goals
+      intro post eq
+      have first := congrArg (fun v : String => v.toList[1]?) eq
+      simp only [generated,String.toList_append] at first
+      cases first
+  · intro role mem
+    apply path.unusedRole
+    all_goals
+      intro post eq
+      have first := congrArg (fun v : String => v.toList[1]?) eq
+      simp only [generated,String.toList_append] at first
+      simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+      rcases mem with rfl | rfl | rfl <;> cases first
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
