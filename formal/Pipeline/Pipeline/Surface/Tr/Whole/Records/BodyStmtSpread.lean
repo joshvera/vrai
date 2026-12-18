@@ -81,13 +81,47 @@ theorem nominalRead {raw mid}
 open BodyLimits (Scanned AtTypeScan)
 open Front (lay layDepth)
 
+/-- A nonempty set literal has a set type and cannot check as the
+nominal spread base. An empty set uses ordinary translation even at
+a set-of-bits layout. A one-field record can have such a layout. -/
+theorem baseAt {y k τ}
+    (run : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,u))
+    (value : ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩) :
+    ∃ a, trAt (k+1) .empty Γ c τ x = .ok a := by
+  by_cases set : ∃ es, x.k = .set es
+  case neg => exact (BodyExpr.readyOfValue set value).2
+  obtain ⟨kind,s⟩ := x
+  obtain ⟨es,eq⟩ := set
+  change kind = .set es at eq
+  subst kind
+  cases es with
+  | nil =>
+    obtain ⟨a,ok⟩ := value
+    simp only [trAt.eq_def]
+    split
+    · rename_i h; cases h
+    · rename_i h; cases h
+    · rename_i h; cases h; simp [ok,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+    · simp [ok,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  | cons =>
+    obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    have ty := nominal (trace.accepts _ rfl)
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨_,_,_,setTy,_⟩ := BodyExpr.setRun body
+      rw [ty] at setTy
+      contradiction
+
 /-- Only the recursive translation remains for the base. In particular,
 the caller must supply the successful value scan at the smaller fuel. -/
 def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) : Prop :=
   ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
     (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) →
     Scanned 999 (scanCx c) k (.value x) →
-    lay c.st layDepth y.ty = some τ → ∃ a, trAt (k+1) .empty Γ c τ x = .ok a
+    TypeWrite.Survives c u x.sp → c.tyAtRec c.unit x.sp = some (.def_ id) →
+    lay c.st layDepth y.ty = some τ → ∃ a, tr k .empty Γ c x = .ok ⟨τ,a⟩
 
 theorem baseTerm {y k τ}
     (frame : BodyExpr.Frame c.st m Γ c)
@@ -105,7 +139,8 @@ theorem baseTerm {y k τ}
   have regular : BodyLimits.Failure.immediate q x = false := by
     simp only [BodyLimits.Failure.immediate,caller,found]
   rw [BodyLimits.Failure.expectedSucc,regular] at passed
-  exact child frame run ((job _ _ _).mp passed) (trace.expectedLayout.trans layout)
+  exact baseAt run (child frame run ((job _ _ _).mp passed) slot read
+    (trace.expectedLayout.trans layout))
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :

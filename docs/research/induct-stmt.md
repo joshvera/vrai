@@ -796,7 +796,12 @@ scan supplies the conversion for that source and declaration. The gate
 checks tuple widening without a conversion marker and narrowing with
 one. `Overrides` now asks only for smaller value translations, with
 both the ordinary and expected-type results in `BodyExpr.Ready`.
-The spread base still requires a recursive translation.
+
+`baseAt` derives the expected-type translation of a spread base from
+its ordinary translation. A nonempty set cannot check against a nominal
+owner. An empty set can, and uses ordinary translation even if a single
+field gives the record a set-of-bits layout. The gate checks both cases.
+The ordinary translation of the smaller base remains recursive.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

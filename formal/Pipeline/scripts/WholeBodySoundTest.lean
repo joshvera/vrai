@@ -1630,6 +1630,17 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
         TypedTLA.evalM elabCfg .empty val term.tm.e
       | throw <| IO.userError "nested Nat field changed its tuple components"
   IO.println "Checked named tuple fields with and without a recorded Nat conversion"
+  let bucket := { seed with
+    types := #[⟨"Bucket",.struct [⟨"items",.set (.bv false 8)⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Bucket" (.def_ 0) }
+  let spread := fun items => _root_.Surface.Expr.mk
+    (.struct (name "Bucket" ⟨2310,2316⟩) [] []
+      (some (.mk (.set items) ⟨2320,2326⟩))) ⟨2310,2327⟩
+  checkTyped (spread []) none (.set []) (start := bucket)
+  let .error _ := (Check.exprAt 32 (spread [.mk (.bitVec "1u8") ⟨2321,2324⟩]) none).run bucket
+    | throw <| IO.userError "nonempty set checked as the nominal spread base"
+  IO.println "Checked empty and nonempty set syntax at a one-field nominal spread base"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1883,6 +1894,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.fieldSlots,
   ``BodyStmt.Braces.immediateField,
   ``BodyStmt.Braces.nestedField,
+  ``BodyStmt.Braces.baseAt,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
