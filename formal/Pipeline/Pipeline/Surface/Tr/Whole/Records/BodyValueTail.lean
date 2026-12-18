@@ -27,17 +27,20 @@ private theorem noElse {c t want}
     obtain ⟨_,_,first,_⟩ := bindRun loop
     contradiction
 
-theorem NonValue.impossible {kind want} (form : NonValue kind)
-    (run : (Check.exprAt d (.mk kind sp) want).run b = .ok (v,z)) : False := by
-  obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
-  have body := trace.body
-  cases i with
+theorem NonValue.bodyImpossible {kind want} (form : NonValue kind)
+    (body : (Check.exprBodyAt d (.mk kind sp) want).run b = .ok (v,z)) : False := by
+  cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
     rw [Check.exprBodyAt.eq_def] at body
     cases form <;> try contradiction
     case any bs _ => cases bs <;> contradiction
     exact noElse body
+
+theorem NonValue.impossible {kind want} (form : NonValue kind)
+    (run : (Check.exprAt d (.mk kind sp) want).run b = .ok (v,z)) : False := by
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+  exact form.bodyImpossible trace.body
 
 namespace TailSlot
 
@@ -65,7 +68,7 @@ theorem result {act out} (plain : act = true → directValue e.k = true)
 end TailSlot
 
 structure CheckedValue (c : ScanCx) (e : Expr) : Prop where
-  checked : ∃ d b w v z, (Check.exprAt d e w).run b = .ok (v,z)
+  checked : ∃ d b w v z, (Check.exprBodyAt d e w).run b = .ok (v,z)
   recorded : ∃ t, BodyLimits.typed c e.sp = some t
 
 theorem RecordedSuffix.checkedValue {g m} {c : ScanCx} {f : FnItem}
@@ -78,13 +81,14 @@ theorem RecordedSuffix.checkedValue {g m} {c : ScanCx} {f : FnItem}
   obtain ⟨record,stable,_⟩ := keep site
   have active := (((Pass.step depth).exprAt _ _).run (b := true) run).record.symm.trans record
   obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
-  exact ⟨⟨_,_,_,_,_,run⟩,_,hit⟩
+  obtain ⟨_,_,_,_,t⟩ := BodyExpr.traceExpr run
+  exact ⟨⟨_,_,_,_,_,t.body⟩,_,hit⟩
 
 variable {c : ScanCx} {p : BodyLimits.Problem} {i j : Nat} {leaf : Child}
 
 theorem CheckedValue.isValue {kind} (ok : CheckedValue c (.mk kind sp)) : ¬ NonValue kind := by
   obtain ⟨_,_,_,_,_,run⟩ := ok.checked
-  exact fun form => form.impossible run
+  exact fun form => form.bodyImpossible run
 
 theorem CheckedValue.noLiteral {a : CollectionLiteral}
     (ok : CheckedValue c (.mk a.kind sp)) :

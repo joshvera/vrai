@@ -13,13 +13,6 @@ open Operand
 variable {b z : St} {e : Expr} {d : Nat} {v : V} {c : ScanCx}
   {want : Option Check.Ty}
 
-theorem InsideValue.intrinsic (run : (Check.exprInnerAt d e want).run b = .ok (v,z)) :
-    InsideValue b z e e z := by
-  refine ⟨fun n => costRoot n e,?_⟩
-  intro mode n k h active room
-  have node : State (save k z) z := atIntrinsic h ⟨rfl,rfl⟩ rfl rfl room run
-  exact ⟨node,node,d,want,b,v,active,.inr run⟩
-
 theorem Operand.intrinsicInterval (run : (Check.exprInnerAt d e want).run b = .ok (v,z))
     (expect : Index.Good (Index.extent b) want) : Interval b z e := by
   refine ⟨((Pass.step d).exprInnerAt _ _).progress run,fun h => ?_,fun good h => ?_⟩
@@ -27,29 +20,17 @@ theorem Operand.intrinsicInterval (run : (Check.exprInnerAt d e want).run b = .o
   · exact ((Slots.step d).exprInnerAt _ _ good h run).1
 
 theorem Operand.Region.intrinsic (reg : Region c b z e true)
-    (run : (Check.exprInnerAt d e want).run b = .ok (v,z)) :
-    BodyLimits.typed c e.sp = some v.ty ∧
-    ∃ i a, d = i+1 ∧ (Check.exprBodyAt i e want).run b = .ok (v,a) ∧ Region c b a e false := by
+    (run : (Check.exprInnerAt d e want).run b = .ok (v,z))
+    (good : Index.Good (Index.extent b) want) :
+    ValueRecording c e ∧ BodyLimits.typed c e.sp = some v.ty := by
   cases d with
   | zero => rw [Check.exprInnerAt] at run; contradiction
   | succ d =>
-    obtain ⟨a,body⟩ := BodyExpr.innerRun run
+    obtain ⟨_,body⟩ := BodyExpr.innerRun run
     have snap := reg.keep (.intrinsic run) (by simp)
-    have post : Pass.During a z := by
-      have h := run
-      rw [Check.exprInnerAt.eq_def] at h
-      dsimp -zeta only at h
-      obtain ⟨_,_,hit,rest⟩ := bindRun h
-      rw [body] at hit
-      cases hit
-      exact (Pass.Safe.progress (b := true) (by checker_effect) rest).during
-    refine ⟨snap.stable.2.trans (BodyStmt.TypeWrite.inner body run _ snap.active snap.stable.1),
-      _,_,rfl,body,reg.registry,reg.ready,reg.valid,reg.home,post.trans reg.tables,?_⟩
-    intro x u site proper
-    refine reg.keep ⟨site.cost,?_⟩ (by simp)
-    intro mode n k h active room
-    obtain ⟨held,node⟩ := site.protect h active room
-    exact ⟨MatchSlot.wrapInner run body held (fun _ => proper rfl n room),node⟩
+    exact ⟨⟨reg.registry,reg.ready,d,b,want,z,⟨v,.inr run⟩,reg.valid,good,reg.home,reg.tables,
+      fun site => reg.keep site (by simp)⟩,
+      snap.stable.2.trans (BodyStmt.TypeWrite.inner body run _ snap.active snap.stable.1)⟩
 
 theorem Operand.probe {l r sp} (literal : Check.literalSet r = true)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) sp) want).run b = .ok (v,z)) :
@@ -91,14 +72,12 @@ theorem Operand.probe {l r sp} (literal : Check.literalSet r = true)
 probe. Its element type becomes the literal set's expected type. -/
 theorem ValueRecording.literalMember {l r sp} (ok : ValueRecording c (.mk (.binary .in_ l r) sp))
     (literal : Check.literalSet r = true) :
-    ValueRecording c r ∧ (ValueRecording c l ∨
-      ∃ i a u x, (Check.exprBodyAt i l (some .int)).run a = .ok (x,u) ∧
-        Check.isBv x.ty = true ∧ BodyLimits.typed c l.sp = some x.ty ∧ Region c a u l false) := by
+    ValueRecording c l ∧ ValueRecording c r := by
   obtain ⟨_,_,_,_,_,body,_,reg⟩ := Region.body ok
   obtain ⟨n,a,x,first,branch⟩ := Operand.probe literal body
   have int : ∀ s, Index.Good (Index.extent s) Check.Ty.int :=
     fun _ => Index.Nominal.scalar (by trivial)
-  rcases branch with ⟨bits,_,last⟩ | ⟨_,u,w,_,left,last⟩
+  rcases branch with ⟨_,_,last⟩ | ⟨_,u,w,_,left,last⟩
   · have ty : Index.Good (Index.extent a) x.ty :=
       ((Index.step n).exprInnerAt _ _ (Index.Good.some (int _))
         (Index.Extent.refl _) reg.valid first).2.2
@@ -106,12 +85,11 @@ theorem ValueRecording.literalMember {l r sp} (ok : ValueRecording c (.mk (.bina
       Index.Good.some (Index.Nominal.set ty)
     obtain ⟨one,two⟩ := reg.split .binary
       (intrinsicInterval first (Index.Good.some (int _))) (interval last dest)
-    obtain ⟨read,_,_,_,hit,sub⟩ := one.intrinsic first
-    exact ⟨two.checked last dest,.inr ⟨_,_,_,_,hit,bits,read,sub⟩⟩
+    exact ⟨(one.intrinsic first (Index.Good.some (int _))).1,two.checked last dest⟩
   · have dest : Index.Good (Index.extent u) (some (Check.Ty.set .int)) :=
       Index.Good.some (Index.Nominal.set (int u))
     obtain ⟨one,two⟩ := reg.split .binary
       (interval left (Index.Good.some (int _))) (interval last dest)
-    exact ⟨two.checked last dest,.inl (one.checked left (Index.Good.some (int _)))⟩
+    exact ⟨one.checked left (Index.Good.some (int _)),two.checked last dest⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

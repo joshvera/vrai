@@ -1348,6 +1348,8 @@ end Bindings
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,
     ``PathVisit.afterConst, ``PathVisit.Form.committed, ``PathVisit.selected,
     ``PathVisit.Form.noClash,
+    ``NonValue.bodyImpossible, ``ValueRun.full, ``ValueRun.body, ``ValueRun.finish,
+    ``PathVisit.Form.innerWrites,
     ``PathVisit.plainWrites, ``PathVisit.genericWrites, ``PathVisit.Form.writes,
     ``Operand.interval, ``Operand.Pair.chain, ``Operand.Pair.left, ``Operand.Pair.right,
     ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
