@@ -13,8 +13,14 @@ theorem Safe.unit : Safe (Check.unit) := by
   checker_effect
 
 theorem Safe.noteRes a b : Safe (Check.noteRes a b) := by
-  unfold Check.noteRes
-  checker_effect
+  intro lock r s pre v t run
+  cases v
+  apply pre.trans
+  have frame := ResFrame.note run
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+  repeat' first | split at run | solve | cases run
+    <;> exact ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
+      .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),.same rfl rfl,frame⟩
 
 theorem Safe.notePat a b : Safe (Check.notePat a b) := by
   unfold Check.notePat

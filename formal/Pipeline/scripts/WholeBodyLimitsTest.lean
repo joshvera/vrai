@@ -57,6 +57,99 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
+-- ICR #11. Compare the key observation with the translated set and
+-- the production map draw, including the whole model.
+private def foldedGraph (keys : Expr) (decls : List Item) (methods : List FnItem)
+    (step : Bool) : Graph :=
+  let vals := Expr.mk (.set [.mk (.int 1) ⟨11042,11043⟩]) ⟨11041,11044⟩
+  let maps := Expr.mk (.call (ref "maps" 11025) [.mk none keys,.mk none vals]) ⟨11025,11045⟩
+  let pick := Expr.mk (.call (ref "one_of" 11018) [.mk none maps]) ⟨11018,11046⟩
+  let draw := Stmt.let_ (.mk (.path (path "m" 11014)) ⟨11014,11015⟩) none pick ⟨11010,11047⟩
+  let one := Expr.mk (.int 1) ⟨12011,12012⟩
+  if step then
+    graph (ty "Int" 45) (some one) decls (extra := methods)
+      (nextBody := some (.mk [draw] (.mk .selfValue ⟨12000,12004⟩) ⟨208,12016⟩))
+  else
+    let tail := Expr.mk (.struct (path "State" 12000) []
+      [(ident "x" 12008, some one)] none) ⟨12000,12014⟩
+    graph (ty "Int" 45) none decls (initBody := some (.mk [draw] tail ⟨99,12016⟩))
+
+open Pipeline.Surface.Tr in
+private def foldedKeys (label : String) (lo : Int) (hi : Expr) (incl : Bool)
+    (expected : Option Nat) (decls : List Item := []) (methods : List FnItem := []) : IO Unit := do
+  let keys := Expr.mk (.range (.mk (.int lo) ⟨11030,11031⟩) hi incl) ⟨11030,11038⟩
+  let step := !methods.isEmpty
+  let g := foldedGraph keys decls methods step
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
+  unless rs.initial.key == "State::init" && rs.next.key == "State::next" &&
+      rs.tests.isEmpty && st.effects.isEmpty do throw <| IO.userError s!"{label} unexpected requests"
+  for root in [rs.initial,rs.next] do
+    let _ ← IO.ofExcept ((entryAt st root.key).mapError (·.msg))
+  let r := if step then rs.next else rs.initial
+  let c := Cx.forCall st r.unit r.key r.fn.name.text
+  let (_,layout) ← IO.ofExcept (stateOf st)
+  let ctx := if step then c.bindState r.fn else c
+  let Γ : TypedTLA.TyEnv := if step then Pipeline.Model.selfTy layout else fun _ => none
+  let .ok ⟨.set .int,t⟩ := tr 998 .empty Γ ctx keys
+    | throw <| IO.userError s!"{label} keys did not translate"
+  let quoted := closedElems (Φ := .empty) (Γ := Γ) "maps" .int t.e
+  let observed ← match enumeration c keys with
+    | .ok (.closed n) => pure (some n)
+    | .ok (.fallback _) => pure none
+    | .error msg => throw <| IO.userError s!"{label} uncertain keys: {msg}"
+  let result := scan st
+  let act := stepActOf st layout (r.fn,r.unit,r.key) Γ step
+  let whole := trModel st
+  let count := quoted.toOption.map List.length
+  unless observed == expected && count == expected do
+    throw <| IO.userError s!"{label} expected {expected}, observed {observed}, quoted {count}, scan {repr result}"
+  match expected, result, act, whole with
+  | some n, .error ⟨.limit .bodyFuel,0,key,⟨11030,11038⟩,_⟩,
+      .error "translator: out of fuel", .error "translator: out of fuel" =>
+    unless n ≥ 998 && key == r.key do throw <| IO.userError s!"{label} wrong fuel refusal"
+  | n, .ok (), .ok _, .ok _ =>
+    unless n.getD 0 < 998 do throw <| IO.userError s!"{label} bypassed the closed draw budget"
+  | _, _, _, _ => throw <| IO.userError s!"{label} inconsistent map budget, scan {repr result}"
+
+#eval show IO Unit from do
+  let top : Int := 9223372036854775808
+  let lit (i : Int) : Expr := .mk (.int i) ⟨11036,11037⟩
+  let neg := Expr.mk (.unary .neg (lit (-top))) ⟨11035,11037⟩
+  let block := Expr.mk (.block (.mk [] (lit top) ⟨11034,11038⟩)) ⟨11034,11038⟩
+  foldedKeys "MAX" (top-1001) (lit (top-1)) false (some 1000)
+  foldedKeys "MAX+1" (top-1000) (lit top) false (some 1000)
+  foldedKeys "negated MIN" (top-1000) neg false (some 1000)
+  foldedKeys "empty block" (top-1000) block false (some 1000)
+  foldedKeys "single key" (top-1) (lit top) false (some 1)
+  foldedKeys "inclusive overflow" (top-1000) (lit top) true none
+  foldedKeys "MIN" (-top) (lit (-top)) false (some 0)
+  foldedKeys "MAX+2" (top-1) (lit (top+1)) false none
+  let add := Expr.mk (.binary .add (.mk (.int (top-1)) ⟨11032,11033⟩) (lit 1)) ⟨11032,11037⟩
+  foldedKeys "checked addition" (top-1) add false none
+  let value := Expr.mk (.int top) ⟨501,502⟩
+  let cn := Item.const ⟨ident "K" 460, ty "Int" 470, some value, ⟨450,505⟩⟩
+  foldedKeys "constant" (top-1000) (ref "K" 11034) false (some 1000) [cn]
+  let fn : FnItem := ⟨false,.fn,ident "hi" 461,none,[],ty "Int" 475,
+    .mk [] value ⟨500,505⟩,⟨458,505⟩,[]⟩
+  let call := Expr.mk (.call (ref "hi" 11033) []) ⟨11033,11037⟩
+  foldedKeys "inline" (top-1000) call false (some 1000) [.fn fn]
+  let method := { fn with
+    selfParam := some ⟨.move,466,470⟩
+    body := .mk [] (.mk (.int 1000) ⟨501,502⟩) ⟨500,505⟩ }
+  let member := Expr.mk (.method (.mk .selfValue ⟨11031,11035⟩) (ident "hi" 11036) []) ⟨11031,11038⟩
+  foldedKeys "receiver exclusive" 0 member false (some 1000) [] [method]
+  foldedKeys "receiver inclusive" 0 member true (some 1001) [] [method]
+  let inner := Expr.mk (.range (.mk (.int (top-1)) ⟨520,521⟩)
+    (.mk (.int top) ⟨524,525⟩) false) ⟨520,525⟩
+  let bind := Stmt.let_ (.mk (.path (path "r" 516)) ⟨516,517⟩) none inner ⟨512,526⟩
+  let nested := Expr.mk (.block (.mk [bind] (lit 3) ⟨510,11037⟩)) ⟨510,11037⟩
+  foldedKeys "nested exclusive range" 0 nested true (some 4)
+  let read := { method with
+    body := .mk [] (.mk (.field (.mk .selfValue ⟨501,505⟩) (ident "x" 506)) ⟨501,507⟩) ⟨500,508⟩ }
+  foldedKeys "used receiver" 0 member true none [] [read]
+  IO.println "Checked folded exclusive keys, checked overflow and unused receivers"
+
 -- ICR #9. The receiver and the lexical path can name distinct atoms.
 private def keyCall : Expr := .mk (.method (ref "a" 11030) (ident "keys" 11032) []) ⟨11030,11038⟩
 
