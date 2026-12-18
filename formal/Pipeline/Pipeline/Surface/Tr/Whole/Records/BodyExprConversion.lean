@@ -4535,6 +4535,39 @@ theorem callShadow {args t}
     | true => simpa using test
     | false => exact (depends (run.trans (optionCallRun run other test).symm)).elim
 
+/-- Once bare lookup succeeds, any option hint preserves that lookup.
+A singleton None or Some would have failed bare lookup, and the
+qualified branch uses the same alias evaluation under every option. -/
+theorem optionRehint {p : _root_.Surface.Path} {result}
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (result,a)) (elem : Check.Ty) :
+    (Check.resolveCtorAt d p (some (.option elem))).run b = .ok (result,a) := by
+  cases d with
+  | zero => rw [Check.resolveCtorAt] at pick; contradiction
+  | succ d =>
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    rw [Check.resolveCtorAt.eq_def] at pick ⊢
+    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at pick ⊢
+    generalize Check.scopedPath.go b b.cur p.segments = pair at pick ⊢
+    obtain ⟨unit,xs⟩ := pair
+    match xs with
+    | [] | _::_::_::_ => exact pick
+    | [x] =>
+      dsimp only at pick
+      split at pick
+      · obtain ⟨_,_,bad,_⟩ := bindRun pick; contradiction
+      rename_i miss
+      have both := miss
+      simp only [Bool.or_eq_true,beq_iff_eq,not_or] at both
+      simp only [StateT.run_bind,BodyStmt.Guard.variantRun,okBind,BodyStmt.Guard.variants]
+      have skip : ([⟨"None",[]⟩,⟨"Some",[⟨"0",elem⟩]⟩] : List Check.Ctor).findIdx?
+          (·.name == x.text) = none := by
+        simp [List.findIdx?_eq_none_iff,Ne.symm both.1,Ne.symm both.2]
+      simp only [skip,miss]
+      exact pick
+    | [_,_] =>
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at pick ⊢
+      split at pick <;> rename_i found <;> simp only [found,↓reduceIte] <;> exact pick
+
 /-- In the absence of a callable, a converting result requires a
 successful constructor lookup even with no option hint. This rules
 out a scoped singleton Some, including names reached via an import. -/
