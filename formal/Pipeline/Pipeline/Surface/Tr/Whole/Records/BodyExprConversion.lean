@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
 import Pipeline.Surface.Tr.Whole.Records.BodyExprAtoms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
@@ -3811,6 +3812,58 @@ theorem siblingPath {t : Check.Ty} {p : _root_.Surface.Path}
           rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
           exact optionPathRun pick other
 
+/-- Sibling checks cannot convert a collection literal at its root.
+Set and map checks already consume the hint internally. A sequence
+conversion would violate element compatibility. -/
+def CollectionLiteralKind : _root_.Surface.ExprKind → Prop
+  | .set .. | .seq .. | .map .. => True
+  | _ => False
+
+theorem collectionExit {kind t}
+    (form : CollectionLiteralKind kind)
+    (body : (Check.exprBodyAt (d+1) (.mk kind s) (some t)).run b = .ok (v,z))
+    (ok : Check.compatible v.ty t = true) :
+    Check.needsCoerce v.ty t = false := by
+  cases kind <;> try exact False.elim form
+  case set => exact BodyQuant.setNoCoerce body t rfl
+  case map => exact BodyQuant.mapNoCoerce body t rfl
+  case seq xs =>
+    rw [Check.exprBodyAt.eq_def] at body
+    cases xs with
+    | nil =>
+      simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at body
+      cases body
+      rw [Check.needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
+    | cons x xs =>
+      simp only [_root_.Surface.Expr.k,List.isEmpty_cons,Bool.false_eq_true,↓reduceIte] at body
+      obtain ⟨⟨_,ty⟩,_,_,last⟩ := BodyHistory.bindRun body
+      cases last
+      change Check.needsCoerce (.seq ty) t = false
+      change Check.compatible (.seq ty) t = true at ok
+      cases t <;> try rfl
+      rw [Check.compatible.eq_def] at ok
+      rw [Check.needsCoerce.eq_def]
+      split
+      · rfl
+      · rename_i diff
+        rw [ite_eq_right diff] at ok
+        change (Check.compatible ty _ && !Check.needsCoerce ty _) = true at ok
+        simpa [Check.narrowsToNat] using (Bool.and_eq_true_iff.mp ok).2
+
+theorem siblingCollection {t}
+    (inner : (Check.exprInnerAt d x (some t)).run b = .ok (v,z))
+    (ok : Check.compatible v.ty t = true)
+    (need : Check.needsCoerce v.ty t = true) : ¬ CollectionLiteralKind x.k := by
+  obtain ⟨kind,s⟩ := x
+  intro form
+  cases d with
+  | zero => rw [Check.exprInnerAt] at inner; contradiction
+  | succ d =>
+    obtain ⟨_,body⟩ := innerRun inner
+    cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ d => exact Bool.noConfusion (need.symm.trans (collectionExit form body ok))
+
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
 the expected visit, even when expectedV would change the recording. -/
@@ -3864,6 +3917,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
         (Check.exprBodyAt (i-2) r none).run u)
       (contextual : ¬ IgnoresHint r)
       (notPath : ∀ p pos, r ≠ .mk (.path p) pos)
+      (notCollection : ¬ CollectionLiteralKind r.k)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)
@@ -3930,7 +3984,7 @@ theorem Smaller.nonScalar {domain}
               (site.childScope (mark := q.met) (depth := q.tempDepth) input edge.interval.1)
               inner need bare
           exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-            bare contextual notPath left edge right good hit layouts)
+            bare contextual notPath (siblingCollection inner ok need) left edge right good hit layouts)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need
