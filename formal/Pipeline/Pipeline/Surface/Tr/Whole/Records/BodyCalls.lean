@@ -181,6 +181,76 @@ theorem callsRun {k : ExprKind} (form : CallForm k) :
     cases a with | mk k _ => cases k <;> rfl
   | _ => rfl
 
+private theorem lookupTargets {b : Bool} :
+    Targets c (lookup (source c) s b) := by
+  unfold lookup resolve
+  apply Targets.bind (Targets.branch Targets.stopped Targets.pure)
+  intro _
+  exact Targets.branch (Targets.branch Targets.stopped Targets.pure) Targets.pure
+
+private theorem fieldTargets : Targets c (field (source c) n x f) := by
+  unfold field
+  apply Targets.bind lookupTargets
+  intro _
+  split
+  · refine Targets.bind (Targets.ask ?_) (fun _ => invokeTargets)
+    trivial
+  exact Targets.ask trivial
+
+private theorem namedTargets : Targets c (named (source c) n s x args p) := by
+  unfold named
+  apply Targets.bind lookupTargets
+  intro _
+  split
+  · exact invokeTargets
+  · split
+    · apply Targets.bind
+      case right => exact fun _ => Targets.pure
+      apply Targets.loop
+      rintro ⟨⟨_,_⟩,_⟩ _
+      refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
+      trivial
+    exact Targets.fault
+  split <;> first | exact Targets.fault | exact Targets.ask trivial |
+    (refine Targets.bind (Targets.ask ?_) (fun _ => Targets.ask trivial); trivial)
+
+private theorem callTargets : Targets c (call (source c) n s x args) := by
+  unfold call
+  split
+  case h_3 => exact Targets.stopped
+  all_goals exact Targets.bind Targets.pure (fun _ => namedTargets)
+
+private theorem receiverTargets {b : Bool} {r : Option Check.Res} :
+    Targets c (receiver (source c) n x f args b r) := by
+  unfold receiver
+  refine Targets.bind (Targets.ask ?_) ?_
+  · trivial
+  intro _
+  split
+  · exact invokeTargets
+  apply Targets.branch
+  case' no => exact Targets.stopped
+  apply Targets.bind
+  case right => exact fun _ => Targets.pure
+  apply Targets.loop
+  rintro ⟨_,_⟩ _
+  refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
+  trivial
+
+private theorem methodTargets : Targets c (method (source c) n s x f args) := by
+  unfold method
+  apply Targets.bind lookupTargets
+  intro _
+  split
+  case' h_1 =>
+    apply Targets.branch
+    · refine Targets.bind (Targets.ask ?_) (fun _ => Targets.bind (Targets.ask ?_)
+        (fun _ => Targets.pure)) <;> trivial
+  all_goals exact receiverTargets
+
+theorem callsTargets {k : ExprKind} : Targets c (calls (source c) n s k) := by
+  cases k <;> first | exact Targets.pure | exact fieldTargets | exact callTargets | exact methodTargets
+
 end Requirements
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

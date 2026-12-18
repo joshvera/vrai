@@ -271,7 +271,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked layout depths, cycles, siblings, abstract types, widths and missing declarations' "$log"
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
-    grep -Fxq 'Verified 156 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 157 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
@@ -298,7 +298,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked field dispatch, pure recursion, installed signatures and method lookup' "$log"
     grep -Fxq 'Checked domain records, sequence cutoff, comprehension keys and quantified bodies' "$log"
     grep -Fxq 'Checked nested statement prefix fuel and missing guard records' "$log"
-    grep -Fxq 'Verified 217 body visit axiom reports' "$log"
+    grep -Fxq 'Verified 234 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked first failing predicate after duplicate requests' "$log"
     grep -Fxq 'Checked both map keys, variant payload bounds and generated check depth' "$log"
