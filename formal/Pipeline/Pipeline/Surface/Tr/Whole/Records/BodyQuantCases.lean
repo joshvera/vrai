@@ -89,6 +89,33 @@ theorem statementBoundary (path : BodyExpr.ValuePath rs c d b e w n)
     (shallow : ¬ PendingWrite d) : BodyExpr.Boundary rs c d b e w := by
   exact ((path.location.2 rfl).resolve_right (by unfold PendingWrite at shallow; omega)).1
 
+/-- At action depth the reached value belongs either to a guard or
+to an ordinary return after a missed probe. Retain the pre-probe state
+and the suffix fuel even when both sites expect the same type. -/
+theorem actionValuePath (path : BodyExpr.ValuePath rs c d b e w n)
+    (depth : d = checkDepth-2) (want : w ≠ none) :
+    (w = some .bool ∧ ∃ tail s rest Δ,
+      BodyStmt.StmtPath rs tail true (d+1) b (.require e s :: rest) (n+1) Δ c) ∨
+    (w = some rs.state ∧ BodyExpr.Ordinary e ∧ ∃ a Δ,
+      BodyStmt.StmtPath rs e true (d+1) a [] (n+1) Δ c ∧
+        (Check.actionCallAt d e).run a = .ok (none,b)) := by
+  have levels : checkDepth-1 ≠ checkDepth-2 := by decide
+  have shallow : ¬ PendingWrite d := by unfold PendingWrite; omega
+  cases ((visitPosition path).2 rfl).resolve_left shallow with
+  | root checked entry pos =>
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    have replay := BodyStmt.stateEntry history
+      (BodyHistory.recordingStartOfStable (w := history) (BodyHistory.resolvedInputStability history)) entry
+    cases pos with
+    | predicate => exact (levels depth).elim
+    | firstLet => contradiction
+    | returned body form miss => exact .inr ⟨rfl,form,_,fun _ => none,.root replay body,miss⟩
+    | guard body => exact .inl ⟨rfl,_,_,_,fun _ => none,.root replay body⟩
+  | predicate site => exact (levels ((statementDepth site.path).symm.trans depth)).elim
+  | returned site form miss => exact .inr ⟨rfl,form,_,_,site.path,miss⟩
+  | guard site => exact .inl ⟨rfl,_,_,_,_,site.path⟩
+  | guardLet => contradiction
+
 /-- At action depth a Boolean expectation identifies a guard. The
 selected action returns the model state, and predicate tails and
 nested expression visits have different checker depths. Keep the
@@ -96,24 +123,9 @@ actual translator fuel of both root and suffix guards. -/
 theorem guardPath (state : rs.state ≠ .bool) (path : BodyExpr.ValuePath rs c d b e w n)
     (depth : d = checkDepth-2) (want : w = some .bool) :
     ∃ tail s rest Δ, BodyStmt.StmtPath rs tail true (d+1) b (.require e s :: rest) (n+1) Δ c := by
-  have other : some rs.state ≠ some Check.Ty.bool := fun h => state (Option.some.inj h)
-  have levels : checkDepth-1 ≠ checkDepth-2 := by decide
-  have shallow : ¬ PendingWrite d := by unfold PendingWrite; omega
-  cases ((visitPosition path).2 rfl).resolve_left shallow with
-  | root checked entry pos =>
-    cases pos with
-    | predicate => exact (levels depth).elim
-    | firstLet => contradiction
-    | returned => exact (other want).elim
-    | guard body =>
-      obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-      have replay := BodyStmt.stateEntry history
-        (BodyHistory.recordingStartOfStable (w := history) (BodyHistory.resolvedInputStability history)) entry
-      exact ⟨_,_,_,fun _ => none,.root replay body⟩
-  | predicate site => exact (levels ((statementDepth site.path).symm.trans depth)).elim
-  | returned => exact (other want).elim
-  | guard site => exact ⟨_,_,_,_,site.path⟩
-  | guardLet => contradiction
+  rcases actionValuePath path depth (by simp [want]) with guard | returned
+  · exact guard.2
+  exact (state (Option.some.inj (returned.1.symm.trans want))).elim
 
 /-- At predicate depth, the Boolean expectation rules out the first
 let. Recover the exact value suffix, including the fuel after earlier

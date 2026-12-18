@@ -244,4 +244,19 @@ theorem guardDomainPlain {raw result Φ Γ τ Δ} {tail : SExpr} {stmt : Span}
     LiteralTree (fun p => c.wantAtRec c.unit p = none) e :=
   quantifiedDomainPlain here (fun ⦃_ _⦄ => guardPlainAt here guard) path split tree
 
+/-- A Boolean expression whose action form is checked by stepAt itself
+can only be a guard or predicate at statement depth. In particular a
+Boolean model state does not introduce an ordinary return here. -/
+theorem nonReturnReads {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs d b e (some .bool) raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+2)) (form : ¬ BodyExpr.Ordinary e) :
+    DestinationReads c b z e := by
+  by_cases depth : d+2 = checkDepth-1
+  · exact fun ⦃_ _⦄ => predicatePlainAt here depth
+  have top := here.path.depth.1
+  have lower : d+2 = checkDepth-2 := by unfold PendingWrite at shallow; omega
+  rcases actionValuePath here.path lower (by simp) with ⟨_,_,_,_,_,guard⟩ | returned
+  · exact fun ⦃_ _⦄ => guardPlainAt here guard
+  exact (form returned.2.1).elim
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

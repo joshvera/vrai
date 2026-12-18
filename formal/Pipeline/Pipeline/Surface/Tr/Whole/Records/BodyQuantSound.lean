@@ -289,6 +289,24 @@ theorem guardLiteralDomain (all : Bool) {tail : SExpr} {stmt : Span}
   exact framedLiteralDomain all here (by unfold PendingWrite; omega)
     (fun ⦃_ _⦄ => guardPlainAt here guard) enter suffix translation domain tree
 
+/-- Both all and exists have dedicated action syntax. Their reached
+Boolean value supplies its own guard or predicate schedule. -/
+theorem statementLiteralDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4))
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have read := nonReturnReads here shallow (by cases all <;> exact id)
+  exact framedLiteralDomain all here shallow read enter suffix translation domain tree
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.

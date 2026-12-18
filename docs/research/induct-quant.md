@@ -1,5 +1,18 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 188, recover the guard from the action form
+
+`actionValuePath` distinguishes a guard from a return by retaining
+the ordinary-form check and the state before the return probe.
+`nonReturnReads` rules that return out for expressions with dedicated
+action syntax. `statementLiteralDomain` now derives the destination
+and entry indices for both Boolean quantifiers at statement depth.
+
+The Boolean-state regression `booleanGuardDomain` no longer takes a
+guard path. The existing guard proof for non-Boolean states uses the
+same classification. The focused checks verified 691 quantifier and
+71 integration reports.
+
 ## Checkpoint 187, retain pattern reservations through nested visits
 
 The shared `Saved` now includes `PatternFree`. `nestedMode` uses
