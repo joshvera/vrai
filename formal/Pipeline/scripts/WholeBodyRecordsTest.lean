@@ -336,7 +336,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (read : c.resAtRec c.unit p.span = some (.ctor (.def_ id) i))
     (lookup : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,[])) :
     BodyExpr.Ready 2 Φ Γ c (.mk (.struct p args [] none) s) τ := by
-  obtain ⟨ts,fields,_,finish⟩ := here.namedLayout (Φ := Φ) selected plain ty read lookup
+  obtain ⟨_,ts,fields,_,finish⟩ := here.namedLayout (Φ := Φ) selected plain ty read lookup
   cases fields
   exact finish (k := 0) .nil
 
@@ -356,11 +356,9 @@ example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c :
     (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
     (complete : CompleteRow (cs.getD [])[i]!.fields gs)
     (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid))
-    (names : ((cs.getD [])[i]!.fields.map (·.name)).Nodup)
     (written : AllExplicit gs) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ :=
-  here.namedReady selected plain fits scan smaller ty start ctor ctors rows complete note names
-    (.inl written)
+  here.namedReady selected plain fits scan smaller ty start ctor ctors rows complete note (.inl written)
 
 -- Ordinary positional payloads are also addressable by field name.
 -- Check the actual map at declaration depth, including multi-digit keys.

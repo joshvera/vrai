@@ -554,6 +554,7 @@ theorem Visit.namedLayout {i : Nat}
     (ty : raw.ty = .def_ id)
     (recorded : c.resAtRec c.unit p.span = some (.ctor (.def_ id) i))
     (lookup : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,fs)) :
+    (fs.map (·.name)).Nodup ∧
     ∃ ts, fs.mapM (c.lay ·.ty) = .ok ts ∧ BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts ∧
       ∀ {k xs}, Families.Records.Row k c gs (Φ := Φ) (Δ := Γ) (ts := ts) none 0 fs ts xs →
         BodyExpr.Ready (k+2) Φ Γ c (.mk (.struct p args gs none) s) τ := by
@@ -572,6 +573,7 @@ theorem Visit.namedLayout {i : Nat}
         refine ⟨name,ctors,ctor,rfl,hit,?_⟩
         simpa [List.getElem?_map,hit] using lookup
   obtain ⟨name,ctors,ctor,decl,index,rfl⟩ := row
+  refine ⟨here.publications.variant decl _ (List.mem_of_getElem? index),?_⟩
   have table : c.ctorInfo (.def_ id) = .ok (BodyStmt.Guard.rows ctors) := by
     rw [Cx.ctorInfo,decl]; rfl
   have clear : c.st.opaqueTys = [] := by
@@ -612,11 +614,10 @@ theorem Visit.namedReady {u i cs}
     (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
     (complete : CompleteRow (cs.getD [])[i]!.fields gs)
     (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid))
-    (names : ((cs.getD [])[i]!.fields.map (·.name)).Nodup)
     (direct : DirectRow b (cs.getD [])[i]!.fields gs) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
   obtain ⟨read,lookup⟩ := here.namedRead selected scan ty start ctor ctors rows note
-  obtain ⟨ts,fields,slots,finish⟩ := here.namedLayout (Φ := Φ) selected plain ty read lookup
+  obtain ⟨names,ts,fields,slots,finish⟩ := here.namedLayout (Φ := Φ) selected plain ty read lookup
   obtain ⟨k,rfl,pass⟩ := namedBudget plain (here.readDef selected trivial ty) lookup scan
   have route : FieldRoute d b p args gs w id none (cs.getD [])[i]!.fields u m mid :=
     .named start ctor ctors complete note
@@ -648,7 +649,7 @@ structure StructInputs (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty
     (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid) →
     c.resAtRec c.unit p.span = some (.ctor (.def_ id) i) →
     c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) →
-    ¬ (((cs.getD [])[i]!.fields.map (·.name)).Nodup ∧ DirectRow b (cs.getD [])[i]!.fields gs) →
+    ¬ DirectRow b (cs.getD [])[i]!.fields gs →
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ
 
 theorem scannedStruct
@@ -700,10 +701,9 @@ theorem scannedStruct
   | @variant a t i u cs m _ start ctor ctors rows complete note =>
     have payload := here.namedPayload selected start ctor ctors rows note
     obtain ⟨id,rfl⟩ := here.namedOwner selected scan rfl payload
-    by_cases direct : ((cs.getD [])[i]!.fields.map (·.name)).Nodup ∧
-        DirectRow b (cs.getD [])[i]!.fields gs
+    by_cases direct : DirectRow b (cs.getD [])[i]!.fields gs
     · exact here.namedReady selected plain fits scan smaller rfl start ctor ctors rows complete
-        note direct.1 direct.2
+        note direct
     obtain ⟨read,lookup⟩ := here.namedRead selected scan rfl start ctor ctors rows note
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note read lookup direct
 

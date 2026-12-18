@@ -1730,6 +1730,14 @@ on the existing row. A control excludes a repeated label in any
 constructor selected by index from the final table. Labels may still
 repeat across different constructors.
 
+## Checkpoint 112
+
+The recorded constructor lookup identifies a specific row and index.
+`Visit.namedLayout` obtains distinct field names there from the
+recording pass. `Visit.namedReady` and the written-payload control
+no longer take a distinctness assumption. The variant branch of
+`StructInputs` now only needs cases outside `DirectRow`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
