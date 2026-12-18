@@ -836,7 +836,44 @@ theorem leafWrites {level ip} {p : _root_.Surface.Pattern} {depth binds cs} {k :
     exact ⟨z,(noBinding known run look).trans empty,.nil⟩
   all_goals rw [patBinds.eq_def] at chosen; cases chosen
 
-/-- Translate a reached flat leaf under the bindings from role
+/-- Outside intervals only at leaves reached through an actual
+checker descent and selected by the flat probe. -/
+def RouteIntervals (cx : Cx) (d : Nat) (u z : St) (t : Check.Ty)
+    (p : _root_.Surface.Pattern) (k : Check.Ctor) (binds : List (Nat × String)) : Prop :=
+  ∀ {leaf j a v fuel}, Sibling.Descent t leaf (j+3) a v d p u z →
+    (∀ ps sp, leaf ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
+    patBinds k.name (k.fields.map cx.patternField) (fuel+1) leaf = some (.ok binds) →
+    LeafIntervals cx j a v t leaf
+
+theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Check.Ctor}
+    (same : q.toCx = scanCx { c with met := none })
+    (facts : ReplayAt q.toCx u p t level)
+    (run : (Check.patternAt d p t none).run u = .ok (ip,z))
+    (empty : Sibling.locals u = []) (room : n+2 ≤ d)
+    (state : Index.State (Index.extent u) u) (input : Index.Good (Index.extent u) t)
+    (retained : ∀ id, t = .def_ id → c.st.types[id]? = z.types[id]?)
+    (names : ConstructorNames c.st t) (table : c.ctorInfo t = .ok cs)
+    (member : (k.name,k.fields) ∈ cs) (flat : flatPattern c t p = true)
+    (found : patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds))
+    (intervals : RouteIntervals q.toCx d u z t p k binds) :
+    ∃ m, BodyExpr.FieldWrites k.fields binds u m ∧ BodyExpr.Exports m z := by
+  obtain ⟨leaf,i,route,single,known,pick⟩ := flatRoute flat found
+  obtain ⟨j,a,pat,v,depth,start,free,check,_,good,later,agree,atLeaf⟩ :=
+    route.visitAt empty run room state input (.refl z)
+  obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le (show 3 ≤ j by omega)
+  rw [Nat.add_comm 3] at check atLeaf
+  obtain ⟨_,site⟩ := route.replayed facts start
+  have chosen : patBinds k.name (k.fields.map q.toCx.patternField) (i+1) leaf =
+      some (.ok binds) := by rw [same]; exact pick
+  have decl : ∀ id, t = .def_ id → c.st.types[id]? = a.types[id]? := by
+    have localRows := (((Pass.step (j+3)).patternAt _ _ _).tables check).trans later
+    rintro id rfl
+    exact (retained id rfl).trans (localRows.rows id (Index.Good.allocated good))
+  obtain ⟨_,blank,writes⟩ := leafWrites (k := k) same site check free ⟨good,decl⟩
+    names table member known single pick (intervals atLeaf single chosen)
+  exact payloadExports run empty blank writes agree
+
+/-- Translate a reached flat arm under the bindings from role
 replay. The body induction hypothesis is used only after installation. -/
 theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {Δ k rest ts binds p loc hint target cs}
@@ -848,33 +885,34 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
     (table : c.ctorInfo t = .ok cs) (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
     (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run scanDepth q false t = .ok ())
     (known : flatNames c t arms = true)
-    (work : FlatChildren scanDepth q Γ c t τ n arms (d+3) a w target)
+    (work : FlatChildren scanDepth q Γ c t τ n arms d a w target)
     (reached : FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest))
     (fields : k.fields.mapM (c.lay ·.ty) = .ok ts)
     (pick : ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e))
     (scan : BodyLimits.Failure.expected scanDepth q n e = .ok ())
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (found : patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds))
-    (row : BodyExpr.RowAt (d+3) arms t target a w p e u z hint)
+    (row : BodyExpr.RowAt d arms t target a w p e u z hint)
     (valid : ArmIndices c.st t u z hint)
-    (single : ∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp)
-    (intervals : LeafIntervals q.toCx d u z t p) :
+    (room : n+2 ≤ d)
+    (intervals : RouteIntervals q.toCx d u z t p k binds) :
     let x := if binds.isEmpty then generated "ignore" else generated "p"
     let pair := fieldLets (Φ := .empty) c ts x binds
     ∃ b, trAt n .empty (letEnv pair.1 (Δ.extend x (Front.tupTy ts))) pair.2 τ e = .ok b := by
   have flat : flatPattern c t p = true := List.all_eq_true.mp known _ mem
   have member := reached.member same table
-  cases n with
-  | zero => rw [patBinds] at found; cases found
-  | succ n =>
-    have facts := rowFacts selected here slot same after ok mem row
-    obtain ⟨_,run⟩ := row.pattern
-    obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
-    have empty : Sibling.locals u = [] := by cases enter; rfl
-    obtain ⟨_,blank,localWrites⟩ := leafWrites (k := k) same facts run empty
-      (valid.scrutinee row) (tags.names t) table member flat single found intervals
-    obtain ⟨_,writes,exported⟩ := payloadExports run empty blank localWrites (fun _ => rfl)
-    exact work.install fresh after reached fields pick scan mem found row valid writes exported
+  have facts := rowFacts selected here slot same after ok mem row
+  obtain ⟨_,run⟩ := row.pattern
+  obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
+  have empty : Sibling.locals u = [] := by cases enter; rfl
+  have retained : ∀ id, t = .def_ id → c.st.types[id]? = z.types[id]? := by
+    have progress := ((Pass.step d).patternAt _ _ _).tables run
+    rintro id rfl
+    exact ((valid.scrutinee row).2 id rfl).trans
+      (progress.rows id (Index.Good.allocated valid.input)).symm
+  obtain ⟨_,writes,exported⟩ := routeWrites (k := k) same facts run empty room
+    valid.state valid.input retained (tags.names t) table member flat found intervals
+  exact work.install fresh after reached fields pick scan mem found row valid writes exported
 
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })

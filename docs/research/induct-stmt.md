@@ -854,8 +854,7 @@ so both exports use exactly the fields consumed by the translator.
 It derives the positional or named visit from the check. Path arms
 use `noBinding` with the replayed lookup, and wildcard arms export
 the original scope. `LeafIntervals` states the remaining outside
-observations only at actual checker results. Alternatives still need
-the path through the checker's temporary scopes.
+observations only at actual checker results.
 
 `leafBody` follows a reached flat constructor through its actual arm
 pick and checked row. `FlatAt.member` recovers the corresponding table
@@ -879,6 +878,14 @@ selected arm to a leaf. Each expansion spends a level in both the
 occurrence walk and replay scan. Skipping a queue entry spends neither.
 The gate checks nested flat dispatch at three and two fuel, then erases
 the later binder's observation and checks its exact span in both modes.
+
+`Sibling.Route.visitAt` retains a `Descent` through the actual checker
+states. A later branch carries the earlier visits, temporary entry,
+checked alternative, exit and remaining visits. `routeWrites` applies
+leaf replay in that scope and reinstalls the writes at the original
+arm entry using the checker's agreement on names. `RouteIntervals`
+asks for outside intervals only along a checked descent to a leaf
+with a successful pick. `leafBody` now covers these alternatives too.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`

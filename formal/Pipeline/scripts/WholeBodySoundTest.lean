@@ -3087,6 +3087,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.apartPattern,
   ``BodyStmt.Guard.Observed.apartVisits,
   ``BodyStmt.MatchRhs.ReplayAt.alternative, ``BodyStmt.MatchRhs.Sibling.Route.replayed,
+  ``BodyStmt.MatchRhs.Sibling.Route.visitAt,
+  ``BodyStmt.MatchRhs.routeWrites,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
