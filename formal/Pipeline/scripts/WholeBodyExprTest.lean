@@ -313,6 +313,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Registry.prefixExcludesFiles, ``Registry.prefixExcludesStart,
     ``ArithPrefix.boolean, ``During.boolean,
     ``VisitPath.booleanParent, ``VisitSite.boolean, ``VisitSites.boolean,
+    ``PrefixVacancy.noMeet, ``booleanOfWrites,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -411,22 +412,20 @@ private def graph (pred : Expr) (extra : List Item := []) (settings : List Model
   IO.println "Checked a receiver predicate with range membership after a nested let"
 
 -- A type parameter can resolve before the reserved formula spelling.
--- All three methods enter the queue as Int-returning functions.
-#eval show IO Unit from do
+-- The registered watch property resolves State::test. The queued
+-- method resolves to an ordinary Int or Bool function in every case.
+private def checkQueued (seed answer : ExprKind) (expected : Check.Ty)
+    (result : Expr) (skipped : List Expr) : IO Unit := do
   for (name,form) in [("T",none),("Temporal",some false),("Fairness",some true)] do
-    let recv := Expr.mk (.seq [.mk (.int 0) ⟨384,385⟩]) ⟨383,386⟩
+    let recv := Expr.mk (.seq [.mk seed ⟨384,385⟩]) ⟨383,386⟩
     let call := Expr.mk (.method recv (ident "total" 387) []) ⟨383,394⟩
-    let pred := Expr.mk (.binary .eq call (.mk (.int 6) ⟨398,399⟩)) ⟨383,399⟩
-    let first := Expr.mk (.binary .add (.mk (.int 1) ⟨600,601⟩) (.mk (.int 2) ⟨604,605⟩)) ⟨600,605⟩
-    let sum := Expr.mk (.binary .add first (.mk (.int 3) ⟨608,609⟩)) ⟨600,609⟩
+    let pred := Expr.mk (.binary .eq call (.mk answer ⟨398,399⟩)) ⟨383,399⟩
     let total : FnItem := ⟨false,.fn,ident "total" 570,some ⟨.move,577,581⟩,[],ty name 586,
-      .mk [] sum ⟨598,611⟩,⟨567,611⟩,[]⟩
+      .mk [] result ⟨598,611⟩,⟨567,611⟩,[]⟩
     let generic : ImplItem := {
       ty := ident "Seq" 550, typeParams := [ident name 540],
       traitPath := none, traitArgs := [], tyArgs := [ty name 554],
       span := ⟨535,613⟩, items := [total] }
-    -- The registered property resolves State::test. The queued method
-    -- remains an Int function even when its type parameter is Temporal.
     let ref := Expr.mk (.path (path "watch" 690)) ⟨690,695⟩
     let body := Expr.mk (.path ⟨[ident "State" 660,ident "test" 667],⟨660,671⟩⟩) ⟨660,671⟩
     let watch : FnItem := ⟨false,.fn,ident "watch" 630,none,[],ty "Temporal" 640,
@@ -438,17 +437,30 @@ private def graph (pred : Expr) (extra : List Item := []) (settings : List Model
     let .ok () := BodyLimits.scan st | throw <| IO.userError "queued method failed the selected scan"
     let [key] := st.callableOrder | throw <| IO.userError "missing queued method"
     let (direct,_) ← IO.ofExcept (Check.fnItems.run st |>.mapError (·.msg))
-    let .some (.fn _ .int) := st.callables.get? key |
-      throw <| IO.userError "the queued signature was not an Int function"
+    let .some (.fn _ out) := st.callables.get? key |
+      throw <| IO.userError "queued method did not resolve to an ordinary function"
     let .some (.formula item false 0) := st.callables.get? (st.units[0]!.pre ++ "watch") |
       throw <| IO.userError "missing registered temporal property"
     unless item.name.text == "watch" && direct.any (fun h => h.2.2.name.text == "watch") &&
         !(direct.any fun h => h.2.2.name.text == "total") &&
         BodyHistory.Pass.formulaClass total == form &&
-        st.monoTy.get? (key,0,sum.sp.lo,sum.sp.hi) == some .int &&
-        BodyExpr.observations key 0 first.sp st == (none,none,none,none) do
-      throw <| IO.userError "queued method was listed directly or lost its expected prefix recordings"
+        out == expected && st.monoTy.get? (key,0,result.sp.lo,result.sp.hi) == some expected do
+      throw <| IO.userError s!"wrong queued signature or enclosing recording for {name}"
+    for x in skipped do
+      unless BodyExpr.observations key 0 x.sp st == (none,none,none,none) do
+        throw <| IO.userError s!"queued {name} recorded a skipped prefix at {x.sp.lo}..{x.sp.hi}"
+
+#eval show IO Unit from do
+  let first := Expr.mk (.binary .add (.mk (.int 1) ⟨600,601⟩) (.mk (.int 2) ⟨604,605⟩)) ⟨600,605⟩
+  let sum := Expr.mk (.binary .add first (.mk (.int 3) ⟨608,609⟩)) ⟨600,609⟩
+  checkQueued (.int 0) (.int 6) .int sum [first]
   IO.println "Checked skipped additions with ordinary and formula-shaped type parameters"
+  for op in [BinaryOp.and,.or] do
+    let pair := Expr.mk (.binary op (.mk (.bool true) ⟨600,601⟩) (.mk (.bool false) ⟨603,604⟩)) ⟨600,604⟩
+    let triple := Expr.mk (.binary op pair (.mk (.bool true) ⟨606,607⟩)) ⟨600,607⟩
+    let chain := Expr.mk (.binary op triple (.mk (.bool false) ⟨609,610⟩)) ⟨600,610⟩
+    checkQueued (.bool true) (.bool (op == .or)) .bool chain [pair,triple]
+  IO.println "Checked two skipped Boolean prefixes in queued methods alongside a temporal property"
 
 end ReceiverFixture
 

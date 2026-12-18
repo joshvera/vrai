@@ -212,14 +212,13 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   change false = true at ok
   contradiction
 
-/-- Only skipped and/or prefixes need a recording history here. A
-direct branch already passed the dispatch test for recorded meets. -/
-def LogicHistory (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+/-- The translation of a skipped and/or prefix only consults the
+final coercion tables. Direct branches passed the dispatch check. -/
+def FlatBoolean (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b op l r sp w n z},
     VisitPath rs c false (i+4) b (.mk (.binary op l r) sp) w n →
     (op = .and ∨ op = .or) → Spine op i (i+4) b (.mk (.binary op l r) sp) z →
-    NoWant c sp b ∧ BoolBodies c sp op i b (.mk (.binary op l r) sp) ∧
-      (NoWant c sp z → NoWant c sp c.st)
+    c.wantAtRec c.unit sp = none
 
 /-- A parent may translate its child as a value or at a known layout.
 In particular, trAt translates the elements of a nonempty bit-vector
@@ -355,7 +354,7 @@ theorem logicTerm {op : BinaryOp} {l r : SExpr} {a b : Tm Φ Γ .bool} (opKind :
 Only leaves go through the depth IH. Each right sibling starts after the
 complete left run, including any intermediate recording effects. -/
 theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (logical : Logical op) (history : LogicHistory rs cx)
+    (logical : Logical op) (history : FlatBoolean rs cx)
     (tree : Spine op i j before e after)
     (path : VisitPath rs cx actual j before e want n) (frame : Frame st before Γ cx)
     (direct : j ≠ i → actual = true ∨ op = .implies → cx.wantAtRec cx.unit e.sp = none)
@@ -378,8 +377,7 @@ theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
         · exact .inr h
         · exact False.elim (root (.inr h))
       have tree := Spine.branch ordinary left right (sp := s)
-      obtain ⟨start,bodies,finish⟩ := history path flat tree
-      exact finish (tree.vacant start bodies)
+      exact history path flat tree
     have lp := VisitPath.logicLeft path logical plain ordinary left
     have rp := VisitPath.logicRight path logical plain ordinary left
     obtain ⟨mid,_,lt⟩ := ih lp frame (by
@@ -765,7 +763,7 @@ theorem Descent.notTerm {x : SExpr}
   exact ⟨ty,_,negation plain term⟩
 
 theorem Descent.binaryLogic {op : BinaryOp} {l r : SExpr}
-    (go : Descent rs d Φ Γ cx) (logical : Logical op) (history : LogicHistory rs cx)
+    (go : Descent rs d Φ Γ cx) (logical : Logical op) (history : FlatBoolean rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before =

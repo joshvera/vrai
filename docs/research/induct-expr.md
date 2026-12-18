@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 92
+# F0019 expression induction, #440 checkpoint 93
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,27 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 93, the ordinary Boolean coercion lookup
+
+`Descent.logic` uses only the final `wantAtRec` lookup for a
+skipped branch. The local `FlatBoolean` goal keeps the successful
+checker spine. It no longer asks for preservation at every operand.
+The original `Spine.vacant` result remains independently audited.
+
+`booleanOfWrites` now applies the parent result in both the cases
+theorem and the induction sketch. `PrefixVacancy.noMeet` uses the
+checker’s coercion coverage to rule out a keyed coercion. An ordinary
+coercion would need an ordinary type entry, which forces a queued
+instance and `Registry.FormulaOverlap`. Only absence of the ordinary
+`wantAt` entry in this last case remains under `booleanMeet`. This
+is weaker than requiring absence of the ordinary type itself.
+
+The queued method control checks two skipped prefixes for both
+`and` and `or` at each of `T`, `Temporal` and `Fairness` alongside the
+registered property. Both prefixes have all four slots empty in
+each check, with a keyed Bool at the enclosing expression. These
+six checks leave the general proof open. There are 21 obligations.
 
 ### Checkpoint 92, finding the checked Boolean parent
 

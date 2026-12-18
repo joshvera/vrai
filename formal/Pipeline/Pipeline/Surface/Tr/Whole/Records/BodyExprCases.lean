@@ -683,12 +683,47 @@ theorem flatOfWrites (selected : BodyLimits.roots st = .ok rs)
   have absent := vacant.untyped (writes path kind)
   exact ⟨vacant.uncoerced absent,by rw [bvAt,absent]; rfl⟩
 
+/-- A skipped Boolean prefix needs only the ordinary coercion slot,
+even when the corresponding ordinary type slot is occupied. -/
+def BooleanFallback (rs : RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b op l r sp w n z},
+    VisitPath rs c false (i+4) b (.mk (.binary op l r) sp) w n →
+    (op = .and ∨ op = .or) → Spine op i (i+4) b (.mk (.binary op l r) sp) z →
+    b.inMono = true → Registry.FormulaOverlap c.st c.key c.unit sp →
+    c.st.wantAt.get? (c.unit,sp.lo,sp.hi) = none
+
+theorem PrefixVacancy.noMeet {sp : Span} (vacant : PrefixVacancy c b sp)
+    (typed : CoercionsTyped c.st)
+    (fallback : b.inMono = true → Registry.FormulaOverlap c.st c.key c.unit sp →
+      c.st.wantAt.get? (c.unit,sp.lo,sp.hi) = none) :
+    c.wantAtRec c.unit sp = none := by
+  have keyed := mt (typed.2 (c.key,c.unit,sp.lo,sp.hi)) (by simpa using vacant.keyed)
+  simp only [Cx.wantAtRec,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_eq_none keyed,
+    Option.orElse]
+  apply Classical.byContradiction
+  intro hit
+  have present : c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none := by
+    intro empty
+    have none := mt (typed.1 (c.unit,sp.lo,sp.hi)) (by simpa using empty)
+    exact hit (by simp [none])
+  cases mode : b.inMono with
+  | false => exact present (vacant.plain mode)
+  | true => exact hit (by simpa using fallback mode (vacant.overlap mode present))
+
+theorem booleanOfWrites (selected : BodyLimits.roots st = .ok rs)
+    (sites : VisitSites rs c) (state : c.st = st) (writes : BooleanFallback rs c) :
+    FlatBoolean rs c := by
+  intro i b op l r sp w n z path flat tree
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  exact (VisitSites.boolean sites selected path flat).noMeet
+    (by rw [state]; exact Coercion.checked checked) (writes path flat tree)
+
 /-- Shared facts at actual visits. A left-first comparison visits its
 right operand through the inner check and sibling join. BodyUse keeps
 that continuation as well as the full traces supplied by ExprReached. -/
 structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   scans : ScanTrace rs c
-  logic : LogicHistory rs c
+  logic : BooleanFallback rs c
   sites : VisitSites rs c
   skipped : SkippedWrites rs c
   typedPrefix : FlatTyped rs c
@@ -903,7 +938,8 @@ theorem Cases.translate (casesAt : Cases rs c)
   | binary op l h =>
     cases op with
     | implies | or | and =>
-      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) laws.logic plain here.toFrame here.path checked
+      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical])
+        (booleanOfWrites here.selected laws.sites here.finalState laws.logic) plain here.toFrame here.path checked
       rw [ty] at layout
       cases layout
       exact term
