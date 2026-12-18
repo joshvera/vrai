@@ -415,6 +415,16 @@ reachable while `Some(_)` covers the remaining constructor.
 `ControlRest.missingRecord` restricts every remaining action failure
 to a missing checker record.
 
+[branchFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValueBranch.lean)
+uses the same plan for value matches. Each selected expression now
+passes through its expected-type check. The control needs four units
+without a conversion and five with a recorded conversion. The proof
+also follows a value block, a conditional's test and alternative, and
+the positive block at its lower budget. A generated range check now
+uses the same child paths as root tails. The endpoint control follows
+a block to a rejected Result expression at its own span in the saved
+recording scope.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
 diagnostic. The remaining leaves are nonterminal values,
 missing scrutinee, pattern or bound records and the first failing
