@@ -145,6 +145,8 @@ conversion and one expression step to their children. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
   match e.k with
+  | .path p => Paths.ConstantChild c Γ mark (n-2) p e.sp σ
+  | .genericPath _ _ (some _) => True
   | .tuple xs => TupleChildren c Γ mark (d-3) b xs (tupleWants xs w) (n-1)
   | .set (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.setWant w) (n-1)
   | .seq (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.seqWant w) (n-1)
@@ -185,6 +187,14 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
   obtain ⟨k,sp⟩ := e
   unfold RhsRaw at work
   split at work
+  · rename_i p h
+    change k = .path p at h
+    subst k
+    exact Paths.plain skip run frame tables seen layout read work
+  · rename_i p ts name h
+    change k = .genericPath p ts (some name) at h
+    subst k
+    exact Paths.generic skip run frame tables seen layout
   · rename_i xs h
     change k = .tuple xs at h
     subst k

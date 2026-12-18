@@ -520,6 +520,23 @@ and instance recordings, failing at three fuel and succeeding at four.
 
 Outside `BodyExpr.ValuePath`, `OtherRhs` supplies only `RhsWork`. Plain
 and marked leaves need no recursive translation.
+[`Paths.plain` and `Paths.generic`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPaths.lean)
+read the resolution at the path span and the type at the enclosing span.
+`RhsSuffix.during` preserves the recorded payload through the remaining
+statements and both queues. The scanner checks the selected table for
+conflicts. The caller history excludes an instance shadow of an ordinary
+write. Locals use the lexical frame, including the receiver fallback.
+`StmtPath.noModelConst` excludes the model-constant atom branch.
+Nullary constructors use the checker index, the retained declaration and
+the registered bounds for singleton global keys. For a constant, only
+`Paths.ConstantChild` remains. It supplies the value's destination
+translation in its own unit with the constant on the stack.
+
+The gate checks a converted local in both value and action blocks. It
+needs three fuel and fails at two. A second local name at the same
+address gives `siteConflict` under either owner. The gate also checks
+a recursive constant stack, a singleton constructor at index one, and
+a generic constructor at two fuel on the initial and cached instances.
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

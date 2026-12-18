@@ -111,5 +111,142 @@ private theorem constructorTerm {t i cs a}
   unfold cx at payload
   simp only [Bind.bind,Except.bind,Pure.pure,Except.pure,payload,ok]
 
+private theorem terminal {r : Check.Res} {e : SExpr}
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (body : (Check.exprBodyAt d e w).run b = .ok (v,z))
+    (note : (Check.noteRes pos r).run u = .ok ((),z))
+    (clean : resolutionClash c pos = false) :
+    c.resAtRec c.unit pos = some r := by
+  have eff := ((Pass.step d).exprBodyAt _ _).run (b := true) body
+  exact read tables.toRhsSuffix note (eff.record.trans frame.recording)
+    (eff.cur.trans frame.unit) ((exprBodyOwner body).trans frame.owner) clean
+
+/-- Generic members select a nullary constructor. The index comes
+from the actual instantiated variant, including a cache hit. -/
+theorem generic {ts name}
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.genericPath p ts (some name)) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.genericPath p ts (some name)) s)))
+    (layout : lay st layDepth v.ty = some σ) :
+    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.genericPath p ts (some name)) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨room,clean⟩ := scan .generic seen
+  obtain ⟨i,raw,m,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  rw [← frame.finalState] at intrinsic
+  have post := tables.body run body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨_,_,_,cs,j,_,_,_,decl,found,empty,note⟩ := BodyExpr.genericRun body
+    have bound : j < cs.length := (List.findIdx?_eq_some_iff_getElem.mp found).choose
+    have hit := terminal frame post body note clean
+    rw [show n-charge c s = n-charge c s-2+2 by omega,unwrapped .member skip]
+    exact constructorTerm post intrinsic hit decl note empty bound
+
+open BodyLayout.PathVisit (home Edge Issue)
+
+/-- Only the definition's value recurses. Keep the value unit, active
+constant stack, enclosing type read and paid destination budget. -/
+def ConstantChild (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
+    (n : Nat) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop :=
+  ∀ {q : ScanCx} {key item value t}, q.toCx = scanCx c →
+    c.resAtRec c.unit p.span = some (.const key) → c.consts.contains key = false →
+    c.st.consts.get? key = some item → item.value = some value →
+    c.tyAtRec c.unit s = some t → lay c.st layDepth t = some σ →
+    BodyLimits.Failure.destination 999 (home q key item) n t value = .ok () →
+    ∃ tm, trDest n .empty Γ (Picks.constantCx { c with met := mark } key item.valueUnit)
+      t σ value = .ok tm
+
+private theorem constantTerm {key}
+    (hit : c.resAtRec c.unit p.span = some (.const key))
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.path p) s)))
+    (recorded : BodyExpr.NumericRead c s σ)
+    (child : ConstantChild c Γ mark (n-charge c s-2) p s σ) :
+    ∃ tm, trPath (n-charge c s-2+1) .empty Γ { c with met := mark } p.span s = .ok ⟨σ,tm⟩ := by
+  have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧
+      visit (999+1) q n (.value (.mk (.path p) s)) = .ok () := by
+    unfold Scanned at seen
+    exact ⟨_,rfl,seen⟩
+  obtain ⟨q,eq,ok⟩ := scan
+  have found : BodyLimits.resolved q p.span = some (.const key) := by rw [eq]; exact hit
+  have free : q.consts.contains key = false :=
+    Bool.eq_false_iff.mpr fun h => (Issue.cycle found h).rejects .plain ok
+  cases defn : q.st.consts.get? key with
+  | none => exact ((Issue.absent found defn).rejects .plain ok).elim
+  | some item =>
+    cases body : item.value with
+    | none => exact ((Issue.unassigned found defn body).rejects .plain ok).elim
+    | some value =>
+      obtain ⟨t,slot,layout⟩ := Option.bind_eq_some_iff.mp recorded
+      have ty : BodyLimits.typed q s = some t := by rw [eq]; exact slot
+      have pass := (Edge.constant found defn body ty).passes .plain ok
+      change BodyLimits.Failure.destination 999 (home q key item)
+        (n-charge q s-1-1) t value = .ok () at pass
+      rw [eq] at free defn
+      have budget : charge q s = charge c s := by rw [eq]; rfl
+      rw [budget] at pass
+      obtain ⟨tm,dest⟩ := child eq hit free defn body slot layout pass
+      let a := { c with met := mark }
+      have res : a.res p.span = .ok (.const key) := by
+        change c.res p.span = _
+        rw [Cx.res,hit]; rfl
+      have check : a.checkTy s = .ok t := by
+        change c.checkTy s = _
+        rw [Cx.checkTy,slot]; rfl
+      have final : a.tyAt s = .ok σ := BodyExpr.collectionRead recorded
+      change c.st.consts.get? key = some item at defn
+      change c.consts.contains key = false at free
+      refine ⟨tm,?_⟩
+      rw [trPath,res]
+      unfold a at check final
+      unfold Picks.constantCx at dest
+      simp only [Bind.bind,Except.bind,Pure.pure,Except.pure,defn,body,free,
+        Bool.false_eq_true,↓reduceIte,final,check,dest]
+
+/-- The check writes a constant's name before consulting its type.
+The other successful reads end at the write itself. -/
+theorem plain
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.path p) s)))
+    (layout : lay st layDepth v.ty = some σ) (recorded : BodyExpr.NumericRead c s σ)
+    (child : ConstantChild c Γ mark (n-charge c s-2) p s σ) :
+    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨room,clean⟩ := scan .plain seen
+  rw [show n-charge c s = n-charge c s-2+2 by omega,unwrapped .simple skip]
+  obtain ⟨i,raw,m,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  have post := tables.body run body
+  match i with
+  | 0 => rw [Check.exprBodyAt] at body; contradiction
+  | 1 =>
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.pathExprAt.eq_def] at body
+    contradiction
+  | i+2 =>
+    cases BodyExpr.pathRun body with
+    | local_ _ visible note =>
+      exact lexical frame intrinsic visible (terminal frame post body note clean)
+    | atom _ _ _ _ ctx _ => exact nomatch ctx.symm.trans tables.ordinary
+    | ctor pick decl empty note =>
+      have global := post.globals.later (((Pass.step _).exprBodyAt _ _).tables body)
+      have bound := (BodyExpr.ctorSource pick).bound post.registry decl note global
+      rw [← frame.finalState] at intrinsic
+      exact constructorTerm post intrinsic (terminal frame post body note clean) decl note empty bound
+    | const _ _ _ note look =>
+      have after := post.before (((Pass.step i).constTyAt _ _).progress (b := true) look).during
+        (((Log.step i).constTyAt _ _).run look)
+      have eff := (Pass.Safe.noteRes _ _).run (b := true) note
+      have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
+      have hit := read after note (eff.record.trans frame.recording) (eff.cur.trans frame.unit)
+        (owner.trans frame.owner) clean
+      exact constantTerm hit seen recorded child
+
 end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

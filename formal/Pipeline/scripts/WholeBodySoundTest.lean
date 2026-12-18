@@ -1150,7 +1150,71 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       unless inside.types.size == 1 && cx.resAtRec 0 family.span == some (.ctor (.def_ 0) 0) &&
           (cx.wantAtRec 0 member.sp).isNone && (cx.tyAtRec 0 member.sp).isNone do
         throw <| IO.userError "generic resolution changed an initializer slot before its stamp"
+      let .error _ := tr 1 .empty (fun _ => none) cx member
+        | throw <| IO.userError "generic member skipped the name step"
+      let .ok _ := tr 2 .empty (fun _ => none) cx member
+        | throw <| IO.userError "generic constructor failed with two fuel"
   IO.println "Checked generic member slots on initial and cached instantiation"
+  let keyPos : Span := ⟨1720,1721⟩
+  let keyExpr : SExpr := .mk (.path (name "K" keyPos)) ⟨1719,1722⟩
+  let val : SExpr := .mk (.bool true) ⟨1740,1744⟩
+  let localPos : Span := ⟨1781,1786⟩
+  let rhs : SExpr := .mk (.path (name "first" localPos)) ⟨1780,1787⟩
+  let nat : _root_.Surface.TypeExpr := .mk (.path (name "Nat" ⟨1773,1776⟩) []) ⟨1773,1776⟩
+  let code := _root_.Surface.Block.mk
+    [typed "first" 1746 "Int" ⟨1761,1765⟩,
+     .let_ (pat "y" ⟨1770,1771⟩) (some nat) rhs ⟨1766,1788⟩]
+    (read "y" ⟨1790,1791⟩) ⟨1745,1792⟩
+  for mono in [false,true] do
+    let initial := { seed with
+      inMono := mono
+      body := { ctx := .action, hasSelf := true, selfTy := .int }
+      consts := seed.consts.insert "K" ⟨default,0,some val,0,false⟩
+      constTys := seed.constTys.insert "K" .bool }
+    let .ok (_,stamped) := (Check.exprAt 32 val none).run initial
+      | throw <| IO.userError "constant value failed to check"
+    let .ok (_,post) := (Check.exprAt 32 keyExpr none).run stamped
+      | throw <| IO.userError "constant path failed to check"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless cx.resAtRec 0 keyPos == some (.const "K") && (cx.resAtRec 0 keyExpr.sp).isNone &&
+        cx.tyAtRec 0 keyExpr.sp == some .bool do
+      throw <| IO.userError "constant resolution used the wrong span"
+    let .ok ⟨.bool,_⟩ := tr 16 .empty (fun _ => none) cx keyExpr
+      | throw <| IO.userError "constant path failed to translate"
+    let .error _ := tr 16 .empty (fun _ => none) { cx with consts := ["K"] } keyExpr
+      | throw <| IO.userError "recursive constant passed the stack check"
+    let .ok (_,pred) := (Check.blockAt 32 code (some .nat)).run initial
+      | throw <| IO.userError "converted lexical path failed in a value block"
+    let .ok (_,act) := (Check.stepBlockAt 32 code .nat).run initial
+      | throw <| IO.userError "converted lexical path failed in an action block"
+    for post in [pred,act] do
+      let cx := (Cx.forCall post 0 "test" "test").bind "first"
+      let env := fun x => if x == cx.name "first" then some TypedTLA.Ty.int else none
+      unless cx.resAtRec 0 localPos == some (.local_ "first") && cx.wantAtRec 0 rhs.sp == some .nat do
+        throw <| IO.userError "local resolution or conversion lost in the suffix"
+      let .error _ := tr 2 .empty env cx rhs
+        | throw <| IO.userError "local path skipped the conversion step"
+      let .ok ⟨.int,_⟩ := tr 3 .empty env cx rhs
+        | throw <| IO.userError "converted local failed with three fuel"
+      let .ok (_,conflict) := (Check.noteRes localPos (.local_ "other")).run post
+        | throw <| IO.userError "second local write failed"
+      let .error problem := BodyLimits.resolution (Cx.forCall conflict 0 "test" "test") localPos
+        | throw <| IO.userError "two different local names passed the same resolution slot"
+      unless problem.kind == .limit .siteConflict do
+        throw <| IO.userError "wrong limit for conflicting local names"
+    let tag : SExpr := .mk (.path (name "Quiet" ⟨1810,1815⟩)) ⟨1809,1816⟩
+    let table := { initial with
+      types := #[⟨"Mode",.variant [⟨"Loud",[⟨"0",.int⟩]⟩,⟨"Quiet",[]⟩]⟩]
+      typeUnits := #[0]
+      ctors := initial.ctors.insert "Quiet" [(0,1)] }
+    let .ok (_,post) := (Check.exprAt 32 tag none).run table
+      | throw <| IO.userError "singleton constructor table missed a nullary path"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless cx.resAtRec 0 ⟨1810,1815⟩ == some (.ctor (.def_ 0) 1) do
+      throw <| IO.userError "wrong singleton constructor index"
+    let .ok _ := tr 2 .empty (fun _ => none) cx tag
+      | throw <| IO.userError "singleton nullary constructor did not translate"
+  IO.println "Checked local, constant and generic initializer paths at separate name and type spans"
   let wrapSite : Span := ⟨1490,1575⟩
   let record : SExpr := .mk (.struct (name "Box" ⟨1490,1493⟩) []
     [(⟨"n",1494,1495⟩,some body),
@@ -1255,6 +1319,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.pairedWalk, ``BodyStmt.Want.binaryWalk,
   ``BodyStmt.Want.framed,
   ``BodyStmt.Want.below,
+  ``BodyStmt.Paths.read, ``BodyStmt.Paths.scan, ``BodyStmt.Paths.generic, ``BodyStmt.Paths.plain,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
