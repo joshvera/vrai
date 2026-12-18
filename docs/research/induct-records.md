@@ -2128,6 +2128,13 @@ the name slot across that exact interval given disjointness of the
 payload. Deriving the initial absence and disjointness from the
 recorded occurrence budget remains open.
 
+## Checkpoint 157
+
+The direct callee consumes one occurrence of the resolution role
+at its path span. A budget of one therefore makes every argument
+disjoint at that role. This includes the inferred payload even when
+both expression spans coincide with the path span.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

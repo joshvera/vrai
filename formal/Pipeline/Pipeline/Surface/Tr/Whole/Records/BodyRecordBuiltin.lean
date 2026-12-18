@@ -366,4 +366,42 @@ theorem inferredPreserves {loc i a y w raw out}
       (afterInnerName inner body mid) meet).1
   exact afterInnerName inner body mid
 
+local notation "walk" => BodyLimits.Occurrence.visit
+
+private theorem argumentsGrow {pos : Span} :
+    ByRole.Grows pos (args.forM fun (.mk _ e) => walk n (.expr e)) .resolution :=
+  ByRole.growsList (by rintro ⟨_,_⟩; exact ByRole.growsVisit)
+
+/-- Charge the callee's path span once, irrespective of the spans of
+the call and callee expressions. -/
+theorem directCost {loc : Span} :
+    ByRole.Cost p.span (walk n (.expr (.mk (.call (.mk (.path p) loc) args) s))) 1
+      .resolution := by
+  cases n with
+  | zero => intro _ _ bad; contradiction
+  | succ n =>
+    rw [BodyLimits.Occurrence.visit]
+    exact ByRole.Cost.seq (i := 0) ByRole.growsAdd
+      ((BodyLayout.PathVisit.Form.resolutionCost (s := loc) n (.plain (p := p))).seq
+        (argumentsGrow (args := args) (n := n)))
+
+theorem directArguments {loc : Span}
+    (room : k.live → ByRole.Room k.key.span
+      (walk n (.expr (.mk (.call (.mk (.path p) loc) args) s))) 1 .resolution)
+    (eq : k.key.span = p.span) : Good k args := by
+  have apart : child k (args.forM fun (.mk _ e) => walk (n-1) (.expr e)) := by
+    intro live
+    have full := room live
+    cases n with
+    | zero => obtain ⟨_,_,fail,_⟩ := full; contradiction
+    | succ n =>
+      rw [BodyLimits.Occurrence.visit,eq] at full
+      have path := BodyLayout.PathVisit.Form.resolutionCost (s := loc) n (.plain (p := p))
+      have growth := argumentsGrow (args := args) (n := n) (pos := p.span)
+      have tail := (full.split ByRole.growsAdd (path.seq growth)).2
+      rw [eq]
+      exact (tail.split path growth).2.none growth
+  rintro ⟨_,e⟩ mem
+  exact (apart.each (by rintro ⟨_,_⟩; exact ByRole.growsVisit) _ mem).expr
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

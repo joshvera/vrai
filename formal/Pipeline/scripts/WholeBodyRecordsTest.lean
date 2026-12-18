@@ -957,6 +957,16 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
   rw [← eq]
   exact (inferredPreserves test child run body h good).protectedSite
 
+-- Even with coincident expression and resolution spans, a single
+-- resolution occurrence belongs to the callee, leaving the payload clear.
+example {k : BodyHistory.Slots.FocusAt true} {p : _root_.Surface.Path} {n} {x : SExpr}
+    (eq : k.key.span = p.span)
+    (room : k.live → BodyHistory.Slots.ByRole.Room k.key.span
+      (BodyLimits.Occurrence.visit n
+        (.expr (.mk (.call (.mk (.path p) p.span) [.mk none x]) p.span))) 1 .resolution) :
+    BodyHistory.Slots.Good k x :=
+  directArguments room eq (.mk none x) (.head _)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2710,6 +2720,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueDispatch.directOrdinary,
     ``inferredAt, ``LocalConflict.inferredOnly,
     ``inferredPreserves,
+    ``directCost, ``directArguments,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
