@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 153, recover the full trace of a sum
+
+A sum computes Nat or Int. A width probe requires a bit vector.
+For a sibling join, even a Nat left operand yields an Int hint,
+which cannot narrow the sum to Nat. `noSumInner` rules out both
+missing continuations. `sumReached` recovers the full visit with its
+original states and fuel. The focused audit verified 654 reports.
+
 ## Checkpoint 152, derive the map projection read for both key forms
 
 The name and tuple routes now take the actual body finish and the

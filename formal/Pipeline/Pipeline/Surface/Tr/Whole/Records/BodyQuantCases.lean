@@ -1549,6 +1549,30 @@ theorem booleanReached {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ 
   rw [boolean] at cause
   exact noBooleanInner cause
 
+/-- The sum checker returns Nat or Int. Even a Nat sibling gives an
+Int hint, so an intrinsic sum has neither a narrowing sibling nor the
+fixed width required to bypass the expected-site continuation. -/
+theorem noSumInner {t : Check.Ty} {w : Option Check.Ty}
+    (numeric : t = .nat ∨ t = .int) : ¬ InnerCause t w := by
+  intro cause
+  cases cause with
+  | width bits => rcases numeric with rfl | rfl <;> contradiction
+  | @join left _ need =>
+    have nat : (Check.siblingTy left == Check.Ty.nat) = false := by
+      cases left <;> simp only [Check.siblingTy] <;> rfl
+    rw [Check.needsCoerce.eq_def] at need
+    simp only [Check.narrowsToNat,nat,Bool.and_false,Bool.false_eq_true,↓reduceIte] at need
+    rcases numeric with rfl | rfl <;> split at need <;> contradiction
+
+theorem sumReached {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {whole : List SBinder} {block : _root_.Surface.Block} {sp : Span}
+    (here : BodyUse rs (d+1) b (.mk (.quant .sum whole block) sp) w r u v z n Φ Γ c τ) :
+    ExprReached rs (d+1) b (.mk (.quant .sum whole block) sp) w r u v z n Φ Γ c τ := by
+  refine ⟨?_,here.toFrame,here.selected,here.scan,here.path,here.functions,here.site,here.layout⟩
+  apply Classical.byContradiction
+  intro missing
+  exact noSumInner (sumResult here.finish.body) (innerCause here.finish missing)
+
 /-- Membership always computes a Boolean, including the branch
 whose left operand was only probed. The parent therefore has its
 full trace under any hint and at any reached depth. -/
