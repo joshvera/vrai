@@ -4723,6 +4723,72 @@ theorem lookupAgain {p hit}
         rw [again,okBind,BodyStmt.Guard.variantRun,okBind]
         exact pick
 
+/-- Qualification still selects the same callable key after looking
+through an alias, including the plain implementation override. -/
+theorem qualifyAfter {p key hit}
+    (qual : (Check.qualify p).run b = .ok (key,b))
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (hit,a)) :
+    (Check.qualify p).run a = .ok (key,a) := by
+  have pr := ((Pass.step d).resolveCtorAt _ _).progress (b := true) pick
+  have env := pr.toEffect.env
+  have read (st : St) : (Check.scopedPath p).run st =
+      .ok (Check.scopedPath.go st st.cur p.segments,st) := rfl
+  simp only [Check.qualify,StateT.run_bind,read,okBind,BodyStmt.Guard.scopeEq env.units,
+    pr.cur] at qual ⊢
+  repeat' first
+    | (split <;> rename_i h <;> simp only [h,↓reduceIte] at qual ⊢)
+    | simp only [StateT.run_bind,StateT.run_get,pure_bind,env.plain,env.units] at qual ⊢
+    | (cases qual; rfl)
+
+/-- Shift an option call to its cached lookup exit. A miss can
+immediately use a function installed during lookup. For a constructor
+hit the caller must exclude a new callable shadowing that constructor. -/
+theorem callAfter {p : _root_.Surface.Path} {sp args elem key hit}
+    (run : (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem)) s).run b =
+      .ok (v,z))
+    (name : Check.pathText p ∈ ["Some","Option::Some"])
+    (qual : (Check.qualify p).run b = .ok (key,b))
+    (absent : b.callables.contains key = false)
+    (cold : ColdAlias b p)
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (hit,a))
+    (clear : a.callables.contains key = true → hit = none)
+    (y : Check.Ty) :
+    (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option y)) s).run a = .ok (v,z) := by
+  have later := qualifyAfter qual pick
+  have before := optionRehint pick elem
+  have after := optionRehint (lookupAgain cold pick) y
+  have read (u : St) : ∃ t, (Check.scalarType? "Rational").run u = .ok (t,u) := by
+    simp only [Check.scalarType?,Check.q,Check.unit,StateT.run_bind,StateT.run_get,
+      StateT.run_pure,pure_bind]
+    split <;> exact ⟨_,rfl⟩
+  obtain ⟨_,one⟩ := read b
+  obtain ⟨_,two⟩ := read a
+  have rat : (Check.pathText p == "Rational::new" || Check.pathText p == "Rational::from_int") =
+      false := by
+    rcases List.mem_cons.mp name with h | h
+    · rw [h]; rfl
+    · rw [List.mem_singleton.mp h]; rfl
+  rw [Check.callExprAt.eq_def] at run ⊢
+  dsimp only [_root_.Surface.Expr.k] at run ⊢
+  have unit (u : St) : (Check.unit).run u = .ok (u.units[u.cur]!,u) := rfl
+  rw [StateT.run_bind,unit,okBind,StateT.run_bind,one,okBind] at run
+  rw [StateT.run_bind,unit,okBind,StateT.run_bind,two,okBind]
+  simp only [rat,Bool.false_and,Bool.false_eq_true,Bool.not_true,Bool.and_false,↓reduceIte] at run ⊢
+  split at run <;> try contradiction
+  all_goals try (rename_i eq; rw [eq] at name; simp at name)
+  rw [StateT.run_bind,qual,okBind,StateT.run_bind,StateT.run_get,pure_bind,absent] at run
+  simp only [Bool.not_false,↓reduceIte] at run
+  rw [StateT.run_bind,before,okBind] at run
+  rw [StateT.run_bind,later,okBind,StateT.run_bind,StateT.run_get,pure_bind]
+  cases found : a.callables.contains key with
+  | false =>
+    simp only [Bool.not_false,↓reduceIte]
+    rw [StateT.run_bind,after,okBind]
+    exact run
+  | true =>
+    rw [clear found] at run
+    exact run
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/
