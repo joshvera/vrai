@@ -1,4 +1,72 @@
-# F0019 expression induction, #440 checkpoint 252
+# F0019 expression induction, #440 checkpoint 255
+
+## Interface change request, derived field arity
+
+At `136e359ce` with whole-bodies `5d67e268d`, a selected field
+read can pass the scan and fail in `inlineFn` because a getter has an
+extra parameter. This blocks `derivedField`. There are 15 named
+obligations open. No change to the frozen interface is included here.
+
+### Reproducer and successful neighbor
+
+Use the [registered getter control](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L681)
+and its private `graph` helper. Keep its `R { flag: true }.extra`
+access in the initializer of `State.x : Bool`. Replace the getter and
+record declarations with the following, varying only `extra : Bool`.
+This is a Surface graph input to the checker. It does not require a
+parser to produce a derived declaration with explicit parameters.
+
+```lean
+  let params : List Param :=
+    if extra then [.mk (ident "p" 377) (ty "Bool" 380) ⟨377,384⟩] else []
+  let body := Expr.mk (.field (.mk .selfValue ⟨395,399⟩) (ident "flag" 400)) ⟨395,404⟩
+  let fn : FnItem := ⟨false,.fn,ident "extra" 366,some ⟨.move,372,376⟩,params,ty "Bool" 388,
+    .mk [] body ⟨394,405⟩,⟨363,405⟩,[]⟩
+  let decl := Item.struct ⟨ident "R" 340,[],[⟨ident "flag" 345,ty "Bool" 351,⟨345,355⟩⟩],
+    [fn],⟨333,406⟩⟩
+```
+
+I ran both graphs with Lean through `lane_lean.py`. Read the full
+parameter list from `st.callables.get? "R::extra"` in place of the
+control's singleton match. Both pass `Check.checkModel g "demo" true`,
+`BodyLimits.roots` and `BodyLimits.scan` with no effects or predicates.
+The resolution at `(0,131,136)` is `.fn "R::extra"`. Both have state
+`.def_ 1`, successful `stateOf` and `typeOkOf`, and the expected
+initializer and successor signatures. For the selected initial root
+`r` and state layout `S`, I evaluated
+`stepActOf st S (r.fn,r.unit,r.key) (fun _ => none) false`, the left
+side of [Records.First](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L27).
+
+| Extra parameter | Recorded getter parameters | Initializer and whole model |
+|---|---|---|
+| Absent | `[.def_ 0]` | Both translate |
+| Unused `p : Bool` | `[.def_ 0, .bool]` | Both return `translator: wrong number of arguments` |
+
+### Proposed change and impact
+
+[declareDerived](../../formal/Surface/Surface/Check/Model.lean#L502)
+takes the result from `.fn _ ret`. The [field scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L467)
+passes a receiver and no arguments. [invoke](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L162)
+checks argument count on recursive calls. On an ordinary call it zips
+the empty actuals with the remaining formals and visits the body. The
+unused parameter leaves no read to fail. The [translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L147)
+also passes no arguments, so [bindParams](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1142)
+rejects the unmatched formal before translating the body.
+
+Please require `args.length = (ps.drop f.selfParam.toList.length).length`
+on the ordinary pure call path before the zip. Report a named arity
+limit at the call site on mismatch, preserving the existing recursive
+signature diagnostic. For this graph the site is unit 0, caller
+`State::init`, span `⟨131,136⟩`, callee `R::extra`. Mirror the check
+in the source accounting for `invoke` and expose the count from a
+successful scan. Combined with `Declaration.arity` and receiver
+agreement this gives `f.params = []` for getters. Declaration
+correspondence alone holds in both controls.
+
+This affects expression, records and statement getter proofs. Keep
+the receiver-only graph translating and require a limit for the extra
+parameter. The request leaves the theorem signatures, selection and
+checker judgments intact.
 
 ## Accepted ICR #8, recorded option conversions
 
