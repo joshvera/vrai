@@ -607,4 +607,206 @@ theorem callOperands {callee args pos w}
       recording_pattern
     · exact namedPath
 
+/-- Both match forms run the same loop after checking the scrutinee.
+The context probe can promote a later arm. Its successful index still
+belongs to the source list, so the guard and body are supported inside
+the scope opened for that arm's pattern. -/
+theorem matchOperands {kind x arms pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k x) (rows : Good k (arms : List (Arm × Option _root_.Surface.Expr)))
+    (form : kind = ExprKind.guardedMatch x arms ∨
+      ∃ plain, kind = ExprKind.match_ x plain ∧ arms = plain.map (·,none)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk kind pos) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp -zeta only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  extract_lets expr _ _ _ _ _ _ _ _ _ _ pattern _ _ _ _ checkMatch
+  have checked : Walks pol k (checkMatch x arms) := by
+    unfold checkMatch
+    apply Walks.bind (ih.expression values k.mode n (Nat.le_refl _) x none src)
+    intro sv
+    extract_lets order visit
+    have loop : ∀ indices : List Nat, (∀ i ∈ indices, i ∈ order) →
+        Walks pol k (visit () indices) := by
+      intro indices valid
+      unfold visit
+      apply Walks.bind
+      · apply Walks.loop
+        intro i mem acc
+        have bound := List.mem_range.mp (valid i mem)
+        have row : Good k arms[i]! := by
+          rw [getElem!_pos arms i bound]
+          exact rows _ (List.getElem_mem bound)
+        dsimp only
+        split
+        rename_i pat body pos guard shape
+        rw [shape] at row
+        have parts : Good k body ∧ Good k guard := ⟨row.1.takeArm_mk,row.2⟩
+        apply Walks.bind
+        · apply Walks.scope ok
+          apply Walks.bind (Walks.patternAt ok n
+            (fun j lt => Below.constructorAt (k := k) ih ok values j (by omega)) _ _ _)
+          intro pv
+          apply Walks.fromEmpty
+          intro start
+          have tail : ∀ hint, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+              (expr body hint) :=
+            fun _ => (ih.expression values k.mode n (Nat.le_refl _) body _ parts.1).extend
+          split
+          · rename_i g
+            have test : Lexical.Keeps (RecordingFrame.Prefix pol k start)
+                (discard (expr g (some .bool))) :=
+              Lexical.seq (ih.expression values k.mode n (Nat.le_refl _) g
+                (some .bool) parts.2.unsome).extend (fun _ => Lexical.ret)
+            recording_pattern
+          · recording_pattern
+        · intro _
+          split <;> exact Walks.pure _
+      · intro _
+        apply Walks.fromEmpty
+        intro start
+        have cover : ∀ pats p, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+            (Check.exhaustive sv.ty pats p) :=
+          fun _ _ => (Walks.exhaustive _ _ _).extend
+        recording_pattern
+    split
+    · intro b v t run
+      obtain ⟨choice,z,pick,rest⟩ := bindRun run
+      let probe := (List.range arms.length).findM? fun (i : Nat) => do
+        return !(← Check.needsContext (armBody arms[i]!.1))
+      have same : probe = ((List.range arms.length).findM? fun (i : Nat) => do
+          let .mk _ body _ := arms[i]!.1
+          return !(← Check.needsContext body)) := by
+        unfold probe
+        congr 1
+        funext i
+        cases arms[i]!.1
+        rfl
+      have picked : probe.run b = .ok (choice,z) := same.symm ▸ pick
+      obtain ⟨rfl,member⟩ := contextIndexRun (fun i => armBody arms[i]!.1) picked
+      cases choice with
+      | none => exact loop order (fun _ h => h) rest
+      | some i =>
+        refine loop (i :: order.filter (· != i)) ?_ rest
+        intro j mem
+        rcases List.mem_cons.mp mem with rfl | tail
+        · exact member _ rfl
+        · exact (List.mem_filter.mp tail).1
+    · exact loop order (fun _ h => h)
+  rcases form with rfl | ⟨plain,rfl,rfl⟩
+  · apply Walks.read
+    intro _ _
+    split
+    · intro _ _ _ run; contradiction
+    · exact checked
+  · exact checked
+
+theorem plainMatchOperands {x plain pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.match_ x plain) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.match_ x plain) pos) w) := by
+  obtain ⟨input,rows⟩ := src.ofExpr.takeExprKind_match_
+  refine matchOperands ih ok values input ?_ (.inr ⟨plain,rfl,rfl⟩)
+  intro row mem
+  obtain ⟨arm,member,rfl⟩ := List.mem_map.mp mem
+  exact ⟨rows _ member,fun _ h => by contradiction⟩
+
+theorem guardedMatchOperands {x arms pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.guardedMatch x arms) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.guardedMatch x arms) pos) w) := by
+  obtain ⟨input,rows⟩ := src.ofExpr.takeExprKind_guardedMatch
+  exact matchOperands ih ok values input rows (.inl rfl)
+
+/-- A builtin impl with no items can stamp at depth one. A nonempty
+stamp must have fuel for its first declaration. -/
+theorem Below.stamp (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {u imp owner sub} (src : RecordingFrame.SignatureSupport (k.home u) imp) :
+    Walks pol k (Check.stampImplAt d u imp owner sub) := by
+  match d with
+  | 0 => rw [Check.stampImplAt.eq_def]; exact Walks.failure _
+  | 1 =>
+    rw [Check.stampImplAt.eq_def]
+    apply Walks.bind (Walks.fromEmpty fun _ => RecordingFrame.Prefix.showTy _)
+    intro _
+    apply Walks.inDeclaration ok
+    apply Walks.withSelfTy ok
+    apply Walks.bind
+    · apply Walks.loop
+      intro _ _ _
+      apply Walks.read
+      intro _ _
+      split
+      · intro _ _ _ run; contradiction
+      intro _ _ _ run
+      obtain ⟨_,_,bad,_⟩ := bindRun run
+      rw [Check.declareMonoAt.eq_def] at bad
+      contradiction
+    intro _; exact Walks.pure _
+  | i+2 => exact stampMethods ok src (ih.type ok values i (by omega) (k.home u).mode)
+
+/-- The builtin lookup synthesizes a path, using exactly the type
+arguments of the candidate impl. Match and stamp use its home unit
+even when the receiver was checked under a different caller. -/
+theorem Below.pureMethod (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) (t name) : Walks pol k (Check.pureMethodAt d t name) := by
+  cases d with
+  | zero => rw [Check.pureMethodAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    have matcher : ∀ i, i ≤ n → ∀ u names p ty sub, Good (k.home u) p →
+        Walks pol k (Check.matchPatAt i u names p ty sub) := by
+      intro i
+      induction i with
+      | zero => intros; rw [Check.matchPatAt.eq_def]; exact Walks.failure _
+      | succ i prev =>
+        intro lt u names p ty sub good
+        exact matchMethodType ok good (ih.type ok values i (by omega) (k.home u).mode)
+          (prev (by omega) u names)
+    rw [Check.pureMethodAt.eq_def]
+    dsimp only
+    apply Walks.bind (Walks.fromEmpty fun _ => RecordingFrame.Prefix.showTy _)
+    intro _
+    apply Walks.read
+    intro _ _
+    split
+    · exact Walks.pure _
+    apply Walks.read
+    intro s live
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨u,imp⟩ mem acc
+      have src : RecordingFrame.SignatureSupport (k.home u) imp := live.sources.builtin _ mem
+      dsimp only
+      split
+      case isFalse => exact Walks.pure _
+      apply Walks.bind (matcher d (by omega) u _ _ _ _ (AllowedAt.head src.1))
+      intro _
+      split
+      · split
+        · exact Walks.pure _
+        apply Walks.bind (Below.stamp (k := k) ih ok values d (by omega) src)
+        intro _; exact Walks.pure _
+      · exact Walks.pure _
+    intro _
+    split <;> exact Walks.pure _
+
+theorem Below.selfCall (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {args} (src : Good k args) (r m key pos) :
+    Walks pol k (Check.selfCallAt d r m key args pos) := by
+  cases d with
+  | zero => rw [Check.selfCallAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    rw [Check.selfCallAt.eq_def]
+    apply Walks.read
+    intro _ _
+    split
+    case h_2 => exact Walks.pure _
+    split
+    · exact Walks.pure _
+    apply Walks.bind (Below.arguments (k := k) ih values d (by omega) src _ _ _)
+    intro _
+    apply Walks.bind (reference ok _)
+    intro _
+    apply Walks.bind (nameRecord ok _ _)
+    intro _; exact Walks.pure _
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary

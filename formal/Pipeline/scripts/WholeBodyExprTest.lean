@@ -400,6 +400,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.structOperands,
     ``Ordinary.Below.arguments, ``Ordinary.Below.ensure, ``Ordinary.Below.probe,
     ``Ordinary.callOperands,
+    ``Ordinary.matchOperands, ``Ordinary.plainMatchOperands, ``Ordinary.guardedMatchOperands,
+    ``Ordinary.Below.stamp, ``Ordinary.Below.pureMethod, ``Ordinary.Below.selfCall,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

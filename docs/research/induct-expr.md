@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 146
+# F0019 expression induction, #440 checkpoint 148
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,25 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 148, builtin impl lookup
+
+`Below.pureMethod` uses signature support for the synthesized impl
+head and for registration on a miss. It runs each candidate at its
+declaring unit. `Below.stamp` covers an empty impl with one unit of
+fuel, where no declaration is possible. `Below.selfCall` checks the
+arguments and records a resolution only after the receiver matches.
+There are 22 open obligations.
+
+### Checkpoint 147, match arm recording
+
+`matchOperands` handles guarded matches and the checker's embedding
+of plain arms with absent guards. The context probe can change which
+arm runs first. Its returned index is in range, and filtering the
+remaining indices preserves that bound. The scoped pattern, optional
+guard and body therefore use the source arm at each iteration.
+Exhaustiveness only sees unguarded patterns. There are 22 open
+obligations.
 
 ### Checkpoint 146, named and generic calls
 
