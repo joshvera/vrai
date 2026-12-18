@@ -15,7 +15,7 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
-  | .map .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
+  | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
   | .try_ _ | .genericPath _ _ none | .quant .. | .setOf .. | .seqOf .. => False
   | kind => Recursive kind
@@ -314,6 +314,65 @@ theorem comprehensionSteps (seq : Bool) {bs : List SBinder} {value filter}
     | exact project.bind fun _ => SiteWalk.ret _
     | exact (guard _ rfl).bind fun _ => project.bind fun _ => SiteWalk.ret _
 
+def MapInputs (c : Cx) (sp : Span) (k : Focus) (d : Nat)
+    (domain term : SExpr → Option Check.Ty → Prop) (key value : SExpr)
+    (bs : List SBinder) (w : Option Check.Ty) : Prop :=
+  (∀ bp psp dom pos, bs = [.mk (.mk (.path bp) psp) dom pos] →
+    ∀ kp, key.k = .path kp → match dom with
+      | .in_ x => domain x ((BodyExpr.mapWants w).1.map .set)
+      | .type t => SiteWalk c sp k (Check.tyAt (d-1) t)) ∧
+  (∀ xs, key.k = .tuple xs → BinderInputs c sp k (d-2) domain bs ∧ term key none) ∧
+  term value (BodyExpr.mapWants w).2
+
+/-- A path key is bound from its hinted domain. A tuple key is
+checked under the original binders, which leave scope before the
+checker introduces the key projections for the value. -/
+theorem mapSteps {bs : List SBinder} {key value : SExpr}
+    (single : ∀ bp psp dom pos, bs = [.mk (.mk (.path bp) psp) dom pos] →
+      ∀ kp, key.k = .path kp → SiteWalk c sp k (Check.domainWantAt d dom (BodyExpr.mapWants w).1))
+    (tuple : ∀ xs, key.k = .tuple xs → SiteWalk c sp k (Check.bindersAt d bs false) ∧
+      SiteWalk c sp k (Check.exprAt d key none))
+    (item : SiteWalk c sp k (Check.exprAt d value (BodyExpr.mapWants w).2)) :
+    SiteWalk c sp k (Check.mapOfAt (d+1) key value bs w loc) := by
+  rw [Check.mapOfAt.eq_def]
+  dsimp only
+  split
+  case' h_1 =>
+    split
+    case' h_1 =>
+      split
+      · apply scope
+        apply SiteWalk.bind (single _ _ _ _ rfl _ (by assumption))
+        intro t
+        apply SiteWalk.bind (binderNote _ _)
+        intro _
+        apply SiteWalk.bind (atSite (rolePassive.bindName _ _ _))
+        intro _
+        exact item.bind fun _ => SiteWalk.ret _
+  all_goals
+    split
+    · have keyTuple : ∃ xs, key.k = .tuple xs := by
+        rename_i names found
+        split at found
+        · exact ⟨_,by assumption⟩
+        · contradiction
+      obtain ⟨xs,h⟩ := keyTuple
+      obtain ⟨groups,read⟩ := tuple xs h
+      apply scope
+      apply SiteWalk.bind (scope (groups.bind fun _ => read.bind fun v => SiteWalk.ret v.ty))
+      intro kt
+      split
+      · apply SiteWalk.bind (atSite (rolePassive.bindName _ _ _))
+        intro _
+        apply SiteWalk.bind
+        · apply SiteWalk.loop
+          rintro ⟨name,t⟩ _ _
+          exact (atSite (rolePassive.bindName name t .none)).bind fun _ => SiteWalk.ret _
+        · intro _
+          exact item.bind fun _ => SiteWalk.ret _
+      · intro _ _ _ run; cases run
+    · intro _ _ _ run; cases run
+
 theorem quantSteps {bs : List SBinder} {q : _root_.Surface.Quant} {body}
     (groups : SiteWalk c sp k (Check.bindersAt d bs (q == .sum)))
     (value : SiteWalk c sp k (Check.blockAt d body (if q == .sum then none else some .bool))) :
@@ -404,6 +463,8 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
         (∀ hint, Branches c sp k d pair.2 hint)
     | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
+    | .mapOf key value bs =>
+        MapInputs c sp k (d-1) (Branches c sp k (d-3)) (Branches c sp k (d-1)) key value bs w
     | .setOf value bs filter =>
         BinderInputs c sp k (d-2) (Branches c sp k (d-2)) bs ∧
         (∀ f, filter = some f → Branches c sp k d f (some .bool)) ∧
@@ -458,11 +519,11 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           Want.ElementWalk (policy c sp) (Ready c k) (j-1) item := by
         intro hint b y z run
         exact (below (Nat.sub_le _ _) (work hint) good).walk run
-      have binders {bs seq}
-          (work : BinderInputs c sp k (j-2) (Branches c sp k (j-2)) bs)
+      have binders {m bs seq} (small : m ≤ j)
+          (work : BinderInputs c sp k (m-2) (Branches c sp k (m-2)) bs)
           (good : Good ((site c sp).home k.mode.cur) bs) :
-          SiteWalk c sp k (Check.bindersAt j bs seq) := by
-        match j with
+          SiteWalk c sp k (Check.bindersAt m bs seq) := by
+        match m with
         | 0 => rw [Check.bindersAt.eq_def]; exact atSite (Walks.failure _)
         | 1 =>
           apply binderSteps
@@ -573,19 +634,49 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact Want.siblingSteps order fun item mem =>
             element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
+      case _ key value bs =>
+        obtain ⟨input,out,groups⟩ := away.ofExpr.takeExprKind_mapOf
+        rw [Check.exprBodyAt.eq_def]
+        change SiteWalk c sp k (Check.mapOfAt j key value bs w loc)
+        cases j with
+        | zero => rw [Check.mapOfAt.eq_def]; exact atSite (Walks.failure _)
+        | succ m =>
+          apply mapSteps
+          · intro bp psp dom pos singleton kp path
+            have work := calls.1 bp psp dom pos singleton kp path
+            have good := (groups (.mk (.mk (.path bp) psp) dom pos)
+              (by rw [singleton]; exact .head _)).takeBinder_mk.2
+            cases m with
+            | zero => rw [Check.domainWantAt.eq_def]; exact atSite (Walks.failure _)
+            | succ n =>
+              cases dom with
+              | type => exact typedDomain work
+              | in_ x =>
+                rw [Check.domainWantAt.eq_def]
+                cases n with
+                | zero =>
+                  change SiteWalk c sp k (Check.valueDomainAt 0 x _ false)
+                  rw [Check.valueDomainAt.eq_def]; exact atSite (Walks.failure _)
+                | succ i =>
+                  apply valueDomain
+                  exact (below (i := i) (by omega) work good.takeDomain_in_).walk
+          · intro xs h
+            obtain ⟨list,read⟩ := calls.2.1 xs h
+            exact ⟨binders (Nat.le_succ m) list groups,(below (Nat.le_succ m) read input).walk⟩
+          · exact (below (Nat.le_succ m) calls.2.2 out).walk
       case _ value bs filter =>
         obtain ⟨item,groups,guard⟩ := away.ofExpr.takeExprKind_setOf
         exact comprehensionSteps false (value := value) (filter := filter)
-          (binders calls.1 groups) (fun f h => (child (calls.2.1 f h) (guard _ h)).walk)
+          (binders (Nat.le_refl _) calls.1 groups) (fun f h => (child (calls.2.1 f h) (guard _ h)).walk)
           (child calls.2.2 item).walk
       case _ value bs filter =>
         obtain ⟨item,groups,guard⟩ := away.ofExpr.takeExprKind_seqOf
         exact comprehensionSteps true (value := value) (filter := filter)
-          (binders calls.1 groups) (fun f h => (child (calls.2.1 f h) (guard _ h)).walk)
+          (binders (Nat.le_refl _) calls.1 groups) (fun f h => (child (calls.2.1 f h) (guard _ h)).walk)
           (child calls.2.2 item).walk
       case _ q bs body =>
         obtain ⟨groups,tail⟩ := away.ofExpr.takeExprKind_quant
-        exact quantSteps (binders calls.1 groups) (block (Nat.le_refl _) calls.2 tail)
+        exact quantSteps (binders (Nat.le_refl _) calls.1 groups) (block (Nat.le_refl _) calls.2 tail)
       case _ b =>
         rw [Check.exprBodyAt.eq_def]
         exact block (Nat.le_refl _) calls away.ofExpr.takeExprKind_block
@@ -664,12 +755,12 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       have child {item hint} (good : Good (quiet k.key u) item)
           (apart : Good ((site c sp).home u) item) : Branches c sp (quiet k.key u) j item hint :=
         ih j (by omega) (by omega) good apart
-      have binders {bs : List SBinder} (good : Good (quiet k.key u) bs)
+      have binders {m} {bs : List SBinder} (small : m ≤ j) (good : Good (quiet k.key u) bs)
           (apart : Good ((site c sp).home u) bs) :
-          BinderInputs c sp (quiet k.key u) (j-2) (Branches c sp (quiet k.key u) (j-2)) bs := by
+          BinderInputs c sp (quiet k.key u) (m-2) (Branches c sp (quiet k.key u) (m-2)) bs := by
         constructor
         · intro p e pos mem
-          exact ih (j-2) (by omega) (by omega)
+          exact ih (m-2) (by omega) (by omega)
             (good _ mem).takeBinder_mk.2.takeDomain_in_ (apart _ mem).takeBinder_mk.2.takeDomain_in_
         · intro p t pos mem
           exact bounds.type support (by omega) (by omega)
@@ -728,18 +819,32 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
         intro item mem hint
         exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
           (away.ofExpr.takeExprKind_seq item mem)
+      case _ key value bs =>
+        obtain ⟨input,out,groups⟩ := src.ofExpr.takeExprKind_mapOf
+        obtain ⟨keySite,valueSite,sites⟩ := away.ofExpr.takeExprKind_mapOf
+        refine ⟨?_,?_,ih (j-1) (by omega) (by omega) out valueSite⟩
+        · intro bp psp dom pos singleton kp path
+          have mem : _root_.Surface.Binder.mk (.mk (.path bp) psp) dom pos ∈ bs :=
+            by rw [singleton]; exact .head _
+          have form := (groups _ mem).takeBinder_mk.2
+          have place := (sites _ mem).takeBinder_mk.2
+          cases dom with
+          | in_ => exact ih (j-3) (by omega) (by omega) form.takeDomain_in_ place.takeDomain_in_
+          | type => exact bounds.type support (by omega) (by omega) form.takeDomain_type place.takeDomain_type
+        · exact fun xs _ => ⟨binders (Nat.sub_le j 1) groups sites,
+            ih (j-1) (by omega) (by omega) input keySite⟩
       case _ value bs filter =>
         obtain ⟨item,groups,guard⟩ := src.ofExpr.takeExprKind_setOf
         obtain ⟨out,sites,test⟩ := away.ofExpr.takeExprKind_setOf
-        exact ⟨binders groups sites,fun f h => child (guard f h) (test f h),child item out⟩
+        exact ⟨binders (Nat.le_refl _) groups sites,fun f h => child (guard f h) (test f h),child item out⟩
       case _ value bs filter =>
         obtain ⟨item,groups,guard⟩ := src.ofExpr.takeExprKind_seqOf
         obtain ⟨out,sites,test⟩ := away.ofExpr.takeExprKind_seqOf
-        exact ⟨binders groups sites,fun f h => child (guard f h) (test f h),child item out⟩
+        exact ⟨binders (Nat.le_refl _) groups sites,fun f h => child (guard f h) (test f h),child item out⟩
       case _ q bs body =>
         obtain ⟨groups,tail⟩ := src.ofExpr.takeExprKind_quant
         obtain ⟨sites,last⟩ := away.ofExpr.takeExprKind_quant
-        exact ⟨binders groups sites,block (Nat.le_refl _) tail last⟩
+        exact ⟨binders (Nat.le_refl _) groups sites,block (Nat.le_refl _) tail last⟩
       case _ b =>
         exact block (Nat.le_refl _) src.ofExpr.takeExprKind_block away.ofExpr.takeExprKind_block
       case _ test yes other =>

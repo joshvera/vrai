@@ -973,8 +973,8 @@ remaining endpoint obligation to the forms in `Alias.Remaining`.
 `nonValueRoles` removes impossible value checks, including `try_` in
 expression position and generic paths with no member. `remainingRoleCases`
 checks the exact list still delegated to `Other` by cases on `ExprKind`.
-It includes ordinary and generic member paths, structs, calls, methods,
-map comprehensions and guarded matches.
+It includes ordinary and generic member paths, structs, calls, methods
+and guarded matches.
 
 `Alias.binderSteps` follows the binder loop with both accumulators
 and the enclosing sequence flag. The domain check precedes the
@@ -992,6 +992,14 @@ each container. The gate gives the guard and projection a shared
 pattern site so their first write reveals the order. An empty projected
 set needs the hint, and a sequence domain works only on the sequence
 route. A read after scope exit checks that the binder did not escape.
+
+`Alias.mapSteps` distinguishes the single path key from the tuple route.
+The former receives the hinted domain type without a key expression
+check. The latter checks the key under the original binders, closes that
+scope and binds the projections for the value. `mapBranchRoles` and
+`tupleMapBranchRoles` check the child depths and hints. The gate checks
+the differing key stamps, a later domain reading an earlier binder,
+the projected value's pattern type and scope exit.
 
 `Alias.Branches.intrinsic` uses the same induction for the initializer's
 scrutinee and arm bodies. It asks for the scrutinee without a hint and

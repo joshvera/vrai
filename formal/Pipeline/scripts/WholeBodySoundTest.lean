@@ -996,6 +996,41 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked comprehension guard order, projection hints and binder scope"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let pat := fun (n : String) (s : Span) => Pattern.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let read := fun (n : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let x := read "x" ⟨3802,3803⟩
+  let y := read "y" ⟨3805,3806⟩
+  let single : SBinder := .mk (pat "x" ⟨3830,3831⟩) (.in_ (.mk (.set []) ⟨3835,3837⟩)) ⟨3830,3837⟩
+  let typed : SBinder := .mk (pat "x" ⟨3830,3831⟩)
+    (.type (.mk (.path ⟨[⟨"Bool",3833,3837⟩],⟨3833,3837⟩⟩ []) ⟨3833,3837⟩)) ⟨3830,3837⟩
+  let dom : SExpr := .mk (.match_ (read "x" ⟨3850,3851⟩) [.mk (pat "a" ⟨3854,3855⟩)
+    (.mk (.set [.mk (.int 1) ⟨3860,3861⟩]) ⟨3859,3862⟩) ⟨3854,3862⟩]) ⟨3844,3864⟩
+  let named : SBinder := .mk (pat "y" ⟨3839,3840⟩) (.in_ dom) ⟨3839,3864⟩
+  for tuple in [false,true] do
+    let key : SExpr := if tuple then .mk (.tuple [x,y]) ⟨3801,3807⟩ else x
+    let kt := if tuple then Check.Ty.tuple [.bool,.int] else .bool
+    let scr := read (if tuple then "y" else "x") ⟨3815,3816⟩
+    let value : SExpr := .mk (.match_ scr [.mk (pat "b" ⟨3819,3820⟩)
+      (.mk (.set []) ⟨3824,3826⟩) ⟨3819,3826⟩]) ⟨3809,3828⟩
+    let e : SExpr := .mk (.mapOf key value (if tuple then [typed,named] else [single])) ⟨3800,3865⟩
+    let ty := Check.Ty.map kt (.set .int)
+    let .ok (v,post) := (Check.exprAt 40 e (some ty)).run start
+      | throw <| IO.userError "hinted map comprehension failed"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless v.ty == ty && cx.tyAtRec 0 key.sp == (if tuple then some kt else none) &&
+        post.patTy.get? (0,3830,3831) == some .bool &&
+        post.patternRoles.get? (none,0,3854,3855) == (if tuple then some (.bool,.binding) else none) &&
+        post.patternRoles.get? (none,0,3819,3820) == some ((if tuple then .int else .bool),.binding) do
+      throw <| IO.userError "map key stamp or domain and value pattern roles changed"
+    let .error _ := (Check.exprAt 40 e none).run start
+      | throw <| IO.userError "map inferred an empty set without a hint"
+    let .error _ := (Check.exprAt 40 scr none).run post
+      | throw <| IO.userError "map binder escaped its scope"
+  IO.println "Checked singleton and tuple map key scopes and pattern recording"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let pairPat := fun x y (k : Nat) =>
     Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
@@ -2987,6 +3022,38 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- A single path key receives the domain type without a key expression check. -/
+theorem mapBranchRoles (c : Cx) (s : Span) (k : Focus) (x : _root_.Surface.Ident)
+    (domain value : SExpr) (kt vt : Check.Ty)
+    (input : Alias.Branches c s k 8 domain (some (.set kt)))
+    (item : Alias.Branches c s k 10 value (some vt)) :
+    let path : _root_.Surface.Path := ⟨[x],s⟩
+    let bs : List SBinder := [.mk (.mk (.path path) s) (.in_ domain) s]
+    Alias.Branches c s k 14 (.mk (.mapOf (.mk (.path path) s) value bs) s)
+      (some (.map kt vt)) := by
+  intro path bs
+  rw [Alias.Branches]
+  refine ⟨?_,?_,item⟩
+  · intro bp psp dom pos eq kp h
+    simp only [bs,List.cons.injEq,_root_.Surface.Binder.mk.injEq] at eq
+    obtain ⟨⟨_,rfl,_⟩,_⟩ := eq
+    exact input
+  · intro xs h; contradiction
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+theorem tupleMapBranchRoles (c : Cx) (s : Span) (k : Focus)
+    (keys : List SExpr) (bs : List SBinder) (value : SExpr) (kt vt : Check.Ty)
+    (groups : Alias.BinderInputs c s k 8 (Alias.Branches c s k 8) bs)
+    (key : Alias.Branches c s k 10 (.mk (.tuple keys) s) none)
+    (item : Alias.Branches c s k 10 value (some vt)) :
+    Alias.Branches c s k 14 (.mk (.mapOf (.mk (.tuple keys) s) value bs) s)
+      (some (.map kt vt)) := by
+  rw [Alias.Branches]
+  refine ⟨?_,fun _ _ => ⟨groups,key⟩,item⟩
+  intro _ _ _ _ _ _ h
+  contradiction
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- The domain uses two more steps than the guard and projection.
 Both containers pass their element type to the projection. -/
 theorem comprehensionRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pattern)
@@ -3037,7 +3104,7 @@ theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
     | .path .. | .genericPath _ _ (some _) | .struct .. | .call .. | .method ..
-    | .mapOf .. | .guardedMatch .. => True
+    | .guardedMatch .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -3826,6 +3893,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.valueDomain,
   ``BodyStmt.Guard.Observed.Alias.quantSteps, ``quantBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.comprehensionSteps, ``comprehensionRoles,
+  ``BodyStmt.Guard.Observed.Alias.mapSteps, ``mapBranchRoles, ``tupleMapBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
