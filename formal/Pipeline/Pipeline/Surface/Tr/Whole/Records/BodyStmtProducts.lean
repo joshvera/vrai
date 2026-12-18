@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFieldRun
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -163,6 +163,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
       Binary.Fold.TypedChildren { c with met := mark } Γ n (d-5) op w b l r e.sp
     else Binary.Member.Inputs { c with met := mark } Γ (n-2) (d-4) b l r
   | .index x key => IndexChildren { c with met := mark } Γ (n-1) (d-3) b x key
+  | .field x f => Fields.Inputs { c with met := mark } Γ n (d-3) b x f e.sp σ
   | .component x _ _ => ComponentBase { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .not x => NotOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .neg x => MinusOperand { c with met := mark } Γ (n-1) (d-3) b x
@@ -178,6 +179,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
     (read : BodyExpr.NumericRead c e.sp σ)
+    (tables : RhsTables c z)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
@@ -221,6 +223,10 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .index x key at h
     subst k
     exact rhsIndex fresh skip run frame seen layout work
+  · rename_i x f h
+    change k = .field x f at h
+    subst k
+    exact Fields.rhsField fresh skip run frame tables seen layout work
   · rename_i x j js h
     change k = .component x j js at h
     subst k

@@ -687,6 +687,25 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some start⟩ 16 (.value (access "flag"))
   let .ok () := scan c
     | throw <| IO.userError "stored field failed to scan"
+  let project := fun (name : String) (want : Option Check.Ty) (expected : TypedTLA.Val) => do
+    let e := access name
+    let .ok (_,post) := (Check.exprAt 32 e want).run start
+      | throw <| IO.userError s!"projection of {name} did not check"
+    let cx := Cx.forCall post 0 "test" "test"
+    unless cx.wantAtRec 0 e.sp == want do
+      throw <| IO.userError s!"wrong conversion recorded for {name}"
+    let .ok () := BodyLimits.Failure.visit 1000
+        ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some start⟩ 16 (.value e)
+      | throw <| IO.userError s!"projection of {name} failed to scan"
+    let .ok term := tr 16 .empty (fun _ => none) cx e
+      | throw <| IO.userError s!"projection of {name} failed to translate"
+    let .ok actual := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+      | throw <| IO.userError s!"projection of {name} failed to evaluate"
+    unless actual == expected do
+      throw <| IO.userError s!"projection of {name} evaluated to {repr actual}"
+  project "flag" none (.bool true)
+  project "n" (some .nat) (.int 7)
+  IO.println "Checked stored fields in declaration order with and without a conversion"
   let polluted := { st with resAt := st.resAt.insert (0,825,829) (.fn "Box::flag") }
   let .error ⟨.limit .siteConflict,0,"test",⟨825,829⟩,_⟩ := scan { c with st := polluted }
     | throw <| IO.userError "stored field accepted an inherited resolution"
@@ -730,6 +749,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.peeled, ``BodyStmt.Conditional.translateRow, ``BodyStmt.Conditional.remaining, ``BodyStmt.Conditional.rhsIf,
   ``BodyStmt.Conditional.closeWrites, ``BodyStmt.Conditional.Retained.read,
   ``BodyStmt.Fields.fieldRun, ``BodyStmt.Fields.storedIndex, ``BodyStmt.Fields.missingIndex, ``BodyStmt.Fields.storedLayout, ``BodyStmt.Fields.storedScan,
+  ``BodyStmt.StmtReached.rhsCaches, ``BodyStmt.StmtReached.rhsTables, ``BodyStmt.Fields.retained, ``BodyStmt.Fields.storedTerm, ``BodyStmt.Fields.rhsField,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

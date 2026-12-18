@@ -1,0 +1,145 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFieldRun
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
+
+/-! F0019, #440. The field declaration used by a checked initializer
+survives the binding, the remaining statements and both drains. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V Field)
+open BodyHistory
+open BodyLimits (Scanned ScanCx)
+open BodyLimits.Failure (visit charge)
+open Front (lay layDepth)
+
+variable {st b z u : St} {c : Cx} {Γ : TyEnv} {n d : Nat} {e x : SExpr}
+  {f : Ident} {s : Span} {w : Option Check.Ty} {v : V} {σ : Ty}
+  {mark : Option (Nat × Nat × Nat)}
+
+structure RhsTables (c : Cx) (u : St) : Prop where
+  suffix : Pass.Tables u c.st
+  visible : c.st.opaqueTys = []
+
+theorem StmtReached.rhsTables {rs : BodyLimits.RequestRoots st} {step p ann xs tail}
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : BeforeRhs (p := p) step d b ann e w z)
+    (run : (Check.exprAt d e w).run z = .ok (v,u)) : RhsTables c u := by
+  obtain ⟨_,_,expr,later⟩ := here.rhsCaches selected start
+  rw [run] at expr
+  cases expr
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  exact ⟨by rw [here.finalState]; exact later.tables,
+    by rw [here.finalState]; exact Pass.noOpaque history⟩
+
+namespace Fields
+
+theorem retained {owner : Nat} {fs : List Field}
+    (tables : RhsTables c z) (later : Pass.Tables b z)
+    (decl : b.types[owner]!.kind = .struct fs) :
+    c.st.opaqueTys.contains owner = false ∧
+      ∃ name, c.st.types[owner]? = some ⟨name,.struct fs⟩ := by
+  refine ⟨by simp [tables.visible],?_⟩
+  by_cases lt : owner < b.types.size
+  · rw [getElem!_pos b.types owner lt] at decl
+    have row := (later.trans tables.suffix).slot (Array.getElem?_eq_getElem lt)
+    generalize b.types[owner] = defn at decl row
+    obtain ⟨name,k⟩ := defn
+    cases decl
+    exact ⟨name,row⟩
+  · rw [getElem!_neg b.types owner lt] at decl
+    contradiction
+
+theorem storedTerm {owner name fs fd}
+    (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
+    (read : c.tyAtRec c.unit x.sp = some (.def_ owner))
+    (visible : c.st.opaqueTys.contains owner = false)
+    (decl : c.st.types[owner]? = some ⟨name,.struct fs⟩)
+    (first : fs.find? (·.name == f.text) = some fd)
+    (result : lay c.st layDepth fd.ty = some σ)
+    {ρ : Ty} (layout : lay c.st layDepth (.def_ owner) = some ρ)
+    (child : ∃ t, trAt n .empty Γ c ρ x = .ok t) :
+    ∃ t, tr (n+1) .empty Γ c (.mk (.field x f) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨ts,i,τ,rfl,mapped,index,hit,field⟩ := storedLayout (c := c) visible decl layout first
+  cases Option.some.inj (field.symm.trans result)
+  obtain ⟨t,term⟩ := child
+  have check : c.checkTy x.sp = .ok (.def_ owner) := by
+    simp [Cx.checkTy,read,pure,Except.pure]
+  have allowed : readsHandler c (.def_ owner) = .ok () := by
+    rw [readsHandler,visible]; rfl
+  have fields : c.structFields (.def_ owner) = .ok fs := by
+    simp [Cx.structFields,decl,pure,Except.pure]
+  have bypass : c.wantAtRec c.unit s = none ∨
+      ∃ dst, c.wantAtRec c.unit s = some dst ∧ (c.met != some (c.unit,s.lo,s.hi)) = false :=
+    skipMeeting skip
+  obtain ⟨a,slot⟩ := BodyExpr.fieldAt hit t
+  refine ⟨a,?_⟩
+  rcases bypass with eq | ⟨_,eq,off⟩
+  · exact BodyRecords.storedField eq check allowed fields mapped index term slot
+  · rw [tr,eq]
+    simp only [off,Bool.false_eq_true,↓reduceIte,check,allowed,fields,mapped,index,term,slot,
+      Bind.bind,Except.bind]
+
+/-- Only the checked derived-field case still needs an invocation.
+Stored fields consume a recursive receiver and its recording history. -/
+def Inputs (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
+    (f : Ident) (s : Span) (σ : Ty) : Prop :=
+  ∀ {base m owner fs}, (Check.exprAt d x none).run b = .ok (base,m) →
+    base.ty = .def_ owner → m.types[owner]!.kind = .struct fs →
+    match fs.find? (·.name == f.text) with
+    | some _ => TypeWrite.Survives a m x.sp ∧ EntryChild a Γ (n-1) d b x none
+    | none => ∀ {key ty z},
+        (Check.derivedField owner f.text).run m = .ok (some (key,ty),m) →
+        (Check.noteRes f.span (.fn key)).run m = .ok ((),z) →
+        ∃ t, tr n .empty Γ a (.mk (.field x f) s) = .ok ⟨σ,t⟩
+
+theorem rhsField (fresh : c.met = none)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.field x f) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c z)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.field x f) s)))
+    (layout : lay st layDepth v.ty = some σ)
+    (children : Inputs { c with met := mark } Γ (n-charge c s) (d-3) b x f s σ) :
+    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.field x f) s) = .ok ⟨σ,t⟩ := by
+  let a := { c with met := mark }
+  obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  rw [← frame.finalState] at intrinsic
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨base,m,owner,fs,child,ty,decl,kind⟩ := fieldRun body
+    specialize children child ty decl
+    cases kind with
+    | derived absent lookup note =>
+      rw [absent] at children
+      exact children lookup note
+    | stored first result same =>
+      rw [first] at children
+      obtain ⟨keep,recChild⟩ := children
+      obtain ⟨_,_,check,post⟩ := BodyLayout.expressionTables run
+      rw [body] at check
+      cases check
+      subst mid
+      obtain ⟨visible,name,record⟩ := retained tables post decl
+      obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording keep
+      rw [exactType rfl,ty] at read
+      have scan := storedScan ok (owner := owner) (name := name) (fs := fs)
+        (by rw [scanner]; exact read) (by
+          change q.toCx.st.types[owner]? = _
+          rw [scanner]; exact record) first
+      rw [budget] at scan
+      have site := expectedSite scan
+      rw [scanner] at site
+      obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
+      change lay a.st layDepth (.def_ owner) = some ρ at baseLayout
+      have term := recChild caller child scanner scan (ty.symm ▸ baseLayout)
+      rw [result] at intrinsic
+      rw [show n-charge c s = (n-charge c s-1)+1 by omega]
+      exact storedTerm (c := a) skip read visible record first intrinsic baseLayout term
+
+end Fields
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

@@ -641,6 +641,13 @@ the receiver. `storedLayout` matches the first stored field to its tuple
 position. `storedScan` uses the rejection of inherited resolutions to
 recover the receiver scan. The gate checks a stored field with a derived
 namesake, a fabricated resolution and the derived fallback.
+`StmtReached.rhsCaches` splits the committed suffix at the initializer
+result. The same split proves annotation replay and preserves the
+receiver declaration through the call exit. `Fields.rhsField` derives
+stored projection from that declaration, the surviving receiver type
+and its recursive translation. The gate projects both slots of a
+record written in reverse order, with and without a recorded conversion.
+Derived fields still need the invocation after the recorded method lookup.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

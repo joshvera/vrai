@@ -481,13 +481,13 @@ private theorem suffixTables {finish state}
         exact ann.trans ((Annotation.Caches.checked (h.exprAt _ _) (log.exprAt _ _) expr).trans
           ((Annotation.Caches.checked (h.letPatternAt _ _ _) (log.letPatternAt _ _ _) pat).trans (ih rest)))
 
-/-- Follow the actual RHS, pattern bindings, remaining statements and
-callable exit. The action probe can itself fill a cache before the RHS. -/
-theorem StmtReached.annotationTables {a}
+/-- Cut the committed suffix immediately after the initializer check.
+In an action, the negative probe starts the actual expression visit. -/
+theorem StmtReached.rhsCaches
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
     (selected : BodyLimits.roots st = .ok rs)
     (start : BeforeRhs (p := p) step d b ann e w z)
-    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Annotation.Caches a st := by
+    : ∃ v u, (Check.exprAt d e w).run z = .ok (v,u) ∧ Annotation.Caches u st := by
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := checkedHistory hc
   obtain ⟨_,_,finish,post,run⟩ := here.path.indexes history selected
@@ -499,18 +499,16 @@ theorem StmtReached.annotationTables {a}
     obtain ⟨v,run⟩ := run
     obtain ⟨_,head,rest⟩ := valuesCons run
     obtain ⟨_,_,⟨_,_,_,first,expr,_,pat⟩⟩ := rhsRun head
-    rw [read] at first; cases first
+    change (ann.mapM (Check.tyAt d)).run b = .ok (w,z) at start
+    rw [start] at first; cases first
     have suffix := suffixTables (step := false) (state := rs.state) (d := d)
       (b := _) (xs := xs) (tail := tail) (finish := finish) ⟨v,rest⟩
-    have rhs := Annotation.Caches.checked (h.exprAt _ _) (log.exprAt _ _) expr
     have bind := Annotation.Caches.checked (h.letPatternAt _ _ _) (log.letPatternAt _ _ _) pat
-    exact rhs.trans (bind.trans (suffix.trans post))
+    exact ⟨_,_,expr,bind.trans (suffix.trans post)⟩
   | true =>
     simp only [↓reduceIte] at run
     obtain ⟨_,head,rest⟩ := stepsCons run
     obtain ⟨_,u,expr,eq⟩ := here.valueWrites selected head start.1 start.2
-    obtain ⟨_,first,probe⟩ := start.2
-    rw [read] at first; cases first
     rw [eq] at rest
     have suffix := suffixTables (step := true) (state := rs.state) (d := d+1)
       (b := _) (xs := xs) (tail := tail) (finish := finish) rest
@@ -521,9 +519,30 @@ theorem StmtReached.annotationTables {a}
       | cons x _ ih =>
         exact Annotation.Caches.trans (t := BodyBindings.push u x)
           ⟨.same rfl rfl rfl rfl rfl rfl rfl,fun _ _ h => h⟩ (ih (BodyBindings.push u x))
-    have probeCache := Annotation.Caches.checked (h.actionCallAt _) (log.actionCallAt _) probe
-    have rhs := Annotation.Caches.checked (h.exprAt _ _) (log.exprAt _ _) expr
-    exact probeCache.trans (rhs.trans ((writes _ u).trans (suffix.trans post)))
+    exact ⟨_,_,expr,(writes _ u).trans (suffix.trans post)⟩
+
+/-- Follow the actual RHS, pattern bindings, remaining statements and
+callable exit. The action probe can itself fill a cache before the RHS. -/
+theorem StmtReached.annotationTables {a}
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : BeforeRhs (p := p) step d b ann e w z)
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Annotation.Caches a st := by
+  obtain ⟨_,_,expr,post⟩ := here.rhsCaches selected start
+  have rhs := (Annotation.Caches.checked ((Pass.step d).exprAt _ _)
+    ((Log.step d).exprAt _ _) expr).trans post
+  cases step with
+  | false =>
+    change (ann.mapM (Check.tyAt d)).run b = .ok (w,z) at start
+    rw [read] at start
+    cases start
+    exact rhs
+  | true =>
+    obtain ⟨_,first,probe⟩ := start.2
+    rw [read] at first
+    cases first
+    exact (Annotation.Caches.checked ((Pass.step d).actionCallAt _)
+      ((Log.step d).actionCallAt _) probe).trans rhs
 
 theorem StmtReached.declaration (here : StmtReached rs step d b xs tail n Γ c)
     (selected : BodyLimits.roots st = .ok rs)
