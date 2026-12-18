@@ -1358,6 +1358,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``writtenPrefix,
     ``ConstantCache.written,
     ``BodyUse.writtenChild,
+    ``BodyUse.writtenValues,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

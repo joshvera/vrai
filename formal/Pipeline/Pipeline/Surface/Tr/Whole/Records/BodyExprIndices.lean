@@ -768,8 +768,105 @@ theorem BodyUse.braceRead
   have hit := here.nameWrite pre note (.refl _) (BodyLayout.PathVisit.resOwner note) clean
   exact ⟨by rw [Cx.checkTy,read]; rfl,hit,by rwa [hit]⟩
 
-/-- Translate the named variant once the expression descent supplies
-the explicit children and the lexical scope reflects absent locals.
+/-- Reopen the precise checker call for a declared field. The
+explicit site may follow shorthand values and may belong to a named
+payload. Field uniqueness gives the declaration used by trDest. -/
+theorem BodyUse.writtenChild {base fs depth key f g e σ}
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs base) sp) w raw mid result z (k+2) Φ Γ c τ)
+    (ty : raw.ty = .def_ id)
+    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
+    (names : (fs.map (·.name)).Nodup)
+    (site : BodyRecords.ExplicitSite d depth k c a m fs gs f g key e) (lay : c.lay f.ty = .ok σ) :
+    ∃ u y v, Slot c sp (d+4) b (.struct p args gs base) w (k+1) d u e (some f.ty) (k+1-2) ∧
+      Frame st u Γ c ∧ (Check.exprAt d e (some f.ty)).run u = .ok (y,v) ∧
+      Front.lay st Front.layDepth y.ty = some σ := by
+  cases site.sameDeclaration names
+  obtain ⟨pre,rest,u,v,y,pos,earlier,expr,later⟩ := site.checked
+  have found := List.find?_some site.found
+  have keyEq : key.text = f.name := eq_of_beq found
+  have field : BodyRecords.WrittenField d b p args gs base sp w u key e f :=
+    .atEntry here.finish.body ty route pos earlier (by rw [keyEq]; exact site.decl) expr later
+  refine ⟨u,y,v,.written field,here.toFrame.transport (writtenPrefix field).2,expr,?_⟩
+  obtain ⟨_,_,_,_,trace⟩ := traceExpr expr
+  refine trace.expectedLayout.trans ?_
+  rw [← here.finalState]
+  unfold Cx.lay at lay
+  split at lay <;> try contradiction
+  cases lay
+  assumption
+
+/-- Explicit fields use the caller's scope or the temporary for a
+computed base. The same checker slot supplies both recursive visits.
+A literal emitted directly by trAt need not support a value visit. -/
+theorem BodyUse.writtenValues {base fs depth} {Δ : TyEnv} {cx : Cx}
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs base) sp) w raw mid result z (k+2) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit sp = none) (ty : raw.ty = .def_ id)
+    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
+    (names : (fs.map (·.name)).Nodup)
+    (scope : (cx = c ∧ Δ = Γ) ∨
+      (∃ x, base = some x ∧ cx = c.deeper ∧ Δ = Γ.extend (c.temp "base") τ))
+    (go : Descent rs (d+1) Φ Γ c) (under : ∀ x, base = some x → BaseDescent rs (d+1) Φ c)
+    (recording : LayoutRecording rs c) :
+    BodyRecords.FieldValues d depth k Φ Δ cx a m fs gs := by
+  intro f g key e σ site layout _ bits
+  have original : BodyRecords.ExplicitSite d depth k c a m fs gs f g key e := by
+    refine ⟨site.member,site.found,site.decl,site.checked,?_⟩
+    rcases scope with ⟨rfl,_⟩ | ⟨_,_,rfl,_⟩ <;> exact site.passed
+  have lay : c.lay f.ty = .ok σ := by
+    rcases scope with ⟨rfl,_⟩ | ⟨_,_,rfl,_⟩ <;> exact layout
+  have field : Front.lay c.st Front.layDepth f.ty = some σ := by
+    unfold Cx.lay at lay
+    split at lay <;> try contradiction
+    cases lay; assumption
+  cases original.sameDeclaration names
+  obtain ⟨u,y,v,pos,frame,run,shape⟩ := here.writtenChild ty route names original lay
+  have other : ¬ BVLiteral σ e := by
+    intro lit
+    have fits := go.bounds.slot ⟨_,_,_,_,_,_,here.path,plain,pos⟩ run shape lit
+    refine bits ⟨?_,lit,fits⟩
+    cases lit <;> have width := literalWidth (by rfl) run field <;>
+      cases eq : f.ty <;> rw [eq] at width <;> first | contradiction | exact ⟨_,_,rfl⟩
+  obtain ⟨q,same,_,dest⟩ := site.passed
+  have expected := BodyRecords.destinationExpected dest
+  obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := by
+    cases eq : k-1 with
+    | zero =>
+      obtain ⟨_,bad⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := q) (e := e)
+      rw [eq,bad] at expected
+      contradiction
+    | succ j => exact ⟨j,by omega⟩
+  have visit := VisitPath.argument here.path plain pos run shape other
+  have ready : Ready j Φ Δ cx e σ := by
+    rcases scope with ⟨rfl,rfl⟩ | ⟨x,rfl,rfl,rfl⟩
+    · exact go.ready (Nat.le_succ _) visit frame run (fun _ _ _ _ => shape)
+    have moved := VisitPath.heldField here.path plain pos visit
+    exact (under x rfl moved _).ready (Nat.le_succ _) moved (frame.temporary here.path.baseSpace)
+      run (fun _ _ _ _ => shape)
+  split
+  · by_cases direct : cx.wantAtRec cx.unit e.sp ≠ none ∨ natNested f.ty = false
+    · exact BodyRecords.fieldDestination layout direct ready
+    have nested : natNested f.ty = true := by
+      cases h : natNested f.ty
+      · exact (direct (.inr h)).elim
+      rfl
+    have nat : mentionsNat f.ty = true := (Bool.and_eq_true _ _).mp nested |>.2
+    have step : NatStep cx e f.ty := by
+      intro active unmet src read
+      have on : (q.wantAtRec q.unit e.sp).isNone = true := by rw [same]; exact congrArg Option.isNone unmet
+      have hit : BodyLimits.typed q e.sp = some src := by rw [same]; exact read
+      simp only [BodyLimits.Failure.destinationRun,active,on,hit,Bool.and_self,↓reduceIte] at dest
+      obtain ⟨⟨⟩,ok,_⟩ := BodyLimits.splitRun dest
+      exact ⟨_,ok⟩
+    obtain ⟨_,term⟩ := ready.2
+    have read := recording.argument visit here.finalState run shape
+    refine step.term nat ?_ ?_ term
+    all_goals rcases scope with ⟨rfl,_⟩ | ⟨_,_,rfl,_⟩ <;> assumption
+  intro i eq _
+  cases eq
+  exact ready
+
+/-- Translate the named variant by descending through the written fields.
+The lexical scope must still reflect absent locals.
 Shorthand reads, declaration order and injection all use the row
 selected by the checker, including on an inner operand. -/
 theorem BodyUse.braceTerm
@@ -783,9 +880,7 @@ theorem BodyUse.braceTerm
     (ty : raw.ty = .def_ id) (history : TypeHistory rs c) (trace : ScanTrace rs c)
     (plain : c.wantAtRec c.unit sp = none)
     (free : BodyRecords.ReflectsLocals b c)
-    (children : ∀ depth k, n = k+2 → ((cs.getD [])[i]!.fields.map (·.name)).Nodup →
-      BodyRecords.RecordScan depth k c (cs.getD [])[i]!.fields gs none →
-      BodyRecords.FieldValues d depth k Φ Γ c u m (cs.getD [])[i]!.fields gs) :
+    (go : Descent rs (d+1) Φ Γ c) :
     ∃ term, tr n Φ Γ c (.mk (.struct p args gs none) sp) = .ok ⟨τ,term⟩ := by
   obtain ⟨recorded,read,lookup⟩ := here.braceRead start ctor ctors rows note ty history trace
   obtain ⟨depth,seen⟩ := trace.composite here.path (by intro lit; cases lit)
@@ -829,7 +924,8 @@ theorem BodyUse.braceTerm
     .named start ctor ctors complete note
   obtain ⟨xs,run,ordered⟩ := here.orderedFields
     (term := (none : Option (Tm Φ Γ (Front.tupTy ts)))) pass route rows free (.inl ⟨rfl,rfl⟩)
-      fields names rfl (children depth k rfl names pass)
+      fields names rfl (here.writtenValues plain ty route names (.inl ⟨rfl,rfl⟩) go
+        (by intro x eq; contradiction) (history.layouts here.selected go.budget))
   obtain ⟨value,payload⟩ := BodyRecords.rowPayload ordered
   obtain ⟨term,hit⟩ := BodyRecords.injectAt slot value
   have lay : c.lay (.def_ id) = .ok (Front.sumTy pts) := by rw [Cx.lay,layout]; rfl
@@ -862,33 +958,6 @@ theorem BodyUse.braceConstruction {base}
   | zero => rw [Check.structExprAt.eq_def] at run; contradiction
   | succ j =>
     exact ⟨j,id,rfl,owner,by rw [Cx.checkTy,slot]; rfl,(BodyRecords.structChecks run).1⟩
-
-/-- Reopen the precise checker call for a declared field. The
-explicit site may follow shorthand values and may belong to a named
-payload. Field uniqueness gives the declaration used by trDest. -/
-theorem BodyUse.writtenChild {base fs depth key f g e σ}
-    (here : BodyUse rs (d+2) b (.mk (.struct p args gs base) sp) w raw mid result z (k+2) Φ Γ c τ)
-    (ty : raw.ty = .def_ id)
-    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
-    (names : (fs.map (·.name)).Nodup)
-    (site : BodyRecords.ExplicitSite d depth k c a m fs gs f g key e) (lay : c.lay f.ty = .ok σ) :
-    ∃ u y v, Slot c sp (d+4) b (.struct p args gs base) w (k+1) d u e (some f.ty) (k+1-2) ∧
-      Frame st u Γ c ∧ (Check.exprAt d e (some f.ty)).run u = .ok (y,v) ∧
-      Front.lay st Front.layDepth y.ty = some σ := by
-  cases site.sameDeclaration names
-  obtain ⟨pre,rest,u,v,y,pos,earlier,expr,later⟩ := site.checked
-  have found := List.find?_some site.found
-  have keyEq : key.text = f.name := eq_of_beq found
-  have field : BodyRecords.WrittenField d b p args gs base sp w u key e f :=
-    .atEntry here.finish.body ty route pos earlier (by rw [keyEq]; exact site.decl) expr later
-  refine ⟨u,y,v,.written field,here.toFrame.transport (writtenPrefix field).2,expr,?_⟩
-  obtain ⟨_,_,_,_,trace⟩ := traceExpr expr
-  refine trace.expectedLayout.trans ?_
-  rw [← here.finalState]
-  unfold Cx.lay at lay
-  split at lay <;> try contradiction
-  cases lay
-  assumption
 
 end NamedRow
 
