@@ -124,6 +124,25 @@ theorem lastPick {c : BodyLimits.ScanCx} {keys vals : Expr}
   let .error ⟨.limit .openEnumeration,0,_,⟨1,21⟩,_⟩ := run 100 dynamic
     | throw <| IO.userError "unknown map cardinality must stop at the domain"
   IO.println "Checked closed, empty, fallback and unknown map draws"
+  let binder := fun name (off : Nat) hi =>
+    let path : _root_.Surface.Path := ⟨[⟨"maps",off,off+4⟩],⟨off,off+4⟩⟩
+    let pat := Pattern.mk (.path ⟨[⟨name,off-2,off-1⟩],⟨off-2,off-1⟩⟩) ⟨off-2,off-1⟩
+    let keys := Expr.mk (.range (.mk (.int 1) ⟨off+6,off+7⟩)
+      (.mk (.int hi) ⟨off+10,off+12⟩) true) ⟨off+6,off+12⟩
+    let values := Expr.mk (.set [.mk (.bool true) ⟨off+17,off+21⟩]) ⟨off+16,off+22⟩
+    let call := Expr.mk (.call (.mk (.path path) path.span)
+      [.mk none keys,.mk none values]) ⟨off,off+23⟩
+    Binder.mk pat (.in_ call) ⟨off-2,off+23⟩
+  let choose := fun n bs => visit 1000 emptyContext n
+    (.action (.mk (.any bs (.arms [])) ⟨0,61⟩))
+  let second := [binder "a" 5 0,binder "b" 33 10]
+  let .error ⟨.limit .bodyFuel,0,_,⟨39,45⟩,_⟩ := choose 14 second
+    | throw <| IO.userError "the second binder should spend one unit before enumerating keys"
+  let .error ⟨.limit .bodyFuel,0,_,⟨49,55⟩,_⟩ := choose 15 second
+    | throw <| IO.userError "the last map pick should exhaust at the value set"
+  let .ok () := choose 20 second
+    | throw <| IO.userError "two indexed map choices should fit"
+  IO.println "Checked the second map binder at the key and value boundaries"
 
 /- A nested let checks a constructor-named local as a binding. A
 positional constructor at the same child cannot pass the checker. -/
@@ -270,7 +289,7 @@ theorem secondArmLimit {c : BodyLimits.ScanCx} {d : Nat} {test first : Expr}
     ChildLimit (d+3) (.job c 4 (.action (.mk (.if_ test yes
       (some (.mk (.any [] (.arms [first,.mk (.any [] (.arms [])) u])) t))) s))) c u .bodyFuel :=
   ⟨_,_,.down (.control .no) (.down (.control (.arm (.tail _ (.head _)))) .here),
-    .emptyChoice (.spent (Nat.le_refl 0))⟩
+    .choice (.empty (.spent (Nat.le_refl 0)))⟩
 
 #eval show IO Unit from do
   let test := Expr.mk (.bool true) ⟨4,8⟩
@@ -328,6 +347,9 @@ end Bindings
     ``depthZero, ``blockZero, ``blockSucc, ``ChildEdge.passes, ``ChildEdge.state,
     ``ChildFault.rejects, ``ChildPath.passes, ``ChildLimit.rejects, ``childFailure,
     ``BodyLimits.Failure.choiceRun, ``ControlChild.passes, ``EmptyChoice.rejects,
+    ``BodyLimits.Failure.choiceInputsRun, ``BodyLimits.Failure.ChoiceMap.run,
+    ``BodyLimits.Failure.choiceOrdinary, ``PickChild.passes, ``PickFault.rejects,
+    ``pickCases, ``inputPass, ``inputFailure, ``ChoiceFault.rejects,
     ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]

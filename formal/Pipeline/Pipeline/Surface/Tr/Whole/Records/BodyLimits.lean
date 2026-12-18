@@ -1828,6 +1828,56 @@ theorem choiceRun {bs body s} :
   | block => rfl
   | arms xs => cases xs <;> rfl
 
+/-- A map draw with a simple binder takes the indexed picks path.
+Every other source uses one ordinary set domain at the same index. -/
+def choiceInput (d : Nat) (c : ScanCx) (n : Nat) (b : Binder) : Result := do
+  let .mk pat dom _ := b
+  if (simple pat).isSome then
+    if let .in_ x := dom then
+      if let some (keys,vals) := mapsArgs x then
+        return ← mapPicks d c (n-1) keys vals
+  let _ ← domains (value (walk d)) c n .set [b]
+
+theorem choiceInputsRun {bs} : choiceInputs d c n bs =
+    (do for item in bs.zipIdx do choiceInput d c (n-item.2) item.1) := by
+  unfold choiceInputs
+  congr 2
+  funext ⟨⟨pat,dom,sp⟩,i⟩ _
+  simp only [choiceInput]
+  split
+  · split
+    · split
+      · rfl
+      simp only [bind_assoc,pure_bind]
+    simp only [bind_assoc,pure_bind]
+  simp only [bind_assoc,pure_bind]
+
+inductive ChoiceMap : Binder → Expr → Expr → Prop where
+  | draw {sp : Span} (name : (simple pat).isSome = true) (shape : Maps x keys vals) :
+      ChoiceMap (.mk pat (.in_ x) sp) keys vals
+
+theorem ChoiceMap.run {b keys vals} (shape : ChoiceMap b keys vals) :
+    choiceInput d c n b = mapPicks d c (n-1) keys vals := by
+  cases shape with
+  | draw name maps => simp only [choiceInput,name,mapsSource.mpr maps,↓reduceIte]
+
+def setInput (d : Nat) (c : ScanCx) (n : Nat) (b : Binder) :=
+  domains (value (walk d)) c n .set [b]
+
+theorem choiceOrdinary {b} (plain : ¬ ∃ keys vals, ChoiceMap b keys vals) :
+    choiceInput d c n b = (do let _ ← setInput d c n b) := by
+  obtain ⟨pat,dom,sp⟩ := b
+  simp only [choiceInput]
+  split
+  · rename_i name
+    split
+    · split
+      · rename_i _ _ h
+        exact False.elim (plain ⟨_,_,.draw name (mapsSource.mp h)⟩)
+      rfl
+    rfl
+  rfl
+
 end Failure
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits

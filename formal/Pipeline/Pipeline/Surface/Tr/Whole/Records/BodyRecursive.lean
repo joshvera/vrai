@@ -23,15 +23,16 @@ inductive ChildEdge : Nat → Child → Nat → Child → Prop where
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
       (.job c (n+1 - (xs.map (stmtCost step)).sum - 1) (if step then .action e else .value e))
-  | argument {c : ScanCx} {e : Expr} (room : n-1 = k+1) (slow : immediate c e = false) :
-      ChildEdge d (.argument c n ty e) d (.job c k (.value e))
+  | argument : ChildEdge d (.argument c n ty e) d (.expected c (n-1) e)
+  | expected {c : ScanCx} {e : Expr} (slow : immediate c e = false) :
+      ChildEdge d (.expected c (n+1) e) d (.job c n (.value e))
 
 /-- Only local facts are needed at the end of a path. -/
 inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop where
   | depth : ChildFault 0 (.job c n j) c (jobSpan j) .bodyFuel
   | block : ChildFault (d+1) (.job c 0 (.block step (.mk xs e s))) c s .bodyFuel
   | action : ChildFault (d+1) (.job c 0 (.action e)) c e.sp .bodyFuel
-  | emptyChoice (why : EmptyChoice n e) : ChildFault (d+1) (.job c (n+1) (.action e)) c e.sp .bodyFuel
+  | choice (why : ChoiceFault c n e s t) : ChildFault (d+1) (.job c (n+1) (.action e)) c s t
   | dispatch {c : ScanCx} (why : DispatchIssue c n e s t) :
       ChildFault (d+1) (.job c (n+1) (.action e)) c s t
   | value {c : ScanCx} (why : ValueLimit c n e t) : ChildFault (d+1) (.job c n (.value e)) c e.sp t
@@ -39,10 +40,10 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       (raw : (c.wantAtRec c.unit e.sp).isNone = true)
       (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
       ChildFault d (.argument c n ty e) c e.sp .natDepth
-  | spent (short : n-1 = 0) : ChildFault d (.argument c n ty e) c e.sp .bodyFuel
-  | direct {c : ScanCx} {e : Expr} (room : n-1 = k+1) (fast : immediate c e = true)
+  | spent : ChildFault d (.expected c 0 e) c e.sp .bodyFuel
+  | direct {c : ScanCx} {e : Expr} (fast : immediate c e = true)
       (why : SiteLimit c e.sp 64 t) :
-      ChildFault d (.argument c n ty e) c e.sp t
+      ChildFault d (.expected c (n+1) e) c e.sp t
 
 inductive ChildPath : Nat → Child → Nat → Child → Prop where
   | here : ChildPath i x i x
@@ -102,16 +103,17 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
   | tail =>
     simp only [Child.run,blockSucc] at ok
     exact suffixTail ok
-  | argument room slow =>
-    simp only [Child.run] at ok
-    have pass := expectedPass ok
-    rw [room,BodyLimits.Failure.expectedSucc,ite_eq_right (by simp [slow])] at pass
-    exact pass
+  | argument => exact expectedPass ok
+  | expected slow =>
+    simp only [Child.run,BodyLimits.Failure.expectedSucc,slow,Bool.false_eq_true,↓reduceIte] at ok
+    exact ok
 
 theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.state := by
   cases edge with
   | call edge => exact edge.state
-  | control edge => cases edge <;> rfl
+  | control edge =>
+    cases edge <;> try rfl
+    case pick child => cases child <;> rfl
   | _ => rfl
 
 theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ .ok () := by
@@ -124,22 +126,18 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | action =>
     simp only [Child.run] at ok
     exact nomatch (ok.symm.trans BodyLimits.Failure.actionZero.choose_spec)
-  | emptyChoice why => exact why.rejects ok
+  | choice why => exact why.rejects ok
   | dispatch why => exact why.rejects ok
   | value why => exact why.rejects ok
   | conversion nested raw read why =>
     simp only [Child.run,destinationRun,nested,raw,read,Bool.and_self,↓reduceIte] at ok
     exact why.rejects (splitRun ok).choose_spec.1
-  | spent short =>
+  | spent =>
     simp only [Child.run] at ok
-    have pass := expectedPass ok
-    rw [short] at pass
-    exact nomatch (pass.symm.trans BodyLimits.Failure.expectedZero.choose_spec)
-  | direct room fast why =>
-    simp only [Child.run] at ok
-    have pass := expectedPass ok
-    rw [room,BodyLimits.Failure.expectedSucc,ite_eq_left fast] at pass
-    exact why.rejects pass
+    exact nomatch (ok.symm.trans BodyLimits.Failure.expectedZero.choose_spec)
+  | direct fast why =>
+    simp only [Child.run,BodyLimits.Failure.expectedSucc,fast,↓reduceIte] at ok
+    exact why.rejects ok
 
 theorem ChildPath.passes (path : ChildPath d child k next) (ok : child.run d = .ok ()) :
     next.run k = .ok () := by
@@ -165,6 +163,22 @@ private theorem localFault (loc : Located a s p) (eq : p.kind = .limit tag)
     (why : ChildFault d child a s tag) : Classified d child p :=
   .inl ⟨_,_,_,loc,eq,_,_,.here,why⟩
 
+private theorem atExpected (hc : Check.checkModel g m true = .ok c.st)
+    (go : ∀ i, visit d c i (.value e) = .error p → Classified d (.job c i (.value e)) p)
+    (bad : expected d c n e = .error p) : Classified d (.expected c n e) p := by
+  cases n with
+  | zero =>
+    cases Except.error.inj (bad.symm.trans BodyLimits.Failure.expectedZero.choose_spec)
+    exact localFault ⟨rfl,rfl,rfl⟩ rfl .spent
+  | succ k =>
+    rw [BodyLimits.Failure.expectedSucc] at bad
+    split at bad
+    · rename_i fast
+      obtain ⟨loc,_,eq,why⟩ := siteFailure hc bad
+      exact localFault loc eq (.direct fast why)
+    rename_i slow
+    exact .up (.expected (Bool.eq_false_iff.mpr slow)) (go k bad)
+
 private theorem argumentFailure (hc : Check.checkModel g m true = .ok c.st)
     (go : ∀ i, visit d c i (.value e) = .error p → Classified d (.job c i (.value e)) p)
     (bad : destination d c n ty e = .error p) : Classified d (.argument c n ty e) p := by
@@ -178,21 +192,7 @@ private theorem argumentFailure (hc : Check.checkModel g m true = .ok c.st)
         obtain ⟨nested,raw⟩ := (Bool.and_eq_true _ _).mp yes
         exact localFault loc eq (.conversion nested raw read why)
       replace bad := later
-  all_goals
-    change expected d c (n-1) e = .error p at bad
-    cases room : n-1 with
-    | zero =>
-      rw [room] at bad
-      cases Except.error.inj (bad.symm.trans BodyLimits.Failure.expectedZero.choose_spec)
-      exact localFault ⟨rfl,rfl,rfl⟩ rfl (.spent room)
-    | succ k =>
-      rw [room,BodyLimits.Failure.expectedSucc] at bad
-      split at bad
-      · rename_i fast
-        obtain ⟨loc,_,eq,why⟩ := siteFailure hc bad
-        exact localFault loc eq (.direct room fast why)
-      rename_i slow
-      exact .up (.argument room (Bool.eq_false_iff.mpr slow)) (go k bad)
+  all_goals exact .up .argument (atExpected hc go bad)
 
 private def AtDepth (st : Check.St) (i : Nat) (err : Problem) :=
   ∀ x : Child, x.state = st → x.run i = .error err → Classified i x err
@@ -203,6 +203,10 @@ private theorem atDepth {st} (hc : Check.checkModel g m true = .ok st)
   intro x same bad
   cases x with
   | job => exact jobs _ _ _ same bad
+  | expected cx _ x =>
+    change cx.st = st at same
+    exact atExpected (hc.trans (congrArg Except.ok same.symm))
+      (fun i => jobs cx i (.value x) same) bad
   | argument cx _ _ x =>
     change cx.st = st at same
     exact argumentFailure (hc.trans (congrArg Except.ok same.symm))
@@ -235,8 +239,8 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
           · exact localFault loc eq (.dispatch why)
           obtain ⟨_,edge,fail⟩ := more.child form
           exact .up (.call edge) (go _ edge.state fail)
-        rcases controlFailure plain call bad with ⟨loc,eq,why⟩ | ⟨_,edge,fail⟩ | more
-        · exact localFault loc eq (.emptyChoice why)
+        rcases controlFailure plain call bad with ⟨_,_,loc,eq,why⟩ | ⟨_,edge,fail⟩ | more
+        · exact localFault loc eq (.choice why)
         · have control := ChildEdge.control (d := d) edge
           exact .up control (go _ control.state fail)
         exact .inr ⟨_,_,.here,.action more,bad⟩

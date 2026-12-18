@@ -378,9 +378,17 @@ at the test, the positive branch and the alternative's first arm.
 Five cover all three. An empty choice still needs one unit after its
 binders, even when there is no child to visit.
 
+[inputFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyChoiceInput.lean)
+recovers the binder and its index before inspecting its domain. A
+simple map binder and a map draw in a let share `pickCases`. In the
+two-binder control, the first domain has no keys. At fourteen units
+the second binder exhausts at its ten keys. At fifteen the last pick
+exhausts at its value set. Both diagnostics name the second binder's
+own subexpressions. Twenty units cover the whole choice.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
 diagnostic. The remaining leaves are nonterminal values, action matches,
-choice inputs and the first failing statement of a nested block.
+ordinary set domains and the first failing statement of a nested block.
 At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's

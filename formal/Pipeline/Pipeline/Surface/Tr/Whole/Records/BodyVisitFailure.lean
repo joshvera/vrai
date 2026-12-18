@@ -318,8 +318,7 @@ theorem drawValue (draw : draw? e = some dom) (plain : ¬ ∃ k v, Maps dom k v)
   exact False.elim (plain ⟨k,v,shape⟩)
 
 section Picks
-open BodyLimits (budget enumeration)
-open BodyLimits.Failure (picksRun)
+open BodyLimits (enumeration)
 
 /-- Both sets are visited at the original budget. Only a nonempty
 closed domain visits the value set again after paying for each key. -/
@@ -339,20 +338,12 @@ variable {keys vals : Expr}
 theorem PickLimit.rejects (why : PickLimit c n keys vals s tag) :
     mapPicks (d+1) c n keys vals ≠ .ok () := by
   intro pass
-  rw [picksRun] at pass
-  obtain ⟨_,dom,rest⟩ := BodyLimits.splitRun pass
-  obtain ⟨_,ran,done⟩ := BodyLimits.splitRun rest
   cases why with
-  | keys why => exact why.rejects dom
-  | vals why => exact why.rejects ran
-  | unknown miss => rw [miss] at done; contradiction
-  | spent size short =>
-    simp only [size,Nat.sub_eq_zero_of_le short] at done
-    obtain ⟨_,bad,_⟩ := BodyLimits.splitRun done
-    contradiction
-  | last size many why =>
-    simp only [size,many,↓reduceIte] at done
-    exact why.rejects (BodyLimits.splitRun done).choose_spec.2
+  | keys why => exact why.rejects (PickChild.passes .keys pass)
+  | vals why => exact why.rejects (PickChild.passes .vals pass)
+  | unknown miss => exact (PickFault.unknown miss).rejects pass
+  | spent size short => exact (PickFault.spent size short).rejects pass
+  | last size many why => exact why.rejects ((PickChild.last size many).passes pass)
 
 inductive PickRest (depth : Nat) (a : ScanCx) (fuel : Nat) (keys vals : Expr)
     (err : Problem) : Prop where
@@ -366,33 +357,23 @@ theorem picksFailure (hc : Check.checkModel g m true = .ok c.st)
     (bad : mapPicks (d+1) c n keys vals = .error p) :
     (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ PickLimit c n keys vals loc t) ∨
     PickRest (d+1) c n keys vals p := by
-  rw [picksRun] at bad
-  rcases failedBind bad with fail | ⟨_,_,rest⟩
-  · rcases valueFailure hc fail with ⟨whereAt,t,kind,why⟩ | more
+  rcases pickCases bad with ⟨whereAt,t,kind,why⟩ | ⟨_,edge,fail⟩
+  · cases why with
+    | unknown miss => exact .inl ⟨_,_,whereAt,kind,.unknown miss⟩
+    | spent size short => exact .inl ⟨_,_,whereAt,kind,.spent size short⟩
+  cases edge with
+  | keys =>
+    rcases valueFailure (e := keys) hc fail with ⟨whereAt,t,kind,why⟩ | more
     · exact .inl ⟨_,_,whereAt,kind,.keys why⟩
     exact .inr (.keys ⟨more,fail⟩)
-  rcases failedBind rest with fail | ⟨_,_,done⟩
-  · rcases valueFailure hc fail with ⟨whereAt,t,kind,why⟩ | more
+  | vals =>
+    rcases valueFailure (e := vals) hc fail with ⟨whereAt,t,kind,why⟩ | more
     · exact .inl ⟨_,_,whereAt,kind,.vals why⟩
     exact .inr (.vals ⟨more,fail⟩)
-  split at done
-  · rename_i hit
-    cases done
-    exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.unknown hit⟩
-  · contradiction
-  rename_i count hit
-  rcases failedBind done with short | ⟨_,_,last⟩
-  · unfold budget at short
-    split at short <;> try contradiction
-    rename_i zero
-    have empty := eq_of_beq zero
-    cases short
-    exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.spent hit (by omega)⟩
-  split at last <;> try contradiction
-  rename_i many
-  rcases expectedFailure hc last with ⟨whereAt,t,kind,why⟩ | ⟨k,cost,slow,more,fail⟩
-  · exact .inl ⟨_,_,whereAt,kind,.last hit many why⟩
-  exact .inr (.last hit many cost slow ⟨more,fail⟩)
+  | last hit many =>
+    rcases expectedFailure (e := vals) hc fail with ⟨whereAt,t,kind,why⟩ | ⟨k,cost,slow,more,fail⟩
+    · exact .inl ⟨_,_,whereAt,kind,.last hit many why⟩
+    exact .inr (.last hit many cost slow ⟨more,fail⟩)
 
 end Picks
 
