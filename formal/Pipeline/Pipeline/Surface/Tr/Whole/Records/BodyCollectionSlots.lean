@@ -60,7 +60,7 @@ theorem indices (order : Order b xs z) :
   | nil => exact id
   | cons run dest _ ih => exact ih ∘ (interval run dest).indices
 
-theorem safe {k} (order : Order b xs z) (ok : Good k xs) : State k b → State k z := by
+theorem safe {k : Focus} (order : Order b xs z) (ok : Good k xs) : State k b → State k z := by
   induction order with
   | nil => exact id
   | cons run dest _ ih =>
@@ -129,7 +129,7 @@ theorem Elements.child (form : Elements kind xs) (reg : Region c b z (.mk kind s
       | succ m =>
         rw [form.walks] at room
         obtain ⟨here,away⟩ := (cut m).2 (room.split growsAdd (cut m).1).2
-        have start := pre.safe (fun x hit => Slots.child.expr (d := m)
+        have start := pre.safe (k := k) (fun x hit => Slots.child.expr (d := m)
           fun _ => away x (List.mem_append_left _ hit)) h
         obtain ⟨held,snap⟩ := site.protect start (pre.progress.record.trans active) here
         exact ⟨post.safe (fun x hit => Slots.child.expr (d := m)

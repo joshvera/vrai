@@ -108,7 +108,8 @@ theorem step (n : Nat) : Step n := by
       advance_pureMethodAt prev,
       advance_selfCallAt prev⟩
 
-variable {k : Focus}
+variable {ρ : Bool}
+variable {k : FocusAt ρ}
 
 theorem Safe.ty a (_a : Good k a) :
     Safe k (Check.ty a) :=

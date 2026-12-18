@@ -132,7 +132,7 @@ theorem argument {name : Option Ident} {e : Expr}
       rw [← Arguments.walks]
       rfl
     intro k m away
-    exact protect away.expr.ofExpr
+    exact protect away.expr.ofExpr.2
 
 theorem edgeOf {i k n child}
     (ok : ValueRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))

@@ -835,10 +835,11 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
     -- Keep the two expression spans distinct. Only the method's name
     -- span moves, first onto the type slot and then onto the name slot.
-    for clash in [false,true] do
+    for (nested,clash) in [(false,false),(false,true),(true,false),(true,true)] do
       let pos : Span := if clash then path.span else ⟨1,5⟩
       let rhs := Expr.mk (.path {useN with span := pos}) ⟨71,74⟩
-      let method := {reader with body := .mk [] rhs ⟨70,75⟩}
+      let tail := if nested then Expr.mk (.block (.mk [] rhs ⟨70,75⟩)) ⟨69,76⟩ else rhs
+      let method := {reader with body := .mk [] tail ⟨68,77⟩}
       let impl : ImplItem := ⟨[⟨"T",56,57⟩],[],none,[],⟨"G",58,59⟩,[],[method],⟨55,76⟩⟩
       let unit := done.units[0]!
       let file : File := ⟨unit.file.items ++ [.impl impl]⟩
@@ -858,7 +859,8 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       unless block.key == owner && block.start.cur == 0 && block.start.inMono &&
           block.start.monoRes.get? addr == none && post.monoRes.get? addr == some (.const "N") &&
           job.after.monoRes.get? addr == visited.monoRes.get? addr &&
-          sites.count (.resolution,pos.lo,pos.hi) == 1 && sites.count (.resolution,71,74) == 0 do
+          sites.count (.resolution,pos.lo,pos.hi) == 1 && sites.count (.resolution,71,74) == 0 &&
+          sites.count (.expression,69,76) == (if nested then 1 else 0) do
         throw <| IO.userError "resolution did not originate at the committed method name"
       let inside := {home with st := visited}
       unless visited.monoRes.get? (owner,0,pos.lo,pos.hi) == some (.const "N") &&
@@ -2425,6 +2427,8 @@ end Bindings
     ``BodyHistory.Slots.noteSite, ``BodyHistory.Slots.transferOpen,
     ``BodyHistory.Slots.resolutionOrigin, ``BodyHistory.Slots.resolutionAt,
     ``BodyHistory.Slots.ResolutionWrite.source, ``ConstantRows.Visit.shadowOrigin,
+    ``BodyHistory.Slots.Protected.note, ``BodyHistory.Slots.ResolutionWrite.occurrence,
+    ``ConstantRows.Visit.resolutionAbsent,
     ``BodyHistory.Slots.Chain.vacant, ``BodyHistory.Slots.ordinaryVacant,
     ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,

@@ -36,8 +36,8 @@ theorem region {full : Bool} {head : Nat → Collect} {ls rs : List Expr} {u : S
     (eq : values args = ls ++ e :: rs)
     (valid : Index.State (Index.extent a) a)
     (pre : Pass.Progress true b a) (post : Pass.Progress true u z)
-    (before : ∀ {k m}, child k (head m) → Good k ls → State k b → State k a)
-    (after : ∀ {k}, Good k rs → State k u → State k z) :
+    (before : ∀ {k : Focus} {m}, child k (head m) → Good k ls → State k b → State k a)
+    (after : ∀ {k : Focus}, Good k rs → State k u → State k z) :
     Region c a u e true := by
   refine ⟨reg.registry,reg.ready,valid,pre.cur.trans reg.home,post.during.trans reg.tables,?_⟩
   intro y t site _
@@ -58,7 +58,7 @@ theorem region {full : Bool} {head : Nat → Collect} {ls rs : List Expr} {u : S
       have rest := (room.split growsAdd (Cost.seq (grow m) (cut m).1)).2
       obtain ⟨front,items⟩ := rest.split (grow m) (cut m).1
       obtain ⟨here,away⟩ := (cut m).2 items
-      have prior := before (m := m) (fun _ => front.none (grow m)) (fun x i =>
+      have prior := before (k := k) (m := m) (fun _ => front.none (grow m)) (fun x i =>
         child.expr (d := m) fun _ => away x (List.mem_append_left _ i)) h
       obtain ⟨held,snap⟩ := site.protect prior (pre.record.trans active) here
       exact ⟨after (fun x i => child.expr (d := m)
@@ -84,7 +84,7 @@ theorem recorded {full : Bool} {head : Nat → Collect}
       (values args).forM fun e => walk m (.expr e)))
     (grow : ∀ {sp} m, Grows sp (head m))
     (earlier : Pass.Progress true b a)
-    (keep : ∀ {k m}, child k (head m) → State k b → State k a)
+    (keep : ∀ {k : Focus} {m}, child k (head m) → State k b → State k a)
     (trace : Trace args a z) (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
   obtain ⟨_,_,start,valid,order,finish⟩ := trace
   have member : e ∈ values args := List.mem_map.mpr ⟨_,hit,rfl⟩

@@ -50,7 +50,7 @@ private theorem localOutput (h : Rest r v.before) (run : Completed v) :
 
 private theorem marked {b o key} (outside : Outside r.reserved (localMode j key))
     (h : State (quiet r (home j)) s) :
-    State ⟨r,localMode j key⟩ {j.mark key s with selfTy? := o,body := b} := by
+    State (ρ := false) ⟨r,localMode j key⟩ {j.mark key s with selfTy? := o,body := b} := by
   cases j
   · exact h.restore (by
       simp [Mode.ofState,Job.mark,localMode,h.cur,h.instance_,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
@@ -58,7 +58,7 @@ private theorem marked {b o key} (outside : Outside r.reserved (localMode j key)
       simp [Mode.ofState,Job.mark,localMode,h.cur,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
 
 
-private theorem unmark {key} (h : State ⟨out,localMode j key⟩ s)
+private theorem unmark {key} (h : State (ρ := false) ⟨out,localMode j key⟩ s)
     (clear : j.clear.run s = .ok ((),t)) : State (quiet out (home j)) t := by
   cases j <;> cases clear
   · exact h.restore (by simp [Mode.ofState,h.cur,h.instance_,localMode,home])
@@ -70,21 +70,21 @@ private theorem unmark {key} (h : State ⟨out,localMode j key⟩ s)
 write under its key. The site must still be empty on return. -/
 def suspend (r : Address) : Address := {r with reserved := none}
 
-theorem State.suspend {m : Mode} (h : State ⟨r,m⟩ s) :
-    State ⟨Slots.suspend r,m⟩ s :=
+theorem State.suspend {m : Mode} (h : State (ρ := false) ⟨r,m⟩ s) :
+    State (ρ := false) ⟨Slots.suspend r,m⟩ s :=
   ⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
     h.mode,h.stored,.free,fun _ bad => nomatch bad⟩
 
-theorem State.resume {m : Mode} (h : State ⟨Slots.suspend r,m⟩ s)
-    (off : Outside r.reserved m) (free : Vacant r.reserved s) : State ⟨r,m⟩ s :=
+theorem State.resume {m : Mode} (h : State (ρ := false) ⟨Slots.suspend r,m⟩ s)
+    (off : Outside r.reserved m) (free : Vacant r.reserved s) : State (ρ := false) ⟨r,m⟩ s :=
   ⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
     h.mode,h.stored,off,free⟩
 
 theorem transferOpen (h : Rest r v.before) (run : Completed v)
     (skip : blockAt v = none → r = out ∧ fact)
-    (body : ∀ q, blockAt v = some q → State ⟨suspend r,localMode v.job q.key⟩ q.start →
+    (body : ∀ q, blockAt v = some q → State (ρ := false) ⟨suspend r,localMode v.job q.key⟩ q.start →
       Vacant r.reserved q.start → ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
-        State ⟨suspend out,localMode v.job q.key⟩ z ∧ Vacant out.reserved z ∧ fact) :
+        State (ρ := false) ⟨suspend out,localMode v.job q.key⟩ z ∧ Vacant out.reserved z ∧ fact) :
     Rest out v.after ∧ fact := by
   obtain ⟨z,run,outside⟩ := localOutput h run
   rw [dispatch_eq,dispatch] at run
@@ -143,15 +143,70 @@ An owner lookup can instantiate generic declarations before scope entry. -/
 theorem transfer (h : Rest r v.before) (run : Completed v)
     (allowed : ∀ q, blockAt v = some q → Outside r.reserved (localMode v.job q.key))
     (skip : blockAt v = none → r = out ∧ fact)
-    (body : ∀ q, blockAt v = some q → State ⟨r,localMode v.job q.key⟩ q.start →
+    (body : ∀ q, blockAt v = some q → State (ρ := false) ⟨r,localMode v.job q.key⟩ q.start →
       ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
-        State ⟨out,localMode v.job q.key⟩ z ∧ fact) : Rest out v.after ∧ fact := by
+        State (ρ := false) ⟨out,localMode v.job q.key⟩ z ∧ fact) : Rest out v.after ∧ fact := by
   refine transferOpen h run skip ?_
   intro q hit before free z checked
   obtain ⟨kept,extra⟩ := body q hit (before.resume (allowed q hit) free) z checked
   exact ⟨kept.suspend,kept.vacant,extra⟩
 
-theorem Safe.checkBlock {k : Focus} {f : FnItem} {sig : Signature} (good : Good k f.body) :
+theorem Tables.inactive {ρ : Bool} {k : FocusAt ρ} (s : St) (off : ∀ u, ¬ (k.home u).live) : Tables k s := by
+  have ty {u} (t : TypeExpr) : Good (k.home u) t :=
+    AllowedAt.source (fun h => (off u h).elim)
+  have expr {u} (e : Expr) : Good (k.home u) e := Or.inr (fun h => (off u h).elim)
+  have block {u} (b : _root_.Surface.Block) : Good (k.home u) b := Or.inl (fun h => (off u h).elim)
+  have fn {u} (f : FnItem) : Good (k.home u) f :=
+    ⟨by rintro ⟨_,_,_⟩ _; exact ty _,ty _,fun _ => block _⟩
+  have decl {u} (t : TypeItem) : Good (k.home u) t := by
+    change Good (k.home u) t.def_
+    cases t.def_ with
+    | atoms => exact True.intro
+    | alias => exact ty _
+    | variant =>
+      intro c _
+      change Good (k.home u) c.payload
+      cases c.payload with
+      | positional => exact fun _ _ => ty _
+      | named => exact fun _ _ => ty _
+      | none => exact True.intro
+  have record {u} (t : StructItem) : Good (k.home u) t :=
+    ⟨fun _ _ => ty _,fun _ _ => fn _⟩
+  have impl {u} (i : ImplItem) : Good (k.home u) i :=
+    ⟨fun _ _ => ty _,fun _ _ => fn _⟩
+  have entry {u} (e : ModelEntry) : Good (k.home u) e := by
+    cases e <;> first | exact True.intro | exact expr _
+  have useItem {u} (i : UseItem) : Good (k.home u) i := by
+    intro g _
+    cases g with
+    | type => exact ty _
+    | const => exact True.intro
+  constructor
+  · intro _ a _
+    cases a <;> first | exact True.intro | exact ty _
+  · exact fun _ _ _ => ty _
+  · exact fun _ _ _ => record _
+  · exact fun _ _ _ => decl _
+  · exact fun _ _ _ _ _ => impl _
+  · exact fun _ _ => impl _
+  · exact fun _ _ => entry _
+  · exact fun _ _ _ _ _ => entry _
+  · intro _ f _
+    cases f <;> first | exact True.intro | exact block _
+  intro u
+  refine ⟨?_,fun _ _ => useItem _⟩
+  intro i _
+  cases i <;> first
+    | exact True.intro
+    | exact useItem _
+    | exact ty _
+    | exact decl _
+    | exact record _
+    | exact impl _
+    | exact fn _
+    | exact fun _ _ => entry _
+
+theorem Safe.checkBlock {ρ : Bool} {k : FocusAt ρ} {f : FnItem} {sig : Signature} (good : Good k f.body) :
     Safe k (BodyHistory.checkBlock sig f) := by
   unfold BodyHistory.checkBlock
   split

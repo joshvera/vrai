@@ -144,7 +144,7 @@ theorem atSuffix {mode : Mode} (slot : SlotInSuffix e u ret tail act d s ss)
   | next head slot ih =>
     rw [suffixCons] at room
     obtain ⟨first,rest⟩ := room.split growsStmt (costSlot slot)
-    obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => first.none growsStmt) h head
+    obtain ⟨prior,flag⟩ := afterHead (child.stmt (k := focus mode e.sp) (d := n) fun _ => first.none growsStmt) h head
     cases trace with
     | cons run _ more =>
       rw [head] at run

@@ -17,7 +17,7 @@ variable {b z : St} {bs : List Binder} {s : Span} {key e : Expr}
 private theorem after {α} [Index.Bound α] [Support α] {f : M α} {g : α → M V} {xs}
     (valid : Index.State (Index.extent b) b) (run : (f >>= g).run b = .ok (v,z))
     (index : Index.Safe (Index.extent b) f)
-    (eff : Pass.Safe f) (slots : ∀ {k}, Slots.Safe k f)
+    (eff : Pass.Safe f) (slots : ∀ {k : Focus}, Slots.Safe k f)
     (tail : ∀ x a, Index.extent b ≤ Index.extent a → Index.State (Index.extent a) a →
       (g x).run a = .ok (v,z) → Visits a xs z) : Visits b xs z := by
   obtain ⟨x,a,hit,rest⟩ := bindRun run

@@ -8,7 +8,7 @@ open _root_.Surface.Check (St M)
 set_option maxHeartbeats 2200000
 set_option maxRecDepth 4096
 
-private theorem deadInner {a : Expr} {n k b} (bad : a.k = .hole) :
+private theorem deadInner {a : Expr} {n b} {ρ : Bool} {k : FocusAt ρ} (bad : a.k = .hole) :
     Safe k (Check.exprInnerAt n a b) := by
   intro s _ v t h
   cases n with
@@ -20,7 +20,7 @@ private theorem deadInner {a : Expr} {n k b} (bad : a.k = .hole) :
     | zero => rw [Check.exprBodyAt] at r; contradiction
     | succ n => rw [Check.exprBodyAt.eq_def] at r; dsimp only at r; rw [bad] at r; contradiction
 
-private theorem deadExpr {a : Expr} {n k b} (bad : a.k = .hole) :
+private theorem deadExpr {a : Expr} {n b} {ρ : Bool} {k : FocusAt ρ} (bad : a.k = .hole) :
     Safe k (Check.exprAt n a b) := by
   intro s hs v t h
   cases n with
@@ -37,7 +37,7 @@ private theorem deadExpr {a : Expr} {n k b} (bad : a.k = .hole) :
       | zero => rw [Check.exprBodyAt] at r; contradiction
       | succ n => rw [Check.exprBodyAt.eq_def] at r; dsimp only at r; rw [bad] at r; contradiction
 
-theorem advance_exprAt {n k} (_ih : Step n) a b (_a : Good k a) :
+theorem advance_exprAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b (_a : Good k a) :
     Safe k (Check.exprAt (n+1) a b) := by
   by_cases bad : a.k = .hole
   · exact deadExpr bad
@@ -46,7 +46,7 @@ theorem advance_exprAt {n k} (_ih : Step n) a b (_a : Good k a) :
   try dsimp -zeta only
   checker_slots
 
-theorem advance_exprInnerAt {n k} (_ih : Step n) a b (_a : Good k a) :
+theorem advance_exprInnerAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b (_a : Good k a) :
     Safe k (Check.exprInnerAt (n+1) a b) := by
   by_cases bad : a.k = .hole
   · exact deadInner bad
@@ -55,25 +55,26 @@ theorem advance_exprInnerAt {n k} (_ih : Step n) a b (_a : Good k a) :
   try dsimp -zeta only
   checker_slots
 
-theorem advance_exprBodyAt {n k} (_ih : Step n) a b (_a : Good k a) :
+theorem advance_exprBodyAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b (_a : Good k a) :
     Safe k (Check.exprBodyAt (n+1) a b) := by
   rw [Check.exprBodyAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_sameTypeAt {n k} (_ih : Step n) a b (_a : Good k a) :
+theorem advance_sameTypeAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b (_a : Good k a) :
     Safe k (Check.sameTypeAt (n+1) a b) := by
   rw [Check.sameTypeAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_pathExprAt {n k} (_ih : Step n) a b :
+theorem advance_pathExprAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b
+    (_name : k.named (Path.span a)) :
     Safe k (Check.pathExprAt (n+1) a b) := by
   rw [Check.pathExprAt.eq_def]
   try dsimp -zeta only
   checker_slots
 
-theorem advance_resolveCtorAt {n k} (_ih : Step n) a b :
+theorem advance_resolveCtorAt {n} {ρ : Bool} {k : FocusAt ρ} (_ih : Step n) a b :
     Safe k (Check.resolveCtorAt (n+1) a b) := by
   rw [Check.resolveCtorAt.eq_def]
   try dsimp -zeta only

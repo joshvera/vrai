@@ -22,7 +22,7 @@ def Proper (e x : Expr) :=
 structure Interval (b z : St) (e : Expr) : Prop where
   progress : Pass.Progress true b z
   indices : Index.State (Index.extent b) b → Index.State (Index.extent z) z
-  safe : ∀ {k}, Good k e → State k b → State k z
+  safe : ∀ {k : Focus}, Good k e → State k b → State k z
 
 theorem interval (run : (Check.exprAt d e want).run b = .ok (v,z))
     (expect : Index.Good (Index.extent b) want) : Interval b z e := by
@@ -93,7 +93,7 @@ theorem Pair.right (pair : Pair l r e) (first : Interval b a l)
   | succ m =>
     rw [pair.walks] at room
     obtain ⟨away,focus⟩ := (room.split growsAdd (cost m)).2.split growsVisit (site.cost m)
-    have pre := first.safe (child.expr (d := m) fun _ => away.none growsVisit) h
+    have pre := first.safe (child.expr (k := k) (d := m) fun _ => away.none growsVisit) h
     exact site.protect pre (first.progress.record.trans active) focus
 
 theorem wrap (run : ValueRun d b e want z)
