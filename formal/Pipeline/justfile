@@ -263,7 +263,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked field dispatch, pure recursion, installed signatures and method lookup' "$log"
     grep -Fxq 'Checked domain records, sequence cutoff, comprehension keys and quantified bodies' "$log"
     grep -Fxq 'Checked nested statement prefix fuel and missing guard records' "$log"
-    grep -Fxq 'Verified 199 body visit axiom reports' "$log"
+    grep -Fxq 'Verified 217 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked first failing predicate after duplicate requests' "$log"
     grep -Fxq 'Checked both map keys, variant payload bounds and generated check depth' "$log"
