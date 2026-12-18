@@ -398,6 +398,25 @@ theorem ConstantPath.recording {q : BodyLimits.ScanCx} {key item value}
   rw [read,state]
   exact (compatibleLayout ok).trans (trace.expectedLayout.trans layout)
 
+/-- Obtain the original caller once, before following any aliases.
+Its key selects the effective recording at every destination. -/
+theorem BodyUse.constantVisit {q : BodyLimits.ScanCx} {key item value}
+    (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
+    (same : q.toCx = c) (found : c.st.consts.get? key = some item)
+    (assigned : item.value = some value) :
+    ∃ g model, ∃ (h : History g model st) (phase : Phases h)
+        (_ : BodyLayout.ConstantRows.Visit st phase.declared key item value),
+      ∃ i job, At h i job ∧ q.st = st ∧ q.key = job.key ∧ CoercionsTyped st := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨h⟩ := checkedHistory checked
+  obtain ⟨_,_,_,caller,_,_,owner⟩ := here.committedAddress h
+  obtain ⟨phase⟩ := phases h
+  rw [here.finalState] at found
+  obtain ⟨visit⟩ := BodyLayout.ConstantRows.committed phase found assigned
+  have state := (congrArg Cx.st same).trans here.finalState
+  have callerKey := (congrArg Cx.key same).trans owner
+  exact ⟨_,_,h,phase,visit,_,_,caller,state,callerKey,Coercion.checked checked⟩
+
 /-- A constant read uses the committed assignment, even on a cache
 hit. Its recording was made in the value unit and is visible under
 this particular caller key, including for a specialized caller. -/
@@ -413,16 +432,10 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
       ConstantSource (BodyLayout.PathVisit.home q key item) value.sp visit.result.ty ∧
       (Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
         RecordedLayout (BodyLayout.PathVisit.home q key item) value.sp τ) := by
-  obtain ⟨_,_,checked⟩ := here.path.checkedModel
-  obtain ⟨h⟩ := checkedHistory checked
-  obtain ⟨_,_,_,caller,_,_,owner⟩ := here.committedAddress h
-  obtain ⟨phase⟩ := phases h
-  rw [here.finalState] at found
-  obtain ⟨visit⟩ := BodyLayout.ConstantRows.committed phase found assigned
-  have state := (congrArg Cx.st same).trans here.finalState
-  have callerKey := (congrArg Cx.key same).trans owner
+  obtain ⟨_,_,h,phase,visit,_,_,caller,state,callerKey,typed⟩ :=
+    here.constantVisit same found assigned
   exact ⟨_,_,h,phase,visit,ConstantPath.recording visit here.selected assigned caller
-    state callerKey (Coercion.checked checked)⟩
+    state callerKey typed⟩
 
 /-- A non-immediate assignment reaches the ordinary value scan.
 The destination itself may still require a nested Nat conversion.
@@ -1032,43 +1045,6 @@ theorem ConstantPath.destination {q : BodyLimits.ScanCx} {key item value declare
         (.actual visit.run visit.indices.2 region read) pairs imm seen (Nat.le_refl k)
     exact work saved imm flag numeric
 
-/-- The assignment is checked in its own declaration pass. Immediate
-literals need only the layout of that check's expected type. All other
-assignments have a smaller value visit at their own source unit. -/
-theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fuel value pos i pathSpan}
-    (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
-    (same : q.toCx = c) (found : c.st.consts.get? key = some item)
-    (assigned : item.value = some value)
-    (write : (Check.noteRes pathSpan (.const key)).run b = .ok ((),a))
-    (look : (Check.constTyAt i key pos).run a = .ok (v.ty,z))
-    (raw : Front.lay st Front.layDepth v.ty = some τ)
-    (layout : Front.lay c.st Front.layDepth t = some τ)
-    (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
-      fuel t value = .ok ())
-    (work : ∀ {g model} {h : History g model st} {phase : Phases h}
-        (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
-      let home := BodyLayout.PathVisit.home q key item
-      visit.before.constTys.get! key = v.ty →
-      BodyLayout.ValueRecording home value → ConstantPairs home value →
-      ConstantSource home value.sp visit.result.ty →
-      RecordedLayout home value.sp τ →
-      BodyLimits.Failure.immediate home value = false →
-      ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
-      ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
-        Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
-    ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
-      t τ value = .ok tm := by
-  obtain ⟨_,_,_,phase,visit,region,pairs,source,recorded⟩ := here.constantRecording same found assigned
-  have cached := ConstantCache.atUse visit look fun ty hit =>
-    (ConstantCache.step key ty i).constTyAt key pos
-      (ConstantCache.Safe.noteRes _ _
-        (ConstantCache.atPath phase here.selected here.path hit) write) look
-  have read := recorded (cached.symm ▸ raw)
-  subst c
-  apply ConstantPath.destination visit region pairs read layout scan
-  intro home saved
-  exact work (phase := phase) visit cached saved pairs source read
-
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/
 theorem BodyUse.meetInputs
@@ -1404,6 +1380,32 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
       exact ih m smaller other link state owner hit body actual lay pass
 
 end ConstantPath
+
+/-- Start recursive replay with the type from the body lookup. Only
+a terminal visit reached through this assignment can require work. -/
+theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fuel value pos i pathSpan}
+    (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
+    (same : q.toCx = c) (found : c.st.consts.get? key = some item)
+    (assigned : item.value = some value)
+    (write : (Check.noteRes pathSpan (.const key)).run b = .ok ((),a))
+    (look : (Check.constTyAt i key pos).run a = .ok (v.ty,z))
+    (raw : Front.lay st Front.layDepth v.ty = some τ)
+    (layout : Front.lay c.st Front.layDepth t = some τ)
+    (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
+      fuel t value = .ok ())
+    (work : ∀ {g model} {h : History g model st} {phase : Phases h},
+      ConstantPath.Remaining st phase.declared q key v.ty fuel Φ Γ τ) :
+    ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      t τ value = .ok tm := by
+  obtain ⟨_,_,h,phase,visit,_,_,caller,state,name,typed⟩ :=
+    here.constantVisit same found assigned
+  have cached := ConstantCache.atUse visit look fun ty hit =>
+    (ConstantCache.step key ty i).constTyAt key pos
+      (ConstantCache.Safe.noteRes _ _
+        (ConstantCache.atPath phase here.selected here.path hit) write) look
+  subst c
+  exact ConstantPath.replay here.selected caller name typed (work (phase := phase)) visit
+    (by rw [cached]; exact .root) state rfl found assigned (by rw [cached]; exact raw) layout scan
 
 /-- A marked path owes the inner translation with the conversion
 already paid. An ordinary path keeps the original marker and fuel. -/
