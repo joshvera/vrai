@@ -1267,6 +1267,14 @@ are declaration table support and the intervals for declaration setup
 and model lowering. The gate checks that the selected arm's entry slot
 is empty and the read at initializer exit survives to the final state.
 
+`LocalChecks.behavior` follows both model action settings. A generic
+reference can check range bounds in its arguments and during method
+registration. The proof uses three levels above `checkDepth` in the
+induction bound to cover both full-depth checker calls. Checker fuel is
+unchanged. `SiteWalk.actionsOf` covers the plain paths in action lists.
+The gate compares an ordinary initializer with a cold generic reference
+whose range argument records a binding.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

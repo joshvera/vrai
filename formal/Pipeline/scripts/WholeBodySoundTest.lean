@@ -3833,6 +3833,35 @@ open BodyHistory.Slots in
   IO.println "Checked match-let pattern charges across the prefix, binder, annotation and suffix"
 
 #eval show IO Unit from do
+  let pos : Span := ⟨4710,4711⟩
+  let pat := Pattern.mk (.path ⟨[⟨"x",pos⟩],pos⟩) pos
+  let lo : SExpr := .mk (.match_ (.mk (.bool true) ⟨4705,4709⟩)
+    [.mk pat (.mk (.int 0) ⟨4717,4718⟩) ⟨4710,4718⟩]) ⟨4700,4720⟩
+  let ty := TypeExpr.mk (.range lo (.mk (.int 1) ⟨4723,4724⟩) true) ⟨4700,4724⟩
+  let item : StructItem := ⟨⟨"G",4680,4681⟩,[⟨"T",4682,4683⟩],[],[],4680,4686⟩
+  let seed : Check.St := { units := #[default], model := default, record := true }
+  let st := { seed with genericStructs := seed.genericStructs.insert "G" (item,0) }
+  -- Discover the instance name separately so the setting runs with a cold cache.
+  let .ok (.def_ id,warm) := (Check.instGeneric "G" [ty] pos).run st
+    | throw <| IO.userError "generic model setting failed to instantiate"
+  let some d := warm.types[id]? | throw <| IO.userError "generic setting lost its definition"
+  let make := d.name ++ "::make"
+  let plain := fun (name : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨name,s⟩],s⟩) s
+  let generic : SExpr := .mk (.genericPath ⟨[⟨"G",4698,4699⟩],4698,4699⟩
+    [ty] (some ⟨"make",4727,4731⟩)) ⟨4698,4731⟩
+  for cold in [false,true] do
+    let key := if cold then make else "start"
+    let init := if cold then generic else plain "start" ⟨4698,4703⟩
+    let b := { st with callables := (st.callables.insert key (.action [] .bool)).insert "step" (.action [.bool] .bool) }
+    let settings := [("init",init),("next",plain "step" ⟨4740,4744⟩)]
+    let .ok ((ik,"step",.bool),post) := (Check.behavior settings "model" ⟨"M",4670,4671⟩).run b
+      | throw <| IO.userError s!"model actions failed, generic={cold}"
+    unless ik == key && post.patternRoles.get? (none,0,pos.lo,pos.hi) ==
+        (if cold then some (.bool,.binding) else none) do
+      throw <| IO.userError s!"model action setting lost the range pattern distinction, generic={cold}"
+  IO.println "Checked pattern writes for generic and plain model action settings"
+
+#eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
   let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
@@ -4425,6 +4454,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.backedAfterRhs,
   ``BodyStmt.Guard.Observed.matchIntervals,
   ``matchLetReads,
+  ``BodyStmt.Guard.Observed.LocalChecks.callable,
+  ``BodyStmt.Guard.Observed.LocalChecks.behavior,
+  ``BodyStmt.Guard.Observed.SiteWalk.actionsOf,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -21,7 +21,7 @@ private theorem localKey {name} : SiteWalk c sp k (Check.inUnit u (Check.q name)
 A non-parametric pattern checks its type under the bindings collected
 so far, in the impl's unit. -/
 theorem Bounds.matchHead {p names t sub} (work : Bounds c sp k n)
-    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth) (lt : d+1 < n)
+    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth+3) (lt : d+1 < n)
     (src : Good (quiet k.key u) p) (away : Good ((site c sp).home u) p) :
     SiteWalk c sp k (Check.matchPatAt d u names p t sub) := by
   induction d generalizing p t sub with
@@ -80,7 +80,7 @@ private theorem selfScope {α : Type} {f : M α} {t} (body : SiteWalk c sp k f) 
 /-- A generated header installs a function or action. Registered
 formula bodies and all source tables backing the observer survive. -/
 theorem Bounds.header {f : _root_.Surface.FnItem} {key owner} (work : Bounds c sp k n)
-    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth) (lt : d+1 < n)
+    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth+3) (lt : d+1 < n)
     (params : Good (quiet k.key u) f.params) (ret : Good (quiet k.key u) f.ret)
     (sites : Good ((site c sp).home u) f.params) (last : Good ((site c sp).home u) f.ret) :
     SiteWalk c sp (quiet k.key u) (Check.declareMonoAt d key owner f) := by
@@ -121,7 +121,7 @@ theorem Bounds.header {f : _root_.Surface.FnItem} {key owner} (work : Bounds c s
         cases f.kind <;> trivial
 
 theorem Bounds.stamp {imp : _root_.Surface.ImplItem} {owner sub} (work : Bounds c sp k n)
-    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth) (lt : d < n)
+    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth+3) (lt : d < n)
     (src : SignatureSupport (quiet k.key u) imp) (away : Good ((site c sp).home u) imp) :
     SiteWalk c sp k (Check.stampImplAt d u imp owner sub) := by
   cases d with
@@ -154,7 +154,7 @@ theorem Bounds.stamp {imp : _root_.Surface.ImplItem} {owner sub} (work : Bounds 
 /-- An instance hit stops before the impl loop. On a miss obtain both
 supports from the very same row before checking its head and methods. -/
 theorem Bounds.ensure {id} (work : Bounds c sp k n) (support : Tables (site c sp) c.st)
-    (limit : n ≤ checkDepth) (lt : d < n) : SiteWalk c sp k (Check.ensureMonoAt d id) := by
+    (limit : n ≤ checkDepth+3) (lt : d < n) : SiteWalk c sp k (Check.ensureMonoAt d id) := by
   cases d with
   | zero => rw [Check.ensureMonoAt.eq_def]; exact atSite (Walks.failure _)
   | succ i =>
@@ -206,7 +206,7 @@ theorem Bounds.ensure {id} (work : Bounds c sp k n) (support : Tables (site c sp
 /-- Builtin lookup synthesizes a type path around the impl arguments.
 Its first matching candidate can also register a method signature. -/
 theorem Bounds.pureMethod {t name} (work : Bounds c sp k n) (support : Tables (site c sp) c.st)
-    (limit : n ≤ checkDepth) (lt : d < n) : SiteWalk c sp k (Check.pureMethodAt d t name) := by
+    (limit : n ≤ checkDepth+3) (lt : d < n) : SiteWalk c sp k (Check.pureMethodAt d t name) := by
   cases d with
   | zero => rw [Check.pureMethodAt.eq_def]; exact atSite (Walks.failure _)
   | succ i =>

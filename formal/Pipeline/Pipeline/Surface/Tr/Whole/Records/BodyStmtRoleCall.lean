@@ -32,7 +32,7 @@ theorem probeSteps (work : Bounds c sp k (d+2)) (support : Tables (site c sp) c.
     suffices keep : Keeps pre (Check.actionCallAt (i+1) e) by
       exact keep (.refl _) run
     have mono := fun id => extend (b := start)
-      (work.ensure (d := i) (id := id) support limit (by omega))
+      (work.ensure (d := i) (id := id) support (by omega) (by omega))
     have note := fun pos res => extend (c := c) (sp := sp) (k := k) (b := start) (SiteWalk.note pos res)
     have owner : ∀ t, Keeps pre (Check.defKey?At i t) :=
       fun _ => extend (atSite (Walks.fromEmpty fun _ => Prefix.defKey?At _ _))
@@ -182,7 +182,7 @@ theorem callSteps (work : Bounds c sp k (d+2)) (support : Tables (site c sp) c.s
     have ref := fun key => extend (c := c) (sp := sp) (k := k) (b := start) (addRef key)
     have generic := fun key => extend (b := start) (inst p ts mem shape key)
     have mono := fun id => extend (b := start)
-      (work.ensure (d := d) (id := id) support limit (by omega))
+      (work.ensure (d := d) (id := id) support (by omega) (by omega))
     have applyArgs := fun ps label => extend (b := start) (params ps label loc)
     have fallback := fun (_ : Unit) => extend (b := start) namedPath
     have qual : ∀ q, Keeps pre (Check.qualify q) :=

@@ -29,7 +29,7 @@ theorem Bounds.readPath {p} (work : Bounds c sp k n) (support : Tables (site c s
 /-- Arguments use the caller's unit. A new instance checks its fields
 or payloads in the declaration unit. -/
 theorem Bounds.instantiate {args key} (work : Bounds c sp k n)
-    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth) (lt : d+1 < n)
+    (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth+3) (lt : d+1 < n)
     (src : Good k args) (away : Good (localSite c sp k.mode) args) :
     SiteWalk c sp k (Check.instGenericAt d key args loc) := by
   cases d with

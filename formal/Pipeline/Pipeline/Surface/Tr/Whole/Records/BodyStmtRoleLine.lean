@@ -54,7 +54,7 @@ theorem probe {e : SExpr} (checks : LocalChecks c sp k)
   · rename_i p ts member pos xs shape
     rw [shape] at form
     obtain ⟨fn,values⟩ := form.takeExprKind_call
-    refine ⟨fun _ => work.instantiate checks.tables limit (by omega) ?_
+    refine ⟨fun _ => work.instantiate checks.tables (by omega) (by omega) ?_
       fn.ofMk.takeExprKind_genericPath.2,actual values⟩
     intro t _
     exact .source fun live => (checks.off live).elim
