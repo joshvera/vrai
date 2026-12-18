@@ -929,6 +929,20 @@ lookups. The gate derives the base expression's input state and
 expected struct type from an update with arbitrary fields. The audit
 covers 240 results in 41 modules.
 
+## Checkpoint 35
+
+`Construction.scope` composes the actual owner, field and base
+checks for a struct, or the constructor lookup, field checks and
+resolution write for a named variant. The checker can update caches
+and recordings. Only explicit values and the optional spread need
+recursive scope proofs. `ScopeValue.struct` supplies them in the
+tuple-prefix induction.
+
+The gate checks a two-element tuple whose first element uses shorthand,
+an explicit path and a computed spread. Its second element is arbitrary.
+This establishes lexical preservation, with row translation still a
+separate obligation. The audit covers 243 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

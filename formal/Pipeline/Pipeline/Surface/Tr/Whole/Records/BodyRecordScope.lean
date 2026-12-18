@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuard
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -70,6 +71,10 @@ inductive ScopeValue : SExpr → Prop where
   | field {e f s} : ScopeValue e → ScopeValue (.mk (.field e f) s)
   | component {e i pos s} : ScopeValue e → ScopeValue (.mk (.component e i pos) s)
   | tuple {xs s} : (∀ e ∈ xs, ScopeValue e) → ScopeValue (.mk (.tuple xs) s)
+  | struct {p args gs base s} :
+      (∀ {x e}, (x,some e) ∈ gs → ScopeValue e) →
+      (∀ {e}, base = some e → ScopeValue e) →
+      ScopeValue (.mk (.struct p args gs base) s)
   | match_ {e xs s} : ScopeValue e →
       (∀ {i : Nat} {p body pos}, xs[i]? = some (.mk p body pos) → ScopeValue body) →
       ScopeValue (.mk (.match_ e xs) s)
@@ -118,6 +123,13 @@ private theorem scopeRun (shape : ScopeValue e)
   case tuple ih =>
     obtain ⟨_,items,_⟩ := BodyExpr.tupleRun run
     exact listScope items (fun x mem => ih x mem)
+  case struct values spread =>
+    rw [Check.exprBodyAt.eq_def] at run
+    dsimp only [Expr.k] at run
+    cases i with
+    | zero => rw [Check.structExprAt] at run; contradiction
+    | succ d =>
+      exact (structChecks run).1.scope (fun mem _ => values mem) (fun eq _ => spread eq)
   case match_ scrutinee arms =>
     obtain ⟨_,_,_,_,_,_,expr,picked,rows,cover,_⟩ := valueMatchTrace run
     rw [coverageState cover]

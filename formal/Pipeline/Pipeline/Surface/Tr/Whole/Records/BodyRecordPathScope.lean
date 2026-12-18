@@ -282,6 +282,9 @@ private theorem typeScope (d : Nat) : TypeScope d := by
       path_scope
       all_goals first | exact instanceScope | exact KeepsScope.map (fun x _ => ih.ty x)
 
+theorem instGenericScope {args} : KeepsScope (Check.instGenericAt d key args s) :=
+  (typeScope d).generic _ _ _
+
 /-- A generic constructor may allocate an instance or check an alias
 target. It can also check range endpoints in its type arguments. -/
 theorem genericScope {args member} :
@@ -289,6 +292,6 @@ theorem genericScope {args member} :
   rw [Check.exprBodyAt.eq_def]
   dsimp only [Expr.k]
   path_scope
-  all_goals first | exact qualifyScope | exact (typeScope d).generic _ _ _
+  all_goals first | exact qualifyScope | exact instGenericScope
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

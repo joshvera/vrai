@@ -464,6 +464,34 @@ example {d : Nat} {b z : Check.St} {p args gs base w sp} {v : Check.V}
     cases finish with
     | update spread => exact ⟨_,_,_,_,_,start,decl,rows,spread,rfl⟩
 
+-- A shorthand and an explicit field precede a computed base. The
+-- second tuple element needs the original lexical scope, whatever
+-- expression it contains.
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {d fuel : Nat} {p args f g q sp s r h a} {last : SExpr} :
+    PreservesTuplePrefix rs Γ c d b
+      [.mk (.struct p args [(f,none),(g,some (.mk (.path q) sp))]
+        (some (.mk (.field (.mk .selfValue r) h) a))) s,last] none fuel := by
+  apply closePrefix
+  intro pre e w rest vs u i raw mid result finish τ pos next _ _ _ other
+  simp [componentChecks] at pos
+  cases pre with
+  | cons x xs =>
+    cases xs <;> simp_all
+  | nil =>
+    simp only [List.nil_append,List.cons.injEq,Prod.mk.injEq] at pos
+    apply False.elim
+    apply other
+    rw [← pos.1.1]
+    apply ScopeValue.struct
+    · intro x val hit
+      simp at hit
+      obtain ⟨_,rfl⟩ := hit
+      exact .path
+    · intro base eq
+      cases eq
+      exact .field .self
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1015,6 +1043,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``patternBindings, ``ValueRuns.scope, ``AlternativeRuns.scope,
     ``valueMatchTrace,
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
+    ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,

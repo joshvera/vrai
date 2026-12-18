@@ -282,4 +282,34 @@ theorem structChecks {p args base w sp}
     · exact fallback tail
   · exact fallback run
 
+theorem RowStart.scope {p args a} (start : RowStart d p args b a) :
+    a.body = b.body ∧ a.within = b.within := by
+  rcases start with rfl | ⟨_,_,_,_,_,_,inst⟩
+  · exact ⟨rfl,rfl⟩
+  · exact instGenericScope inst
+
+/-- A shorthand never needs a child hypothesis. A spread only needs
+one at the expected struct type, after checking all supplied fields. -/
+theorem Construction.scope {p args w base}
+    (run : Construction d b p args gs w base v z)
+    (values : FieldScopes d gs)
+    (spread : ∀ {e}, base = some e → ∀ id, KeepsScope (Check.exprAt d e (some (.def_ id)))) :
+    z.body = b.body ∧ z.within = b.within := by
+  cases run with
+  | record start _ rows finish =>
+    obtain ⟨written,owner⟩ := rows.scope values
+    obtain ⟨input,caller⟩ := start.scope
+    cases finish with
+    | whole => exact ⟨written.trans input,owner.trans caller⟩
+    | update expr =>
+      obtain ⟨last,within⟩ := spread rfl _ expr
+      exact ⟨last.trans (written.trans input),within.trans (owner.trans caller)⟩
+  | variant start ctor _ rows _ note =>
+    obtain ⟨input,caller⟩ := start.scope
+    obtain ⟨resolved,outer⟩ := resolverScope ctor
+    obtain ⟨written,owner⟩ := rows.scope values
+    obtain ⟨last,within⟩ := noteScope note
+    exact ⟨last.trans (written.trans (resolved.trans input)),
+      within.trans (owner.trans (outer.trans caller))⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
