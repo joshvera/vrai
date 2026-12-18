@@ -357,4 +357,78 @@ theorem payloadBinding {child : Span} {a : St} {role : Check.PatternRole} {ty : 
     Lookups c (d+2) b (.mk (.path p) child) ty :=
   bindingOfIntervals short run active unit owner before (throughParent write apart siblings later) ok
 
+/-- A qualified path may run the resolver before recording its role.
+Use the prefix up to that actual result. A failed short probe instead
+binds at the original state. -/
+theorem pathOfIntervals
+    (run : (Check.patternAt (d+2) (.mk (.path p) sp) t none).run b = .ok (pat,z))
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : ∀ result m, (bare (d+1) p t).run b = .ok (result,m) →
+      Interval c sp (BodyEntry.recordingStart c.st) m)
+    (after : Interval c sp z c.st)
+    (ok : BodyLimits.replayPattern c (n+1) t (.mk (.path p) sp) = none)
+    (clear : c.st.opaqueTys = [])
+    (payload : ∀ i m, (Check.resolveCtorAt (d+1) p (some t)).run b = .ok (some (t,i),m) →
+      ∀ name fs, c.lookupCtor t p = some (i,name,fs) →
+        fs = ((variants m t).getD [])[i]!.fields) :
+    Lookups c (d+2) b (.mk (.path p) sp) t := by
+  have check := run
+  rw [Check.patternAt.eq_def] at check
+  obtain ⟨_,_,read,flow⟩ := bindRun check
+  dsimp only at flow
+  rw [probeThen] at flow
+  obtain ⟨opt,m,probe,rest⟩ := bindRun flow
+  have query : (bare (d+1) p t).run b = .ok (opt,m) := by
+    rw [bare,StateT.run_bind,read]
+    exact probe
+  clear check flow
+  cases opt with
+  | none =>
+    obtain ⟨_,_,get,rest⟩ := bindRun rest
+    cases get
+    split at rest
+    · obtain ⟨_,_,_,bad⟩ := bindRun rest; contradiction
+    rename_i bound
+    have short : p.segments.length ≤ 1 := by
+      apply Classical.byContradiction
+      intro high
+      have gt : p.segments.length > 1 := by omega
+      simp [gt] at bound
+    cases rest
+    obtain ⟨role,hit,_,eq⟩ := shortWrite short run
+    cases role <;> try contradiction
+    exact bindingOfIntervals short run active unit owner (before _ _ hit) after ok
+  | some pair =>
+    obtain ⟨ty,i⟩ := pair
+    obtain ⟨_,_,table,last⟩ := bindRun rest
+    rw [variantRun] at table
+    cases table
+    split at last
+    · obtain ⟨_,_,_,bad⟩ := bindRun last; contradiction
+    rename_i good
+    have eq : ty = t := Classical.byContradiction fun diff =>
+      good (Bool.or_eq_true_iff.mpr (.inr (bne_iff_ne.mpr diff)))
+    subst ty
+    split at last <;> try contradiction
+    cases last
+    have write := writtenRole (v := m) (role := .ctor t i) run rfl active unit owner
+      (before _ _ query) after
+    obtain ⟨_,_,found,fields⟩ := constructor ok write clear
+    have hit : (Check.resolveCtorAt (d+1) p (some t)).run b = .ok (some (t,i),m) := by
+      cases decl : variants b t with
+      | some => exact bareHit decl query
+      | none =>
+        rw [bare,StateT.run_bind,variantRun,decl,BodyHistory.okBind] at query
+        cases query
+    rw [payload _ _ hit _ _ found] at fields
+    rw [Lookups]
+    constructor
+    · intro _ _ miss; rw [query] at miss; cases miss
+    intro _ _ _ _ actual rows
+    rw [query] at actual
+    cases actual
+    rw [variantRun] at rows
+    cases rows
+    exact ⟨resolvedScope hit,fields⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

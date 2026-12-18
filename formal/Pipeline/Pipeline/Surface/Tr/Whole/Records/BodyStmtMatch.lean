@@ -541,6 +541,30 @@ theorem ArmIndices.scrutinee {hint} {p : _root_.Surface.Pattern} {target}
   rintro id rfl
   exact tables.rows id (Index.Good.allocated valid.input)
 
+theorem replayPath {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {path : _root_.Surface.Path} {pos loc : Span} {target hint}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (same : q.toCx = scanCx { c with met := none })
+    (after : BodyExpr.Frame c.st a Γ c)
+    (ok : (BodyLayout.ArmPlan.plan q s false t n arms).run scanDepth q false t = .ok ())
+    (mem : _root_.Surface.Arm.mk (.mk (.path path) pos) e loc ∈ arms)
+    (row : BodyExpr.RowAt (d+2) arms t target a w (.mk (.path path) pos) e u z hint)
+    (scrutinee : Index.Good (Index.extent u) t ∧
+      ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]?)
+    (before : ∀ result r, (Guard.bare (d+1) path t).run u = .ok (result,r) →
+      Guard.Observed.Interval q.toCx pos (BodyEntry.recordingStart q.toCx.st) r)
+    (later : Guard.Observed.Interval q.toCx pos z q.toCx.st) :
+    Guard.Lookups q.toCx (d+2) u (.mk (.path path) pos) t := by
+  obtain ⟨_,replayed,_,clear,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨_,run⟩ := row.pattern
+  apply Guard.Observed.pathOfIntervals (n := checkDepth-1) run active unit owner before later
+    replayed clear
+  intro _ _ hit _ _ found
+  exact Guard.resolvedFields scrutinee.1 (by rw [same]; exact scrutinee.2) hit found
+
 theorem replayPositional {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {path : _root_.Surface.Path} {ps : List _root_.Surface.Pattern} {pos loc : Span}
     {target hint i r v depth binds} {qs : List (_root_.Surface.Pattern × Check.Ty)}

@@ -749,6 +749,13 @@ and the scan supplies replay for the source arm even if an earlier
 wildcard stops translation. Only the two recording intervals are
 needed to connect a short binding in that row to its guard lookup.
 
+`pathOfIntervals` and `MatchRhs.replayPath` also handle constructor hits,
+including qualified paths. The prefix ends at the actual probe result
+so it includes any resolver work before the role write. The successful
+lookup uses only the allocated scrutinee row. A short miss uses the
+original state. The control replays both spellings of `Mode::Quiet`,
+rejects a reversed tag order and checks the binding of a fresh name.
+
 [`Guard.Observed.Children`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleChildren.lean)
 projects replay onto the positional zip and the named sites in source
 order. The named case covers explicit and synthesized shorthand paths.

@@ -2856,6 +2856,30 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
     throw <| IO.userError "replay did not distinguish a changed shorthand field type"
   IO.println "Checked retained payload rows through registry growth and rejected a changed field type"
 
+#eval show IO Unit from do
+  let pos : Span := ⟨2312,2324⟩
+  let tag : Ident := ⟨"Quiet",⟨2318,2323⟩⟩
+  let owner : Ident := ⟨"Mode",⟨2312,2316⟩⟩
+  let t := Check.Ty.def_ 0
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let tags : List Check.Ctor := [⟨"Loud",[]⟩,⟨"Quiet",[]⟩]
+  let start := { seed with types := #[⟨"Mode",.variant tags⟩], typeUnits := #[0]
+                           names := seed.names.insert "Mode" (.def_ 0) }
+  for segments in [[tag],[owner,tag]] do
+    let p := Pattern.mk (.path ⟨segments,pos⟩) pos
+    let .ok (.ctor 1 [],z) := (Check.patternAt 16 p t none).run start
+      | throw <| IO.userError "constructor path missed the second tag"
+    let scan := fun st => BodyLimits.replayPattern (Cx.forCall st 0 "test" "test") 16 t p
+    unless (scan z).isNone && scan {z with types := #[⟨"Mode",.variant tags.reverse⟩]} == some pos do
+      throw <| IO.userError "constructor path ignored the recorded index"
+  let q := Pattern.mk (.path ⟨[⟨"local",pos⟩],pos⟩) pos
+  let .ok (.bind,z) := (Check.patternAt 16 q t none).run start
+    | throw <| IO.userError "short non-tag did not bind"
+  unless (BodyLimits.replayPattern (Cx.forCall z 0 "test" "test") 16 t q).isNone do
+    throw <| IO.userError "short binding failed replay"
+  IO.println "Checked qualified and short constructor paths, a short binder and a changed declaration index"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -3026,6 +3050,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.namedShape,
   ``BodyStmt.Guard.Observed.parentRead,
   ``BodyStmt.Guard.Observed.pickedFields,
+  ``BodyStmt.Guard.Observed.pathOfIntervals, ``BodyStmt.MatchRhs.replayPath,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
