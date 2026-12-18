@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 
@@ -752,6 +753,26 @@ def DirectRow (b : St) (c : Cx) (fs : List Check.Field) (gs : Entries) : Prop :=
   AllExplicit gs ∨
     ∀ {f : Check.Field} {x}, f ∈ fs →
       gs.find? (·.1.text == f.name) = some (x,none) → DirectShort b c f
+
+/-- A failed direct row identifies a supplied shorthand. In the free
+case, an actual action prefix must account for the translator local. -/
+theorem Visit.rowObstruction
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (failed : ¬ DirectRow b c fs gs) :
+    ∃ f ∈ fs, ∃ x, gs.find? (·.1.text == f.name) = some (x,none) ∧
+      ((BodyBindings.visible b f.name = none ∧ LocalConflict rs f.name) ∨
+       (BodyBindings.visible b f.name ≠ none ∧ ¬ LocalShort b f)) := by
+  apply Classical.byContradiction
+  intro no
+  apply failed
+  right
+  intro f x mem found
+  by_cases absent : BodyBindings.visible b f.name = none
+  · right
+    refine ⟨absent,Classical.byContradiction fun hit => ?_⟩
+    exact no ⟨f,mem,x,found,.inl ⟨absent,here.path.localConflict selected absent hit⟩⟩
+  left
+  exact Classical.byContradiction fun bad => no ⟨f,mem,x,found,.inr ⟨absent,bad⟩⟩
 
 /-- The checked payload row is consumed in declaration order. A written
 entry uses its exact position in the source list, including when a

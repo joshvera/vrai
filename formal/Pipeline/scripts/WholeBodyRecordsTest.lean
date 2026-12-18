@@ -504,6 +504,21 @@ example {b z : Check.St} {d p ann e sp Γ c n cost Δ next}
   · exact same
   contradiction
 
+-- With no step spelling, a free name can first disagree only at require let.
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st}
+    {Γ c d e w n} {name : String}
+    (path : ValuePath rs Γ c d b e w n) (selected : BodyLimits.roots st = .ok rs)
+    (ordinary : name ≠ "(step)") (absent : BodyBindings.visible b name = none)
+    (hit : c.locals.lookup name ≠ none) :
+    ∃ tail i a p rhs sp ss k Δ next,
+      BodyStmt.StmtPath rs tail true (i+1) a (.requireLet p rhs sp :: ss) k Δ next := by
+  obtain ⟨_,_,_,stmt,_,_,_,_,_,_,_,_,parent,_,_,_,_,_,kind⟩ :=
+    path.localConflict selected absent hit
+  cases stmt with
+  | requireLet => exact ⟨_,_,_,_,_,_,_,_,_,_,parent⟩
+  | require => exact False.elim kind
+  | let_ => exact (ordinary kind.1).elim
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2233,6 +2248,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``ValuePath.localConflict, ``Visit.rowObstruction,
     ``actionLetLocal,
     ``ValuePath.localSource, ``ValuePath.localAgreement,
     ``ReflectsLocals.annotation, ``ReflectsLocals.valueMove, ``predicateLocals,

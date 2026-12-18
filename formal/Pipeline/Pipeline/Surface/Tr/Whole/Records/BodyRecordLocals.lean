@@ -280,4 +280,72 @@ theorem actionLetLocal {p ann e sp cost Δ next name}
       · exact List.forall_mem_cons.mpr ⟨Ne.symm alias,miss⟩
       · exact miss
 
+/-- A first disagreement is witnessed by a real action head, the
+translator's move at that head and the exact statement prefix. -/
+def LocalConflict (rs : BodyLimits.RequestRoots st) (name : String) : Prop :=
+  ∃ tail d b stmt ss n cost Γ c z Δ next,
+    StmtPath rs tail true (d+1) b (stmt :: ss) (n+cost) Γ c ∧
+    (Check.stepStmtAt (d+1) stmt).run b = .ok ((),z) ∧
+    BodyStmt.Move Γ c n z true stmt cost Δ next ∧
+    (visible b name = none → c.locals.lookup name = none) ∧
+    visible z name = none ∧ next.locals.lookup name ≠ none ∧
+    match stmt with
+    | .requireLet .. => True
+    | .require .. => False
+    | .let_ _ ann e _ => name = "(step)" ∧ calledAction c e ≠ none ∧ ∃ w u a,
+        (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
+        (Check.actionCallAt d e).run u = .ok (none,a)
+
+private theorem actionAbsence {g model name}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail true d b ss n Γ c) (ok : ¬ LocalConflict rs name) :
+    b.structLets = false ∧ (visible b name = none → c.locals.lookup name = none) := by
+  induction path with
+  | root entry _ =>
+    refine ⟨?_,ReflectsLocals.root hc selected entry name⟩
+    obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨_,_,_,atQ,_,_,_,_,_,_,entered⟩ := committedVisit hc selected entry hit
+    cases entered
+    exact BodyStmt.plainAt atQ
+  | @suffix d b z stmt rest j cost Γ c Δ next parent head move ih =>
+    refine ⟨(BodyStmt.headEffect head).structLets.trans ih.1,?_⟩
+    intro absent
+    change (Check.stepStmtAt d stmt).run b = .ok ((),z) at head
+    cases d with
+    | zero => rw [Check.stepStmtAt] at head; contradiction
+    | succ d =>
+      by_cases hit : next.locals.lookup name = none
+      · exact hit
+      apply False.elim
+      apply ok
+      refine ⟨_,_,_,_,_,_,_,_,_,_,_,_,parent,head,move,ih.2,absent,hit,?_⟩
+      cases stmt with
+      | requireLet => trivial
+      | require =>
+        cases move
+        obtain ⟨_,run⟩ := BodyStmt.guardRun head
+        unfold visible at absent
+        rw [(BodyExpr.exprPreserves run).1] at absent
+        exact hit (ih.2 absent)
+      | let_ =>
+        obtain ⟨old,same | alias⟩ := actionLetLocal ih.1 head move absent
+        · exact (hit (same.trans (ih.2 old))).elim
+        exact alias
+
+theorem ValuePath.localConflict {e w name} (path : ValuePath rs Γ c d b e w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (absent : visible b name = none) (hit : c.locals.lookup name ≠ none) :
+    LocalConflict rs name := by
+  obtain ⟨act,_,_,_,_,_,_,_,site,body,locals⟩ := path.localSource
+  unfold visible at absent
+  rw [body] at absent
+  rw [locals] at hit
+  cases act with
+  | false => exact (hit (predicateLocals selected site name absent)).elim
+  | true =>
+    obtain ⟨_,_,hc⟩ := site.checked
+    exact Classical.byContradiction fun ok =>
+      hit ((actionAbsence hc selected site.path ok).2 absent)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

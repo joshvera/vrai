@@ -1856,6 +1856,17 @@ are still unknown, a lookup can change only for `(step)`, and only
 with a positive target call and a negative checker probe after the
 same annotation. The control exercises `(tuple)` across all let moves.
 
+## Checkpoint 125
+
+For either kind of declaration, `Visit.rowObstruction` extracts a
+supplied shorthand from failure of `DirectRow`. A visible name still
+needs the receiver and Nat checks. A free name requires a first
+disagreement on a checked action path. `ValuePath.localConflict`
+eliminates all ordinary guards and all lets except the negative
+probe case for `(step)`. The other remaining source is `require let`.
+The witness includes the recorded statement prefix, checker head and
+target move. Existence of either disagreement is not established.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
