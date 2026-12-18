@@ -554,6 +554,11 @@ directly. The latter require the scanner’s digit check. Other operands
 need one expected-type translation at the same numeric layout. The
 controls exercise nested minus at two and three fuel and a signed
 suffix with and without digits.
+[`rhsComponent`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProjection.lean)
+uses the checker’s index and the recorded base type to recover the
+component layout. The base still needs recording survival and its
+expected-type translation. This case shares the caller frame and
+scan budget proof with ranges and unary operators.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

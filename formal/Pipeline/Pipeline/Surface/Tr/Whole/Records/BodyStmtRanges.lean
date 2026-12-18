@@ -14,6 +14,30 @@ variable {st b z : St} {Γ : TyEnv} {c : Cx} {d n : Nat} {lo hi : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span} {inclusive : Bool}
   {mark : Option (Nat × Nat × Nat)}
 
+theorem operandScan {k : ExprKind} (mark : Option (Nat × Nat × Nat))
+    (fresh : c.met = none) (frame : BodyExpr.Frame st b Γ c)
+    (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
+    let a := { c with met := mark }
+    BodyExpr.Frame a.st b Γ a ∧ charge c s < n ∧
+    ∃ q : ScanCx, q.toCx = scanCx { a with met := none } ∧
+      valueBudget q n s = n - charge c s - 1 ∧
+      visit (999+1) q n (.value (.mk k s)) = .ok () := by
+  have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧
+      visit (999+1) q n (.value (.mk k s)) = .ok () := by
+    unfold Scanned at seen
+    exact ⟨_,rfl,seen⟩
+  obtain ⟨q,eq,ok⟩ := scan
+  have room := (valueSite (d := 999) ok).2
+  rw [eq] at room
+  refine ⟨⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,
+    frame.recording,frame.ordinary⟩,room,q,?_,?_,ok⟩
+  · rw [eq]
+    change scanCx c = scanCx { c with met := none }
+    rw [← fresh]
+  · unfold valueBudget
+    rw [eq]
+    rfl
+
 def Endpoints (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (lo hi : SExpr) : Prop :=
   EntryChild a Γ n d b lo (some .int) ∧
     ∀ {x u}, (Check.exprAt d lo (some .int)).run b = .ok (x,u) →
@@ -28,25 +52,8 @@ theorem rhsRange (fresh : c.met = none)
     (children : Endpoints { c with met := mark } Γ (n - charge c s - 1) (d-3) b lo hi) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.range lo hi inclusive) s) = .ok ⟨σ,t⟩ := by
-  have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧
-      visit (999+1) q n (.value (.mk (.range lo hi inclusive) s)) = .ok () := by
-    unfold Scanned at seen
-    exact ⟨_,rfl,seen⟩
-  obtain ⟨q,eq,ok⟩ := scan
-  have room := (valueSite (d := 999) ok).2
-  rw [eq] at room
-  change charge c s < n at room
   let a := { c with met := mark }
-  have caller : BodyExpr.Frame a.st b Γ a :=
-    ⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
-  have scanner : q.toCx = scanCx { a with met := none } := by
-    rw [eq]
-    change scanCx c = scanCx { c with met := none }
-    rw [← fresh]
-  have budget : valueBudget q n s = n - charge c s - 1 := by
-    unfold valueBudget
-    rw [eq]
-    rfl
+  obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
   have lower : expected 999 q (valueBudget q n s) lo = .ok () :=
     Edge.passes (d := 999) .range (.left (atType := true)) ok
   have upper : expected 999 q (valueBudget q n s) hi = .ok () :=

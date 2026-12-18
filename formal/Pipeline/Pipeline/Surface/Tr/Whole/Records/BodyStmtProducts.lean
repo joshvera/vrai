@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtUnary
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProjection
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -150,6 +150,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .map xs => ∀ {κ υ}, σ = .map κ υ →
       RowChildren { c with met := mark } Γ (n-1) (d-3) b xs
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
+  | .component x _ _ => ComponentBase { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .not x => NotOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .neg x => MinusOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints { c with met := mark } Γ (n-1) (d-3) b lo hi
@@ -182,6 +183,10 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .map xs at h
     subst k
     exact rhsMap space fresh skip run frame read seen layout work
+  · rename_i x j js h
+    change k = .component x j js at h
+    subst k
+    exact rhsComponent fresh skip run frame seen layout work
   · rename_i x h
     change k = .unary .not x at h
     subst k

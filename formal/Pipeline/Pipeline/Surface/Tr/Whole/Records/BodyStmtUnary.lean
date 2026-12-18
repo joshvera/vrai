@@ -15,30 +15,6 @@ variable {st b z : St} {Γ : TyEnv} {c : Cx} {d n : Nat} {x : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span}
   {mark : Option (Nat × Nat × Nat)}
 
-private theorem unaryScan {op : UnaryOp} (mark : Option (Nat × Nat × Nat))
-    (fresh : c.met = none) (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.unary op x) s))) :
-    let a := { c with met := mark }
-    BodyExpr.Frame a.st b Γ a ∧ charge c s < n ∧
-    ∃ q : ScanCx, q.toCx = scanCx { a with met := none } ∧
-      valueBudget q n s = n - charge c s - 1 ∧
-      visit (999+1) q n (.value (.mk (.unary op x) s)) = .ok () := by
-  have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧
-      visit (999+1) q n (.value (.mk (.unary op x) s)) = .ok () := by
-    unfold Scanned at seen
-    exact ⟨_,rfl,seen⟩
-  obtain ⟨q,eq,ok⟩ := scan
-  have room := (valueSite (d := 999) ok).2
-  rw [eq] at room
-  refine ⟨⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,
-    frame.recording,frame.ordinary⟩,room,q,?_,?_,ok⟩
-  · rw [eq]
-    change scanCx c = scanCx { c with met := none }
-    rw [← fresh]
-  · unfold valueBudget
-    rw [eq]
-    rfl
-
 def NotOperand (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) : Prop :=
   EntryChild a Γ n d b x none ∧
     ∀ {v u}, (Check.exprAt d x none).run b = .ok (v,u) → Check.isBv v.ty = true →
@@ -54,7 +30,7 @@ theorem rhsNot (fresh : c.met = none)
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.unary .not x) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
-  obtain ⟨caller,room,q,scanner,budget,ok⟩ := unaryScan mark fresh frame seen
+  obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
   have plain : (typed q x.sp).any Check.isBv = false := by
     apply Bool.eq_false_iff.mpr
     intro bv
@@ -125,7 +101,7 @@ theorem rhsMinus (fresh : c.met = none)
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.unary .neg x) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
-  obtain ⟨caller,room,q,scanner,budget,ok⟩ := unaryScan mark fresh frame seen
+  obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
   have bypass : a.wantAtRec a.unit s = none ∨
       ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
     skipMeeting skip

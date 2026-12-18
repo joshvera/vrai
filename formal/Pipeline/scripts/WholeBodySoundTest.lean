@@ -316,6 +316,30 @@ destination takes two steps, then the conversion and receiver one each. -/
       let .error _ := result | throw <| IO.userError "minus translated a missing magnitude"
   IO.println "Checked nested minus and signed literal magnitudes"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let x : SExpr := .mk (.tuple [.mk (.bool false) ⟨101,106⟩,.mk (.int 7) ⟨108,109⟩]) ⟨100,110⟩
+  for i in [0,1,2] do
+    let e : SExpr := .mk (.component x i ⟨111,112⟩) ⟨100,112⟩
+    let run := (Check.exprAt 20 e none).run start
+    if i == 2 then
+      let .error _ := run | throw <| IO.userError "a missing tuple component checked"
+    else
+      let .ok (_,st) := run | throw <| IO.userError "valid tuple component rejected"
+      let c := Cx.forCall st 0 "test" "test"
+      let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 5 (.value e)
+        | throw <| IO.userError "projection skipped the expected-type charge"
+      let .ok () := BodyLimits.Failure.visit 1000 a 6 (.value e)
+        | throw <| IO.userError "projection rejected at six fuel"
+      let .ok term := tr 6 .empty (fun _ => none) c e
+        | throw <| IO.userError "tuple component failed to translate"
+      match i,term.ty,TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e with
+      | 0,.bool,.ok (.bool false) | 1,.int,.ok (.int 7) => pure ()
+      | _,_,_ => throw <| IO.userError "projection changed the selected component"
+  IO.println "Checked mixed tuple projections and a missing component"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -334,6 +358,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.checkedRhsForm,
   ``BodyStmt.rhsNot,
   ``BodyStmt.rhsMinus,
+  ``BodyStmt.operandScan, ``BodyStmt.rhsComponent,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
