@@ -130,6 +130,77 @@ theorem PartsAt.tuple {as_ bs : List CTy}
   · intro ps
     cases ps <;> exact ⟨_,rfl⟩
 
+/-- The scan and translator walk the same type pairs. Only the
+destination layout is needed, since the child already translated
+at that layout before the nested test is built. -/
+theorem PartsAt.ofScan {sc : Cx} {s : Span}
+    (scan : conversion sc s n src dst = .ok ())
+    (layout : lay c.st layDepth dst = some τ) : PartsAt c n src dst τ := by
+  induction n generalizing src dst τ with
+  | zero => contradiction
+  | succ n ih =>
+    rw [conversion.eq_def] at scan
+    dsimp only at scan
+    split at scan
+    · have eq : src = dst := eq_of_beq (by assumption)
+      subst src
+      intro Φ Γ v
+      exact PartsAt.same v
+    rename_i diff
+    have peel : layDepth = (layDepth-1)+1 := rfl
+    split at scan
+    · rename_i a b
+      rw [peel,lay] at layout
+      cases slot : lay c.st (layDepth-1) b with
+      | none => rw [slot] at layout; contradiction
+      | some υ =>
+        rw [slot] at layout
+        cases layout
+        apply PartsAt.set
+        intro Φ Γ v
+        exact ih scan (BodyExpr.layoutMore (Nat.sub_le layDepth 1) slot) v
+    · rename_i a b
+      rw [peel,lay] at layout
+      cases slot : lay c.st (layDepth-1) b with
+      | none => rw [slot] at layout; contradiction
+      | some υ =>
+        rw [slot] at layout
+        cases layout
+        apply PartsAt.option
+        intro Φ Γ v
+        exact ih scan (BodyExpr.layoutMore (Nat.sub_le layDepth 1) slot) v
+    · rename_i left a right b
+      rw [peel,lay] at layout
+      cases key : lay c.st (layDepth-1) right with
+      | none => rw [key] at layout; contradiction
+      | some κ =>
+        rw [key] at layout
+        cases slot : lay c.st (layDepth-1) b with
+        | none => rw [slot] at layout; contradiction
+        | some υ =>
+          rw [slot] at layout
+          cases layout
+          apply PartsAt.map
+          intro Φ Γ v
+          exact ih scan (BodyExpr.layoutMore (Nat.sub_le layDepth 1) slot) v
+    · apply PartsAt.tuple layout
+      intro a b mem σ layB
+      obtain ⟨_,loop,_⟩ := BodyLimits.splitRun scan
+      exact ih (BodyLimits.eachScan (f := fun pair : CTy × CTy =>
+        conversion sc s n pair.1 pair.2) loop (a,b) mem) layB
+    · rename_i noSet noOption noMap noTuple
+      intro Φ Γ v
+      rw [natParts.eq_def]
+      simp only [diff,Bool.false_eq_true,↓reduceIte]
+      split
+      · cases layout; exact ⟨_,rfl⟩
+      · cases layout; exact ⟨_,rfl⟩
+      · exact False.elim (noOption _ _ rfl rfl)
+      · exact False.elim (noSet _ _ rfl rfl)
+      · exact False.elim (noMap _ _ _ _ rfl rfl)
+      · exact False.elim (noTuple _ _ rfl rfl)
+      · exact ⟨_,rfl⟩
+
 theorem PartsAt.meet (parts : PartsAt c 64 src dst τ) (a : Tm Φ Γ τ) :
     ∃ b, natMeet c src dst ⟨τ,a⟩ = .ok ⟨τ,b⟩ := by
   obtain ⟨v,read⟩ := boundRead (Φ := Φ) (Γ := Γ) (c.temp "natMap") τ

@@ -1413,6 +1413,15 @@ layout and the recursive test for that exact pair. The control checks
 a Boolean followed by an Int meeting a Nat, so it exercises a later
 component after an unchanged field.
 
+## Checkpoint 76
+
+`PartsAt.ofScan` proves the recursive test construction by induction
+on the conversion scan depth. The scan and translator descend through
+the same type pairs. The destination layout supplies the element,
+payload, value and tuple projection layouts. The control produces
+`trDest` from an arbitrary scanned pair and a ready child, with no
+input term for the conversion.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

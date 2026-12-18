@@ -190,6 +190,18 @@ example {c : Cx} :
   · cases layout
     exact PartsAt.narrow (.inl rfl)
 
+-- A successful comparison for any pair, including tuples of
+-- collections, suffices once the child has the destination layout.
+example {c sc : Cx} {src dst : Check.Ty} {τ : TypedTLA.Ty} {e : SExpr}
+    {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat}
+    (nested : natNested dst = true) (plain : c.wantAtRec c.unit e.sp = none)
+    (read : c.tyAtRec c.unit e.sp = some src)
+    (layout : Front.lay c.st Front.layDepth dst = some τ)
+    (checked : BodyLimits.conversion sc e.sp 64 src dst = .ok ())
+    (ready : BodyExpr.Ready k Φ Γ c e τ) :
+    ∃ a, trDest (k+2) Φ Γ c dst τ e = .ok a :=
+  nestedDestination nested plain read ready (PartsAt.ofScan checked layout)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1836,6 +1848,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``PartsAt.same, ``PartsAt.meet, ``nestedDestination,
     ``PartsAt.narrow, ``PartsAt.option, ``PartsAt.set, ``PartsAt.map,
     ``PartsAt.tuple,
+    ``PartsAt.ofScan,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
