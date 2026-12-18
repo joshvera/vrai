@@ -1,13 +1,14 @@
 """Translate actual engine snapshots to the six fields of the registered State."""
 from __future__ import annotations
 
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
 import subprocess
 from typing import Any, TextIO
 
-from projection import Projection
+from projection import Projection, Unmodelled
 from schedules import PANELS, SLOTS
 
 Json = dict[str, Any]
@@ -72,26 +73,32 @@ def drive(driver: Path, binary: Path, fixture: Path, panel: str, order: str, out
                     raw.append(data)
                     print(json.dumps([request, data]), file=log, flush=True)
                     project = Projection(i, roots)
-                    if command == "begin":
-                        phase, active = "Open", request["args"][0]
-                        pending = [SLOTS[k] for k in PANELS[panel].columns]
-                        initial = project.checks(data, "initial")
-                        result = {**empty, "prior": project.prior(data, initial)}
-                    elif command in pending:
-                        pending.remove(command)
-                        arrival, inserted = project.delivery(data)
-                        arrivals.append(arrival)
-                        provisional.extend(inserted)
-                    elif command == "finish":
-                        require(not pending, "incomplete batch")
-                        phase, provisional = "Closed", []
-                        problem = project.read(data, "problem")
-                        result = project.publication(project.read(data, "barrier"), initial, problem)
-                    elif command == "inspect":
-                        phase = "Inspected"
-                        observed = project.publication(data, initial, problem)
-                    else:
-                        raise ValueError(command)
+                    try:
+                        if command == "begin":
+                            phase, active = "Open", request["args"][0]
+                            pending = [SLOTS[k] for k in PANELS[panel].columns]
+                            initial = project.checks(data, "initial")
+                            result = {**empty, "prior": project.prior(data, initial)}
+                        elif command in pending:
+                            pending.remove(command)
+                            arrival, inserted = project.delivery(data)
+                            arrivals.append(arrival)
+                            provisional.extend(inserted)
+                        elif command == "finish":
+                            require(not pending, "incomplete batch")
+                            phase, provisional = "Closed", []
+                            problem = project.read(data, "problem")
+                            result = project.publication(project.read(data, "barrier"), initial, problem)
+                        elif command == "inspect":
+                            phase = "Inspected"
+                            observed = project.publication(data, initial, problem)
+                        else:
+                            raise ValueError(command)
+                    except Unmodelled as rejection:
+                        reply = {"unmodelled": asdict(rejection)}
+                        print(json.dumps(reply, sort_keys=True), file=log, flush=True)
+                        send(oracle.stdin, json.dumps(reply, sort_keys=True))
+                        continue
                 event["state"] = {"phase": phase, "panel": active, "pending": pending.copy(),
                                   "batch": {"arrivals": arrivals.copy(), "result": result},
                                   "provisional": provisional.copy(), "observed": observed}
