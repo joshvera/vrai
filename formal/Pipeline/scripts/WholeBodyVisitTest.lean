@@ -1990,6 +1990,36 @@ last two reads are below the block tail, beyond both bindings. -/
   IO.println "Checked mixed literal fields and final spread recordings in checker order"
   IO.println "Checked ordinary, specialized and synthetic shorthand resolution and collisions"
 
+-- Inference selects A through its global key. At the same type an
+-- expectation can instead select the single identifier "leaf::A".
+#eval show IO Unit from do
+  let payload : List Check.Field := [⟨"flag",.bool⟩]
+  let st := { emptyContext.st with
+    units := #[⟨default,"main","",none,[("leaf",1)]⟩,⟨default,"leaf","leaf::",none,[]⟩]
+    types := #[⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"leaf::A",payload⟩]⟩]
+    typeUnits := #[1]
+    names := .ofList [("leaf::V",.def_ 0)]
+    ctors := .ofList [("leaf::A",[(0,0)]),("leaf::leaf::A",[(0,1)])] }
+  let single : List Ident := [⟨"leaf::A",0,7⟩]
+  let qualified : List Ident := [⟨"leaf",0,4⟩,⟨"V",6,7⟩,⟨"A",9,10⟩]
+  let casesToCheck := [(single,none,0),(single,some (Check.Ty.def_ 0),1),(qualified,none,0)]
+  for (segments,want,index) in casesToCheck do
+    let path := _root_.Surface.Path.mk segments ⟨0,10⟩
+    let rows : List RecordVisit.Row := if index == 1 then
+      [(⟨"flag",13,17⟩,some (.mk (.bool true) ⟨19,23⟩))] else []
+    let root := Expr.mk (.struct path [] rows none) ⟨0,25⟩
+    let .ok (_,z) := (Check.exprAt 40 root want).run st
+      | throw <| IO.userError s!"checker failed on literal tag {index}"
+    let cx : BodyLimits.ScanCx := { emptyContext with st := z }
+    let some t := BodyLimits.typed cx root.sp | throw <| IO.userError "lost literal type"
+    let some (i,fs) := cx.literalCtor t (BodyLimits.resolved cx path.span)
+      | throw <| IO.userError "lost literal payload"
+    unless t == .def_ 0 && i == index && fs.map (·.name) == rows.map (·.1.text) do
+      throw <| IO.userError s!"wrong literal payload for tag {index}"
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"scanner rejected literal tag {index}"
+  IO.println "Checked inferred, expected and qualified constructor payload selection"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -2102,6 +2132,7 @@ end Bindings
     ``PathVisit.inactiveOwner, ``RecordVisit.ShortRun.frame, ``RecordVisit.Visits.ownerEq,
     ``RecordVisit.Visits.shorthand, ``RecordVisit.committedShorthand, ``RecordVisit.noMissingShorthand,
     ``RecordVisit.remaining,
+    ``ValueRun.typedBody, ``RecordVisit.tag, ``RecordVisit.Tag.payload, ``RecordVisit.payload,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
