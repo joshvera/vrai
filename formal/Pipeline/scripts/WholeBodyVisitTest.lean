@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
+import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -637,6 +637,23 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     consts := start.consts.insert "K" item
     resAt := start.resAt.insert (0,2,3) (.const "K"), tyAt := start.tyAt.insert (0,0,5) .int }
   let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,5⟩))
+  let blank := { st with resAt := {}, tyAt := {}, constTys := start.constTys.insert "K" .int }
+  let read := Check.exprAt 20 (.mk (.path path) ⟨0,5⟩) none
+  let .ok (_,global) := read.run blank
+    | throw <| IO.userError "constant path did not check"
+  let .ok ((),localState) := (Check.bind "K" .bool).run blank
+    | throw <| IO.userError "failed to bind the shadowing local"
+  let .ok (_,localResult) := read.run localState
+    | throw <| IO.userError "local path did not check"
+  let .ok (_,instanceResult) := read.run {localState with inMono := true, within := some "g"}
+    | throw <| IO.userError "specialized path did not check"
+  unless global.resAt.get? (0,2,3) == some (.const "K") &&
+      global.tyAt.get? (0,0,5) == some .int && global.resAt.get? (0,0,5) == none &&
+      localResult.resAt.get? (0,2,3) == some (.local_ "K") &&
+      localResult.tyAt.get? (0,0,5) == some .bool &&
+      instanceResult.monoRes.get? ("g",0,2,3) == some (.local_ "K") &&
+      instanceResult.resAt.get? (0,2,3) == none do
+    throw <| IO.userError "path resolution used the wrong name, span or recording owner"
   for k in [ExprKind.path path,.genericPath path [] none] do
     let .error ⟨.limit .bodyFuel,0,_,⟨2,3⟩,_⟩ := run st 1 k
       | throw <| IO.userError "path budget belongs to the path span"
@@ -1181,6 +1198,8 @@ end Bindings
     ``ChildPath.directResult, ``CollectionLiteral.direct, ``CollectionLiteral.uniqueKind,
     ``CollectionLiteral.next, ``CheckedValue.literalEntry, ``RecordedSuffix.literalEntry,
     ``CollectionLiteral.Entry.notEmpty, ``RootAt.noEmptyTail,
+    ``PathVisit.plainWrites, ``PathVisit.genericWrites, ``PathVisit.Form.writes,
+    ``PathVisit.Form.recorded, ``PathVisit.Form.remaining,
     ``MatchSlot.costOf, ``MatchSlot.separate, ``MatchSlot.wrapInner,
     ``InsideValue.here, ``InsideValue.scrutinee, ``InsideValue.actionScrutinee,
     ``InsideValue.returned, ``RecordedSuffix.valueRecording, ``RecordedSuffix.actionScrutinee,
