@@ -2133,6 +2133,43 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
           | throw <| IO.userError "unary replay skipped a required operand"
   IO.println "Checked repeated tuple projections, unary keys and skipped signed magnitudes"
 
+-- Each access is the intrinsic right operand of a comparison. Its
+-- child still has a full check, including the map's Boolean index.
+#eval show IO Unit from do
+  let st := {emptyContext.st with types := #[⟨"R",.struct [⟨"x",.int⟩]⟩]}
+  let .ok (_,bound) := (do
+    Check.bind "m" (.map .bool (.seq .int))
+    Check.bind "a" .int
+    Check.bind "r" (.def_ 0)
+    Check.bind "t" (.tuple [.int,.bool])
+    Check.bind "b" (.map .bool .int)
+    Check.bind "i" .bool
+    Check.bind "x" .int).run st
+    | throw <| IO.userError "could not bind access operands"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let cases := [("r",ExprKind.field (read "r" 7) ⟨"x",9,10⟩),
+    ("t",.component (read "t" 7) 0 ⟨9,10⟩),("b",.index (read "b" 7) (read "i" 9)),
+    ("x",.unary .neg (read "x" 7))]
+  for (name,kind) in cases do
+    let rhs := Expr.mk kind ⟨6,11⟩
+    let eq := Expr.mk (.binary .eq (read "a" 2) rhs) ⟨2,11⟩
+    let recv := Expr.mk (.index (read "m" 0) eq) ⟨0,12⟩
+    let root := Expr.mk (.method recv ⟨"len",13,16⟩ []) ⟨0,18⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError s!"negative action probe failed on {name}"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError s!"intrinsic access failed on {name}"
+      let cx := {emptyContext with st := done, key := "caller"}
+      let .ok () := visit 32 cx 64 (.value root)
+        | throw <| IO.userError s!"intrinsic access did not scan on {name}"
+      replayRead probed root name ⟨7,8⟩
+      if name == "b" then replayRead probed root "i" ⟨9,10⟩
+  IO.println "Checked intrinsic field, index, tuple and unary operands through both receiver visits"
+
 -- Drive both visits through a negative action probe. A map index supplies
 -- an expected type, while a direct collection receiver has none.
 #eval show IO Unit from do
@@ -2979,13 +3016,13 @@ end Bindings
     ``StatementSlot.checkedBody,
     ``Operand.Single.enclose,
     ``Operand.Single.child,
-    ``StatementSlot.TwiceAt.single,
-    ``StatementSlot.TwiceAt.singlePath,
-    ``StatementSlot.TwiceAt.index,
-    ``StatementSlot.TwiceAt.indexPath,
+    ``StatementSlot.Replayed.single,
+    ``StatementSlot.Replayed.singlePath,
+    ``StatementSlot.Replayed.index,
+    ``StatementSlot.Replayed.indexPath,
     ``StatementSlot.ReplaySlot.field,
-    ``StatementSlot.TwiceAt.field,
-    ``StatementSlot.TwiceAt.fieldPath,
+    ``StatementSlot.Replayed.field,
+    ``StatementSlot.Replayed.fieldPath,
     ``Operand.Direct.defaultRun,
     ``Operand.wantBool,
     ``Operand.wantScalar,

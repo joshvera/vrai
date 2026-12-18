@@ -278,6 +278,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked method receiver, push argument and both range length endpoints' "$log"
     grep -Fxq 'Checked repeated direct and derived fields with sequence and Boolean map indices' "$log"
     grep -Fxq 'Checked repeated tuple projections, unary keys and skipped signed magnitudes' "$log"
+    grep -Fxq 'Checked intrinsic field, index, tuple and unary operands through both receiver visits' "$log"
     grep -Fxq 'Checked repeated binary inference, intrinsic operands and flattened left chains' "$log"
     grep -Fxq 'Checked repeated membership probes, range endpoints and bitvector set entries' "$log"
     grep -Fxq 'Checked repeated collection inference, empty literals and key-before-value map order' "$log"
