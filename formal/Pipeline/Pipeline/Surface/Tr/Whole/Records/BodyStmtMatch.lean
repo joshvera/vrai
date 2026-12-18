@@ -155,7 +155,7 @@ theorem translate {τ : Ty} {t : Check.Ty} {term : Tm .empty Γ σ}
 open BodyLayout.ArmPlan (ordered)
 open BodyLimits (splitRun)
 
-variable {q : ScanCx} {t : Check.Ty} {τ : Ty}
+variable {scanDepth : Nat} {q : ScanCx} {t : Check.Ty} {τ : Ty}
 
 /-- The path consumed by trArmsSeq. Expansion costs one step.
 A later row requires an actual conditional test and translated body. -/
@@ -197,25 +197,25 @@ theorem HeadAt.source {p k} (atHead : HeadAt Γ c t σ τ p e k n arms) :
 
 /-- The scanner runs in the caller context. Translation keeps the
 current locals, temporary depth, receiver and conversion marker. -/
-def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+def Heads (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
     (n : Nat) (arms : List _root_.Surface.Arm) : Prop :=
   ∀ {p e k}, HeadAt Γ c t σ τ p e k n arms →
     (∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
     BodyLimits.pattern q false k t p = .ok () →
-    BodyLimits.Failure.expected 999 q k e = .ok () →
+    BodyLimits.Failure.expected scanDepth q k e = .ok () →
     ∃ r : PRes .empty, matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
       (∃ a, r.cond (Γ.extend (c.temp "ms") σ) = .ok a) ∧
       ∃ b, Matching.Bound (fun Δ => trAt k .empty Δ r.cx τ e) r.lets (Γ.extend (c.temp "ms") σ) b
 
 /-- Only a reached, scanned head requests a child term.
 The body sees the pattern's actual bindings and checker input. -/
-def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+def OrderedChildren (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
     (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
     (w : Option Check.Ty) (target : Check.Ty) : Prop :=
   ∀ {p e k}, HeadAt Γ c t σ τ p e k n arms →
     (∀ ps sp, p ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
     BodyLimits.pattern q false k t p = .ok () →
-    BodyLimits.Failure.expected 999 q k e = .ok () →
+    BodyLimits.Failure.expected scanDepth q k e = .ok () →
     ∀ {original site u z hint}, _root_.Surface.Arm.mk original e site ∈ arms →
       Sibling.Route p k n original →
       BodyExpr.RowAt d arms t target a w original e u z hint →
@@ -234,8 +234,8 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
     (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
     (clear : c.st.opaqueTys = []) (depth : n ≤ d)
     (layout : lay c.st layDepth t = some σ)
-    (work : OrderedChildren q Γ c t σ τ n arms d a w raw.ty) :
-    Heads q Γ c t σ τ n arms := by
+    (work : OrderedChildren scanDepth q Γ c t σ τ n arms d a w raw.ty) :
+    Heads scanDepth q Γ c t σ τ n arms := by
   intro p e k reached single scan expected
   obtain ⟨original,site,mem,route⟩ := reached.route
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
@@ -279,13 +279,13 @@ private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
       cases kind <;> rfl
 
 /-- Recursively translate the selected arm in its installed scope. -/
-def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+def FlatChildren (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
     (w : Option Check.Ty) (target : Check.Ty) : Prop :=
   ∀ {Δ} {k : Check.Ctor} {rest ts binds e}, FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest) →
     k.fields.mapM (c.lay ·.ty) = .ok ts →
     ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e) →
-    BodyLimits.Failure.expected 999 q n e = .ok () →
+    BodyLimits.Failure.expected scanDepth q n e = .ok () →
     ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
       patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
       BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
@@ -303,8 +303,8 @@ theorem flatHeads {cs} (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with
     (later : Pass.Tables m c.st)
     (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
     (clear : c.st.opaqueTys = []) (depth : n+2 ≤ d) (known : flatNames c t arms = true)
-    (work : FlatChildren q Γ c t τ n arms d a w raw.ty) :
-    FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) := by
+    (work : FlatChildren scanDepth q Γ c t τ n arms d a w raw.ty) :
+    FlatBodies scanDepth q Γ c τ n arms (BodyLimits.ctors q t) := by
   intro Δ k rest ts binds e reached fields pick scan
   obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
@@ -338,10 +338,10 @@ theorem flatHeads {cs} (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with
 private theorem headScan {p : _root_.Surface.Pattern} {sp}
     (same : q.toCx = scanCx { c with met := none })
     (single : ∀ ps pos, p ≠ .mk (.or ps) pos)
-    (ok : (ordered q s t (n+1) (.mk p e sp :: arms)).run 999 q false t = .ok ()) :
+    (ok : (ordered q s t (n+1) (.mk p e sp :: arms)).run scanDepth q false t = .ok ()) :
     BodyLimits.pattern q false n t p = .ok () ∧
-    BodyLimits.Failure.expected 999 q n e = .ok () ∧
-    (¬ BodyExpr.Stops c t p → (ordered q s t n arms).run 999 q false t = .ok ()) := by
+    BodyLimits.Failure.expected scanDepth q n e = .ok () ∧
+    (¬ BodyExpr.Stops c t p → (ordered q s t n arms).run scanDepth q false t = .ok ()) := by
   obtain ⟨kind,pos⟩ := p
   cases kind <;> simp only [ordered,BodyLayout.ArmPlan.run] at ok
   case or => exact False.elim (single _ _ rfl)
@@ -359,8 +359,8 @@ private theorem headScan {p : _root_.Surface.Pattern} {sp}
       · exact tail
 
 theorem orderedArms (same : q.toCx = scanCx { c with met := none })
-    (ok : (ordered q s t n arms).run 999 q false t = .ok ())
-    (heads : Heads q Γ c t σ τ n arms) : BodyExpr.OrderedArms .empty Γ c t σ τ n arms := by
+    (ok : (ordered q s t n arms).run scanDepth q false t = .ok ())
+    (heads : Heads scanDepth q Γ c t σ τ n arms) : BodyExpr.OrderedArms .empty Γ c t σ τ n arms := by
   induction n generalizing arms with
   | zero => rw [ordered,BodyLayout.ArmPlan.run] at ok; contradiction
   | succ n ih =>
@@ -430,23 +430,23 @@ theorem UsesOrdered.excludesCovered {cs pts} {term : Tm .empty Γ σ}
 
 /-- Ordered arms require only the scanned pattern and its scoped body.
 Flat arms require the bodies at the selected payload projections. -/
-def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+def Branches (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) (term : Tm .empty Γ σ)
     (onRetry onFlat : Prop) : Prop :=
   let retry := ordered q s t (k+1) arms
-  (UsesOrdered Γ c t τ k arms term → retry.run 999 q false t = .ok () → onRetry) ∧
+  (UsesOrdered Γ c t τ k arms term → retry.run scanDepth q false t = .ok () → onRetry) ∧
   ∀ {cs pts}, c.ctorInfo t = .ok cs → BodyExpr.Payloads c cs pts →
     flatNames c t arms = true → BodyLimits.ctors q t ≠ [] →
-    (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run 999 q false t = .ok () →
+    (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run scanDepth q false t = .ok () →
     onFlat
 
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })
     (visible : c.st.opaqueTys = [])
     (layout : lay c.st layDepth t = some σ)
-    (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run 999 q false t = .ok ())
-    (branches : Branches q Γ c t τ n arms s term (Heads q Γ c t σ τ (n+1) arms)
-      (FlatBodies q Γ c τ n arms (BodyLimits.ctors q t))) :
+    (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run scanDepth q false t = .ok ())
+    (branches : Branches scanDepth q Γ c t τ n arms s term (Heads scanDepth q Γ c t σ τ (n+1) arms)
+      (FlatBodies scanDepth q Γ c τ n arms (BodyLimits.ctors q t))) :
     BodyExpr.ArmPlan .empty Γ c t τ n arms term := by
   have table := tableAgreement (t := t) same
   unfold BodyLayout.ArmPlan.plan at ok
@@ -487,7 +487,7 @@ theorem dispatch {term : Tm .empty Γ σ}
         subst cs
         have someCtors : BodyLimits.ctors q t ≠ [] := by simp [ct]
         rw [← ct] at ok
-        have bodies : FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) :=
+        have bodies : FlatBodies scanDepth q Γ c τ n arms (BodyLimits.ctors q t) :=
           branches.2 names fields known someCtors ok
         rcases flatChain same known ok fields someCtors .root bodies term with
           covered | ⟨retry,failed⟩
@@ -498,7 +498,7 @@ theorem dispatch {term : Tm .empty Γ σ}
 /-- The recursive calls use the checked scrutinee's intrinsic layout.
 The arm translation can use both the actual schedule and the recorded
 windows in source order, even for a context-dependent first arm. -/
-def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
+def Inputs (scanDepth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) (s : Span) (w : Option Check.Ty) (τ : Ty) : Prop :=
   ∀ {q : ScanCx} {y a r m σ v z},
     (Check.exprAt (d+3) (.mk (.match_ x arms) s) w).run b = .ok (v,z) →
@@ -508,14 +508,14 @@ def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     (Check.exprAt d x none).run b = .ok (y,a) →
     BodyExpr.ArmSchedule d arms y.ty s a w r m →
     q.toCx = scanCx { c with met := none } →
-    visit 999 q (n-1) (.value x) = .ok () →
+    visit scanDepth q (n-1) (.value x) = .ok () →
     lay c.st layDepth y.ty = some σ →
     ArmVisits c b m x s arms →
-    (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
+    (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run scanDepth q false y.ty = .ok () →
     ∃ term, tr (n-1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
-      Branches q Γ c y.ty τ (n-2) arms x.sp term
-        (OrderedChildren q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
-        (FlatChildren q Γ c y.ty τ (n-2) arms d a w r.ty)
+      Branches scanDepth q Γ c y.ty τ (n-2) arms x.sp term
+        (OrderedChildren scanDepth q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
+        (FlatChildren scanDepth q Γ c y.ty τ (n-2) arms d a w r.ty)
 
 theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
@@ -523,20 +523,20 @@ theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyEx
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
     (valid : RhsIndices b w) (slots : RhsSlots c b z (.mk (.match_ x arms) s))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.match_ x arms) s)))
+    (seen : Scanned (scanDepth+2) (scanCx c) n (.value (.mk (.match_ x arms) s)))
     (result : BodyExpr.NumericRead c s σ)
-    (children : Inputs { c with met := mark } Γ (n-charge c s) (d-3) b x arms s w σ) :
+    (children : Inputs (scanDepth+1) { c with met := mark } Γ (n-charge c s) (d-3) b x arms s w σ) :
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.match_ x arms) s) = .ok ⟨σ,t⟩ := by
   obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
   have eq : q.toCx = scanCx c := by
     have clear : ({ c with met := none } : Cx) = c := by simp [← fresh]
     rw [scanner]; exact congrArg scanCx clear
-  have paid := BodyLimits.Failure.valueSite (d := 999) ok
+  have paid := BodyLimits.Failure.valueSite (d := scanDepth+1) ok
   rw [BodyLayout.ValueBranch.matching.run (s := s) paid.1 paid.2,BodyLayout.branchRun] at ok
-  obtain ⟨pass,t,typed,plan⟩ := BodyLayout.ArmPlan.passed (d := 999) ok
+  obtain ⟨pass,t,typed,plan⟩ := BodyLayout.ArmPlan.passed (d := scanDepth+1) ok
   rw [budget] at pass plan
-  obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite (d := 998) pass
+  obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite (d := scanDepth) pass
   have fuel : 2 ≤ n-charge c s := by omega
   obtain ⟨i,r,m,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body

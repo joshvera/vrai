@@ -57,7 +57,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .unary .not x => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
   | .unary .neg x => MinusOperand 999 { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints 999 { c with met := mark } Γ (n-1) (d-3) b lo hi
-  | .match_ x arms => MatchRhs.Inputs { c with met := mark } Γ n (d-3) b x arms e.sp w σ
+  | .match_ x arms => MatchRhs.Inputs 999 { c with met := mark } Γ n (d-3) b x arms e.sp w σ
   | .block blk => Nested.Inputs { c with met := mark } Γ (n-1) 998 (d-4) b w blk σ
   | .if_ test yes (some no) =>
     Conditional.Inputs 999 { c with met := mark } Γ n (d-4) b w test yes no e.sp σ
