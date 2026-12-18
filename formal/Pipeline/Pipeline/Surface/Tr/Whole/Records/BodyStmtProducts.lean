@@ -52,7 +52,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
   | .binary op l r => Binary.Inputs 999 { c with met := mark } Γ n d b op l r e.sp w σ
   | .index x key => IndexChildren 999 { c with met := mark } Γ (n-1) (d-3) b x key
-  | .field x f => Fields.Inputs { c with met := mark } Γ n (d-3) b x f σ
+  | .field x f => Fields.Inputs 999 { c with met := mark } Γ n (d-3) b x f σ
   | .component x _ _ => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
   | .unary .not x => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
   | .unary .neg x => MinusOperand 999 { c with met := mark } Γ (n-1) (d-3) b x

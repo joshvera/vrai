@@ -192,7 +192,7 @@ def RowSources (c : Cx) (d : Nat) (b : St) (e : SExpr)
     (Check.exprBodyAt (i+2) e w).run b = .ok ({ty := .def_ id},mid) →
     BodyRecords.FieldRoute i b p args gs w id base fs a m mid →
     RowChecks i fs a gs m → RecordScan 999 k c fs gs base →
-    ShortSources b c fs gs ∧ FieldSlots c i a m fs gs ∧ RhsSuffix c m
+    ShortSources b c fs gs ∧ FieldSlots c i a m fs gs ∧ RhsTables c b m
 
 theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e : SExpr}
     (selected : BodyLimits.roots st = .ok rs)
@@ -205,7 +205,8 @@ theorem rowSources {rs : BodyLimits.RequestRoots st} {pat ann sp xs tail u j} {e
   intro i p args gs base s id a m mid fs k depth eq body route rows scan
   subst d e
   have tables := (here.rhsTables selected start run).body run body
-  refine ⟨?_,fieldSlots selected here start run body route,Short.afterRow tables.toRhsSuffix route⟩
+  refine ⟨?_,fieldSlots selected here start run body route,
+    { tables with toRhsSuffix := Short.afterRow tables.toRhsSuffix route }⟩
   cases act
   case true =>
     have reflects := (Short.actionLocals selected here).restore start.preserves.1
@@ -303,7 +304,7 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
 theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
     (frame : BodyExpr.Frame st b Γ c)
     (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
-    (slots : FieldSlots c d a m fs gs) (post : RhsSuffix c m)
+    (slots : FieldSlots c d a m fs gs) (post : RhsTables c b m)
     (names : (fs.map (·.name)).Nodup) (work : Overrides Γ c k d a m fs gs) :
     FieldValues d 999 k .empty Γ c a m fs gs := by
   by_cases bools : BooleanFields c gs
@@ -334,7 +335,10 @@ theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
       split at layout <;> cases layout
       assumption
     have actual := trace.expectedLayout.trans laid
-    have suffix := Short.beforeRow post later
+    have suffix := Short.beforeRow post.toRhsSuffix later
+    have tables : RhsTables c u z :=
+      ⟨suffix,post.visible,post.methods,post.globals.later (effect.tables rfl),post.registry,
+        by rw [scope,same]; exact post.ordinary⟩
     have ready : ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) →
         BodyExpr.Ready j .empty Γ c e τ := by
       intro j cost seen
@@ -342,7 +346,7 @@ theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
       · exact directReady direct child suffix run keep seen actual
       by_cases converted : Converted u c e τ
       · exact convertedReady converted child suffix run keep seen actual
-      exact fieldTerm space fresh child run keep seen actual (fun _ => saved)
+      exact fieldTerm space fresh child run keep seen actual tables (fun _ => saved)
         (work bools site layout pos earlier child run later suffix keep actual direct converted
           imm pending j cost seen)
     rw [imm,Bool.false_or]
@@ -364,7 +368,7 @@ theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupT
     (frame : BodyExpr.Frame st b Γ c)
     (route : BodyRecords.FieldRoute d b p args gs w id base fs a m endRow)
     (names : (fs.map (·.name)).Nodup)
-    (sources : ShortSources b c fs gs ∧ FieldSlots c d a m fs gs ∧ RhsSuffix c m)
+    (sources : ShortSources b c fs gs ∧ FieldSlots c d a m fs gs ∧ RhsTables c b m)
     (work : Overrides Γ c k d a m fs gs) :
     Written Γ c (k+1) fs ts gs term := by
   exact scan.orderedRow mapped frame.scope rows finish spread
@@ -455,8 +459,9 @@ theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
           · intro other bv _
             have ext := sites.extend (τ := Front.tupTy ts) caller
             have tail := sources.2.2
-            have saved : RhsSuffix c.deeper m :=
-              ⟨tail.during,⟨tail.retained.toHistory,tail.retained.fallback⟩⟩
+            have saved : RhsTables c.deeper b m :=
+              ⟨⟨tail.during,⟨tail.retained.toHistory,tail.retained.fallback⟩⟩,
+                tail.visible,tail.methods,tail.globals,tail.registry,tail.ordinary⟩
             exact overrides (c := c.deeper) space.deeper fresh scan mapped rows (.update child) rfl ext route names
               ⟨fun first hit lay => (sources.1 first hit lay).deeper,sources.2.1,saved⟩ (bound other ext)
 

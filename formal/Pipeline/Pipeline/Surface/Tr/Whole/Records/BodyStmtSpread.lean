@@ -236,6 +236,8 @@ still requires the ordinary translation of the whole field. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .field x f => Parts k Γ c e τ fun mark =>
+      Fields.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-3) b x f τ
   | .binary op l r => Parts k Γ c e τ fun mark =>
       Binary.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) d b op l r e.sp w τ
   | .unary .not x => Parts k Γ c e τ fun mark =>
@@ -270,11 +272,18 @@ theorem fieldTerm {k τ} (space : EntrySpace c)
     (slot : TypeWrite.Survives c u e.sp)
     (seen : Scanned 999 (scanCx c) k (.value e))
     (layout : lay c.st layDepth v.ty = some τ)
-    (slots : RhsSlots c m u e) (work : FieldWork k d Γ c m e w τ) :
+    (tables : RhsTables c m u) (slots : RhsSlots c m u e)
+    (work : FieldWork k d Γ c m e w τ) :
     BodyExpr.Ready k .empty Γ c e τ := by
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i x f eq
+    change kind = .field x f at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => Fields.rhsField fresh skip run frame tables slots seen layout children)
   · rename_i op l r eq
     change kind = .binary op l r at eq
     subst kind

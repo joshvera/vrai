@@ -11,7 +11,7 @@ open BodyLimits (Scanned ScanCx)
 open BodyLimits.Failure (visit charge)
 open Front (lay layDepth)
 
-variable {st b z u : St} {c : Cx} {Γ : TyEnv} {n d : Nat} {e x : SExpr}
+variable {st b z u : St} {c : Cx} {Γ : TyEnv} {depth n d : Nat} {e x : SExpr}
   {f : Ident} {s : Span} {w : Option Check.Ty} {v : V} {σ : Ty}
   {mark : Option (Nat × Nat × Nat)}
 
@@ -133,10 +133,10 @@ theorem dispatch {q : ScanCx} {key : String}
     (body : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (v,z))
     (note : (Check.noteRes f.span (.fn key)).run u = .ok ((),z))
     (scanner : q.toCx = scanCx c)
-    (ok : visit (999+1) q n (.value (.mk (.field x f) s)) = .ok ()) :
+    (ok : visit (depth+1) q n (.value (.mk (.field x f) s)) = .ok ()) :
     c.resAtRec c.unit f.span = some (.fn key) ∧
-    visit 999 q (BodyLayout.valueBudget q n s) (.value x) = .ok () ∧
-    BodyLimits.Failure.inlineCall 999 q (BodyLayout.valueBudget q n s) f.span key (some x) [] =
+    visit depth q (BodyLayout.valueBudget q n s) (.value x) = .ok () ∧
+    BodyLimits.Failure.inlineCall depth q (BodyLayout.valueBudget q n s) f.span key (some x) [] =
       .ok () := by
   have effect := ((Pass.step (d+1)).exprBodyAt _ _).run (b := true) body
   have write : Calls.Written z c.key c.unit f.span (.fn key) :=
@@ -198,16 +198,16 @@ theorem storedTerm {owner name fs fd}
 
 /-- The method induction receives the checked receiver term and the
 same scanner context, including the callable's original source. -/
-def Derived (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) (f : Ident)
+def Derived (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) (f : Ident)
     (base : V) (m : St) (key : String) (σ : Ty) : Prop :=
   ∀ {q : ScanCx} {ρ}, BodyExpr.Frame a.st b Γ a →
     (Check.exprAt d x none).run b = .ok (base,m) →
     q.toCx = scanCx { a with met := none } →
-    visit 999 q n (.value x) = .ok () →
+    visit depth q n (.value x) = .ok () →
     lay a.st layDepth base.ty = some ρ →
     ∃ recv, tr n .empty Γ a x = .ok ⟨ρ,recv⟩ ∧
       (a.resAtRec a.unit f.span = some (.fn key) →
-       BodyLimits.Failure.inlineCall 999 q n f.span key (some x) [] = .ok () →
+       BodyLimits.Failure.inlineCall depth q n f.span key (some x) [] = .ok () →
        ∃ t, inlineFn n .empty Γ a key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨σ,t⟩)
 
 theorem derivedTerm {owner name fs key ρ} {recv : Tm .empty Γ ρ}
@@ -242,16 +242,16 @@ theorem derivedTerm {owner name fs key ρ} {recv : Tm .empty Γ ρ}
       child,app,Bind.bind,Except.bind]
 
 /-- Each child is indexed by the receiver check that chose the field. -/
-def Inputs (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
+def Inputs (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     (f : Ident) (σ : Ty) : Prop :=
   ∀ {base m owner fs}, (Check.exprAt d x none).run b = .ok (base,m) →
     base.ty = .def_ owner → m.types[owner]!.kind = .struct fs →
     match fs.find? (·.name == f.text) with
-    | some _ => EntryChild a Γ (n-1) d b x none
+    | some _ => EntryChild a Γ (n-1) d b x none depth
     | none => ∀ {key ty z},
         (Check.derivedField owner f.text).run m = .ok (some (key,ty),m) →
         (Check.noteRes f.span (.fn key)).run m = .ok ((),z) →
-        Derived a Γ (n-1) d b x f base m key σ
+        Derived depth a Γ (n-1) d b x f base m key σ
 
 open BodyHistory.Slots BodyLimits.Occurrence in
 /-- Preserve a receiver recording across either the stored lookup or
@@ -277,9 +277,9 @@ theorem rhsField (fresh : c.met = none)
     (run : (Check.exprAt d (.mk (.field x f) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
     (slots : RhsSlots c b z (.mk (.field x f) s))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.field x f) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.field x f) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : Inputs { c with met := mark } Γ (n-charge c s) (d-3) b x f σ) :
+    (children : Inputs depth { c with met := mark } Γ (n-charge c s) (d-3) b x f σ) :
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.field x f) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
@@ -308,7 +308,10 @@ theorem rhsField (fresh : c.met = none)
         rw [scanner,eq]
       obtain ⟨found,visit,invoke⟩ := dispatch history frame body note scanner' ok
       rw [budget] at visit invoke
-      have site := (BodyLimits.Failure.valueSite (d := 998) visit).1
+      have site : BodyLimits.site q.toCx x.sp = .ok () := by
+        cases depth with
+        | zero => contradiction
+        | succ i => exact (BodyLimits.Failure.valueSite (d := i) visit).1
       rw [scanner] at site
       obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
       change lay a.st layDepth (.def_ owner) = some ρ at baseLayout

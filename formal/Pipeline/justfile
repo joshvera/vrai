@@ -360,6 +360,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked stored fields, inherited resolution rejection and derived fallback' "$log"
     grep -Fxq 'Checked stored fields in declaration order with and without a conversion' "$log"
     grep -Fxq 'Checked ordinary and specialized derived fields with a stored receiver projection' "$log"
+    grep -Fxq 'Checked stored and derived field overrides after a sibling or above a computed base' "$log"
     grep -Fxq 'Checked derived method registration across same-named owners in distinct units' "$log"
     grep -Fxq 'Checked receiver slots through annotated value and action lets and rejected span aliases' "$log"
     grep -Fxq 'Checked nested index, component and negation operand slots' "$log"

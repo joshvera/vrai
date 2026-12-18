@@ -819,6 +819,13 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For stored and derived accesses inside fields, the row prefix carries
+constructor agreement and the caller context to the access. The suffix
+preserves its dispatch through later writes. `Fields.rhsField` uses both
+facts with the receiver slot. The gate projects a stored field and
+invokes a derived method after a sibling or above a computed spread,
+in ordinary and specialized recording modes.
+
 For binary fields, `Binary.rhsBinary` dispatches the same six cases
 as an initializer. The scan supplies depth 998 for field operands and
 999 for initializer operands. The gate checks right-first inference,

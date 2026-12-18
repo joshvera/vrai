@@ -1204,6 +1204,34 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .error ⟨.limit .siteConflict,0,"test",⟨825,829⟩,_⟩ := scanExtra { cx with st := conflict }
       | throw <| IO.userError "conflicting method resolution survived scanning"
   IO.println "Checked ordinary and specialized derived fields with a stored receiver projection"
+  let boxName := fun s => _root_.Surface.Path.mk [⟨"Box",s⟩] s
+  let later : SExpr := .mk (.struct (boxName ⟨835,838⟩) []
+    [(⟨"n",840,841⟩,some (.mk (.int 19) ⟨843,845⟩)),
+     (⟨"flag",847,851⟩,some (.mk (.bool false) ⟨853,858⟩))] none) ⟨835,860⟩
+  for mono in [false,true] do
+    let caller := { recorded with within := some "test", body := start.body, inMono := mono }
+    for member in ["n","extra"] do
+      for update in [false,true] do
+        let prior := if update then [] else
+          [(Ident.mk "flag" ⟨777,781⟩,some (_root_.Surface.Expr.mk (.bool true) ⟨783,787⟩))]
+        let row : SExpr := .mk (.struct (boxName ⟨770,773⟩) []
+          (prior ++ [(⟨"n",798,799⟩,some (access member))]) (if update then some later else none))
+          ⟨770,862⟩
+        let .ok (_,post) := (Check.exprAt 32 row none).run caller
+          | throw <| IO.userError "nested field access failed to check"
+        let cx := Cx.forCall post 0 "test" "test"
+        let expected := if member == "n" then none else some (_root_.Surface.Check.Res.fn key)
+        unless cx.resAtRec 0 ⟨825,829⟩ == expected do
+          throw <| IO.userError "nested field access confused stored and derived dispatch"
+        let .ok () := BodyLimits.Failure.visit 1000
+            ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some caller⟩ 32 (.value row)
+          | throw <| IO.userError "nested field access failed to scan"
+        let .ok term := tr 32 .empty (fun _ => none) cx row
+          | throw <| IO.userError "nested field access failed to translate"
+        unless TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e ==
+            .ok (.pair (.int 7) (.bool (!update))) do
+          throw <| IO.userError "nested field used the wrong receiver or lost a sibling"
+  IO.println "Checked stored and derived field overrides after a sibling or above a computed base"
   let decl : _root_.Surface.Item := .struct ⟨⟨"Box",850,853⟩,[],
     [⟨⟨"n",858,859⟩,fn.ret,⟨858,864⟩⟩],[fn],⟨844,919⟩⟩
   let both := { seed with units := #[⟨⟨[decl]⟩,"root.spock","",none,[]⟩,
