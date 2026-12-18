@@ -1500,6 +1500,27 @@ theorem Visit.pathReady {p}
       exact here.markedPath selected scan hit fun _ miss _ _ res =>
         False.elim (closed miss (.inl ⟨_,res⟩))
 
+/-- A path scrutinee can have its own conversion independently of
+the match. Obtain both entries from the respective checked scans. -/
+theorem Visit.pathMatch {p q xs}
+    (here : Visit rs (d+1) b (.mk (.match_ (.mk (.path p) q) xs) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.match_ (.mk (.path p) q) xs) s)))
+    (source : LocalPath b p ∨ ¬ PendingPath c p)
+    (all : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
+      ∃ y sp, body = .mk (.bool y) sp) :
+    BodyExpr.Ready n Φ Γ c (.mk (.match_ (.mk (.path p) q) xs) s) τ := by
+  obtain ⟨k,fee,mark,rfl,entry⟩ : ∃ k fee mark, n = k+fee ∧ ValueEntry c s mark fee := by
+    cases hit : c.wantAtRec c.unit s with
+    | none => exact ⟨n,0,_,rfl,.plain hit⟩
+    | some dst =>
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+      exact ⟨k,1,_,rfl,.marked hit⟩
+  refine here.literalMatch selected entry fits scan all ?_
+  intro _ i a m v u σ _ sub child
+  exact (sub.pathReady selected child source).1
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanBranches (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

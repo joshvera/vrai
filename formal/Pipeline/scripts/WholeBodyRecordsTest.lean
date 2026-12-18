@@ -3576,33 +3576,16 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none)
     (items : ∀ e ∈ xs, ∃ p q arms r, e = .mk (.match_ (.mk (.path p) q) arms) r ∧
-      c.wantAtRec c.unit r = none ∧ c.wantAtRec c.unit q = none ∧ ¬PendingPath c p ∧
-      ∀ {i : Nat} {pat body pos}, arms[i]? = some (.mk pat body pos) →
+      ¬ PendingPath c p ∧ ∀ {i : Nat} {pat body pos}, arms[i]? = some (.mk pat body pos) →
         ∃ x sp, body = .mk (.bool x) sp) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
-  refine scannedTuple here fits scan plain (closePrefix ?_) ?_
-  · intro pre e t rest vs a i p m v y σ pos _ _ _ _ other
-    have mem := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp (tuplePosition pos))
-    obtain ⟨_,_,_,_,rfl,_,_,_,arms⟩ := items _ mem
-    apply False.elim
-    apply other
-    apply ScopeValue.match_ .path
-    intro j pat body sp hit
-    obtain ⟨_,_,rfl⟩ := arms hit
-    exact .bool
-  · intro i a e t p m v y σ k f mem _ _ room visit test
-    obtain ⟨_,_,_,_,rfl,free,scrutinee,paths,arms⟩ := items _ mem
-    cases i with
-    | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
-    | succ i =>
-      refine (visit.literalMatch (Φ := Φ) selected (.plain free) room test arms ?_).1
-      intro _ j x u r b' ty _ sub passed
-      cases j with
-      | zero => have bad := sub.body; rw [Check.exprBodyAt] at bad; contradiction
-      | succ j =>
-        exact (scannedPath selected sub passed (.plain scrutinee) (fun _ h => False.elim (paths h))).1
+  refine here.tupleReady selected fits scan ?_
+  intro mark i a e t p m v y σ k f mem _ _ visit room test
+  obtain ⟨_,_,_,_,rfl,paths,arms⟩ := items _ mem
+  cases i with
+  | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+  | succ i => exact visit.pathMatch selected room test (.inr paths) arms
 
 -- A successful spread must be a struct. Its expected type and starting
 -- state follow from the checked entries, including any shorthand.
@@ -4484,9 +4467,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.path p) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,(here.literalMatch (Φ := Φ) selected (.plain plain) (by omega) scan arms ?_).1⟩
-  intro _ i a z v u σ eq sub test
-  exact (sub.pathReady selected test (.inl seen)).1
+  exact ⟨_,cost,(here.pathMatch (Φ := Φ) selected (by omega) scan (.inl seen) arms).1⟩
 
 -- Neither a generic member nor its injection index is supplied by the caller.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -5120,6 +5101,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.genericReady,
     ``Visit.markedPath,
     ``Visit.pathReady,
+    ``Visit.pathMatch,
     ``Visit.writtenAt, ``Visit.namedRead,
     ``Visit.namedOwner,
     ``Visit.namedLayout,

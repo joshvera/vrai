@@ -3376,6 +3376,14 @@ combines ordinary and generic paths without assuming an unmarked tuple
 or unmarked elements. Prefix preservation comes from the shared scope
 proof.
 
+## Checkpoint 340
+
+`Visit.pathMatch` selects the match entry and translates its local
+or constructor scrutinee at the smaller budget. Boolean bodies use
+the recorded rows. The nested tuple control removes all three
+destination assumptions, for the tuple, each match and each path.
+It retains the source shapes and excludes pending path resolutions.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
