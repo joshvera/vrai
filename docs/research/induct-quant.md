@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 167, recover set elements at their actual checker exits
+
+The set prefix determines a `StepPosition` for each fresh check.
+A reused pivot instead has a `ListPosition.first` at the original
+input. The index lookup does not change the checker state.
+`elementWriteAtVisit` combines these positions with
+`BodyExpr.Anchored.setElement` and `enclosedWrite` to supply the
+recording at the precheck exit or the fresh loop exit.
+
+`setChildrenAtVisit` now supplies all element writes at any depth.
+`atomicSetElements` discharges those child obligations for plain
+integer and Boolean literals without a statement premise.
+The focused audit verified 677 reports and 53 output checks.
+
 ## Checkpoint 166, derive nested map operand writes from the committed visit
 
 The reached map anchors the actual row through

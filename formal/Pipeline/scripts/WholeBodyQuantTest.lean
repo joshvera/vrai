@@ -281,6 +281,19 @@ theorem indexedSetWrite {d i : Nat} {xs : List SExpr} {x : SExpr} {sp : Span}
     rw [elementPost,ite_eq_right (neq _ diff)] at inside
     exact ⟨_,_,_,_,read,inside⟩
 
+/-- Every reached set of plain scalar literals discharges its
+element obligations, including any pivot selected out of order. -/
+theorem atomicSetElements {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d l n : Nat} {xs : List SExpr} {sp : Span} {raw v : Check.V} {w : Option Check.Ty}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid v z (n+1) Φ Γ c τ)
+    (items : ∀ x ∈ xs, Atomic x ∧ c.wantAtRec c.unit x.sp = none) :
+    SetChildren st d l n Φ Γ c b mid xs w raw := by
+  apply setChildrenAtVisit here
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _
+  obtain ⟨leaf,fresh⟩ := items x (List.mem_of_getElem? hit)
+  exact ⟨fun p => False.elim p,fun _ recur => False.elim (recur leaf fresh)⟩
+
 /-- Plain integer and Boolean elements require no child translation
 or survival hypothesis at either statement depth. The checker is free
 to infer a pivot or use an expected element type. -/
@@ -299,10 +312,7 @@ theorem atomicStatementSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   apply scannedSetLiteral here plain keep scan
   intro j eq _
   cases Nat.succ.inj eq
-  apply setChildrenAtVisit here
-  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _
-  obtain ⟨leaf,fresh⟩ := items x (List.mem_of_getElem? hit)
-  exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur leaf fresh)⟩
+  exact atomicSetElements here items
 
 /-- An expected map, even with nested types, leaves all previously
 absent operand destinations absent through the whole visit. -/
@@ -4078,7 +4088,7 @@ theorem tupleValueContexts :
     ``LiteralOperand.mapChild, ``booleanMapEntry,
     ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
-    ``setChildrenAtVisit, ``atomicStatementSet,
+    ``elementWriteAtVisit, ``setChildrenAtVisit, ``atomicSetElements, ``atomicStatementSet,
     ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,
     ``enclosedWrite, ``entryWritesAtVisit, ``inferredMapEntries,
     ``mapChildrenAtVisit, ``atomicReturnedMap,

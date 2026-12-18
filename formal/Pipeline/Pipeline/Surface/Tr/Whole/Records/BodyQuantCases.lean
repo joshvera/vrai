@@ -1277,14 +1277,112 @@ private theorem completeSet {l : Nat} {xs : List SExpr} {sp : Span}
     | fresh diff read => exact .fresh diff read.checked
   exact keep shallow (setElementInside visit hit init loop order prior checked last)
 
+/-- The prefix contains either real checks or a skip at the
+prechecked index. Only real checks advance the caller state. -/
+private theorem setPrefixPosition {xs : List SExpr} {p : Pivot} {s a : St} {i : Nat}
+    {pre rest : List Nat} {k h : SetHistory}
+    (prior : (setLoop d xs p pre k).run s = .ok (h,a))
+    (fresh : BodyExpr.Fresh p i) :
+    (a.cur = s.cur ∧ a.within = s.within) ∧
+    BodyExpr.StepPosition d xs p s (pre ++ i::rest) k.1 i a h.1 := by
+  have next (k : SetHistory) (v : Check.V) :
+      (advanceSet k v).1 = some (k.1.getD v.ty) := by
+    rcases k with ⟨_ | t,vs⟩ <;> rfl
+  induction pre generalizing s k with
+  | nil => cases prior; exact ⟨⟨rfl,rfl⟩,.here fresh⟩
+  | cons j pre ih =>
+    obtain ⟨v,u,read,tail⟩ := setCons.mp prior
+    obtain ⟨same,pos⟩ := ih tail
+    rw [next] at pos
+    by_cases hit : ∃ y, p = some (j,y)
+    · obtain ⟨y,rfl⟩ := hit
+      simp only [readElement,beq_self_eq_true,↓reduceIte] at read
+      cases read
+      exact ⟨same,.skip rfl pos⟩
+    · have other : BodyExpr.Fresh p j := by
+        rintro l y found rfl
+        exact hit ⟨y,found⟩
+      have run : (Check.exprAt d xs[j]! k.1).run s = .ok (v,u) := by
+        rcases p with _ | ⟨l,y⟩
+        · exact read
+        · simpa [readElement,other l y rfl] using read
+      obtain ⟨_,unit,owner,_⟩ := BodyExpr.exprPreserves run
+      exact ⟨⟨same.1.trans unit,same.2.trans owner⟩,.next other run pos⟩
+
+/-- Identify the actual checker call at a set index. A reused seed
+writes before the loop, including when it appears late in the list. -/
+private theorem elementPosition {xs : List SExpr} {p : Pivot} {s a u : St}
+    {i : Nat} {pre rest : List Nat} {h : SetHistory} {v : Check.V} {x : SExpr}
+    (hit : xs[i]? = some x) (init : SetStart d xs b w p s)
+    (order : List.range xs.length = pre ++ i::rest)
+    (prior : (setLoop d xs p pre (setSeed w p)).run s = .ok (h,a))
+    (checked : ElementCheck d xs b s p i x a h.1 v u) :
+    ∃ start t, (start.cur = b.cur ∧ start.within = b.within) ∧
+      BodyExpr.ListPosition d xs b w i start t ∧
+      (Check.exprAt d x t).run start = .ok (v,elementPost p i s u) := by
+  have stable {r y} (pick : (findPivot xs).run b = .ok (y,r)) : r = b :=
+    (BodyExpr.seedIndexRun (xs := xs) (indices := List.range xs.length) pick).1
+  cases checked with
+  | reused found _ pick run =>
+    obtain rfl := stable pick
+    subst p
+    cases init with
+    | found =>
+      exact ⟨_,_,⟨rfl,rfl⟩,.first pick,by simpa [elementPost] using run⟩
+  | fresh other run =>
+    have ne : p.map Prod.fst ≠ some i := by
+      intro eq
+      obtain ⟨⟨j,y⟩,found,rfl⟩ := Option.map_eq_some_iff.mp eq
+      exact other j y found rfl
+    rw [elementPost,ite_eq_right ne]
+    obtain ⟨same,pos⟩ := setPrefixPosition (rest := rest) prior other
+    rw [← order] at pos
+    refine ⟨a,h.1,?_,?_,run⟩
+    · cases init with
+      | expected => exact same
+      | absent pick => rwa [stable pick] at same
+      | found pick seed =>
+        obtain rfl := stable pick
+        obtain ⟨_,unit,owner,_⟩ := BodyExpr.exprPreserves seed
+        exact ⟨same.1.trans unit,same.2.trans owner⟩
+    · cases init with
+      | expected => exact .direct (.inl (by simp)) pos
+      | absent pick =>
+        obtain rfl := stable pick
+        exact .direct (.inr pick) pos
+      | found pick seed =>
+        obtain rfl := stable pick
+        exact .later pick seed pos
+
+/-- Read the operand at its actual exit at every reached set depth. -/
+theorem elementWriteAtVisit {xs : List SExpr} {sp : Span} {raw mid result Φ Γ τ}
+    {p : Pivot} {s a u : St} {i : Nat} {pre rest : List Nat} {h : SetHistory}
+    {v : Check.V} {x : SExpr}
+    (here : ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid result z n Φ Γ c τ)
+    (hit : xs[i]? = some x) (init : SetStart d xs b (elementWant w) p s)
+    (order : List.range xs.length = pre ++ i::rest)
+    (prior : (setLoop d xs p pre (setSeed (elementWant w) p)).run s = .ok (h,a))
+    (checked : ElementCheck d xs b s p i x a h.1 v u) :
+    BodyStmt.TypeWrite.Survives c (elementPost p i s u) x.sp := by
+  obtain ⟨_,_,same,pos,run⟩ := elementPosition hit init order prior checked
+  rw [← List.getElem!_of_getElem? hit] at run ⊢
+  exact enclosedWrite here.selected here.path (here.path.anchored.setElement pos run) same run
+
 /-- Use the committed write at the checker-selected occurrence,
 including an element checked before the loop and reused later. -/
 theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
     {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid result z (n+1) Φ Γ c τ)
-    (children : SetChildren st d l n Φ Γ c b mid xs w raw (PendingWrite (d+4))) :
+    (children : SetChildren st d l n Φ Γ c b mid xs w raw False) :
     SetChildren st d l n Φ Γ c b mid xs w raw := by
-  exact completeSet here.toTrace (fun shallow {_ _} => setInsideAtVisit here shallow) children
+  intro vs t σ p s r kind lay run init loop done i x pre rest h a v u hit order len prior op last
+  apply completeArgument (children vs t σ p s r kind lay run init loop done
+    i x pre rest h a v u hit order len prior op last)
+  intro _
+  apply elementWriteAtVisit here hit init order prior (v := v)
+  cases op with
+  | reused found skip find read => exact .reused found skip find read.checked
+  | fresh diff read => exact .fresh diff read.checked
 
 /-- At statement depth an ordinary literal tree has no residual
 child obligation. Other syntax and recorded coercions still use
@@ -1432,7 +1530,7 @@ theorem setLiteralAtVisit {i j : Nat} {xs : List SExpr} {sp : Span} {r u v Φ Γ
     (keep : PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp)
     (scan : Scanned (j+1) c (n+1) (.value (.mk (.set xs) sp)))
     (items : NeedsChildren c (i+3) (.mk (.set xs) sp) → ∀ d, i = d+1 → xs ≠ [] →
-      SetChildren st d j n Φ Γ c b u xs w r (PendingWrite (i+3))) :
+      SetChildren st d j n Φ Γ c b u xs w r False) :
     Ready (n+1) Φ Γ c (.mk (.set xs) sp) τ := by
   apply collectionOfScan here (by intro leaf; cases leaf) scan
   intro need
