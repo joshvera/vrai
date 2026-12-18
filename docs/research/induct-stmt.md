@@ -522,7 +522,13 @@ Outside `BodyExpr.ValuePath`, `OtherRhs` supplies only `RhsWork`. Plain
 and marked leaves need no recursive translation. Non-leaves still need
 their value translation in the appropriate context. When a recorded
 target differs from the expectation and its layout disagrees, the
-whole value remains open pending an account of the effective writer.
+translation follows by excluding that writer under
+[`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).
+This premise remains open. It asks for the quantifier lane’s committed
+intervals at two addresses, the caller key and the ordinary fallback.
+Each covers the prefix from empty tables and the suffix after the check.
+Only non-leaves need the body interval before the outer stamp. There
+is no requirement that unrelated destination slots stay unchanged.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can

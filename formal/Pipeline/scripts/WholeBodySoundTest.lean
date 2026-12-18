@@ -104,6 +104,15 @@ destination takes two steps, then the conversion and receiver one each. -/
       let env := fun x => if x == "self" then some ty else none
       unless c.tyAtRec 0 e.sp == some src && c.wantAtRec 0 e.sp == some dst do
         throw <| IO.userError "recorded conversion lost its source or target"
+      let owner := if mono then some c.key else none
+      let written := BodyStmt.Want.address c e.sp owner
+      let other := BodyStmt.Want.address c ⟨12,16⟩ owner
+      let fallback := BodyStmt.Want.address c e.sp (if mono then none else some c.key)
+      unless BodyStmt.Want.slot written start == none &&
+          BodyStmt.Want.slot written st == some dst &&
+          BodyStmt.Want.slot other st == BodyStmt.Want.slot other start &&
+          BodyStmt.Want.slot fallback st == BodyStmt.Want.slot fallback start do
+        throw <| IO.userError "conversion did not change exactly the expected destination slot"
       -- Replay the same occurrence with its source type. This is a
       -- checker-level control for inheritance, not a selected graph.
       let .ok (_,again) := (Check.exprAt 12 e (some src)).run st
@@ -130,6 +139,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.RhsLeaf.notSet, ``BodyStmt.markedLeaf, ``BodyStmt.StmtPath.unmet,
   ``BodyStmt.RhsLeaf.allowed, ``BodyStmt.Want.inner, ``BodyStmt.Want.expected,
   ``BodyStmt.Want.beforeExpected, ``BodyStmt.Want.leaf, ``BodyStmt.Want.origin,
+  ``BodyStmt.Want.Outside.exclude,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
