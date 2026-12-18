@@ -971,29 +971,29 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
 
 theorem supportedBranches (support : Tables (site c sp) c.st)
     {n i} (limit : n ≤ checkDepth) (bounds : Bounds c sp k n) (le : i ≤ n)
-    (src : Good (quiet k.key u) e) (away : Good ((site c sp).home u) e) :
-    Branches c sp (quiet k.key u) i e w := by
+    (src : Good k e) (away : Good ((site c sp).home k.mode.cur) e) :
+    Branches c sp k i e w := by
   induction i using Nat.strongRecOn generalizing e w with
   | ind i ih =>
     match i with
     | 0 | 1 | 2 => simp only [Branches]
     | j+3 =>
-      have child {item hint} (good : Good (quiet k.key u) item)
-          (apart : Good ((site c sp).home u) item) : Branches c sp (quiet k.key u) j item hint :=
+      have child {item hint} (good : Good k item)
+          (apart : Good ((site c sp).home k.mode.cur) item) : Branches c sp k j item hint :=
         ih j (by omega) (by omega) good apart
-      have binders {m} {bs : List SBinder} (small : m ≤ j) (good : Good (quiet k.key u) bs)
-          (apart : Good ((site c sp).home u) bs) :
-          BinderInputs c sp (quiet k.key u) (m-2) (Branches c sp (quiet k.key u) (m-2)) bs := by
+      have binders {m} {bs : List SBinder} (small : m ≤ j) (good : Good k bs)
+          (apart : Good ((site c sp).home k.mode.cur) bs) :
+          BinderInputs c sp k (m-2) (Branches c sp k (m-2)) bs := by
         constructor
         · intro p e pos mem
           exact ih (m-2) (by omega) (by omega)
             (good _ mem).takeBinder_mk.2.takeDomain_in_ (apart _ mem).takeBinder_mk.2.takeDomain_in_
         · intro p t pos mem
-          exact bounds.type support (by omega) (by omega)
+          exact bounds.type (mode := k.mode) support (by omega) (by omega)
             (good _ mem).takeBinder_mk.2.takeDomain_type (apart _ mem).takeBinder_mk.2.takeDomain_type
-      have block {m b hint} (small : m ≤ j) (good : Good (quiet k.key u) b)
-          (apart : Good ((site c sp).home u) b) :
-          BlockInputs c sp (quiet k.key u) (m-1) (Branches c sp (quiet k.key u) (m-1)) b hint := by
+      have block {m b hint} (small : m ≤ j) (good : Good k b)
+          (apart : Good ((site c sp).home k.mode.cur) b) :
+          BlockInputs c sp k (m-1) (Branches c sp k (m-1)) b hint := by
         obtain ⟨ss,tail,pos⟩ := b
         obtain ⟨lines,last⟩ := good.unwrapBlock
         obtain ⟨sites,final⟩ := apart.unwrapBlock
@@ -1001,7 +1001,7 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
         intro p ann rhs loc mem
         have form := (lines _ mem).takeStmt_let_
         have place := (sites _ mem).takeStmt_let_
-        exact ⟨fun t h => bounds.type support (by omega) (by omega) (form.1 t h) (place.1 t h),
+        exact ⟨fun t h => bounds.type (mode := k.mode) support (by omega) (by omega) (form.1 t h) (place.1 t h),
           fun _ => ih (m-1) (by omega) (by omega) form.2 place.2⟩
       obtain ⟨kind,loc⟩ := e
       rw [Branches]
@@ -1010,8 +1010,8 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
       case _ p => exact True.intro
       case _ callee args =>
         have actual {m : Nat} {xs : List _root_.Surface.Arg} (le : m ≤ j)
-            (good : Good (quiet k.key u) xs) (apart : Good ((site c sp).home u) xs) :
-            Arguments (Branches c sp (quiet k.key u) m) xs :=
+            (good : Good k xs) (apart : Good ((site c sp).home k.mode.cur) xs) :
+            Arguments (Branches c sp k m) xs :=
           fun _ _ mem _ => ih m (by omega) (by omega) (good _ mem).takeArg_mk (apart _ mem).takeArg_mk
         obtain ⟨fn,items⟩ := src.ofExpr.takeExprKind_call
         obtain ⟨name,sites⟩ := away.ofExpr.takeExprKind_call
@@ -1127,7 +1127,7 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
           have place := (sites _ mem).takeBinder_mk.2
           cases dom with
           | in_ => exact ih (j-3) (by omega) (by omega) form.takeDomain_in_ place.takeDomain_in_
-          | type => exact bounds.type support (by omega) (by omega) form.takeDomain_type place.takeDomain_type
+          | type => exact bounds.type (mode := k.mode) support (by omega) (by omega) form.takeDomain_type place.takeDomain_type
         · exact fun xs _ => ⟨binders (Nat.sub_le j 1) groups sites,
             ih (j-1) (by omega) (by omega) input keySite⟩
       case _ value bs filter =>
@@ -1168,9 +1168,9 @@ theorem supportedBranches (support : Tables (site c sp) c.st)
 
 theorem supportedIntrinsic (support : Tables (site c sp) c.st)
     {i} (limit : i ≤ checkDepth)
-    (src : Good (quiet k.key u) e) (away : Good ((site c sp).home u) e) :
-    Intrinsic c sp (quiet k.key u) i e w := by
-  induction i using Nat.strongRecOn generalizing e w u with
+    (src : Good k e) (away : Good ((site c sp).home k.mode.cur) e) :
+    Intrinsic c sp k i e w := by
+  induction i using Nat.strongRecOn generalizing e w k with
   | ind i ih =>
     have bounds : Bounds c sp k i :=
       fun h child _ _ good disjoint => ih h (by omega) (by omega) good disjoint
@@ -1181,30 +1181,25 @@ theorem supportedIntrinsic (support : Tables (site c sp) c.st)
 
 theorem supportedBounds (support : Tables (site c sp) c.st)
     (limit : d ≤ checkDepth) : Bounds c sp k d :=
-  fun _ lt _ _ src away => supportedIntrinsic (k := k) support (by omega) src away
+  fun _ lt m _ src away => supportedIntrinsic (k := ⟨k.key,m⟩) support (by omega) src away
 
-/-- The bodies still needed from the enclosing initializer are local
-to its own scrutinee and arms. Only declarations can change units. -/
-structure Sources (c : Cx) (sp : Span) (k : Focus) (d : Nat) (x : SExpr)
-    (arms : List _root_.Surface.Arm) : Prop where
-  supported : Tables (site c sp) c.st
-  subject : Good ((site c sp).home k.mode.cur) x → Branches c sp k d x none
-  body : ∀ row ∈ arms, Good ((site c sp).home k.mode.cur) (armBody row) →
-    ∀ hint, Branches c sp k d (armBody row) hint
-
-theorem Sources.calls {n : Nat} (src : Sources c sp k d x arms) (limit : d ≤ checkDepth) :
+/-- The enclosing match consumes its own expression slot. Its
+scrutinee and arm bodies come from the disjoint expression children,
+while each pattern site has its own separation proof. -/
+theorem supportedCalls {n : Nat} (support : Tables (site c sp) c.st)
+    (src : Good k (_root_.Surface.ExprKind.match_ x arms)) (limit : d ≤ checkDepth) :
     ArmCalls c sp k d (n+1) arms ∧
       (ByRole.Apart sp (visit ((n+1)+1) (.expr x)) .pattern → Intrinsic c sp k d x none) := by
-  have bounds := supportedBounds (k := k) src.supported limit
-  have smaller : ∀ i, i < d → Bounds c sp k i :=
-    fun i lt h child => bounds h (by omega)
-  refine ⟨⟨⟨src.supported,?_⟩,limit,bounds⟩,?_⟩
+  have bounds := supportedBounds (k := k) support limit
+  refine ⟨⟨⟨support,?_⟩,limit,bounds⟩,?_⟩
   · intro row mem away hint
     have good : Good ((site c sp).home k.mode.cur) (armBody row) :=
       .inr fun live => ⟨n,away live.1⟩
-    exact (src.body row mem good hint).intrinsic src.supported limit smaller good
+    apply supportedIntrinsic support limit _ good
+    cases row
+    exact src.takeExprKind_match_.2 _ mem
   · intro away
     have good : Good ((site c sp).home k.mode.cur) x := .inr fun _ => ⟨n+1,away⟩
-    exact (src.subject good).intrinsic src.supported limit smaller good
+    exact supportedIntrinsic support limit src.takeExprKind_match_.1 good
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Alias

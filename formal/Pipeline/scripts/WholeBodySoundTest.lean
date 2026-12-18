@@ -3538,6 +3538,17 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
     let slot := fun (st : Check.St) (s : Span) => st.patternRoles.get? (none,0,s.lo,s.hi)
     unless (slot b watched).isNone && (b.aliasTys.get? "A").isNone do
       throw <| IO.userError "alias control requires empty role and alias slots"
+    for mono in [true,false] do
+      let input := { b with inMono := mono, synthetic := !mono }
+      let .ok (_,direct) := (Check.tyAt 40 ty).run input
+        | throw <| IO.userError "caller range annotation failed"
+      let .ok (none,decl) := (Check.resolveCtorAt 40 path none).run input
+        | throw <| IO.userError "alias lookup from a specialized caller failed"
+      let owned := fun (q : Check.St) => q.patternRoles.get? (some "test",0,pos.lo,pos.hi)
+      unless owned direct == some (.bool,.binding) && (slot direct pos).isNone &&
+          (owned decl).isNone && slot decl pos == some (.bool,.binding) &&
+          decl.inMono == mono && decl.synthetic == !mono && decl.within == some "test" do
+        throw <| IO.userError "annotation or alias range used the wrong recording owner"
     let .ok (none,z) := (Check.resolveCtorAt 40 path none).run b
       | throw <| IO.userError "A::K did not resolve to a non-constructor"
     unless (z.aliasTys.get? "A").isSome && slot z pos == some (.bool,.binding) &&
@@ -3670,6 +3681,7 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
   IO.println "Checked generic alias arguments and both payload forms on a miss and a hit"
   IO.println "Checked local trait and imported alias dispatch inside Result arguments"
   IO.println "Checked disjoint and colliding lower-bound patterns during uncached alias resolution"
+  IO.println "Checked caller and declaration pattern owners for the same range annotation"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4160,7 +4172,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.supportedBounds,
   ``BodyStmt.Guard.Observed.Alias.Branches.intrinsic,
   ``BodyStmt.Guard.Observed.Alias.supportedBranches,
-  ``BodyStmt.Guard.Observed.Alias.Sources.calls,
+  ``BodyStmt.Guard.Observed.Alias.supportedCalls,
   ``indexedBranchRoles,
   ``BodyStmt.Guard.Observed.SiteWalk.note, ``BodyStmt.Guard.Observed.SiteWalk.unary,
   ``unaryFieldRoles,

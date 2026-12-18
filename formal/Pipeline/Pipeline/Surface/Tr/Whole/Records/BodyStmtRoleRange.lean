@@ -8,7 +8,7 @@ open _root_.Surface.Check (M St)
 open BodyHistory (bindRun bindResult)
 open BodyHistory.RecordingFrame BodyHistory.Slots
 
-variable {c : Cx} {sp : Span} {k : Focus} {d home : Nat} {b z : St}
+variable {c : Cx} {sp : Span} {k : Focus} {d : Nat} {mode : Mode} {b z : St}
 
 private theorem replaceBody (body : Check.Body) :
     Carries (policy c sp) (Ready c k) b { b with body := body } := by
@@ -33,13 +33,15 @@ private theorem record {p name key} (run : Check.recordBound b p name = .ok (key
   have q := start.2 pos h
   exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
 
+/-- Type arguments and annotations keep the current recording mode.
+Entering a declaration resets it. Both routes watch the same address. -/
 def Bounds (c : Cx) (sp : Span) (k : Focus) (d : Nat) :=
-  ∀ i, i+4 < d → ∀ u (e : SExpr), Good (quiet k.key u) e → Good ((site c sp).home u) e →
-    Intrinsic c sp (quiet k.key u) i e (some .int)
+  ∀ i, i+4 < d → ∀ (m : Mode) (e : SExpr), Good (⟨k.key,m⟩ : Focus) e →
+    Good ((site c sp).home m.cur) e → Intrinsic c sp ⟨k.key,m⟩ i e (some .int)
 
 theorem Bounds.endpoint {i dec} {e : SExpr} (calls : Bounds c sp k d) (lt : i+3 < d)
-    (src : Good (quiet k.key home) e) (away : Good ((site c sp).home home) e) :
-    SiteWalk c sp (quiet k.key home) (Check.boundConstAt i e dec) := by
+    (src : Good (⟨k.key,mode⟩ : Focus) e) (away : Good ((site c sp).home mode.cur) e) :
+    SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.boundConstAt i e dec) := by
   intro b x z run
   cases i with
   | zero => rw [Check.boundConstAt.eq_def] at run; contradiction
@@ -49,14 +51,14 @@ theorem Bounds.endpoint {i dec} {e : SExpr} (calls : Bounds c sp k d) (lt : i+3 
       pure_bind,StateT.run_pure] at body
     obtain ⟨⟨_,m⟩,good,last⟩ := bindResult body
     cases last
-    have eval := (calls i (by omega) home e src away).walk
+    have eval := (calls i (by omega) mode e src away).walk
       (BodyHistory.Pass.uncatch good (fun _ => ⟨_,rfl⟩))
     exact (replaceBody _).trans (eval.trans ((replaceBody b.body).trans (record write)))
 
 theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < d)
-    (src : Good (quiet k.key home) (_root_.Surface.TypeExpr.mk (.range lo hi closed) loc))
-    (away : Good ((site c sp).home home) (_root_.Surface.TypeExpr.mk (.range lo hi closed) loc)) :
-    SiteWalk c sp (quiet k.key home) (Check.tyAt i (.mk (.range lo hi closed) loc)) := by
+    (src : Good (⟨k.key,mode⟩ : Focus) (_root_.Surface.TypeExpr.mk (.range lo hi closed) loc))
+    (away : Good ((site c sp).home mode.cur) (_root_.Surface.TypeExpr.mk (.range lo hi closed) loc)) :
+    SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.tyAt i (.mk (.range lo hi closed) loc)) := by
   intro b x z run
   cases i with
   | zero => rw [Check.tyAt.eq_def] at run; contradiction
@@ -70,23 +72,23 @@ theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < 
 
 theorem Bounds.type {i t} (calls : Bounds c sp k d)
     (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth) (lt : i+2 < d)
-    (src : Good (quiet k.key home) (t : _root_.Surface.TypeExpr)) (away : Good ((site c sp).home home) t) :
-    SiteWalk c sp (quiet k.key home) (Check.tyAt i t) := by
-  induction i using Nat.strongRecOn generalizing t home with
+    (src : Good (⟨k.key,mode⟩ : Focus) (t : _root_.Surface.TypeExpr)) (away : Good ((site c sp).home mode.cur) t) :
+    SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.tyAt i t) := by
+  induction i using Nat.strongRecOn generalizing t mode with
   | ind n ih =>
     cases n with
     | zero => intro _ _ _ run; rw [Check.tyAt.eq_def] at run; contradiction
     | succ i =>
       have resolved (j) (le : j ≤ i) (key nm) :
-          SiteWalk c sp (quiet k.key home) (Check.typeNamedAt j key nm) := by
+          SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.typeNamedAt j key nm) := by
         cases j with
         | zero => intro _ _ _ run; rw [Check.typeNamedAt.eq_def] at run; contradiction
         | succ j =>
-          have nested : Targets c sp (quiet k.key home) (j+3) := by
+          have nested : Targets c sp (⟨k.key,mode⟩ : Focus) (j+3) := by
             intro n below b x target u m t _ _ _ _ source sites _ ready _ _ run
             exact (ih n (by omega) (by omega) source sites run ready).2
           exact atSite (nested.chain support (by omega) (by omega))
-      have localName (nm) : SiteWalk c sp (quiet k.key home) (Check.namedTypeAt i nm) :=
+      have localName (nm) : SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.namedTypeAt i nm) :=
         byName (fun j h => resolved j (Nat.le_of_lt h))
       obtain ⟨kind,loc⟩ := t
       cases kind with
@@ -100,7 +102,7 @@ theorem Bounds.type {i t} (calls : Bounds c sp k d)
         | succ i =>
           have below (j) (h : j ≤ i) (u) : AtHome c sp k j u :=
             fun t good sites => ih j (by omega) (by omega) good sites
-          apply genericAt (below i (Nat.le_refl _) home) _ src.tpath away.tpath
+          apply genericAt (fun _ good sites => ih i (by omega) (by omega) good sites) _ src.tpath away.tpath
           intro tys
           cases i with
           | zero => intro _ _ _ run; rw [Check.instTysAt.eq_def] at run; contradiction

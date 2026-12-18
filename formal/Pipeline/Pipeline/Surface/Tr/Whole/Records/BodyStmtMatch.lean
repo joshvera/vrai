@@ -1047,17 +1047,17 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
 open Guard.Observed RecordingFrame in
 /-- Remaining recording obligations at the boundaries of the match.
 All source arms run in the checker, even those skipped by dispatch. -/
-structure MatchSteps (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
-    (arms : List _root_.Surface.Arm) (f : Slots.Focus) : Prop where
+structure MatchSteps (cx : Cx) (b m : St) (arms : List _root_.Surface.Arm) : Prop where
   backed : Backed cx b
   calls : ∀ p e loc, _root_.Surface.Arm.mk p e loc ∈ arms →
     ∀ sp, Charged sp p →
-      Alias.Sources cx sp f d x arms ∧
+      Slots.Tables (site cx sp) cx.st ∧
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st
 
 def MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) : Prop :=
-  d ≤ checkDepth ∧ ∃ f : Slots.Focus, RecordingFrame.Active f b ∧ MatchSteps cx d b m x arms f
+  d ≤ checkDepth ∧ ∃ f : Slots.Focus, RecordingFrame.Active f b ∧
+    Slots.Good f (_root_.Surface.ExprKind.match_ x arms) ∧ MatchSteps cx b m arms
 
 theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {base : Cx} {y result : V} {start : St}
@@ -1073,12 +1073,12 @@ theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fu
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (row : BodyExpr.RowAt d arms y.ty raw.ty a w p e u z hint) :
     ArmIntervals cx d u z p := by
-  obtain ⟨limit,f,active,steps⟩ := intervals
+  obtain ⟨limit,f,active,src,steps⟩ := intervals
   have calls := steps.calls p e loc mem
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   exact ArmIntervals.ofSchedule (level := checkDepth-3) first schedule row
     (Guard.Observed.selectedSlotRoom selected here slot) ⟨active,steps.backed⟩
-    (fun sp cost => (calls sp cost).1.calls (n := checkDepth-4) limit)
+    (fun sp cost => Guard.Observed.Alias.supportedCalls (n := checkDepth-4) (calls sp cost).1 src limit)
     (fun sp cost => by
       obtain ⟨left,right⟩ := (calls sp cost).2
       exact ⟨left,.seq (.finish trace inner meet trivial) right⟩)
@@ -1368,8 +1368,7 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
     (budget : n-charge c s ≤ fuel)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (output : lay st layDepth v.ty = some τ)
-    (steps : MatchSteps (scanCx c) d start z x arms
-      ⟨BodyQuant.wantAddress c s none,Slots.Mode.ofState start⟩) :
+    (steps : MatchSteps (scanCx c) start z arms) :
     ∃ term, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.match_ x arms) s) = .ok ⟨τ,term⟩ := by
   obtain ⟨i,r,m,depth,trace⟩ := BodyExpr.traceExpr run
@@ -1385,7 +1384,15 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
     schedule scanner subject layout plan (by omega) (by
       rw [same]
       have depth := here.path.checkerDepth
-      exact ⟨by split at depth <;> omega,_,Want.activeAt selected here beginRhs run,steps⟩)
+      refine ⟨by split at depth <;> omega,_,Want.activeAt selected here beginRhs run,?_,steps⟩
+      have sep := Want.separated selected here beginRhs run
+      let key : Slots.Focus := ⟨BodyQuant.wantAddress c s none,Slots.Mode.ofState start⟩
+      have child {a : SExpr} (h : Slots.Good (RecordingFrame.localFocus s) a) :
+          Slots.Good key a := h.imp_right fun apart _ => apart ⟨rfl,rfl⟩
+      obtain ⟨subj,rows⟩ := Slots.Good.takeExprKind_match_ sep
+      refine ⟨child subj,?_⟩
+      rintro ⟨p,body,loc⟩ mem
+      exact child (rows _ mem))
   have result := rhsNumericRead run frame (here.rhsSlot selected beginRhs run) output
   have clear := (here.rhsTables selected beginRhs run).visible
   have armsOk := dispatch (c := { c with met := mark }) (term := term) scanner clear layout plan branches

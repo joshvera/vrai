@@ -1061,8 +1061,9 @@ guard-only coverage, a read after scope exit and an action-context guard.
 scrutinee and arm bodies. It asks for the scrutinee without a hint and
 the arm bodies for every hint. The control
 `nestedBranchRoles` places a match in both positions. Literal leaves
-leave no expression obligations. `Alias.Sources.calls` uses occurrence
-separation to supply the pattern support for those visits.
+leave no expression obligations. `Alias.supportedCalls` combines the
+pattern separation for those visits with the expression separation
+that `Want.separated` derives from the selected initializer.
 
 Tuples follow the checker's zipped expectations and ranges visit both
 integer endpoints. `BodyExpr.componentRun` and `BodyExpr.indexRun`
@@ -1111,11 +1112,12 @@ and without a hint.
 
 `Alias.valueBlock` follows scope entry, each let and the tail through
 scope exit. `Alias.letNames` proves that irrefutable binding preserves
-the watched pattern slot. In a declaration bound, `Alias.supportedBranches` uses
-`Bounds.type` at smaller depth for annotations, with support for both
-the declaration and the watched pattern site. For blocks in the
-initializer itself, `Branches` still asks for the annotation check in
-the caller's mode. `blockBranchRoles` checks the child depths and the
+the watched pattern slot. `Alias.supportedBranches` uses `Bounds.type`
+at smaller depth for annotations in both the caller and declarations.
+Type arguments retain the caller's mode. An alias target switches to
+its declaration unit with recording owner cleared. The gate checks
+both routes on the same range in specialized and synthetic callers.
+`blockBranchRoles` checks the child depths and the
 tail hint. The gate observes two match bindings across a tuple let and
 an annotated let, checks that the let names have no match entries and
 checks that the tuple name leaves scope.
@@ -1132,8 +1134,8 @@ branch or final else from a direct visit to the first condition.
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
-binding. `Alias.Sources.supported` checks the committed declaration tables
-at the watched pattern span. `MatchSteps.backed` carries that support
+binding. `MatchSteps.calls` asks for support in the committed declaration
+tables at the watched pattern span. `MatchSteps.backed` carries that support
 into the initializer. `scopedRole` preserves support even across the
 selected pattern, whose own writes are allowed. `Backed.named` uses
 the shared slot traversal for subsequent lookups. The negative control
@@ -1185,8 +1187,8 @@ and recording intervals remain inputs to this theorem.
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
 `MatchSteps` still requires pattern support at entry and in the final
-tables, disjoint recursive expression bodies (including range
-endpoints) and two outer intervals for each charged pattern site.
+tables and two outer intervals for each charged pattern site. The
+scrutinee and arm walks, including annotation endpoints, are derived.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`

@@ -30,14 +30,14 @@ theorem Bounds.readPath {p} (work : Bounds c sp k n) (support : Tables (site c s
 or payloads in the declaration unit. -/
 theorem Bounds.instantiate {args key} (work : Bounds c sp k n)
     (support : Tables (site c sp) c.st) (limit : n ≤ checkDepth) (lt : d+1 < n)
-    (src : Good (quiet k.key u) args) (away : Good ((site c sp).home u) args) :
-    SiteWalk c sp (quiet k.key u) (Check.instGenericAt d key args loc) := by
+    (src : Good k args) (away : Good ((site c sp).home k.mode.cur) args) :
+    SiteWalk c sp k (Check.instGenericAt d key args loc) := by
   cases d with
   | zero => rw [Check.instGenericAt.eq_def]; exact atSite (Walks.failure _)
   | succ m =>
     have below (i) (small : i ≤ m) (home) : AtHome c sp k i home :=
       fun _ good apart => work.type support limit (by omega) good apart
-    apply genericAt (below m (Nat.le_refl _) u) _ src away
+    apply genericAt (fun _ good apart => work.type (mode := k.mode) support limit (by omega) good apart) _ src away
     intro tys
     cases m with
     | zero => rw [Check.instTysAt.eq_def]; exact atSite (Walks.failure _)
