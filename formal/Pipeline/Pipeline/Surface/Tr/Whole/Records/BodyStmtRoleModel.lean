@@ -125,7 +125,7 @@ theorem SiteWalk.withBody {α} {f : M α} {inner : Check.Body} (walk : SiteWalk 
   have inside := walk (BodyHistory.Pass.uncatch work (fun _ => ⟨_,rfl⟩))
   exact (Alias.replaceBody inner).trans (inside.trans (Alias.replaceBody b.body))
 
-private theorem captures (body) : SiteWalk c sp k (Check.captures body) := by
+theorem captures (body) : SiteWalk c sp k (Check.captures body) := by
   apply atSite
   apply Walks.query
   intro b

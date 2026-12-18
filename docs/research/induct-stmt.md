@@ -1311,6 +1311,12 @@ the selected run. Its remaining premise is the walk for
 `Check.lowerModel false`. The interval in `PhaseInputs` stays explicit
 until that walk is proved.
 
+`Model.temporal` covers the recursive formula cases under
+`TemporalCall`. Registered references switch units. Quantifiers use
+`Walk.scope` to restore locals while keeping both operand intervals.
+The gate checks two predicate closures under universal and existential
+quantification and verifies the caller's scope depth.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

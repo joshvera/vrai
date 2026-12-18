@@ -3921,6 +3921,18 @@ open BodyHistory.Slots in
     let .error _ := (Check.fair (.mk (.call ref [.mk none (closure 4930)]) ⟨5010,5021⟩) .bool 0).run b
       | throw <| IO.userError "imported fairness accepted a spurious argument"
   IO.println "Checked imported fairness paths and calls with action and changes closures"
+  let b : SBinder := .mk (.mk (.path ⟨[⟨"q",5100,5101⟩],5100,5101⟩) ⟨5100,5101⟩)
+    (.type (.mk (.path ⟨[⟨"Bool",5103,5107⟩],5103,5107⟩ []) ⟨5103,5107⟩)) ⟨5100,5107⟩
+  let pair : SExpr := .mk (.binary .and (closure 5110)
+    (.mk (.unary .not (closure 5140)) ⟨5138,5164⟩)) ⟨5109,5164⟩
+  for kind in [(.all : _root_.Surface.Quant),.exists_] do
+    let e : SExpr := .mk (.quant kind [b] (.mk [] pair ⟨5108,5165⟩)) ⟨5093,5165⟩
+    let .ok (_,z) := (Check.temporal e .bool 0 false none).run seed
+      | throw <| IO.userError "quantified conjunction of state predicates failed"
+    unless z.patternRoles.size == 2 && (z.body.scopes.map (·.length)) == (seed.body.scopes.map (·.length)) &&
+        [5126,5156].all (fun i => z.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding)) do
+      throw <| IO.userError "temporal scope leaked or an operand lost its pattern"
+  IO.println "Checked both temporal operands and scope exit through a quantified predicate"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4533,6 +4545,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.registryAtModel,
   ``BodyStmt.Guard.Observed.Model.readyAtModel,
   ``BodyStmt.Guard.Observed.Model.modelInterval,
+  ``BodyStmt.Guard.Observed.Model.Walk.scope,
+  ``BodyStmt.Guard.Observed.Model.temporal,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

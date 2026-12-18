@@ -111,7 +111,7 @@ theorem note (p r) : Walk c sp j (Check.noteRes p r) :=
 end Walk
 
 open BodyHistory.Pass in
-private theorem effects (n : Nat) : Pass.Formula n := by
+theorem effects (n : Nat) : Pass.Formula n := by
   induction n with
   | zero => constructor <;> intros <;> first
       | (rw [Check.fairnessInAt.eq_def]; exact fun _ _ => Pass.failure)
