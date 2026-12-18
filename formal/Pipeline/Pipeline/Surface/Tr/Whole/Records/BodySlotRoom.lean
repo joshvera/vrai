@@ -109,21 +109,21 @@ theorem costItem (x : Item) : Cost sp (itemSites x) (weight sp (functions x)) :=
     rw [← Nat.zero_add (weight _ _),← Nat.zero_add (0 + _)]
     exact Cost.seq (by site_growth) (Cost.seq (by site_growth) costFns)
 
-theorem bodyRoom {f : FnItem} (h : Room sp (functionSites f) 1) : Room sp (bodySites f) 1 :=
+theorem bodyRoom {f : FnItem} (h : Room sp (functionSites f) n) : Room sp (bodySites f) n :=
   (h.split costSignature growsVisit).2
 
-theorem itemRoom {x} (h : Room sp (itemSites x) 1) :
-    ∀ f ∈ functions x, Room sp (bodySites f) 1 := by
+theorem itemRoom {x} (h : Room sp (itemSites x) n) :
+    ∀ f ∈ functions x, Room sp (bodySites f) n := by
   cases x <;> simp only [functions,List.not_mem_nil,false_implies,forall_const] <;> try trivial
   case fn f => intro y i; cases List.mem_singleton.mp i; exact bodyRoom h
   case struct s =>
     simp only [itemSites,typeSites] at h
-    exact fun f i => bodyRoom (((h.split (by site_growth) (growsList fun _ => growsFunction)).2.each
+    exact fun f i => bodyRoom (((h.split (i := 0) (by site_growth) (growsList fun _ => growsFunction)).2.each
       (fun _ => growsFunction)) f i)
   case impl j =>
     simp only [itemSites] at h
-    have r := (h.split (by site_growth) (Grows.seq (by site_growth) (growsList fun _ => growsFunction))).2
-    exact fun f i => bodyRoom (((r.split (by site_growth) (growsList fun _ => growsFunction)).2.each
+    have r := (h.split (i := 0) (by site_growth) (Grows.seq (by site_growth) (growsList fun _ => growsFunction))).2
+    exact fun f i => bodyRoom (((r.split (i := 0) (by site_growth) (growsList fun _ => growsFunction)).2.each
       (fun _ => growsFunction)) f i)
 
 
