@@ -881,6 +881,79 @@ open _root_.Surface in
         throw <| IO.userError s!"missing or conflicting operand at {sp.lo}..{sp.hi}"
   IO.println "Checked right-first inference and flattened operands in both endpoint tables"
 
+open _root_.Surface in
+/-- Crossing the second binding and leaving the block preserves both
+initializers as well as the tail. -/
+theorem endpointScopedLets {c key d b z v p ann x h p' ann' y h' t loc s}
+    (run : EndpointRun c key
+      (.mk (.block (.mk [.let_ p ann x h,.let_ p' ann' y h'] t loc)) s) d b z v) :
+    CheckedValue c x ∧ CheckedValue c y ∧ CheckedValue c t := by
+  obtain ⟨tail,lets⟩ := run.value.block
+  obtain ⟨_,_,_,_,eq,_,one⟩ := lets _ (.head _)
+  obtain ⟨_,_,_,_,other,_,two⟩ := lets _ (.tail _ (.head _))
+  cases eq
+  cases other
+  exact ⟨one.checked,two.checked,tail.checked⟩
+
+open _root_.Surface in
+/-- Empty first alternatives may be visited after a later branch.
+Both guards and both tails remain available in source order. -/
+theorem endpointElseIf {c key d b z v x y t a e loc loc' pos s}
+    (run : EndpointRun c key (.mk (.if_ x (.mk [] t loc)
+      (some (.mk (.if_ y (.mk [] a loc') (some e)) pos))) s) d b z v) :
+    CheckedValue c x ∧ CheckedValue c t ∧ CheckedValue c y ∧ CheckedValue c a := by
+  cases run.value.conditional with
+  | last final => exact False.elim (final _ _ _ rfl)
+  | more guard yes later =>
+    cases later with
+    | last final => exact False.elim (final _ _ _ rfl)
+    | more next second _ => exact ⟨guard.checked,yes.1.checked,next.checked,second.1.checked⟩
+
+open _root_.Surface in
+theorem endpointBranchPath {c : BodyLimits.ScanCx} {g m key u adj kind sp i n j leaf err}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (.mk kind sp,u,adj))
+    (form : Conditions.Form kind)
+    (path : ChildPath i (.job (endpoint c key u) n (.value (.mk kind sp))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f y, k < i ∧ CheckedValue (endpoint c key u) y ∧
+      ChildPath k (.job (endpoint c key u) f (.value y)) j leaf := by
+  obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc hit gap
+  obtain ⟨_,_,_,lt,child,tail⟩ := run.value.branchPath form path gap
+  exact ⟨_,_,_,lt,child.checked,tail⟩
+
+open _root_.Surface in
+#eval show IO Unit from do
+  -- Infer [] from a later branch containing a scoped binding.
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨11,13⟩
+  let rhs := _root_.Surface.Expr.mk (.int 5) ⟨41,42⟩
+  let bind := _root_.Surface.Stmt.let_ (.mk .wild ⟨37,38⟩) none rhs ⟨33,43⟩
+  let seed := _root_.Surface.Expr.mk (.seq [.mk (.int 2) ⟨45,46⟩]) ⟨44,47⟩
+  let last := _root_.Surface.Expr.mk (.seq [.mk (.int 3) ⟨58,59⟩]) ⟨57,60⟩
+  let nested := _root_.Surface.Expr.mk (.if_ (.mk (.bool false) ⟨25,30⟩)
+    (.mk [bind] seed ⟨31,49⟩) (some last)) ⟨22,60⟩
+  let xs := _root_.Surface.Expr.mk (.if_ (.mk (.bool true) ⟨4,8⟩)
+    (.mk [] empty ⟨9,15⟩) (some nested)) ⟨1,60⟩
+  let bound := _root_.Surface.Expr.mk (.index xs (.mk (.int 0) ⟨62,63⟩)) ⟨0,64⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let (_,z) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+    for (sp,ty) in [(empty.sp,Check.Ty.seq .int),(seed.sp,.seq .int),(last.sp,.seq .int),
+        (xs.sp,.seq .int),(nested.sp,.seq .int),(rhs.sp,.int),(bound.sp,.int),
+        (⟨4,8⟩,.bool),(⟨25,30⟩,.bool)] do
+      unless BodyHistory.Index.cells z owner (0,sp.lo,sp.hi) == (some ty,false) do
+        throw <| IO.userError s!"missing or conflicting branch slot at {sp.lo}..{sp.hi}"
+    -- The closing write replaces an ordinary slot but retains a specialized one.
+    -- Both must flag a conflict with the previous Boolean observation.
+    let old := _root_.Surface.Expr.mk (.bool true) nested.sp
+    let (_,prior) ← IO.ofExcept (((Check.exprAt checkDepth old none).run st).mapError (·.msg))
+    let (_,after) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run prior).mapError (·.msg))
+    let expected := if owner.isSome then Check.Ty.bool else .seq .int
+    unless BodyHistory.Index.cells after owner (0,nested.sp.lo,nested.sp.hi) == (some expected,true) do
+      throw <| IO.userError "conditional closing lost a conflicting branch observation"
+  IO.println "Checked branch inference and scoped bindings in both endpoint tables"
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -1064,6 +1137,10 @@ open _root_.Surface in
     ``EndpointRegion.peel, ``EndpointRegion.typedChain, ``EndpointValue.binary,
     ``EndpointRegion.member, ``EndpointValue.membership, ``EndpointValue.operator,
     ``endpointConcat, ``endpointMiddle, ``endpointMemberRange,
+    ``NamedDispatch.BlockInputs.follow, ``EndpointRegion.sequence, ``EndpointRegion.block,
+    ``EndpointValue.block, ``Conditions.Closing.trail, ``Conditions.Part.growth,
+    ``Conditions.Visits.trail, ``EndpointRegion.part, ``EndpointValue.conditional,
+    ``EndpointValue.branchPath, ``endpointScopedLets, ``endpointElseIf, ``endpointBranchPath,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
