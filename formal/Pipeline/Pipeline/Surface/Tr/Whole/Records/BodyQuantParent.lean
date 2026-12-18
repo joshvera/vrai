@@ -1118,6 +1118,97 @@ theorem choiceDispatch {item : SBinder} {keys vals : SExpr} :
       · contradiction
     · contradiction
 
+/-- The map draw uses the two operands checked inside the call.
+The second state precedes the recording of the enclosing expression.
+Even when the caller supplies an annotation, the operand checks
+themselves are positional and have no expected type. -/
+structure DrawCheck (d : Nat) (start : St) (e : SExpr) (w : Option Check.Ty)
+    (v : V) (out : St) (keys vals : SExpr) (i : Nat) (raw : V) (last : St)
+    (a : V) (mid : St) (b : V) (x y : Check.Ty) : Prop where
+  depth : d = i+4
+  trace : BodyExpr.Trace (i+2) start e w raw last v out
+  key : (Check.exprAt i keys none).run start = .ok (a,mid)
+  value : (Check.exprAt i vals none).run mid = .ok (b,last)
+  keyType : a.ty = .set x
+  valueType : b.ty = .set y
+  result : raw.ty = .set (.map x y)
+
+theorem drawCheck {start out : St} {e keys vals : SExpr} {v : V} {w : Option Check.Ty}
+    (maps : BodyStmt.Maps e keys vals)
+    (run : (Check.exprAt d e w).run start = .ok (v,out)) :
+    ∃ i raw last a mid b x y, DrawCheck d start e w v out keys vals i raw last a mid b x y := by
+  obtain ⟨pos,path,fn,l,r,s,rfl⟩ := maps
+  obtain ⟨j,raw,last,depth,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  cases j with
+  | zero => rw [Check.exprBodyAt.eq_1] at body; contradiction
+  | succ j =>
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    cases j with
+    | zero => rw [Check.callExprAt.eq_1] at body; contradiction
+    | succ i =>
+      obtain ⟨rfl,rfl,a,mid,b,x,y,left,right,kt,vt,result⟩ := mapsRun body
+      exact ⟨i,raw,last,a,mid,b,x,y,depth,trace,left,right,kt,vt,result⟩
+
+/-- Unwrap the result at one more fuel than the domain layout,
+so that taking the set element does not spend the map's allowance. -/
+theorem DrawCheck.layouts {start out last mid : St} {e keys vals : SExpr}
+    {i : Nat} {w : Option Check.Ty} {v raw a b : V} {x y t : Check.Ty} {τ : Ty}
+    (draw : DrawCheck d start e w v out keys vals i raw last a mid b x y)
+    (set : v.ty = .set t) (layout : Front.lay st Front.layDepth t = some τ) :
+    ∃ kt vt, τ = .map kt vt ∧ Front.lay st Front.layDepth x = some kt ∧
+      Front.lay st Front.layDepth y = some vt := by
+  have same : Front.lay st (Front.layDepth+1) raw.ty =
+      Front.lay st (Front.layDepth+1) v.ty := by
+    cases w with
+    | none => rw [draw.trace.resultEq]
+    | some t =>
+      exact (BodyExpr.compatibleLayout (draw.trace.accepts t rfl)).trans
+        draw.trace.expectedLayout.symm
+  rw [draw.result,set,Front.lay,Front.lay,layout] at same
+  cases hit : Front.lay st Front.layDepth (.map x y) with
+  | none => rw [hit] at same; contradiction
+  | some ty =>
+    rw [hit] at same
+    cases same
+    exact mapLayout hit
+
+private theorem scannedArg {start stop : St} {e : SExpr} {a : V} {x : Check.Ty}
+    (scan : BodyLimits.Scanned l cx n (.value e))
+    (run : (Check.exprAt d e none).run start = .ok (a,stop))
+    (ty : a.ty = .set x) (active : start.record = true)
+    (keep : BodyStmt.TypeWrite.Survives cx stop e.sp) :
+    ∃ σ, Front.lay cx.st (Front.layDepth-1) x = some σ := by
+  obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement run active keep
+  obtain ⟨_,layout⟩ := scannedLayout scan read
+  rw [same rfl,ty,show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at layout
+  cases hit : Front.lay cx.st (Front.layDepth-1) x with
+  | none => rw [hit] at layout; contradiction
+  | some σ => exact ⟨_,rfl⟩
+
+/-- The scan skips the maps call itself. The two set operands each
+pay one layout step, exactly enough to build the map at full depth. -/
+theorem DrawCheck.domainLayout {start out last mid : St} {e keys vals : SExpr}
+    {i : Nat} {v raw a b : V} {x y t : Check.Ty}
+    (draw : DrawCheck d start e none v out keys vals i raw last a mid b x y)
+    (set : v.ty = .set t) (active : start.record = true)
+    (left : BodyLimits.Scanned l cx n (.value keys))
+    (right : BodyLimits.Scanned l cx n (.value vals))
+    (keyWrite : BodyStmt.TypeWrite.Survives cx mid keys.sp)
+    (valueWrite : BodyStmt.TypeWrite.Survives cx last vals.sp) :
+    ∃ τ, Front.lay cx.st Front.layDepth t = some τ := by
+  have next := (((BodyHistory.Pass.step i).exprAt _ _).run (b := true) draw.key).record.trans active
+  obtain ⟨kt,kl⟩ := scannedArg left draw.key draw.keyType active keyWrite
+  obtain ⟨vt,vl⟩ := scannedArg right draw.value draw.valueType next valueWrite
+  rw [draw.trace.resultEq] at set
+  change raw.ty = .set t at set
+  rw [draw.result] at set
+  cases set
+  refine ⟨.map kt vt,?_⟩
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay,kl]
+  simp [vl]
+
 /-- Source enumeration must account for every concrete key returned
 by closedElems. A symbolic fallback makes no pick requests. -/
 def PickInputs (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx)
@@ -1193,11 +1284,15 @@ def AnyInputs (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
         (Check.bind name t).run m = .ok ((),z) →
         BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value keys) →
         BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value vals) →
-        BodyStmt.Frame b Δ c ∧
-        ∃ (kt vt : Ty) (u : Tm Φ Δ (.set kt)) (w : Tm Φ Δ (.set vt)),
-          Front.lay c.st Front.layDepth t = some (.map kt vt) ∧
-          tr n Φ Δ c keys = .ok ⟨.set kt,u⟩ ∧ tr n Φ Δ c vals = .ok ⟨.set vt,w⟩ ∧
-          PickInputs l n Φ Δ (BodyStmt.scanCx cx) c vt keys vals u
+        ∀ j raw last left mid right x y, DrawCheck i s e none v b keys vals j raw last left mid right x y →
+          BodyStmt.Frame b Δ c ∧
+          BodyStmt.TypeWrite.Survives (BodyStmt.scanCx cx) mid keys.sp ∧
+          BodyStmt.TypeWrite.Survives (BodyStmt.scanCx cx) last vals.sp ∧
+          ∀ kt vt, Front.lay c.st Front.layDepth t = some (.map kt vt) →
+            Front.lay c.st Front.layDepth x = some kt → Front.lay c.st Front.layDepth y = some vt →
+            ∃ (u : Tm Φ Δ (.set kt)) (w : Tm Φ Δ (.set vt)),
+              tr n Φ Δ c keys = .ok ⟨.set kt,u⟩ ∧ tr n Φ Δ c vals = .ok ⟨.set vt,w⟩ ∧
+              PickInputs l n Φ Δ (BodyStmt.scanCx cx) c vt keys vals u
 
 variable {body : _root_.Surface.AnyBody}
 
@@ -1227,13 +1322,25 @@ theorem scannedAnyChildren {start : St}
   | some args =>
     obtain ⟨name,keys,vals⟩ := args
     rw [hit] at children
+    have shape := choiceDispatch.mpr ⟨name,hit⟩
     have visits : PickVisits l (BodyStmt.scanCx cx) (n+1) keys vals :=
-      entry.1 keys vals (choiceDispatch.mpr ⟨name,hit⟩)
+      entry.1 keys vals shape
     obtain ⟨id,pathSp,pat,e,rfl,rfl,rfl⟩ := mapName hit
     obtain ⟨t,b,m,checked,note,write,_⟩ := nameRun head
     obtain ⟨i,v,depth,operand,ty⟩ := domainValue checked
-    obtain ⟨frame,kt,vt,u,w,layout,left,right,reads⟩ :=
+    have maps : BodyStmt.Maps e keys vals := by
+      cases shape with
+      | draw _ source => exact source
+    obtain ⟨j,raw,last,leftArg,mid,rightArg,x,y,draw⟩ := drawCheck maps operand
+    obtain ⟨frame,keyWrite,valueWrite,terms⟩ :=
       children e t b m i v rfl depth operand ty note write visits.left visits.right
+        j raw last leftArg mid rightArg x y draw
+    obtain ⟨τ,layout⟩ := draw.domainLayout ty here.frame.recording visits.left visits.right
+      keyWrite valueWrite
+    change Front.lay cx.st Front.layDepth t = some τ at layout
+    rw [parent,← here.sameState] at layout
+    obtain ⟨kt,vt,rfl,kl,vl⟩ := draw.layouts ty layout
+    obtain ⟨u,w,left,right,reads⟩ := terms kt vt layout kl vl
     exact ⟨kt,vt,u,w,left,right,scannedPicks visits reads,
       fun keep => (afterNote frame note).afterChoice path.separate keep write layout⟩
 

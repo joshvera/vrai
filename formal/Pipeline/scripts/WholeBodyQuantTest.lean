@@ -174,6 +174,33 @@ private def actionFits (n : Nat) (bs : List SBinder) (body : _root_.Surface.AnyB
     throw <| IO.userError "map draw did not spend the preceding binder's unit"
   IO.println "Verified indexed choice draw"
 
+#eval show IO Unit from do
+  let start := { ctx.st with units := #[default], record := true }
+  let read := fun (st : Check.St) (x : SExpr) => ({ ctx with st } : Cx).tyAtRec ctx.unit x.sp
+  let fn : SExpr := .mk (.path ⟨[⟨"maps",21,25⟩],21,25⟩) ⟨21,25⟩
+  let ks : SExpr := .mk (.set [.mk (.bool true) ⟨27,31⟩]) ⟨26,32⟩
+  let vs : SExpr := .mk (.set [.mk (.int 5) ⟨35,36⟩]) ⟨34,37⟩
+  let call := fun label => _root_.Surface.Expr.mk
+    (.call fn [.mk label ks,.mk none vs]) ⟨21,38⟩
+  let e := call none
+  let ty := Check.Ty.set (.map .bool .int)
+  let .ok (_,mid) := (Check.exprAt 24 ks none).run start
+    | throw (IO.userError "map key domain must check in the initial state")
+  let .ok (_,last) := (Check.exprBodyAt 26 e none).run start
+    | throw (IO.userError "the intrinsic maps body failed")
+  let .ok (v,out) := (Check.exprAt 28 e none).run start
+    | throw (IO.userError "the enclosing maps check failed")
+  unless v.ty == ty && read mid ks == some (.set .bool) && read mid vs == none &&
+      read last ks == some (.set .bool) && read last vs == some (.set .int) &&
+      read last e == none && read out e == some ty do
+    throw (IO.userError "the map operands and outer call must record in order")
+  let named := call (some ⟨"keys",26,30⟩)
+  let .some _ := mapsBinder (.mk (.mk (.path ⟨[x],x.span⟩) x.span) (.in_ named) ⟨10,38⟩)
+    | throw (IO.userError "the syntax test should still recognize the named draw")
+  let .error _ := (Check.exprAt 28 named none).run start
+    | throw (IO.userError "the maps checker must reject a named argument")
+  IO.println "Verified checked draw operands"
+
 private def braces (type : Check.Ty) (n : Nat) : BodyLimits.Result :=
   let c := { ctx with st.tyAt := ctx.st.tyAt.insert (0,9,22) type }
   BodyLimits.boundVisit { c with source := Thunk.mk fun _ => none } n (.mk (.set []) ⟨9,22⟩)
@@ -822,6 +849,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``drawCheck, ``DrawCheck.layouts, ``DrawCheck.domainLayout,
     ``LiteralOperand.value, ``ElementCheck.operand, ``ProbeOrder.rightRecord,
     ``joinLayout, ``ElementCheck.layout, ``mapResultLayout, ``pairLayouts,
     ``setElementTerms, ``ProbeOrder.right, ``checkedBitChildren,
