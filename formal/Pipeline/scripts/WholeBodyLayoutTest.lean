@@ -266,6 +266,33 @@ open _root_.Surface in
     let some (.fn [] .int) := out.callables.get? "leaf::lo"
       | throw <| IO.userError "missing second-unit signature"
   IO.println "Checked shared parameter and return bounds across ordinary headers and units"
+  let intrinsic (i : Nat) : _root_.Surface.TypeExpr :=
+    let recv := Expr.mk (.set [.mk (.bool true) ⟨i+1,i+5⟩]) ⟨i,i+6⟩
+    let len := Expr.mk (.method recv ⟨"len",i+7,i+10⟩ []) ⟨i,i+12⟩
+    .mk (.range len (.mk (.int 5) ⟨i+15,i+16⟩) true) ⟨i,i+16⟩
+  let one := { row with ret := intrinsic 120 }
+  let two := { row with name := ⟨"again",150,155⟩, ret := intrinsic 160 }
+  for reverseOrder in [false,true] do
+    let pair := if reverseOrder then [two,one] else [one,two]
+    let src := headers (pair.map _root_.Surface.Item.fn)
+    let (_,out) ← IO.ofExcept (Check.declareCallables.run src |>.mapError (·.msg))
+    let some (.fn [] (.range k _)) := out.callables.get? "row"
+      | throw <| IO.userError "missing first method bound"
+    let some (.fn [] (.range other _)) := out.callables.get? "again"
+      | throw <| IO.userError "missing repeated method bound"
+    let some (.mk (.method _ f _) _,0,false) := out.boundExprs.get? k
+      | throw <| IO.userError "missing method occurrence"
+    unless other == k && f.span.lo == (if reverseOrder then 167 else 127) &&
+        out.boundOwner k == "" && out.monoRes.isEmpty do
+      throw <| IO.userError "shared builtin bound lost its ordinary writer"
+    let name := "G<Int>::probe"
+    let shadow := {out with monoRes := out.monoRes.insert (name,0,f.span.lo,f.span.hi) (.fn "wrong")}
+    let caller : BodyLimits.ScanCx := { BodyLimits.stateScope shadow 0 with key := name }
+    let some (.fn "wrong") := BodyLimits.resolved caller f.span
+      | throw <| IO.userError "specialized method shadow was not installed"
+    unless (BodyLimits.resolved (endpoint caller other 0) f.span).isNone do
+      throw <| IO.userError "ordinary builtin inherited the caller's method resolution"
+  IO.println "Checked unwritten method names across shared header bounds in both orders"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -1420,6 +1447,32 @@ theorem endpointAnnotationMembers {g m c f act before after pat x loc tail bodyS
   exact ⟨_,_,_,run,upper.noMember hc selected .method⟩
 
 open _root_.Surface NamedDispatch in
+/-- A constant assignment records both endpoints before body checks.
+Use the saved owner even for a reader in a specialization. -/
+theorem assignedRangeMembers {g m key before after pat x loc tail outer s site
+    recv field lo base method args hi inc} {c : BodyLimits.ScanCx} {row : Check.ConstDef} {rs}
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (found : c.st.consts.get? key = some row)
+    (assigned : row.value = some (.mk (.block (.mk (before ++ .let_ pat (some (.mk (.range
+      (.mk (.field recv field) lo) (.mk (.method base method args) hi) inc) site)) x loc :: after)
+        tail s)) outer)) :
+    ∃ d b z l r, (Check.tyAt d (.mk (.range (.mk (.field recv field) lo)
+        (.mk (.method base method args) hi) inc) site)).run b = .ok (.range l r,z) ∧
+      c.st.boundOwner l = "" ∧ c.st.boundOwner r = "" ∧
+      (∀ {fuel pos}, ¬ (Requirements.forValue (endpoint c l row.valueUnit)
+        fuel lo (.field recv field)).issue pos .missingRecord) ∧
+      (∀ {fuel pos}, ¬ (Requirements.forValue (endpoint c r row.valueUnit)
+        fuel hi (.method base method args)).issue pos .missingRecord) := by
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨_,_,_,_,l,r,_,_,run,_,_,left,right,lower,upper⟩ :=
+    assignmentBounds (c := c) w selected found assigned
+  refine ⟨_,_,_,_,_,run,left,right,lower.noMember (target := endpoint c l row.valueUnit)
+    hc selected .field rfl rfl ?_,upper.noMember (target := endpoint c r row.valueUnit)
+    hc selected .method rfl rfl ?_⟩
+  · rw [show (endpoint c l row.valueUnit).key = "" from left]; split <;> rfl
+  rw [show (endpoint c r row.valueUnit).key = "" from right]; split <;> rfl
+
+open _root_.Surface NamedDispatch in
 /-- For two field accesses that share a key, the
 second check cannot claim ownership. A reader in a different unit or
 specialization still uses the first writer's lookup. -/
@@ -1789,6 +1842,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.Vacant.upper, ``NamedDispatch.VacantType.annotation, ``NamedDispatch.annotationVisit,
     ``BodyHistory.Index.firstPayload, ``NamedDispatch.boundOrigin, ``NamedDispatch.ClearEndpoint.absent,
     ``NamedDispatch.ClearEndpoint.reused, ``NamedDispatch.ClearEndpoint.memberAtWriter,
+    ``BodyHistory.Slots.declarationSlots, ``NamedDispatch.prefixOwner, ``NamedDispatch.checkedBounds,
+    ``NamedDispatch.declarationNames, ``NamedDispatch.declarationWriter, ``NamedDispatch.declarationRead,
+    ``NamedDispatch.assignmentAnnotation, ``NamedDispatch.assignmentBounds, ``assignedRangeMembers,
     ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
     ``BodyHistory.Pass.Published.refl, ``BodyHistory.Pass.Published.trans,

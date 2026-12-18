@@ -69,21 +69,26 @@ theorem specializedOwner (mem : v ∈ w.visits) (hit : blockAt v = some q) :
       rfl
     exact syntheticKey a u o f iface on ((lineBlock read hit).1.symm.trans empty)
 
+/-- Before the first body visit, even a lazily instantiated header
+checks its types in declaration scope. Reserve any future owner. -/
+theorem declarationSlots (p : Phases w) (key : String) (u : Nat) (sp : Span) :
+    Rest {reserve key with unit := u, span := sp} p.declared := by
+  let r : Address := {reserve key with unit := u, span := sp}
+  refine BodyLayout.ConstantRows.setupAway (a := quiet r) p ?_ ?_
+  · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+    refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),rfl,?_,.plain rfl,?_⟩
+    · exact ⟨by simp [BodyEntry.recordingStart]; rfl,by simp [BodyEntry.recordingStart]⟩
+    · intro name h watch _
+      cases watch <;> simp [Watch.empty,BodyEntry.recordingStart]
+  · intro _ _ _ _ _
+    exact Or.inr fun h => nomatch h.2
+
 /-- Keep a type slot at an arbitrary source address and reserve every
 resolution and pattern slot for the same empty key. -/
 theorem emptyKey (w : History g m st) (u : Nat) (sp : Span) :
     st.monoTy.get? ("",u,sp.lo,sp.hi) = none ∧ Vacant (some ("",none)) st := by
   obtain ⟨p⟩ := phases w
-  let r : Address := {reserve "" with unit := u, span := sp}
-  have first : Rest r p.declared := by
-    refine BodyLayout.ConstantRows.setupAway (a := quiet r) p ?_ ?_
-    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
-      refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),rfl,?_,.plain rfl,?_⟩
-      · exact ⟨by simp [BodyEntry.recordingStart]; rfl,by simp [BodyEntry.recordingStart]⟩
-      · intro name h watch _
-        cases watch <;> simp [Watch.empty,BodyEntry.recordingStart]
-    · intro _ _ _ _ _
-      exact Or.inr fun h => nomatch h.2
+  have first := declarationSlots p "" u sp
   have post := (sequence p).vacantAt (key := "") (u := u) (pos := sp)
     (fun j mem => ⟨w.completed j mem,fun _ hit => specializedOwner mem hit⟩) first
   exact ⟨post.stored.1,post.vacant⟩

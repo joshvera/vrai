@@ -320,8 +320,17 @@ returns, so it also detects a nested write. For a fresh key,
 `ClearEndpoint.absent` and `ClearEndpoint.memberAtWriter` use the saved
 owner even when another specialization reads the bound. For a reused
 key, `PriorEndpoint` preserves the earlier payload and scope. This
-includes the upper endpoint when the two keys agree. The earlier
-writer still needs an absence proof from its own declaration history.
+includes the upper endpoint when the two keys agree.
+
+For bounds already stored at the declaration cut,
+`NamedDispatch.declarationWriter` recovers the first check and excludes
+specialized resolution entries at its entry and exit.
+`NamedDispatch.declarationRead` reduces a later reader's lookup to the
+ordinary table in the writer's unit. For a range annotation in a let
+inside a constant assignment, `NamedDispatch.assignmentBounds` carries
+unwritten names through both endpoints, the rest of the assignment and
+subsequent visits. Ordinary name absence for reusable type declarations
+and callable headers still needs a proof.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
