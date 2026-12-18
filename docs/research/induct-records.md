@@ -2565,6 +2565,15 @@ A component with a destination now supplies its source without a
 caller lookup. The source predicate still allows a Nat rewrite and
 does not assert that the recorded destination matches this visit.
 
+## Checkpoint 231
+
+A clean conversion pair records both the checker compatibility test
+and the coercion test, or a Nat source rewritten in place with the
+same Nat destination. `ConversionPair.narrow` rules out any other
+old destination during a literal rewrite, including for symbolic
+range bounds. A sequence with incompatible element conversions
+illustrates why the coercion test alone is insufficient.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

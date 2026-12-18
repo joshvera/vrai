@@ -13,6 +13,31 @@ open BodyHistory (bindRun)
 def ConversionSource (t : Check.Ty) : Prop :=
   t = .nat ∨ ∃ dst, Check.needsCoerce t dst = true
 
+/-- A clean slot retains the checked pair or a later in-place
+rewrite of an integer source whose destination was already Nat. -/
+def ConversionPair (src dst : Check.Ty) : Prop :=
+  (src = .nat ∧ dst = .nat) ∨
+  (Check.needsCoerce src dst = true ∧ Check.compatible src dst = true)
+
+theorem ConversionPair.source {src dst} (pair : ConversionPair src dst) :
+    ConversionSource src :=
+  pair.imp And.left fun h => ⟨dst,h.1⟩
+
+theorem ConversionPair.compatible {src dst} (pair : ConversionPair src dst) :
+    Check.compatible src dst = true := by
+  rcases pair with ⟨rfl,rfl⟩ | ⟨_,ok⟩
+  · rfl
+  exact ok
+
+theorem ConversionPair.narrow {src dst w} (pair : ConversionPair src dst)
+    (lit : Check.narrowsToNat src w = true) : dst = .nat := by
+  rcases pair with ⟨_,rfl⟩ | ⟨need,_⟩
+  · rfl
+  cases src <;> try contradiction
+  all_goals
+    rw [Check.needsCoerce.eq_def] at need
+    split at need <;> first | contradiction | (cases dst <;> first | rfl | contradiction)
+
 def CoveredWant (ty want : Option Check.Ty) (clash : Bool) : Prop :=
   want ≠ none → ∃ t, ty = some t ∧ (clash = false → ConversionSource t)
 

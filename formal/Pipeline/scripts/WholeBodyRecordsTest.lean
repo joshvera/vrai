@@ -1929,6 +1929,16 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     ∃ t, c.checkTy s = .ok t ∧ ConversionSource t :=
   here.conversionRead roots frames hit trivial
 
+-- Sequence elements cannot convert in place, even if needsCoerce
+-- recurses into their types. A range, on the other hand, can narrow.
+example : Check.needsCoerce (.seq .int) (.seq .nat) = true := by rfl
+example : ¬ ConversionPair (.seq .int) (.seq .nat) := by
+  intro pair
+  have no := pair.compatible
+  contradiction
+example {lo hi dst} (pair : ConversionPair (.range lo hi) dst) : dst = .nat :=
+  pair.narrow (w := .nat) rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3755,6 +3765,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.structInterval,
     ``Visit.structPlain, ``Visit.scannedStruct,
     ``Visit.convertible, ``Visit.conversionRead,
+    ``ConversionPair.source, ``ConversionPair.compatible, ``ConversionPair.narrow,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
