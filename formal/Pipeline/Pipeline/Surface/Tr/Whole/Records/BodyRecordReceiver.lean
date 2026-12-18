@@ -52,11 +52,9 @@ private theorem localRun (seen : LocalPath b p)
     obtain ⟨ty,note⟩ := localPathRun seg hit run
     exact ⟨_,_,by rw [ty]; exact hit,note⟩
 
-private theorem pathResolution {kind : ExprKind} {pos : Span} {a₀ : St} {r : Check.Res}
+private theorem pathResolution {kind : ExprKind} {pos : Span} {r : Check.Res}
     (form : BodyLayout.PathVisit.Form kind pos)
-    (wrote : ResFrame.Wrote a₀ c.st (if a₀.inMono || a₀.synthetic then some c.key else none)
-      (c.unit,pos.lo,pos.hi) r)
-    (free : (a₀.inMono || a₀.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (recorded : BodyLimits.Failure.resolutionClash c pos = false → c.resAtRec c.unit pos = some r)
     (scan : Scanned depth (scanCx c) n (.value (.mk kind s))) :
     1 < n ∧ c.resAtRec c.unit pos = some r := by
   obtain ⟨a,same,ok,_⟩ := openScan scan
@@ -70,11 +68,9 @@ private theorem pathResolution {kind : ExprKind} {pos : Span} {a₀ : St} {r : C
     split at read
     · contradiction
     rename_i clean
-    have actual := BodyLayout.PathVisit.selected (c := a) (sp := pos)
-      (a := a₀) (r := r) (by rw [same]; exact wrote)
-      (by rw [same]; exact fun off => free off _) (Bool.eq_false_iff.mpr clean)
-    rw [same] at actual
-    refine ⟨?_,actual⟩
+    have noClash := Bool.eq_false_iff.mpr clean
+    rw [same] at noClash
+    refine ⟨?_,recorded noClash⟩
     apply Nat.lt_of_not_ge
     intro short
     have empty : BodyLayout.valueBudget a n s = 0 := by
@@ -83,15 +79,16 @@ private theorem pathResolution {kind : ExprKind} {pos : Span} {a₀ : St} {r : C
     rw [empty] at paid
     contradiction
 
-private theorem Visit.pathWrite {kind : ExprKind} {pos : Span} {a u : St} {r : Check.Res}
+/-- Path values, named literals and shorthand fields can all write
+a resolution. Only the enclosing checked visit owns its recording. -/
+theorem Visit.writtenAt {kind : ExprKind} {pos : Span} {a u : St} {r : Check.Res}
     (here : Visit rs d b (.mk kind s) w raw mid result after fuel Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (form : BodyLayout.PathVisit.Form kind pos)
-    (scan : Scanned depth (scanCx c) n (.value (.mk kind s)))
+    (selected : BodyLimits.roots st = .ok rs) (enc : Enclosing kind)
     (pre : BodyHistory.Pass.Progress true b a)
     (note : (Check.noteRes pos r).run a = .ok ((),u))
-    (later : During u c.st) (mode : owner after = owner a) :
-    1 < n ∧ c.resAtRec c.unit pos = some r := by
-  have enc : Enclosing kind := by cases form <;> trivial
+    (later : During u c.st) (mode : owner after = owner a)
+    (clean : BodyLimits.Failure.resolutionClash c pos = false) :
+    c.resAtRec c.unit pos = some r := by
   have active := pre.record.trans here.frame.recording
   have unit := pre.cur.trans here.frame.unit
   have same := Prod.mk.inj mode
@@ -103,7 +100,19 @@ private theorem Visit.pathWrite {kind : ExprKind} {pos : Span} {a u : St} {r : C
       have within := same.1.symm.trans ((here.survives selected enc).1 (same.2.trans mono)).1
       exact (ResFrame.specialized note active mono within).later later.resolutions
     exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later later.resolutions
-  exact pathResolution form wrote (fun off => here.noShadow selected enc (same.2.trans off)) scan
+  exact BodyLayout.PathVisit.selected (c := ⟨c,Thunk.mk fun _ => some b⟩) (sp := pos)
+    (a := a) wrote (fun off => here.noShadow selected enc (same.2.trans off) _) clean
+
+private theorem Visit.pathWrite {kind : ExprKind} {pos : Span} {a u : St} {r : Check.Res}
+    (here : Visit rs d b (.mk kind s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (form : BodyLayout.PathVisit.Form kind pos)
+    (scan : Scanned depth (scanCx c) n (.value (.mk kind s)))
+    (pre : BodyHistory.Pass.Progress true b a)
+    (note : (Check.noteRes pos r).run a = .ok ((),u))
+    (later : During u c.st) (mode : owner after = owner a) :
+    1 < n ∧ c.resAtRec c.unit pos = some r := by
+  have enc : Enclosing kind := by cases form <;> trivial
+  exact pathResolution form (here.writtenAt selected enc pre note later mode) scan
 
 /-- Specialize to a path whose last checker action writes its resolution. -/
 theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.Res}
@@ -164,7 +173,9 @@ private theorem localResolution {name : String}
     · exact (ResFrame.specialized note frame.recording (by assumption) frame.owner).later later.resolutions
     exact (ResFrame.ordinary note frame.recording (Bool.eq_false_iff.mpr (by assumption))).later
       later.resolutions
-  exact pathResolution .plain wrote free scan
+  refine pathResolution .plain ?_ scan
+  exact BodyLayout.PathVisit.selected (c := ⟨c,Thunk.mk fun _ => some b⟩) (sp := p.span)
+    (a := b) wrote (fun off => free off _)
 
 private theorem localValue
     (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)

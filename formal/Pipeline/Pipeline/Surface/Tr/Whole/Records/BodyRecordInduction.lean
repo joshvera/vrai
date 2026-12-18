@@ -458,6 +458,56 @@ theorem Visit.namedPayload {t i u cs}
   rw [← here.finalState] at reg
   exact BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩) ctor ctors inputs.1 inputs.2 suffix reg
 
+open BodyLayout.PathVisit (expectedOwner innerOwner resOwner) in
+/-- The scan forbids a clash at a named literal's path. Read back the
+actual tag written after its payload fields, at the path span. -/
+theorem Visit.namedRead {i u cs}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
+    c.resAtRec c.unit p.span = some (.ctor (.def_ id) i) ∧
+      c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) := by
+  have payload := here.namedPayload selected start ctor ctors rows note
+  obtain ⟨sc,same,job,_⟩ := contextOf (scanCx c)
+  have ok := (job _ _ _).mpr scan
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have read : BodyLimits.typed sc s = some (.def_ id) := by
+      rw [BodyLimits.typed,same]
+      change c.tyAtRec c.unit s = _
+      have hit := here.readDef selected trivial ty
+      rw [Cx.checkTy] at hit
+      split at hit <;> cases hit
+      assumption
+    have variant : BodyLayout.RecordVisit.direct sc (.def_ id) = none := by
+      simp only [BodyLayout.RecordVisit.direct,same]
+      change (match c.st.types[id]? with
+        | some {kind := .struct fs, ..} => some fs
+        | _ => none) = none
+      cases slot : c.st.types[id]? with
+      | none => rfl
+      | some item =>
+        obtain ⟨name,kind⟩ := item
+        cases kind <;> try rfl
+        simp [Cx.literalCtor,Cx.ctorInfo,slot] at payload
+    have clean : BodyLimits.Failure.resolutionClash sc p.span = false := by
+      apply Bool.eq_false_iff.mpr
+      intro clash
+      exact BodyLayout.RecordVisit.Issue.rejects (.lookup read (.conflict variant clash)) ok
+    rw [same] at clean
+    have pre := start.progress.trans
+      ((((BodyHistory.Pass.step d).resolveCtorAt _ _).progress ctor).trans rows.progress)
+    obtain ⟨_,inner,meet⟩ := here.recorded
+    have hit := here.writtenAt selected trivial pre note (here.during selected)
+      ((expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note))) clean
+    exact ⟨hit,by rwa [hit]⟩
+
 /-- Only supplied shorthand fields need a local path. -/
 def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) : Prop :=
   AllExplicit gs ∨

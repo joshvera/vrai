@@ -1634,6 +1634,15 @@ whose supplied fields are all written or use the supported local reads.
 The written update rule still works without a declaration premise.
 The control checks an arbitrary optional base and mixed entries.
 
+## Checkpoint 102
+
+`Visit.writtenAt` follows a resolution write under the recorded owner.
+Ordinary paths and named literals now share this proof. For a nominal
+variant the successful scan excludes a path clash by the named
+`siteConflict` limit. `Visit.namedRead` recovers the selected index and
+the exact payload fields after the write, including generic resolution.
+The control does not assume a recorded tag or a successful translator lookup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
