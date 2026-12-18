@@ -1440,6 +1440,63 @@ theorem NameVisit.cost (pos : NameVisit d tail w c b ss n cx a e t k)
       (Cost.seq (growsOpt fun _ => growsVisit) (slot.cost i))) growsSuffix
   | later _ _ ih => rw [suffixCons]; exact Cost.seq growsStmt (ih slot)
 
+private theorem afterBinding {stmt i} {f : Focus}
+    (run : (BodyStmt.binding d stmt).run b = .ok ((),z))
+    (clear : Slots.Apart f.key.span (statements i stmt)) (h : State f b) : State f z :=
+  (afterHead (act := false) (stmt := stmt) (d := d) (child.stmt fun _ => clear) h run).1
+
+/-- A value block may have no expected type, even on a successful run. -/
+private theorem afterValues {f : Focus} {i}
+    (run : (BodyStmt.values d w ss tail).run b = .ok (v,z))
+    (clear : Slots.Apart f.key.span (suffixSites i ss tail)) (h : State f b) : State f z := by
+  induction ss generalizing b with
+  | nil =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    rw [suffixNil] at clear
+    exact ((Slots.step d).exprAt _ _ (child.expr fun _ => clear) h run).1
+  | cons stmt ss ih =>
+    obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
+    rw [suffixCons] at clear
+    obtain ⟨front,back⟩ := clear.seq growsStmt growsSuffix
+    exact ih rest back (afterBinding head front h)
+
+theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
+    (slot : Nested d a e t x u) (h : State (focus m x.sp) b) (active : b.record = true)
+    (room : Room x.sp (suffixSites i ss tail) 1)
+    (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) :
+    State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u := by
+  have onChild := pos.progress.record.trans active
+  clear active
+  induction pos with
+  | tailValue =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    rw [suffixNil] at room
+    exact slot.keep h onChild room run
+  | @rhs _ _ _ _ _ _ ann _ _ _ _ _ _ _ read =>
+    obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
+    obtain ⟨_,_,⟨_,_,_,actual,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
+    rw [read] at actual
+    cases actual
+    rw [suffixCons,statements] at room
+    have grows := growsOpt (sp := x.sp) (o := ann)
+      (f := fun y => BodyLimits.Occurrence.visit i (.ty y)) fun _ => growsVisit
+    have pair := Cost.seq grows (slot.cost i)
+    obtain ⟨front,back⟩ := room.split (Cost.seq growsVisit pair) growsSuffix
+    obtain ⟨ty,rhs⟩ := (front.split growsVisit pair).2.split grows (slot.cost i)
+    have ok : Good (focus m x.sp) ann := fun _ mem =>
+      child.ty (d := i) fun _ => (ty.none grows).opt _ mem
+    have pre := (optMap ok (fun te good => (Slots.step d).tyAt te good) h read).1
+    obtain ⟨saved,snap⟩ := slot.keep pre onChild rhs expr
+    exact ⟨afterValues rest (back.none growsSuffix)
+      ((Slots.step d).letPatternAt _ _ _ saved pat).1,snap⟩
+  | later head pos ih =>
+    obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
+    rw [head] at first
+    cases first
+    rw [suffixCons] at room
+    obtain ⟨front,back⟩ := room.split growsStmt (pos.cost slot i)
+    exact ih slot (afterBinding head (front.none growsStmt) h) back rest onChild
+
 end NamedBlocks
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
