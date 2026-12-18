@@ -585,6 +585,11 @@ then an empty and a nonempty set, in both orders.
 The left set in a subset test translates under the binding for the
 right set. The two generated variable reads follow from distinct names.
 The gate checks integer, fixed-width and set ordering in both directions.
+`Binary.rhsDirect` covers subtraction, union, intersection and append
+without a repeated left operator. `initialTerms` separates collection
+expectations from inferred pairs. `typedResult` recovers the input layout
+from the checked result even when the checker normalizes sibling types.
+The gate evaluates inferred operations and annotated empty collections.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

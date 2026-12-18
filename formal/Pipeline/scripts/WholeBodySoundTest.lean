@@ -474,6 +474,46 @@ destination takes two steps, then the conversion and receiver one each. -/
         throw <| IO.userError "ordering reversed its operands"
   IO.println "Checked integer, bit-vector and subset ordering in both directions"
 
+private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val) : IO Unit := do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let .ok (v,st) := (Check.exprAt 32 e w).run start
+    | throw <| IO.userError "typed binary failed to check"
+  let c := Cx.forCall st 0 "test" "test"
+  let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+  let .ok () := BodyLimits.Failure.visit 1000 a 16 (.value e)
+    | throw <| IO.userError "typed binary scan failed"
+  let .ok term := tr 16 .empty (fun _ => none) c e
+    | throw <| IO.userError "typed binary failed to translate"
+  unless some term.ty == Front.lay st Front.layDepth v.ty do
+    throw <| IO.userError "typed binary lost its checked layout"
+  let .ok value := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+    | throw <| IO.userError "typed binary failed to evaluate"
+  let agrees := match value,result with
+    | .set xs,.set ys => xs.length == ys.length && ys.all xs.contains
+    | _,_ => value == result
+  unless agrees do
+    throw <| IO.userError s!"expected {repr result}, got {repr value}"
+
+#eval show IO Unit from do
+  let five : SExpr := .mk (.int 5) ⟨201,202⟩
+  let three : SExpr := .mk (.int 3) ⟨208,209⟩
+  let narrow : SExpr := .mk (.bitVec "5i8") ⟨201,204⟩
+  let binary := fun op l r => _root_.Surface.Expr.mk (.binary op l r) ⟨199,212⟩
+  checkTyped (binary .sub five three) none (.int 2)
+  for (op,n) in [(_root_.Surface.BinaryOp.sub,2),(.union,7),(.intersect,1)] do
+    checkTyped (binary op narrow three) none (.bv .signed .w8 (BitVec.ofNat 8 n))
+    let l : SExpr := .mk (.set [five]) ⟨200,203⟩
+    let r : SExpr := .mk (.set [three]) ⟨207,210⟩
+    let expected : List TypedTLA.Val := if op == .sub then [.int 5] else if op == .union then [.int 5,.int 3] else []
+    checkTyped (binary op l r) none (.set expected)
+    checkTyped (binary op (.mk (.set []) l.sp) (.mk (.set []) r.sp)) (some (.set .int)) (.set [])
+  checkTyped (binary .concat (.mk (.seq [five]) ⟨200,203⟩) (.mk (.seq [three]) ⟨207,210⟩))
+    none (.seq [.int 5,.int 3])
+  checkTyped (binary .concat (.mk (.seq []) ⟨200,203⟩) (.mk (.seq []) ⟨207,210⟩))
+    (some (.seq .int)) (.seq [])
+  IO.println "Checked subtraction, bitwise operations, set operations and sequence append"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -498,6 +538,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.logicalChain, ``BodyStmt.Binary.arithmeticChain, ``BodyStmt.Binary.rhsChain,
   ``BodyStmt.Binary.siblings, ``BodyStmt.Binary.innerRead, ``BodyStmt.Binary.siblingTerms, ``BodyStmt.Binary.rhsEquality,
   ``BodyStmt.Binary.orderRun, ``BodyStmt.Binary.orderTerms, ``BodyStmt.Binary.rhsOrder,
+  ``BodyStmt.Binary.typedResult, ``BodyStmt.Binary.typedTerms, ``BodyStmt.Binary.initialTerms, ``BodyStmt.Binary.rhsDirect,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
