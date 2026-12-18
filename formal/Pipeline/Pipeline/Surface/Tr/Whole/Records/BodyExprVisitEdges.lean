@@ -156,5 +156,142 @@ theorem minus (selected : roots st = .ok rs)
     rw [show n-2 = n-1-1 by omega]
     exact regular (expected (n-1) x ok) off
 
+section Blocks
+open BodyLimits.Failure (suffix)
+
+private theorem nameHead {q : ScanCx} {ann : Option _root_.Surface.TypeExpr} {x : Ident} {p r ss tail}
+    (ok : suffix d q n false (.let_ (.mk (.path ⟨[x],p⟩) r) ann e s :: ss) tail = .ok ()) :
+    (∃ w, Option.Rel (fun te t => PlainReplay q te e t) ann w ∧
+      Failure.rhs d q (n-2) w e = .ok ()) ∧ suffix d q (n-1) false ss tail = .ok () := by
+  rcases Failure.bindingCases q false (.mk (.path ⟨[x],p⟩) r) ann e with
+    ⟨eligible,w,accepted⟩ | ⟨_,_,_,why,_⟩
+  · rw [Failure.operandsRun eligible accepted] at ok
+    obtain ⟨_,head,rest⟩ := splitRun ok
+    refine ⟨⟨w,?_,?_⟩,rest⟩
+    · cases accepted with
+      | none => exact .none
+      | some h =>
+        obtain ⟨⟨_,_,_,_,read⟩,_⟩ := h
+        exact .some read
+    · simp only [Failure.operands,Failure.ordinary,Bool.false_eq_true,↓reduceIte] at head
+      obtain ⟨_,pass,_⟩ := splitRun head
+      rwa [show n-2 = n-1-1 by omega]
+  exact False.elim (why.rejects ok)
+
+private theorem destinationVisit {t σ}
+    (nat : mentionsNat t = true) (layout : Front.lay c.st Front.layDepth t = some σ)
+    (read : RecordedLayout c e.sp σ) (ok : AtTypeScan d c (n-1) e) :
+    VisitScan c (n-2) e := by
+  have off : Failure.immediate c e = false := by
+    obtain ⟨raw,slot,lay⟩ := Option.bind_eq_some_iff.mp read
+    unfold Failure.immediate typed
+    rw [slot]
+    split <;> first | rfl | skip
+    all_goals
+      obtain ⟨sg,width,eq⟩ := bitsLayout lay (Option.some.inj (by assumption))
+      exact False.elim ((Destination.natLayout nat layout sg width).1 eq)
+  rw [show n-2 = n-1-1 by omega]
+  exact regular ok off
+
+private theorem nameRhs {q : ScanCx} {ann w extra}
+    (same : scanCx q = scanCx c)
+    (job : ∀ k x, Failure.visit d q k (.value x) = .ok () → Scanned d q k (.value x))
+    (expected : ∀ k x, Failure.expected d q k x = .ok () → AtTypeScan d q k x)
+    (route : NameRoute c e ann extra)
+    (fit : Option.Rel (fun te t => PlainReplay q te e t) ann w)
+    (ok : Failure.rhs d q n w e = .ok ()) : VisitScan c (n-extra) e := by
+  have transport {te t} (h : PlainReplay q te e t) : PlainReplay c te e t := by
+    change PlainReplay (scanCx q) te e t at h
+    rw [same] at h
+    exact h
+  cases route with
+  | direct direct =>
+    apply move same.symm
+    cases fit with
+    | none => exact .value (job _ _ ok)
+    | some hit =>
+      simp only [Failure.rhs,direct _ _ rfl (transport hit),Bool.false_eq_true,↓reduceIte] at ok
+      exact .value (job _ _ ok)
+  | destination hit nat layout read =>
+    cases fit with
+    | some replay =>
+      have eq := transport replay
+      unfold PlainReplay at eq hit
+      cases Option.some.inj (eq.symm.trans hit)
+      simp only [Failure.rhs,nat,↓reduceIte] at ok
+      have pass := canonicalExpected.mpr (expected _ _ (BodyRecords.destinationExpected ok))
+      rw [same] at pass
+      exact destinationVisit nat layout read (canonicalExpected.mp pass)
+
+/-- The scanner stays at the enclosing caller while each named binding
+extends the translation context. The checker positions determine which
+suffix to project, including the two steps paid by a Nat destination. -/
+theorem names {ss tail cx t k p} (pos : NameVisit i tail w c b ss n cx a e t k)
+    (scan : Scanned d c n (.block false (.mk ss tail p))) : VisitScan cx k e := by
+  obtain ⟨q,same,job,expected,rhs⟩ := BodyRecords.contextOf c
+  have body := (job _ _ _).mpr scan
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    obtain ⟨_,paid,rest⟩ := splitRun body
+    change suffix d q n false ss tail = .ok () at rest
+    have caller : scanCx q = scanCx c := by rw [same]
+    have values (k x) (h : Failure.visit d q k (.value x) = .ok ()) :
+        Scanned d q k (.value x) := by rw [same]; exact (job _ _ _).mp h
+    have args (k x) (h : Failure.expected d q k x = .ok ()) : AtTypeScan d q k x := by
+      rw [same]; exact (expected _ _ _).mp h
+    clear paid body scan same job expected rhs
+    induction pos with
+    | tailValue =>
+      rw [Failure.empty] at rest
+      exact move caller.symm (.value (values _ _ rest))
+    | rhs route _ =>
+      obtain ⟨⟨_,fit,ok⟩,_⟩ := nameHead rest
+      exact nameRhs caller values args route fit ok
+    | later _ _ ih =>
+      obtain ⟨_,next⟩ := nameHead rest
+      exact ih next caller
+
+end Blocks
+
+private theorem blockScan {p ss tail} (seen : VisitScan c n (.mk (.block (.mk ss tail p)) s))
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ j, Scanned j c (n-1) (.block false (.mk ss tail p)) := by
+  obtain ⟨j,scan⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨_,_,flow⟩ := splitRun scan
+  obtain ⟨_,_,arg⟩ := splitRun flow
+  change Scanned j c (n - Failure.charge c s - 1) (.block false (.mk ss tail p)) at arg
+  rw [show Failure.charge c s = 0 by simp [Failure.charge,plain],Nat.sub_zero] at arg
+  exact ⟨_,arg⟩
+
+theorem blockChild {p ss tail cx t k}
+    (seen : VisitScan c (n+1) (.mk (.block (.mk ss tail p)) s))
+    (plain : c.wantAtRec c.unit s = none)
+    (pos : NameVisit i tail w c a ss n cx z e t k) : VisitScan cx k e := by
+  obtain ⟨_,scan⟩ := blockScan seen plain
+  exact names pos scan
+
+theorem ifThen {test p ss tail other cx t k}
+    (seen : VisitScan c (n+1) (.mk (.if_ test (.mk ss tail p) (some other)) s))
+    (plain : c.wantAtRec c.unit s = none)
+    (pos : NameVisit i tail w c a ss (n-1) cx z e t k) : VisitScan cx k e := by
+  obtain ⟨_,ok⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨_,eq,br⟩ := ScanTrace.valueBranches ok
+  cases eq
+  exact names pos (br plain).branch
+
+theorem ifElseTail {test yes tail p q}
+    (seen : VisitScan c (n+1)
+      (.mk (.if_ test yes (some (.mk (.block (.mk [] tail p)) q))) s))
+    (plain : c.wantAtRec c.unit s = none) (wrapper : c.wantAtRec c.unit q = none) :
+    VisitScan c (n-3) tail := by
+  obtain ⟨_,ok⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨_,eq,br⟩ := ScanTrace.valueBranches ok
+  cases eq
+  have pass := regular (br plain).tail (by unfold Failure.immediate; split <;> first | rfl | contradiction)
+  obtain ⟨_,scan⟩ := blockScan pass wrapper
+  rw [show n-3 = n-1-1-1 by omega]
+  exact names (i := 0) (w := none) (b := c.st) .tailValue scan
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
