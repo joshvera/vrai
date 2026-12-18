@@ -244,14 +244,54 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
         rcases bypass with eq | ⟨_,eq,off⟩ <;>
           simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
 
-/-- Literal Boolean definitions closed under any number of negations.
-Each operand has its own checked recording and expected-type budget. -/
-inductive BooleanDefinition : SExpr → Prop where
-  | literal {s flag} : BooleanDefinition (.mk (.bool flag) s)
-  | invert {s x} : BooleanDefinition x → BooleanDefinition (.mk (.unary .not x) s)
+/-- A fixed-width integer may be consumed by the expected-type
+shortcut or visited as a value. Either scan validates the magnitude. -/
+theorem ImmediateDefinition.term (literal : BodyExpr.BVLiteral σ e)
+    (numeric : BodyExpr.NumericRead q e.sp σ)
+    (pass : expected depth q (n+1) e = .ok ()) :
+    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
+  rw [BodyLimits.Failure.expectedSucc] at pass
+  have check : BodyLimits.literalCheck q e.sp e.k = .ok () := by
+    split at pass
+    · exact (BodyLimits.splitRun pass).choose_spec.2
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have leaf : BodyLimits.Failure.Leaf e.k none := by
+        cases literal
+        · exact .integer
+        · exact .negative
+      obtain ⟨clean,room⟩ := BodyLimits.Failure.valueSite pass
+      rw [BodyLimits.Failure.leafRun (d := depth) (e := e) leaf clean room] at pass
+      exact pass
+  have valid : BodyLimits.validLiteral q e.sp e.k = true := by
+    cases ok : BodyLimits.validLiteral q e.sp e.k with
+    | false => rw [BodyLimits.literalCheck,ok] at check; contradiction
+    | true => rfl
+  apply literal.argument
+  unfold BodyExpr.NumericRead at numeric
+  cases literal <;> simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,
+    Expr.k,numeric,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid <;> exact valid
+
+/-- The grammar of scalar constant definitions with unary operators.
+The checker determines the layout at each operand. -/
+inductive ScalarDefinition : SExpr → Prop where
+  | literal {s flag} : ScalarDefinition (.mk (.bool flag) s)
+  | integer {s i} : ScalarDefinition (.mk (.int i) s)
+  | digits {s text} : ScalarDefinition (.mk (.bitVec text) s)
+  | invert {s x} : ScalarDefinition x → ScalarDefinition (.mk (.unary .not x) s)
+  | minus {s x} : ScalarDefinition x → ScalarDefinition (.mk (.unary .neg x) s)
+
+private theorem operandBudget {j outer}
+    (same : q.toCx = scanCx { c with met := outer })
+    (enough : n - BodyLimits.Failure.charge c s ≤ j) :
+    BodyLayout.valueBudget q n s ≤ j-1 := by
+  unfold BodyLayout.valueBudget
+  rw [same]
+  exact Nat.sub_le_sub_right enough 1
 
 open BodyLayout ValueOperands in
-theorem BooleanDefinition.term {z v w outer} (form : BooleanDefinition e)
+theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
     (same : q.toCx = scanCx { c with met := outer })
@@ -269,19 +309,91 @@ theorem BooleanDefinition.term {z v w outer} (form : BooleanDefinition e)
       have keep := root.1
       rw [same] at keep
       exact keep)
-    have target := root.2 (σ := σ) (expectedSite pass) (by
-      rw [same]
-      exact Option.bind_eq_some_iff.mpr ⟨src,read,(BodyExpr.compatibleLayout ok).trans layout⟩)
-    rw [same] at target
+    have numeric : BodyExpr.NumericRead c _ σ :=
+      Option.bind_eq_some_iff.mpr ⟨src,read,(BodyExpr.compatibleLayout ok).trans layout⟩
+    have scanRead := root.2 (σ := σ) (expectedSite pass)
+    rw [same] at scanRead
+    have target := scanRead numeric
+    have slots : RhsSlots c b z _ := fun _ {_ _} child => by
+      have keep := (sites child).1
+      rw [same] at keep
+      exact keep
   case literal.succ s flag n _ =>
     have direct := DirectDefinition.boolean (c := c) (s := s) (flag := flag)
     have source := direct.source run read ok
     have eq : σ = .bool := Option.some.inj (layout.symm.trans (resultLayout read ok source))
     subst σ
-    exact direct.term run active (fun _ {_ _} child => by
-      have keep := (sites child).1
-      rw [same] at keep
-      exact keep) ok same read pass target
+    exact direct.term run active slots ok same read pass target
+  case integer.succ pos value n _ =>
+    obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    have intrinsic := trace.intrinsicLayout.trans layout
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      rcases BodyExpr.intRun body with ty | ⟨_,_,ty,_⟩
+      · rw [ty] at intrinsic
+        cases intrinsic
+        exact (DirectDefinition.integer numeric).term run active slots ok same read pass target
+      obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout intrinsic ty
+      exact ImmediateDefinition.term .pos (by rw [same]; exact numeric) pass
+  case digits.succ pos text n _ =>
+    obtain ⟨i,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨_,_,ty⟩ := BodyExpr.bitRun body
+      obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout (trace.intrinsicLayout.trans layout) ty
+      exact (DirectDefinition.suffixed numeric).term run active slots ok same read pass target
+  case minus.succ pos x form ih n _ =>
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    have intrinsic := trace.intrinsicLayout.trans layout
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨shape,arg⟩ := BodyExpr.negativeLayout (BodyExpr.negativeRun body) intrinsic
+      by_cases literal : ∃ j, x.k = .int j
+      · obtain ⟨k,p⟩ := x
+        obtain ⟨j,h⟩ := literal
+        cases h
+        rcases shape with rfl | ⟨_,_,rfl⟩
+        · exact (DirectDefinition.negative numeric).term run active slots ok same read pass target
+        exact ImmediateDefinition.term .neg (by rw [same]; exact numeric) pass
+      have ordinary := not_exists.mp literal
+      obtain ⟨_,u,child,input⟩ := arg ordinary
+      by_cases fixed : ∃ text, x.k = .bitVec text
+      · obtain ⟨k,p⟩ := x
+        obtain ⟨text,h⟩ := fixed
+        cases h
+        obtain ⟨_,_,_,_,digitsTrace⟩ := BodyExpr.traceExpr child
+        obtain ⟨_,_,rfl⟩ := digitsTrace.bitLayout input
+        exact (DirectDefinition.minusSuffix numeric).term run active slots ok same read pass target
+      have unsuffixed := not_exists.mp fixed
+      obtain rfl := minusOperandRun ordinary body child
+      have sub : DefinitionSites q b u x := DefinitionSites.unary sites run body
+      have regular : BodyLimits.Failure.immediate q (.mk (.unary .neg x) pos) = false := by
+        obtain ⟨k,p⟩ := x
+        simp only [BodyLimits.Failure.immediate,Expr.k]
+        split <;> first | rfl | contradiction | (rename_i bad; cases bad; exact (ordinary _ rfl).elim)
+      rw [BodyLimits.Failure.expectedSucc,regular] at pass
+      cases depth with
+      | zero => contradiction
+      | succ depth =>
+        have next := minusScan (depth := depth) pass ordinary unsuffixed
+        have room := (BodyLimits.Failure.valueSite pass).2
+        rw [same] at room
+        change BodyLimits.Failure.charge c pos < n at room
+        apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m enough _ skip
+        change n - BodyLimits.Failure.charge c pos ≤ j at enough
+        obtain ⟨_,term⟩ := ih (c := { c with met := m }) child sub same next input
+        have bound := operandBudget (c := c) same enough
+        rw [show j = j-1+1 by omega]
+        exact computedMinus (c := c) (mark := m) skip ordinary unsuffixed numeric shape
+          (Fuel.atType bound term)
   case invert.succ pos x form ih n _ =>
     rw [BodyLimits.Failure.expectedSucc,show BodyLimits.Failure.immediate q
       (.mk (.unary .not x) pos) = false by
@@ -323,11 +435,7 @@ theorem BooleanDefinition.term {z v w outer} (form : BooleanDefinition e)
         change n - BodyLimits.Failure.charge c pos ≤ j at enough
         let a := { c with met := m }
         obtain ⟨_,term⟩ := ih (c := a) (σ := .bool) child sub same next (by rw [input]; rfl)
-        have bound : valueBudget q n pos ≤ j-1 := by
-          unfold valueBudget
-          rw [same]
-          change n - BodyLimits.Failure.charge c pos - 1 ≤ j-1
-          omega
+        have bound := operandBudget (c := c) same enough
         have operand := Fuel.atType bound term
         have bypass : a.wantAtRec a.unit pos = none ∨
             ∃ dst, a.wantAtRec a.unit pos = some dst ∧
@@ -369,43 +477,6 @@ theorem definitionEmpty {w z v}
       cases empty
       exact (BodyExpr.setReady value (fun _ _ _ nonempty => (nonempty rfl).elim)).2
     exact (BodyExpr.readyOfValue (e := .mk kind s) isSet value).2
-
-/-- The expected-type visit can consume the last unit of fuel on
-a fixed-width literal. Both the positive operand and signed result
-must fit, including the minimum signed value. -/
-def ImmediateDefinition (a : ScanCx) (value : SExpr) (τ : Ty) : Prop :=
-  BodyLimits.Failure.immediate a value = true ∧ BodyExpr.NumericRead a value.sp τ
-
-theorem ImmediateDefinition.term (direct : ImmediateDefinition q e σ)
-    (pass : expected depth q (n+1) e = .ok ()) :
-    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
-  obtain ⟨hit,numeric⟩ := direct
-  rw [BodyLimits.Failure.expectedSucc,ite_eq_left hit] at pass
-  obtain ⟨_,_,check⟩ := BodyLimits.splitRun pass
-  have valid : BodyLimits.validLiteral q e.sp e.k = true := by
-    change BodyLimits.literalCheck q e.sp e.k = .ok () at check
-    cases ok : BodyLimits.validLiteral q e.sp e.k with
-    | false => rw [BodyLimits.literalCheck,ok] at check; contradiction
-    | true => rfl
-  obtain ⟨t,read,layout⟩ := Option.bind_eq_some_iff.mp numeric
-  have bits : ∃ signed width, t = .bv signed width := by
-    unfold BodyLimits.Failure.immediate at hit
-    split at hit
-    · rename_i site _
-      exact ⟨_,_,Option.some.inj (read.symm.trans site)⟩
-    · rename_i site _
-      exact ⟨_,_,Option.some.inj (read.symm.trans site)⟩
-    · contradiction
-  obtain ⟨_,_,ty⟩ := bits
-  obtain ⟨sign,width,rfl⟩ := BodyExpr.bitsLayout layout ty
-  obtain ⟨kind,sp⟩ := e
-  have lit : BodyExpr.BVLiteral (.bv sign width) (.mk kind sp) := by
-    simp only [BodyLimits.Failure.immediate,Expr.k] at hit
-    split at hit <;> first | contradiction | exact .pos | exact .neg
-  apply lit.argument
-  unfold BodyExpr.NumericRead at numeric
-  cases lit <;> simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,
-    Expr.k,numeric,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid <;> exact valid
 
 section
 open BodyLayout BodyLayout.ConstantRows BodyLayout.PathVisit
@@ -775,9 +846,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     n = k+2 → BodyLayout.ValueRecording (home q key item) value →
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
-    ¬ ImmediateDefinition (home q key item) value σ →
-    ¬ BooleanDefinition value →
-    ¬ DirectDefinition own value σ →
+    ¬ ScalarDefinition value →
     ¬ EmptyRhs value.k →
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
@@ -823,20 +892,12 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
         (BodyLayout.ConstantRows.entering assignment.before item) assignment.after value :=
       definitionSites (c := scanCx { own with met := c.met }) assignment selected assigned caller state owner rfl
     have target := (sites (.here assignment.run)).2 (σ := σ) site
-    by_cases bits : ImmediateDefinition (home q key item) value σ
-    · exact bits.term pass
     have active := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
     have numeric := assignmentLayout (c := own) assignment state read ok cached
-    by_cases boolean : BooleanDefinition value
+    by_cases scalar : ScalarDefinition value
     · rw [← eq] at sites
-      exact boolean.term (d := checkDepth) (c := own) assignment.run
+      exact scalar.term (d := checkDepth) (c := own) assignment.run
         (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
-    by_cases direct : DirectDefinition own value σ
-    · have slots : RhsSlots own (BodyLayout.ConstantRows.entering assignment.before item)
-          assignment.after value :=
-        fun _ {_ _} child => (sites child).1
-      exact direct.term (d := checkDepth) assignment.run (active.record.symm.trans assignment.active)
-        slots ok eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
     by_cases empty : EmptyRhs value.k
     · exact definitionEmpty (c := own) (d := checkDepth) empty numeric assignment.run
         ok read eq pass (target numeric)
@@ -849,7 +910,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass bits boolean direct empty member
+      work same hit free found assigned slot layout length record pass scalar empty member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested (noTerminalPath (c := base) numeric member nested)

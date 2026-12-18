@@ -1505,10 +1505,13 @@ surviving source type. `definitionDest` handles scalar and nested Nat
 checks. `DirectDefinition.source` recovers the Boolean layout from the
 assignment check. `DirectDefinition.term` handles ordinary scalar reads
 with or without a conversion marker.
-`BooleanDefinition.term` handles a literal under any number of
-Boolean negations. `DefinitionSites.unary` carries the child's
-recording through its parent. At each step the scanner excludes
-bit-vector negation and pays for the operand's expected type.
+
+`ScalarDefinition.term` handles checked chains of unary operators
+over Boolean, integer and suffixed bit-vector literals. This leaves
+a single syntax exclusion in `DefinitionWork`. `DefinitionSites.unary`
+carries each checked operand's recording through its parent. For
+logical negation the scanner rules out the bit-vector case and pays
+for the operand's expected type.
 The match controls return false for `!true` at eight fuel and true
 for `!!true` at ten. Both the scanner and translator exhaust at
 one less in each case.
@@ -1528,6 +1531,15 @@ For `-5i8`, the checker records the operand separately.
 in assignments and in ordinary let initializers. In the constant match
 control the translator folds the sign at six fuel. The scanner needs
 seven to visit the digits, where it rejects `__i8`.
+
+For a computed operand, `minusOperandRun` identifies the child's
+exit state. `computedMinus` uses the same numeric layout at the sign
+and the operand for both constant assignments and let initializers.
+The Int controls return 128 for `-(-128)` at eight fuel and −128 for
+`-(-(-128))` at ten. For `-(-5i8)` the translator returns the signed
+byte 5 at eight fuel. The scanner needs nine and still rejects `__i8`
+at the inner digit span. These checks concern translation and the
+listed evaluations. They make no claim about overflow equivalence.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `definitionEmpty`
