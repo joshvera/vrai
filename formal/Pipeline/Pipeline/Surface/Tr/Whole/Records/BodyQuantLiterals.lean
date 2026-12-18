@@ -542,15 +542,16 @@ private theorem pairsSafe (d : Nat) (pairs : List (SExpr × SExpr)) (a : PairHis
   exact BodyHistory.Pass.ret
 
 def EntryInput {kt vt : Ty} (l k : Nat) (c : Cx) (acc : Tm Φ Γ (.map kt vt))
-    (key : Tm Φ Γ kt) (x : SExpr) (z : St) (pending : Prop := True) : Prop :=
-  if (entryChoice acc key).val then ArgumentInput l k Φ Γ c c vt x z pending
-  else ArgumentInput l k Φ (Γ.extend (c.temp "entry") (.pair (.map kt vt) kt)) c c.deeper vt x z pending
+    (key : Tm Φ Γ kt) (x : SExpr) (z : St) (pending : Prop := True) (scanCx : Cx := c) : Prop :=
+  if (entryChoice acc key).val then ArgumentInput l k Φ Γ scanCx c vt x z pending
+  else ArgumentInput l k Φ (Γ.extend (c.temp "entry") (.pair (.map kt vt) kt)) scanCx c.deeper vt x z pending
 
-theorem LiteralOperand.entry {k : Nat} {kt vt : Ty} {x : SExpr}
+private theorem LiteralOperand.entryInCaller {c : Cx} {k : Nat} {kt vt : Ty} {x : SExpr}
     {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt}
     (op : LiteralOperand d l k cx before x w v after vt)
-    (child : ¬ BodyExpr.BVLiteral vt x → EntryInput l k cx acc key x after) :
-    EntryValue k cx acc key x := by
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (child : ¬ BodyExpr.BVLiteral vt x → EntryInput l k c acc key x after True cx) :
+    EntryValue k c acc key x := by
   by_cases lit : BodyExpr.BVLiteral vt x
   · cases k with
     | zero => have := op.scan; contradiction
@@ -560,9 +561,16 @@ theorem LiteralOperand.entry {k : Nat} {kt vt : Ty} {x : SExpr}
     unfold EntryValue
     split
     · rw [ite_eq_left (by assumption)] at child
-      exact op.argument (.inl rfl) lit child
+      exact op.inCaller scope lit child
     · rw [ite_eq_right (by assumption)] at child
-      exact op.argument (.inr rfl) lit child
+      exact op.inCaller scope lit child
+
+theorem LiteralOperand.entry {k : Nat} {kt vt : Ty} {x : SExpr}
+    {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt}
+    (op : LiteralOperand d l k cx before x w v after vt)
+    (child : ¬ BodyExpr.BVLiteral vt x → EntryInput l k cx acc key x after) :
+    EntryValue k cx acc key x := by
+  exact op.entryInCaller rfl child
 
 /-- Match each checker prefix to the same translated prefix. The
 value induction sees only the branch selected by the actual key.
@@ -570,19 +578,56 @@ A committed parent discharges the operand writes when the remaining
 history condition is false. -/
 def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     (before after : St) (pairs : List (SExpr × SExpr)) (w : Option Check.Ty) (raw : V)
-    (pending : Prop := True) : Prop :=
+    (pending : Prop := True) (scanCx : Cx := cx) : Prop :=
   ∀ a b σ ξ r, raw.ty = .map a b →
     Front.lay st Front.layDepth a = some σ → Front.lay st Front.layDepth b = some ξ →
     (pairLoop d pairs (firstPair w)).run before = .ok (r,after) →
     ∀ i x y pre rest h s k m v u, pairs = pre ++ (x,y)::rest → pre.length = i →
       (pairLoop d pre (firstPair w)).run before = .ok (h,s) →
-      LiteralOperand d l (n-1-i) cx s x h.1 k m σ →
-      LiteralOperand d l (n-1-i) cx m y h.2.1 v u ξ →
+      LiteralOperand d l (n-1-i) scanCx s x h.1 k m σ →
+      LiteralOperand d l (n-1-i) scanCx m y h.2.1 v u ξ →
       (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) →
-      (¬ BodyExpr.BVLiteral σ x → ArgumentInput l (n-1-i) Φ Γ cx cx σ x m pending) ∧
+      (¬ BodyExpr.BVLiteral σ x → ArgumentInput l (n-1-i) Φ Γ scanCx cx σ x m pending) ∧
       ∀ acc key, trEntries n Φ Γ cx σ ξ pre (Tm.mapEmpty σ ξ) = .ok acc →
         trAt (n-1-i) Φ Γ cx σ x = .ok key → ¬ BodyExpr.BVLiteral ξ y →
-        EntryInput l (n-1-i) cx acc key y u pending
+        EntryInput l (n-1-i) cx acc key y u pending scanCx
+
+private theorem mapAtTrace {c : Cx}
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (visit : BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) w raw after v z)
+    (active : before.record = true) (finalState : cx.st = st)
+    (target : Front.lay st Front.layDepth v.ty = some τ)
+    (plain : cx.wantAtRec cx.unit sp = none) (read : c.tyAt sp = .ok τ)
+    (scan : Scanned (l+1) cx (n+1) (.value (.mk (.map pairs) sp)))
+    (children : MapChildren st d l n Φ Γ c before after pairs w raw True cx) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.map pairs) sp) τ := by
+  have clear : c.wantAtRec c.unit sp = none := by
+    change (BodyStmt.caller c).wantAtRec (BodyStmt.caller c).unit sp = none
+    rw [scope]
+    exact plain
+  obtain ⟨a,b,r,kind,loop⟩ := mapPairsRun visit.body
+  obtain ⟨keys,vals⟩ := mapResultLayout visit.body loop kind st Front.layDepth
+  have layout := visit.intrinsicLayout.trans target
+  rw [kind] at layout
+  obtain ⟨σ,ξ,rfl,kl,vl⟩ := mapLayout layout
+  obtain ⟨enough,each⟩ := mapVisits plain scan
+  apply mapLiteral clear read enough
+  intro pre x y rest acc eq translated
+  have hit : pairs[pre.length]? = some (x,y) := by simp [eq]
+  obtain ⟨key,value⟩ := each pre.length x y hit
+  specialize children a b σ ξ r kind kl vl loop
+  rw [eq] at loop
+  obtain ⟨h,s,k,m,v,u,prior,left,right,last⟩ := pairVisit pre rest loop
+  obtain ⟨kt,vt⟩ := pairLayouts left right last st Front.layDepth
+  have recKey := ((pairsSafe _ _ _).run (b := true) prior).record.trans active
+  have recVal := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) left).record.trans recKey
+  have ko : LiteralOperand d l (n-1-pre.length) cx s x h.1 k m σ :=
+    ⟨left,recKey,by rw [finalState]; exact kt.trans (keys.trans kl),key⟩
+  have vo : LiteralOperand d l (n-1-pre.length) cx m y h.2.1 v u ξ :=
+    ⟨right,recVal,by rw [finalState]; exact vt.trans (vals.trans vl),value⟩
+  obtain ⟨lhs,rhs⟩ := children pre.length x y pre rest h s k m v u eq rfl prior ko vo last
+  obtain ⟨a,found⟩ := ko.atCaller scope lhs
+  exact ⟨a,found,vo.entryInCaller scope (rhs acc a translated found)⟩
 
 theorem scannedMapLiteral
     (here : BodyExpr.ExprReached rs (d+1) before (.mk (.map pairs) sp) w raw after v z
@@ -592,30 +637,26 @@ theorem scannedMapLiteral
     (scan : Scanned (l+1) cx (n+1) (.value (.mk (.map pairs) sp)))
     (children : MapChildren st d l n Φ Γ cx before after pairs w raw) :
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.map pairs) sp) τ := by
-  have read := reachedLayout here keep
-  obtain ⟨a,b,r,kind,loop⟩ := mapPairsRun here.body
-  obtain ⟨keys,vals⟩ := mapResultLayout here.body loop kind st Front.layDepth
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
-  rw [kind] at layout
-  obtain ⟨σ,ξ,rfl,kl,vl⟩ := mapLayout layout
-  obtain ⟨enough,each⟩ := mapVisits plain scan
-  apply mapLiteral plain read enough
-  intro pre x y rest acc eq translated
-  have hit : pairs[pre.length]? = some (x,y) := by simp [eq]
-  obtain ⟨key,value⟩ := each pre.length x y hit
-  specialize children a b σ ξ r kind kl vl loop
-  rw [eq] at loop
-  obtain ⟨h,s,k,m,v,u,prior,left,right,last⟩ := pairVisit pre rest loop
-  obtain ⟨kt,vt⟩ := pairLayouts left right last st Front.layDepth
-  have recKey := ((pairsSafe _ _ _).run (b := true) prior).record.trans here.recording
-  have recVal := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) left).record.trans recKey
-  have ko : LiteralOperand d l (n-1-pre.length) cx s x h.1 k m σ :=
-    ⟨left,recKey,by rw [here.finalState]; exact kt.trans (keys.trans kl),key⟩
-  have vo : LiteralOperand d l (n-1-pre.length) cx m y h.2.1 v u ξ :=
-    ⟨right,recVal,by rw [here.finalState]; exact vt.trans (vals.trans vl),value⟩
-  obtain ⟨lhs,rhs⟩ := children pre.length x y pre rest h s k m v u eq rfl prior ko vo last
-  obtain ⟨a,found⟩ := probeArgument key (fun h => ko.argument (.inl rfl) h (lhs h))
-  exact ⟨a,found,vo.entry (rhs acc a translated found)⟩
+  exact mapAtTrace rfl here.toTrace here.recording here.finalState here.layout plain
+    (reachedLayout here keep) scan children
+
+/-- The operand's scanner budget belongs to the original caller.
+Each nested entry starts from the actual translated prefix in the
+current environment and uses the key to select its value branch. -/
+theorem LiteralOperand.mapChild {c : Cx}
+    (op : LiteralOperand (d+3) (l+1) (n+2) cx before (.mk (.map pairs) sp) w v z τ)
+    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (children : ∀ raw after, BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) w raw after v z →
+      MapChildren cx.st d l n Φ Γ c before after pairs w raw True cx) :
+    ChildValue (n+1) Φ Γ c τ (.mk (.map pairs) sp) := by
+  obtain ⟨i,r,m,depth,visit⟩ := BodyExpr.traceExpr op.checked
+  have same : i = d+1 := by omega
+  subst i
+  have scan := op.value (by intro direct; cases direct) (fun _ => keep)
+  exact ChildValue.ofReady (mapAtTrace scope visit op.recording rfl op.layout plain
+    (op.read scope keep) scan (children r m visit))
 
 theorem nonemptySetRun (items : xs ≠ [])
     (run : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) w).run before = .ok (raw,after)) :

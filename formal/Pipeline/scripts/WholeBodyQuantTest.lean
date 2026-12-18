@@ -332,6 +332,43 @@ theorem booleanSetEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
   · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
     exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren (c := c.deeper) items
 
+/-- A nested map of Boolean pairs needs no recursive translation
+hypothesis even if both levels select the guarded branch. The inner
+entries still use the original scanner's budgets. -/
+theorem booleanMapEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : Ty}
+    {b z : Check.St} {v : Check.V} {w : Option Check.Ty} {pairs : List (SExpr × SExpr)} {sp : Span}
+    (acc : Tm Φ Γ (.map kt vt)) (key : Tm Φ Γ kt)
+    (op : LiteralOperand (d+3) (l+1) (n+2) c b (.mk (.map pairs) sp) w v z vt)
+    (plain : c.wantAtRec c.unit sp = none) (keep : BodyStmt.TypeWrite.Survives c z sp)
+    (items : ∀ p ∈ pairs, (∃ q, p.1.k = .bool q) ∧ c.wantAtRec c.unit p.1.sp = none ∧
+      (∃ r, p.2.k = .bool r) ∧ c.wantAtRec c.unit p.2.sp = none) :
+    EntryValue (n+2) c acc key (.mk (.map pairs) sp) := by
+  have inner {Δ : TyEnv} {target : Cx} (same : BodyStmt.caller target = BodyStmt.caller c) :
+      ChildValue (n+1) Φ Δ target vt (.mk (.map pairs) sp) := by
+    apply op.mapChild same plain keep
+    intro raw after trace a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
+    obtain ⟨⟨q,kx⟩,px,⟨j,ky⟩,py⟩ := items (x,y) (by simp [eq])
+    have read (pos : Span) : target.wantAtRec target.unit pos = c.wantAtRec c.unit pos := by
+      change (BodyStmt.caller target).wantAtRec (BodyStmt.caller target).unit pos =
+        (BodyStmt.caller c).wantAtRec (BodyStmt.caller c).unit pos
+      rw [same]
+    have lhs := (read x.sp).trans px
+    have rhs := (read y.sp).trans py
+    cases x
+    cases y
+    cases kx
+    cases ky
+    constructor
+    · intro _
+      exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean lhs)⟩
+    · intro prior key _ _ _
+      unfold EntryInput
+      split <;> exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean rhs)⟩
+  apply op.entry
+  intro _
+  unfold EntryInput
+  split <;> exact ⟨by intro _ lit; contradiction,fun _ _ => inner rfl⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1724,6 +1761,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``LiteralOperand.mapChild, ``booleanMapEntry,
     ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
     ``setChildrenAtVisit, ``atomicStatementSet,

@@ -1,5 +1,28 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 45, nested map translations
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+derives `ChildValue` for a map from the same indexed operand facts.
+`MapChildren` and `EntryInput` carry the scanner context separately.
+The translated prefix, key and choice of direct or guarded value
+always use the actual translation context. The original caller
+supplies the scan and recording reads through both levels.
+
+The [nested map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+covers a Boolean map used as a map entry, including both guarded
+updates, without a child translation premise. The audits cover 296
+local results and four integration results.
+
+Open obligations include `BodyStmt.TypeWrite.Survives` for nested
+and endpoint writes, earlier and later `wantAtRec` reads, skipped
+`bvAt` prefixes in `ChainInputs` and `DifferenceInputs`, and
+`ChildValue` for other computed or coerced operands. `OperandValue`,
+`EndpointInput`, listed `TypedInputs`, `DomainIH`, binder frames
+and `PickInputs` remain explicit. The final assembly still requires
+`BodyLayout.Remaining`, `ExpressionInputs`, `BodyStmt.LetLookups`,
+`BodyStmt.RhsChildren`, `BindingInputs` and `ActionInputs`.
+
 ## Checkpoint 44, nested set translations
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
