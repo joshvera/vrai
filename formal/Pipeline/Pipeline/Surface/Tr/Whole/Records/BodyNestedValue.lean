@@ -148,19 +148,37 @@ theorem RecordedSuffix.actionScrutinee {g m} {f : FnItem} {rs : RequestRoots c.s
     exact ⟨reg,ready,_,_,_,_,hit,valid,Index.Good.none,home,after,
       fun site => keep (site.actionScrutinee first)⟩
 
-namespace ValueRecording
-theorem checkedValue (ok : ValueRecording c e) : CheckedValue c e := by
-  obtain ⟨d,_,_,_,run,_,_,_,_,keep⟩ := ok.visit
+/-- Local lookups need the entry and its own saved slot. They need
+no guarantee for a child that might still have a site conflict. -/
+structure RootRecording (c : ScanCx) (e : Expr) : Prop where
+  registry : BodyStmt.Guard.Registry c.st
+  visit : ∃ d b w z, ValueRun d b e w z ∧
+    Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧ b.cur = c.unit ∧
+    Pass.During z c.st ∧ Saved c z e.sp
+
+theorem ValueRecording.rootSlot (ok : ValueRecording c e) : RootRecording c e := by
+  obtain ⟨_,_,_,_,run,valid,good,home,later,keep⟩ := ok.visit
+  exact ⟨ok.registry,_,_,_,_,run,valid,good,home,later,
+    keep (run.choose_spec.elim (fun h => .here h) (fun h => .intrinsic h))⟩
+
+theorem ValueRun.checkedValue (run : ValueRun d b e want z) (saved : Saved c z e.sp) :
+    CheckedValue c e := by
+  obtain ⟨record,stable,_⟩ := saved
   obtain ⟨_,_,body,_⟩ := run.body
   refine ⟨⟨_,_,_,_,_,body⟩,?_⟩
   obtain ⟨_,run | run⟩ := run
-  · obtain ⟨record,stable,_⟩ := keep (.here run)
-    have active := (((Pass.step _).exprAt _ _).run (b := true) run).record.symm.trans record
+  · have active := (((Pass.step _).exprAt _ _).run (b := true) run).record.symm.trans record
     obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
     exact ⟨_,hit⟩
-  · obtain ⟨record,stable,_⟩ := keep (.intrinsic run)
-    obtain ⟨_,checked⟩ := BodyExpr.innerRun run
-    exact ⟨_,stable.2.trans (BodyStmt.TypeWrite.inner checked run _ record stable.1)⟩
+  obtain ⟨_,checked⟩ := BodyExpr.innerRun run
+  exact ⟨_,stable.2.trans (BodyStmt.TypeWrite.inner checked run _ record stable.1)⟩
+
+theorem RootRecording.checkedValue (ok : RootRecording c e) : CheckedValue c e := by
+  obtain ⟨_,_,_,_,run,_,_,_,_,saved⟩ := ok.visit
+  exact run.checkedValue saved
+
+namespace ValueRecording
+theorem checkedValue (ok : ValueRecording c e) : CheckedValue c e := ok.rootSlot.checkedValue
 
 theorem scrutinee (ok : ValueRecording c (.mk (.match_ x xs) s)) :
     ValueRecording c x ∧ ∀ {p i n}, ¬ Frontier p i (.job c n (.value (.mk (.match_ x xs) s))) := by
