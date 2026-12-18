@@ -1690,6 +1690,44 @@ theorem PairInput.scalarOperand {q : BodyLimits.ScanCx} {l r parent i t}
   obtain ⟨_,_,_,_,check,good,reg⟩ := operand
   exact ⟨_,_,_,_,_,check,good,reg,ty⟩
 
+/-- Equality can request an ordinary value on the left. Use exactly
+the branch selected by the scanner, with no extra expected-type step. -/
+theorem PairInput.argument {q : BodyLimits.ScanCx} {l r parent i j k mark depth atType}
+    (operand : PairInput q d b parent w v z l r i x y)
+    (child : PairChildren q Φ Γ d b parent w v z l r (k+3) depth)
+    (pairs : ConstantPairs q x) (layout : Front.lay q.st Front.layDepth y.ty = some τ)
+    (scan : (BodyLayout.ValueOperands.input q atType (k+1) x).run j = .ok ()) :
+    ComparisonArgument atType (k+1) Φ Γ
+      {q.toCx with met := mark, tempDepth := depth, locals := [], self := none} x τ := by
+  cases atType with
+  | true => exact operand.expected child pairs layout scan
+  | false =>
+    obtain ⟨_,_,_,edge,run,good,reg⟩ := operand
+    exact (child (mark := mark) (j := j) (m := k+1) edge (by omega) run good reg pairs layout scan).1
+
+theorem PairInput.compare {q : BodyLimits.ScanCx} {l r i op lv rv t j mark depth}
+    (kind : NumericComparison op)
+    (one : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
+    (two : PairInput q d b (.mk (.binary op l r) s) w v z l r i r rv)
+    (lt : scalar lv.ty = some t) (rt : scalar rv.ty = some t)
+    (read : RecordedLayout q s .bool)
+    (pairs : ConstantPairs q (.mk (.binary op l r) s))
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ())
+    (child : PairChildren q Φ Γ d b (.mk (.binary op l r) s) w v z l r n depth) :
+    Ready n Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      (.mk (.binary op l r) s) .bool := by
+  have plain := pairs.plain .boolean read (BodyLimits.Failure.valueSite scan).1
+  obtain ⟨k,rfl,ls,rs⟩ := kind.scan plain scan
+  obtain ⟨σ,lay⟩ := (two.scalarOperand rt).layout (BodyStmt.expectedSite rs)
+  have rl := ((one.scalarOperand lt).number lay).2
+  have rr := ((two.scalarOperand rt).number lay).2
+  obtain ⟨lp,rp⟩ := pairs.split .binary
+  have lhs := one.argument (mark := mark) child lp ((scalarLayout lt _).trans lay) ls
+  obtain ⟨_,rhs⟩ := two.expected (mark := mark) child rp ((scalarLayout rt _).trans lay) rs
+  let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  exact NumericComparison.term (cx := cx) kind plain ⟨_,lt⟩ lay rl rr (comparisonWidth q l r) lhs rhs
+
 /-- The scalar operators share a checked pair and two expected-type
 visits. Comparisons return Bool, so recover the common operand layout
 from a recorded operand instead of assuming the result layout. -/
@@ -1712,55 +1750,30 @@ theorem ComponentReplay.scalar {q : BodyLimits.ScanCx} {op cmp l r} (kind : Scal
         .checked levels dispatch trace pair post
       obtain ⟨one,two⟩ := runs.inputs result ((reg.body trace).beforeBinary post)
       have rawLayout := trace.intrinsicLayout.trans layout
-      have shape : if cmp then τ = .bool else (∃ sign width, τ = .bv sign width) ∧ raw.ty = t := by
-        cases cmp with
-        | true =>
-          change raw.ty = .bool at out
-          rw [out] at rawLayout
-          exact (Option.some.inj (show some Ty.bool = some τ from rawLayout)).symm
-        | false =>
-          change Check.isBv t = true ∧ raw.ty = t at out
-          rw [out.2] at rawLayout
-          obtain ⟨sign,width,ty⟩ : ∃ sign width, t = .bv sign width := by
-            have bits := out.1
-            cases t <;> first | contradiction | exact ⟨_,_,rfl⟩
-          exact And.intro (bitsLayout rawLayout ty) out.2
-      have noMeet : NoMeetLayout τ := by
-        cases cmp with
-        | true => change τ = .bool at shape; rw [shape]; exact .boolean
-        | false =>
-          simp only [Bool.false_eq_true,↓reduceIte] at shape
-          obtain ⟨⟨_,_,rfl⟩,_⟩ := shape
-          exact .bits
-      have plain : q.wantAtRec q.unit s = none := pairs.plain noMeet
-        (reg.resultLayout run layout) (BodyLimits.Failure.valueSite scan).1
-      obtain ⟨k,cost,ls,rs⟩ := ConstantNumber.scan (.inr (.inl ⟨_,kind⟩)) scan
-      simp [BodyLimits.Failure.charge,plain] at cost
-      subst n
-      obtain ⟨σ,lay⟩ := (two.scalarOperand rt).layout (BodyStmt.expectedSite rs)
-      have rl := ((one.scalarOperand lt).number lay).2
-      have rr := ((two.scalarOperand rt).number lay).2
-      obtain ⟨lp,rp⟩ := pairs.split .binary
-      obtain ⟨_,lhs⟩ := one.expected (mark := mark) child lp ((scalarLayout lt _).trans lay) ls
-      obtain ⟨_,rhs⟩ := two.expected (mark := mark) child rp ((scalarLayout rt _).trans lay) rs
-      let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
       cases cmp with
-      | false =>
-        simp only [Bool.false_eq_true,↓reduceIte] at shape
-        obtain ⟨⟨_,_,rfl⟩,eq⟩ := shape
-        rw [eq] at rawLayout
-        cases Option.some.inj (lay.symm.trans rawLayout)
-        exact bitwiseAt (c := cx) kind plain rl lhs rhs
       | true =>
-        change τ = .bool at shape
-        subst τ
-        apply readyOfValue (by simp [_root_.Surface.Expr.k])
-        refine NumericComparison.term (cx := cx) (.inl kind) plain ⟨_,lt⟩ lay rl rr
-          (comparisonWidth q l r) ?_ rhs
-        have flag : comparisonExpected op (BodyLayout.ValueOperands.bits q l r) = true := by
-          cases kind <;> rfl
-        rw [flag]
-        exact ⟨_,lhs⟩
+        change raw.ty = .bool at out
+        rw [out] at rawLayout
+        cases Option.some.inj (show some Ty.bool = some τ from rawLayout)
+        exact PairInput.compare (.inl kind) one two lt rt (reg.resultLayout run layout) pairs scan child
+      | false =>
+        change Check.isBv t = true ∧ raw.ty = t at out
+        rw [out.2] at rawLayout
+        obtain ⟨sign,width,ty⟩ : ∃ sign width, t = .bv sign width := by
+          have bits := out.1
+          cases t <;> first | contradiction | exact ⟨_,_,rfl⟩
+        obtain ⟨_,_,rfl⟩ := bitsLayout rawLayout ty
+        have plain : q.wantAtRec q.unit s = none := pairs.plain .bits
+          (reg.resultLayout run layout) (BodyLimits.Failure.valueSite scan).1
+        obtain ⟨k,cost,ls,rs⟩ := ConstantNumber.scan (.inr (.inl ⟨_,kind⟩)) scan
+        simp [BodyLimits.Failure.charge,plain] at cost
+        subst n
+        have rl := ((one.scalarOperand lt).number rawLayout).2
+        obtain ⟨lp,rp⟩ := pairs.split .binary
+        obtain ⟨_,lhs⟩ := one.expected (mark := mark) child lp ((scalarLayout lt _).trans rawLayout) ls
+        obtain ⟨_,rhs⟩ := two.expected (mark := mark) child rp ((scalarLayout rt _).trans rawLayout) rs
+        let cx := {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+        exact bitwiseAt (c := cx) kind plain rl lhs rhs
 
 /-- Both endpoints have an integer hint. The parent conversion may
 consume one step, so replay at the budget left by the scanner before

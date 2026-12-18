@@ -1273,6 +1273,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``PairRuns.inputs,
     ``PairInput.expected,
     ``PairInput.scalarOperand,
+    ``PairInput.argument,
+    ``PairInput.compare,
     ``ComponentReplay.scalar,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
