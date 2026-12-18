@@ -161,10 +161,26 @@ def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : T
   | none => OtherFields d depth k Φ Γ c a m fs gs
   | some e => ∀ {v}, (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid) →
     BodyLimits.AtTypeScan depth (scanCx c) (k+1) e →
-    ∃ term, trAt (k+1) Φ Γ c τ e = .ok term ∧
+    ∀ {term}, trAt (k+1) Φ Γ c τ e = .ok term →
       ((∃ name, term.e = .var name) → OtherFields d depth k Φ Γ c a m fs gs) ∧
       ((∀ name, term.e ≠ .var name) →
         FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
+
+/-- Only the overrides depend on the form of the translated base.
+The same smaller visit supplies that term for explicit and mixed rows. -/
+theorem spreadTerm {v : V} {k : Nat}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (room : k+2 ≤ fuel)
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (run : (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid))
+    (passed : BodyLimits.AtTypeScan depth (scanCx c) (k+1) e) :
+    ∃ term, trAt (k+1) Φ Γ c τ e = .ok term := by
+  obtain ⟨i,r,q,level,sub,scan⟩ := here.spread selected plain room ty start decl rows run passed
+  exact (smaller (by omega) sub (by omega) scan).2
 
 /-- The generated base slot cannot capture a local or a checker
 alias. Every value edge here retains the statement's target context. -/
@@ -207,7 +223,9 @@ theorem scannedLocalSpread {spread : SExpr}
   obtain ⟨k,rfl,pass⟩ := structBudget layout scan
   cases finish with
   | update check =>
-    obtain ⟨term,run,simple,computed⟩ := supplied check (pass.2 _ rfl)
+    have passed := pass.2 _ rfl
+    obtain ⟨term,run⟩ := spreadTerm here selected plain fits smaller ty start decl rows check passed
+    obtain ⟨simple,computed⟩ := supplied check passed run
     by_cases variableBase : ∃ v, term.e = .var v
     · obtain ⟨v,eq⟩ := variableBase
       exact scannedLocalUpdate here selected plain fits scan smaller ty start decl rows
@@ -271,7 +289,11 @@ theorem scannedStruct
         exact close supplied site layout
       | some e =>
         intro v check passed
-        obtain ⟨term,run,simple,computed⟩ := supplied check passed
+        obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain rfl decl rows finish
+        obtain ⟨_,cost,_⟩ := structBudget layout scan
+        obtain ⟨term,run⟩ := spreadTerm here selected plain (by omega : n-2+2 ≤ fuel)
+          smaller rfl start decl rows check passed
+        obtain ⟨simple,computed⟩ := supplied check passed run
         exact ⟨term,run,fun isVar => close (simple isVar),computed⟩
     cases finish with
     | whole full =>

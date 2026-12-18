@@ -968,8 +968,8 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
--- Go through StructInputs with no prediction of the spread term.
--- The update cannot be a variant. Only its actual base needs a child.
+-- Local shorthands, even when interleaved with Boolean overrides,
+-- need no translation input for the base or any field.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
@@ -980,29 +980,30 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : SmallerValues rs Φ Γ c (d+1))
-    (short : ∀ x e, (x,some e) ∉ gs)
+    (booleans : ∀ x e, (x,some e) ∈ gs →
+      ∃ v t, e = .mk (.bool v) t ∧ c.wantAtRec c.unit t = none)
     (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
       a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧
         ∀ {f : Check.Field} {x}, f ∈ fs →
-          gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
-    (child : ∀ {a id fs m v}, raw = {ty := .def_ id} → RowStart d p args b a →
-      a.types[id]!.kind = .struct fs → RowChecks d fs a gs m →
-      (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
-      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) spread →
-      ∃ term, trAt (n-2+1) Φ Γ c τ spread = .ok term) :
+          gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m ty start decl rows _ _ _ _
-    refine ⟨?_,fun bad => False.elim (bad (.inr (direct ty start decl)))⟩
-    intro _ v check passed
-    obtain ⟨term,run⟩ := child ty start decl rows check passed
-    refine ⟨term,run,?_,?_⟩ <;> intro _ f g x e σ site <;>
-      exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
+    have localRow := direct ty start decl
+    refine ⟨?_,fun bad => False.elim (bad (.inr localRow))⟩
+    intro _ _ _ _ _ _
+    constructor <;> intro _ f g x e σ site _
+    case' left => intro _
+    all_goals
+      intro pending
+      obtain ⟨v,t,eq,plain⟩ := booleans x e (List.mem_of_find?_eq_some site.found)
+      have same := congrArg Check.Field.ty (site.sameDeclaration localRow.1)
+      exact False.elim (pending v t eq plain same)
   · intro a t i u cs m absent
     contradiction
 
 -- The general struct case can never send an update to a variant
--- obligation. With an empty row only the smaller base term remains.
+-- obligation. The empty row needs no translation premises.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel : Nat} {raw result : Check.V} {p args s w e}
@@ -1012,19 +1013,14 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args [] (some e)) s)))
-    (smaller : SmallerValues rs Φ Γ c (d+1))
-    (child : ∀ {a : Check.St} {id v}, a.body = b.body → a.within = b.within →
-      (Check.exprAt d e (some (.def_ id))).run a = .ok (v,mid) →
-      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) e →
-      ∃ term, trAt (n-2+1) Φ Γ c τ e = .ok term) :
+    (smaller : SmallerValues rs Φ Γ c (d+1)) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m _ _ _ rows _ _ body within
     cases rows
     refine ⟨?_,fun bad => False.elim (bad (.inl (by simp [AllExplicit])))⟩
-    intro _ v check passed
-    obtain ⟨term,base⟩ := child body within check passed
-    refine ⟨term,base,?_,?_⟩
+    intro _ _ _ _ _ _
+    constructor
     all_goals
       intro _ f g x expr σ site
       have hit := site.found
@@ -1675,6 +1671,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.written, ``RecordScan.inherited,
     ``scannedUnwritten,
     ``ValuePath.spreadSurvives, ``Visit.spreadScan, ``Visit.spread,
+    ``spreadTerm,
     ``destinationValue, ``RecordScan.explicit, ``fieldDestination,
     ``ExplicitSite.value, ``RecordScan.explicitFields,
     ``RowStart.progress, ``RowChecks.progress, ``ExplicitSite.indexed,

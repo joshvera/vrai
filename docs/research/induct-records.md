@@ -1292,6 +1292,18 @@ its actual final state and the scan at the lower budget. The
 no-override control now uses only the smaller induction for the
 base. The gate audits 298 results.
 
+## Checkpoint 64
+
+`spreadTerm` uses the checked spread visit and smaller induction.
+For updates, `IndexedRow` now receives the resulting translation
+as evidence when choosing the override environment. Neither the
+explicit nor the local branch of `StructInputs.record` asks the
+caller to produce the base. The general controls use an empty row
+and ordinary local shorthands interleaved with Boolean overrides.
+Both close without supplying any child translations. The audit
+covers 299 results. Ordinary non-leaf overrides under a computed
+base still need the value induction in that extended environment.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
