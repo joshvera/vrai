@@ -115,6 +115,7 @@ Only the second interval supplies the recording used for translation. -/
 structure ReplayRegion (c : ScanCx) (b u a z : St) (e : Expr) : Prop where
   registry : BodyStmt.Guard.Registry c.st
   ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = []
+  priorValid : Index.State (Index.extent b) b
   valid : Index.State (Index.extent a) a
   home : a.cur = c.unit
   owner : (a.inMono || a.synthetic) = true → a.within = some c.key
@@ -133,7 +134,7 @@ theorem Repeated.region (twice : Repeated c x) : TwiceAt c x none none := by
   obtain ⟨_,_,_,_,_,_,_,_,first,bridge,second,valid,owner,reg⟩ := twice
   have pre := (interval first Index.Good.none).progress
   have same := PathVisit.inactiveOwner (b := _) (z := _) fun {_} _ h => bridge.safe h
-  exact ⟨_,_,_,_,_,_,_,_,first,second,reg.registry,reg.ready,valid,
+  exact ⟨_,_,_,_,_,_,_,_,first,second,reg.registry,reg.ready,reg.valid,valid,
     bridge.progress.cur.trans (pre.cur.trans reg.home),
     owner,bridge.progress.during,(bridge.progress.cur.trans pre.cur).symm,
     (bridge.progress.record.trans pre.record).symm,(same.trans (PathVisit.exprOwner first)).symm,
