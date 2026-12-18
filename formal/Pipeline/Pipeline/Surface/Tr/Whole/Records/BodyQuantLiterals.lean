@@ -200,6 +200,57 @@ variable {st : St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv} {Γ : TyEnv}
 
 open BodyLimits (Scanned AtTypeScan)
 
+/-- A recursive operand is checked at this exact position, including
+the state that will be read for its type. A direct integer at bit
+width needs no recursive visit. -/
+structure LiteralOperand (d l k : Nat) (cx : Cx) (before : St) (x : SExpr)
+    (w : Option Check.Ty) (v : V) (after : St) (τ : Ty) : Prop where
+  checked : (Check.exprAt d x w).run before = .ok (v,after)
+  recording : before.record = true
+  layout : Front.lay cx.st Front.layDepth v.ty = some τ
+  scan : AtTypeScan l cx k x
+
+/-- The scanner only skips a value visit for a recorded bit-vector
+integer. Other syntax needs no post-state lookup law. -/
+theorem LiteralOperand.value {k : Nat} {x : SExpr}
+    (op : LiteralOperand d l k cx before x w v after τ)
+    (child : ¬ BodyExpr.BVLiteral τ x)
+    (keep : Check.untypedLiteral x = true → BodyStmt.TypeWrite.Survives cx after x.sp) :
+    Scanned l cx (k-1) (.value x) := by
+  have direct : ∀ {sign width}, cx.tyAtRec cx.unit x.sp = some (.bv sign width) →
+      Check.untypedLiteral x = true → (∀ s w, BodyExpr.BVLiteral (.bv s w) x) → False := by
+    intro sign width ty lit shape
+    obtain ⟨a,read,ok,_⟩ := BodyStmt.TypeWrite.agreement op.checked op.recording (keep lit)
+    have layout := (BodyExpr.compatibleLayout ok).trans op.layout
+    rw [read] at ty
+    obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout layout (Option.some.inj ty)
+    exact child (shape _ _)
+  have scan := op.scan
+  unfold AtTypeScan at scan
+  obtain ⟨_,_,visit⟩ := BodyLimits.splitRun scan
+  split at visit
+  · rename_i sign width i ty kind
+    cases x
+    cases kind
+    exact False.elim (direct ty rfl fun _ _ => .pos)
+  · rename_i sign width i sp ty kind
+    cases x
+    cases kind
+    exact False.elim (direct ty rfl fun _ _ => .neg)
+  · exact visit
+
+private theorem pairsSafe (d : Nat) (pairs : List (SExpr × SExpr)) (a : PairHistory) :
+    BodyHistory.Pass.Safe (pairLoop d pairs a) := by
+  intro b r
+  unfold pairLoop
+  apply BodyHistory.Pass.loop
+  intro p h
+  apply BodyHistory.Pass.seq ((BodyHistory.Pass.step d).exprAt _ _ b r)
+  intro k
+  apply BodyHistory.Pass.seq ((BodyHistory.Pass.step d).exprAt _ _ b r)
+  intro v
+  exact BodyHistory.Pass.ret
+
 private theorem entryArgument {k : Nat} {kt vt : Ty} {x : SExpr}
     {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt} (scan : AtTypeScan l cx k x)
     (child : ¬ BodyExpr.BVLiteral vt x → EntryValue k cx acc key x) :
@@ -219,11 +270,9 @@ def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     (pairLoop d pairs (firstPair w)).run before = .ok (r,after) →
     ∀ i x y pre rest h s k m v u, pairs = pre ++ (x,y)::rest → pre.length = i →
       (pairLoop d pre (firstPair w)).run before = .ok (h,s) →
-      (Check.exprAt d x h.1).run s = .ok (k,m) →
-      (Check.exprAt d y h.2.1).run m = .ok (v,u) →
+      LiteralOperand d l (n-1-i) cx s x h.1 k m σ →
+      LiteralOperand d l (n-1-i) cx m y h.2.1 v u ξ →
       (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) →
-      Front.lay st Front.layDepth k.ty = some σ → Front.lay st Front.layDepth v.ty = some ξ →
-      AtTypeScan l cx (n-1-i) x → AtTypeScan l cx (n-1-i) y →
       (¬ BodyExpr.BVLiteral σ x → ∃ key, trAt (n-1-i) Φ Γ cx σ x = .ok key) ∧
       ∀ acc key, trEntries n Φ Γ cx σ ξ pre (Tm.mapEmpty σ ξ) = .ok acc →
         trAt (n-1-i) Φ Γ cx σ x = .ok key → ¬ BodyExpr.BVLiteral ξ y →
@@ -252,8 +301,11 @@ theorem scannedMapLiteral
   rw [eq] at loop
   obtain ⟨h,s,k,m,v,u,prior,left,right,last⟩ := pairVisit pre rest loop
   obtain ⟨kt,vt⟩ := pairLayouts left right last st Front.layDepth
-  obtain ⟨lhs,rhs⟩ := children pre.length x y pre rest h s k m v u eq rfl
-    prior left right last (kt.trans (keys.trans kl)) (vt.trans (vals.trans vl)) key value
+  have recKey := ((pairsSafe _ _ _).run (b := true) prior).record.trans here.recording
+  have recVal := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) left).record.trans recKey
+  obtain ⟨lhs,rhs⟩ := children pre.length x y pre rest h s k m v u eq rfl prior
+    ⟨left,recKey,by rw [here.finalState]; exact kt.trans (keys.trans kl),key⟩
+    ⟨right,recVal,by rw [here.finalState]; exact vt.trans (vals.trans vl),value⟩ last
   obtain ⟨a,found⟩ := probeArgument key lhs
   exact ⟨a,found,entryArgument value (rhs acc a translated found)⟩
 
@@ -379,14 +431,16 @@ private theorem splitSetLoop {i : Nat} {a r : SetHistory} {p : Pivot}
 /-- Identify the checker call behind an element, which can be the
 preliminary check or an iteration after that check. -/
 inductive ElementCheck (d : Nat) (xs : List SExpr) (before start : St) (p : Pivot) (i : Nat) (x : SExpr)
-    (b : St) (target : Option Check.Ty) (v : V) (u : St) : Prop where
+    (b : St) (target : Option Check.Ty) (v : V) (u : St)
+    (visit : St → Option Check.Ty → St → Prop :=
+      fun a w z => (Check.exprAt d x w).run a = .ok (v,z)) : Prop where
   | reused {a} (pivot : p = some (i,v)) (skip : u = b)
       (find : (findPivot xs).run before = .ok (some i,a))
-      (check : (Check.exprAt d x none).run a = .ok (v,start)) :
-      ElementCheck d xs before start p i x b target v u
+      (check : visit a none start) :
+      ElementCheck d xs before start p i x b target v u visit
   | fresh (other : ∀ j a, p = some (j,a) → j ≠ i)
-      (check : (Check.exprAt d x target).run b = .ok (v,u)) :
-      ElementCheck d xs before start p i x b target v u
+      (check : visit b target u) :
+      ElementCheck d xs before start p i x b target v u visit
 
 theorem elementVisit {i : Nat} {x : SExpr} {p : Pivot} {s : St} {r : SetHistory}
     (hit : xs[i]? = some x)
@@ -458,6 +512,61 @@ theorem ElementCheck.layout {x : SExpr} {s b u : St} {i : Nat} {p : Pivot}
       rw [target] at trace
       exact trace.expectedLayout.trans (((siblingLayouts st n).1 _).trans (joinLayout ..).symm)
 
+private theorem pivotSafe (xs : List SExpr) : BodyHistory.Pass.Safe (findPivot xs) := by
+  intro b r
+  unfold findPivot
+  apply BodyHistory.Pass.findM
+  intro i
+  apply BodyHistory.Pass.seq (BodyHistory.Pass.Safe.needsContext _ b r)
+  intro _
+  exact BodyHistory.Pass.ret
+
+private theorem startRecord {p : Pivot} {s : St} (init : SetStart d xs before w p s)
+    (active : before.record = true) : s.record = true := by
+  cases init with
+  | expected => exact active
+  | absent find => exact ((pivotSafe _).run (b := true) find).record.trans active
+  | found find check =>
+    have first := ((pivotSafe _).run (b := true) find).record.trans active
+    exact (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) check).record.trans first
+
+private theorem elementsSafe (d : Nat) (xs : List SExpr) (p : Pivot) (indices : List Nat)
+    (a : SetHistory) : BodyHistory.Pass.Safe (setLoop d xs p indices a) := by
+  intro b r
+  unfold setLoop
+  apply BodyHistory.Pass.loop
+  intro i h
+  rw [stepRead]
+  apply BodyHistory.Pass.seq
+  · unfold readElement
+    split
+    · split
+      · exact BodyHistory.Pass.ret
+      · exact (BodyHistory.Pass.step d).exprAt _ _ b r
+    · exact (BodyHistory.Pass.step d).exprAt _ _ b r
+  · intro _
+    exact BodyHistory.Pass.ret
+
+/-- A reused element was recorded before the loop. A fresh one was
+recorded after its precise prefix. The suffix begins at the loop
+state in both cases. -/
+theorem ElementCheck.operand {x : SExpr} {s b u : St} {i k : Nat} {p : Pivot}
+    {h : SetHistory} {pre}
+    (check : ElementCheck d xs before s p i x b h.1 v u)
+    (active : before.record = true) (init : SetStart d xs before w p s)
+    (prior : (setLoop d xs p pre (setSeed w p)).run s = .ok (h,b))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
+    (scan : AtTypeScan l cx k x) :
+    ElementCheck d xs before s p i x b h.1 v u
+      (fun a t z => LiteralOperand d l k cx a x t v z τ) := by
+  cases check with
+  | reused pivot skip find run =>
+    have first := ((pivotSafe _).run (b := true) find).record.trans active
+    exact .reused pivot skip find ⟨run,first,layout,scan⟩
+  | fresh other run =>
+    have next := ((elementsSafe _ _ _ _ _).run (b := true) prior).record.trans (startRecord init active)
+    exact .fresh other ⟨run,next,layout,scan⟩
+
 def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     (before after : St) (xs : List SExpr) (w : Option Check.Ty) (raw : V) : Prop :=
   ∀ vs t σ p s r, raw.ty = .set t → Front.lay st Front.layDepth t = some σ →
@@ -467,16 +576,17 @@ def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     finishSet p r = (vs,t) →
     ∀ i x pre rest h b v u, xs[i]? = some x → List.range xs.length = pre ++ i::rest →
       pre.length = i → (setLoop d xs p pre (setSeed (elementWant w) p)).run s = .ok (h,b) →
-      ElementCheck d xs before s p i x b h.1 v u →
+      ElementCheck d xs before s p i x b h.1 v u
+        (fun a t z => LiteralOperand d l (n-1-i) cx a x t v z σ) →
       (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) →
-      Front.lay st Front.layDepth v.ty = some σ →
-      AtTypeScan l cx (n-1-i) x → ¬ BodyExpr.BVLiteral σ x →
+      ¬ BodyExpr.BVLiteral σ x →
       ∃ a, trAt (n-1-i) Φ Γ cx σ x = .ok a
 
 /-- A set used by membership can bypass translation of the outer set.
 It still uses the same checked prefix, element and suffix as a value
 literal. Direct fixed-width literals need no recursive hypothesis. -/
 theorem setElementTerms {t : Check.Ty} {vs : List V}
+    (active : before.record = true) (finalState : cx.st = st)
     (run : (Check.sameTypeAt (d+1) xs (elementWant w)).run before = .ok ((vs,t),after))
     (kind : raw.ty = .set t) (layout : Front.lay st Front.layDepth t = some τ)
     (each : ∀ i x, xs[i]? = some x → AtTypeScan l cx (n-1-i) x)
@@ -487,8 +597,9 @@ theorem setElementTerms {t : Check.Ty} {vs : List V}
   obtain ⟨pre,rest,h,b,v,u,eq,len,prior,check,last⟩ := elementVisit hit init loop
   have scan := each i x hit
   have childLayout := (check.layout prior last done st Front.layDepth).trans layout
+  have op := check.operand active init prior (by rw [finalState]; exact childLayout) scan
   exact probeArgument scan (children vs t τ p s r kind layout run init loop done
-    i x pre rest h b v u hit eq len prior check last childLayout scan)
+    i x pre rest h b v u hit eq len prior op last)
 
 /-- Empty braces use the recorded layout directly. Only a nonempty
 literal enters sameTypeAt and can reuse a preliminary element check. -/
@@ -518,6 +629,7 @@ theorem scannedSetLiteral
   cases d with
   | zero => rw [Check.sameTypeAt] at run; contradiction
   | succ j =>
-    exact setLiteral plain read enough (setElementTerms run kind lay each (children j rfl nil))
+    exact setLiteral plain read enough
+      (setElementTerms here.recording here.finalState run kind lay each (children j rfl nil))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

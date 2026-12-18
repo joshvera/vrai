@@ -397,6 +397,41 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified independent sibling layouts"
 
 #eval show IO Unit from do
+  let start := { ctx.st with units := #[default], record := true }
+  let read := fun (st : Check.St) (x : SExpr) => ({ ctx with st } : Cx).tyAtRec ctx.unit x.sp
+  let empty : SExpr := .mk (.set []) ⟨11,13⟩
+  let first : SExpr := .mk (.set [.mk (.bool true) ⟨16,20⟩]) ⟨15,21⟩
+  let last : SExpr := .mk (.set [.mk (.bool false) ⟨24,29⟩]) ⟨23,30⟩
+  let xs := [empty,first,last]
+  let .ok (some 1,a) := (findPivot xs).run start
+    | throw (IO.userError "the first nonempty element must supply the pivot")
+  let .ok (v,s) := (Check.exprAt 24 first none).run a
+    | throw (IO.userError "the pivot must check before the loop")
+  let p := some (1,v)
+  let .ok (h,b) := (setLoop 24 xs p [0] (setSeed none p)).run s
+    | throw (IO.userError "empty braces must check under the pivot expectation")
+  let .ok (_,z) := (setLoop 24 xs p [1,2] h).run b
+    | throw (IO.userError "pivot reuse or final fresh check failed")
+  let t := some (Check.Ty.set .bool)
+  unless a.record && b.record && read s first == t && read s empty == none &&
+      read b empty == t && read b last == none && read z last == t do
+    throw (IO.userError "the pivot write, loop prefix and fresh write must be distinguishable")
+  let x : SExpr := .mk (.int 7) ⟨31,32⟩
+  let y : SExpr := .mk (.bool false) ⟨35,40⟩
+  let .ok (expect,b) := (pairLoop 24 [(x,y)] (firstPair none)).run start
+    | throw (IO.userError "initial pair failed")
+  let k : SExpr := .mk (.int 9) ⟨41,42⟩
+  let v : SExpr := .mk (.bool true) ⟨45,49⟩
+  let .ok (_,m) := (Check.exprAt 24 k expect.1).run b
+    | throw (IO.userError "second key failed")
+  let .ok (_,u) := (Check.exprAt 24 v expect.2.1).run m
+    | throw (IO.userError "second value failed")
+  unless b.record && m.record && read b y == some .bool && read b k == none &&
+      read m k == some .int && read m v == none && read u v == some .bool do
+    throw (IO.userError "map key and value must see distinct recording states")
+  IO.println "Verified literal recording positions"
+
+#eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
   for q in [_root_.Surface.Quant.all, .exists_] do
     unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
@@ -780,6 +815,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``LiteralOperand.value, ``ElementCheck.operand, ``ProbeOrder.rightRecord,
     ``joinLayout, ``ElementCheck.layout, ``mapResultLayout, ``pairLayouts,
     ``setElementTerms, ``ProbeOrder.right, ``checkedBitChildren,
     ``ProbeOrder.domain, ``ProbeOrder.probe, ``ProbeOrder.layouts, ``ProbeOrder.bits,

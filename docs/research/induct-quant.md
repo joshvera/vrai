@@ -1,5 +1,31 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 18, recording at literal operands
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+packages the actual checker call, recording mode, layout and indexed
+scan in `LiteralOperand`. A map key starts after the checked prefix.
+Its value starts after that key. For sets, `ElementCheck.operand`
+keeps the original pivot search and check when the loop reuses
+a result. A fresh element uses the state after the loop prefix.
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+derives recording at the right operand for each membership order.
+This supplies the same element proof when a fixed-width set skips
+the outer value translation.
+
+For a recursive operand, `LiteralOperand.value` recovers the value
+scan at one less fuel. Only an unsuffixed integer or its negation
+can take the scanner's immediate bit-vector branch. In that case
+the write must survive to rule out a conflicting lookup. This
+remains a conditional law. Recording alone cannot ensure it.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+distinguish the pivot's post-state from the state after the earlier
+empty element, then check the next write. They also check the
+separate writes of a second map key and value. The local axiom audit
+covers 208 results.
+
 ## Checkpoint 17, element and pair layouts
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)

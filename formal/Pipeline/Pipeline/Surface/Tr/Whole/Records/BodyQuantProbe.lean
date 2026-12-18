@@ -124,6 +124,20 @@ private theorem exprRecord {e : SExpr} {w : Option Check.Ty}
     (active : before.record = true) : m.record = true :=
   (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) run).record.trans active
 
+/-- The right operand starts after the context test, the left
+check or its literal-width adjustment, depending on the order. -/
+theorem ProbeOrder.rightRecord (order : ProbeOrder d before l r after x m t start expected y u)
+    (record : before.record = true) : start.record = true := by
+  cases order with
+  | literal _ left width _ =>
+    have first := (((BodyHistory.Pass.step d).exprInnerAt _ _).run
+      (b := true) left).record.trans record
+    rcases literalProbe width with ⟨_,_,eq⟩ | ⟨_,_,_,meet⟩
+    · rw [eq]; exact first
+    · exact ((BodyHistory.Pass.Safe.expectedV _ _ _).run (b := true) meet).record.trans first
+  | infer _ test left _ => exact exprRecord left (contextRecord test record)
+  | known _ test _ _ _ => exact contextRecord test record
+
 /-- With a known set the right operand is read before the probe. In
 the two remaining orders it is checked under the element expectation. -/
 theorem ProbeOrder.domain (order : ProbeOrder d before l r after x m t start expected y u)
@@ -131,20 +145,12 @@ theorem ProbeOrder.domain (order : ProbeOrder d before l r after x m t start exp
     (∃ a, cx.tyAtRec cx.unit r.sp = some a ∧
       Front.lay cx.st Front.layDepth a = Front.lay cx.st Front.layDepth y.ty) ∧
     Front.lay cx.st Front.layDepth y.ty = Front.lay cx.st Front.layDepth (.set t) := by
+  refine ⟨recorded order.right (order.rightRecord record) keep,?_⟩
   cases order with
-  | literal _ left width right =>
-    have start := (((BodyHistory.Pass.step d).exprInnerAt _ _).run
-      (b := true) left).record.trans record
+  | literal _ _ _ right | infer _ _ _ right =>
     obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr right
-    refine ⟨recorded right ?_ keep,trace.expectedLayout⟩
-    rcases literalProbe width with ⟨_,_,eq⟩ | ⟨_,_,_,meet⟩
-    · rw [eq]; exact start
-    · exact ((BodyHistory.Pass.Safe.expectedV _ _ _).run (b := true) meet).record.trans start
-  | infer _ test left right =>
-    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr right
-    exact ⟨recorded right (exprRecord left (contextRecord test record)) keep,trace.expectedLayout⟩
-  | known _ test right ty _ =>
-    exact ⟨recorded right (contextRecord test record) keep,by rw [ty]⟩
+    exact trace.expectedLayout
+  | known _ _ _ ty _ => rw [ty]
 
 /-- A literal set uses the inner probe write. In particular a fixed-width
 probe in this order need never pass an integer expectation. -/
@@ -354,6 +360,7 @@ def BitInputs (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (τ : Ty)
   | _ => BodyLimits.AtTypeScan j cx k r → ∃ b, trAt k Φ Γ cx (.set τ) r = .ok b
 
 theorem checkedBitChildren {j : Nat}
+    (active : start.record = true)
     (right : (Check.exprAt d r expected).run start = .ok (y,u))
     (layout : Front.lay cx.st Front.layDepth y.ty = some (.set τ))
     (scan : BitSetScan j cx k r)
@@ -381,7 +388,7 @@ theorem checkedBitChildren {j : Nat}
         | zero => rw [Check.sameTypeAt] at run; contradiction
         | succ i =>
           obtain ⟨_,_,each⟩ := scan
-          have terms := setElementTerms run shape lay (n := k-1) each
+          have terms := setElementTerms active rfl run shape lay (n := k-1) each
             (children i raw z depth trace)
           exact fun h e hit _ _ => terms h e hit
 
@@ -503,7 +510,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
         refine ⟨probeArgument left (lhs lt left),bitSetTerm right ?_⟩
         by_cases literal : Check.literalSet r = true
         · exact literalChildren literal
-        · exact checkedBitChildren order.right rt right (rhs rt literal)
+        · exact checkedBitChildren (order.rightRecord record) order.right rt right (rhs rt literal)
       | none =>
         rw [hit] at terms right
         change BodyLimits.Scanned j cx k (.value r) at right
