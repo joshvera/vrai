@@ -150,13 +150,14 @@ open BodyStmt (letEnv)
 /-- The same scan pays for the scrutinee, every flat payload reached
 through a successful prefix, and the ordered queue on ordinary refusal.
 Only the child inductions consume the smaller scans. -/
-theorem scannedValueDispatch {st b z after : St} {rs : BodyLimits.RequestRoots st}
+theorem scannedValueDispatch {caller : Cx} {mark fee} {st b z after : St} {rs : BodyLimits.RequestRoots st}
     {d : Nat} {want : Option Check.Ty} {raw result : V} {Γ : TyEnv} {Φ : FnTyEnv}
     {τ σ : Ty} {ctors : List Constructor}
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
-    (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)))
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
+    (scan : BodyLimits.Scanned (depth+1) (scanCx caller) (k+2+fee) (.value (.mk (.match_ e xs) s)))
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
-    (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
+    (entry : ValueEntry caller s mark fee) (context : c = {caller with met := mark})
+    (target : c.tyAt s = .ok τ)
     (read : c.checkTy e.sp = .ok t) (layout : Front.lay c.st Front.layDepth t = some σ)
     (names : c.ctorInfo t = .ok ctors)
     (child : ∀ a : ScanCx, a.toCx = scanCx c → visit depth a (k+1) (.value e) = .ok () →
@@ -178,12 +179,14 @@ theorem scannedValueDispatch {st b z after : St} {rs : BodyLimits.RequestRoots s
       (ArmPlan.ordered a e.sp t (k+1) xs).run depth a false t = .ok () →
       OrderedInput Φ st d b e xs want t τ σ c (k+1) Γ) :
     ∃ v, tr (k+2) Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,v⟩ := by
-  obtain ⟨a,same,test,plan⟩ := (ValueEntry.plain plain).matchScan (k := k) scan read
+  have original : caller.checkTy e.sp = .ok t := by rw [context] at read; exact read
+  obtain ⟨a,source,test,plan⟩ := entry.matchScan scan original
+  have same : a.toCx = scanCx c := by rw [context]; exact source
   have known : a.toCx.ctorInfo t = .ok ctors := by rw [same]; exact names
   have payload : ∀ {pts}, c.payloadTys t = .ok pts → a.toCx.payloadTys t = .ok pts := by
     rw [same]
     exact fun h => h
-  refine flatValueDispatch here recorded (.plain plain) rfl target read layout (child a same test) names ?_ ?_ ?_
+  refine flatValueDispatch here recorded entry context target read layout (child a same test) names ?_ ?_ ?_
   · intro pts types flat env ctor p rest binds body pat pos fuel ts path hit
     refine branches a same pts types flat env ctor p rest binds body pat pos fuel ts path hit ?_
     have edge : ArmPlan.Reaches (ArmPlan.plan a e.sp false t (k+1) xs) k body := by

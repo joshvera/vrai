@@ -2987,6 +2987,10 @@ The ordered result is derived from the original checked visit and the actual tar
 
 The constructor chain now runs at the translation context fixed by ValueEntry. The original visit still supplies each selected checker branch. On a completed refusal, retry uses the original queue budget under the same marker. A control forces an ordered Option match and supplies no payload translations.
 
+## Checkpoint 290
+
+scannedValueDispatch uses the selected scan at the original caller and the translation context fixed by the same recorded entry. The Option control now requires the ordered arm plan before supplying the retry queue. It does not supply a probe refusal proof or payload translations.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

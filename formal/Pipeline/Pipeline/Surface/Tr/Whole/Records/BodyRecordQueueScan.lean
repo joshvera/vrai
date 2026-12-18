@@ -369,7 +369,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     rw [orderedPlan same (.inl miss)] at plan
     exact sequentialValue here recorded (.plain plain) rfl target read term miss (queue a same plan)
   | ok cs =>
-    exact scannedValueDispatch here scan recorded plain target read layout names
+    exact scannedValueDispatch (fee := 0) here scan recorded (.plain plain) rfl target read layout names
       (fun _ _ _ => ⟨x,term⟩) (fun _ same _ types => payload (by omega) expr same names types) queue
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2611,23 +2611,24 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 -- obligation. Retry keeps the marker and the full scrutinee budget.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
-    {d b x xs s w raw mid result after Γ c τ fuel k dst σ} {a : Tm Φ Γ σ}
+    {d b x xs s w raw mid result after Γ c τ fuel k dst σ depth} {a : Tm Φ Γ σ}
     (here : Visit rs (d+1) b (.mk (.match_ x xs) s) w raw mid result after fuel Γ c τ)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (k+3) (.value (.mk (.match_ x xs) s)))
     (recorded : ∀ {v u}, (Check.exprAt d x none).run b = .ok (v,u) → v.ty = .option .bool)
     (hit : c.wantAtRec c.unit s = some dst)
     (target : c.tyAt s = .ok τ) (read : c.checkTy x.sp = .ok (.option .bool))
     (layout : Front.lay c.st Front.layDepth (.option .bool) = some σ)
     (child : tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,a⟩)
     (ordered : flatNames {c with met := some (c.unit,s.lo,s.hi)} (.option .bool) xs = false)
-    (queue : OrderedInput Φ st d b x xs w (.option .bool) τ σ
-      {c with met := some (c.unit,s.lo,s.hi)} (k+1) Γ) :
+    (queue : ∀ sc : BodyLimits.ScanCx, sc.toCx = ValueScan.scanCx c →
+      (BodyLayout.ArmPlan.ordered sc x.sp (.option .bool) (k+1) xs).run depth sc false (.option .bool) =
+        .ok () → OrderedInput Φ st d b x xs w (.option .bool) τ σ
+          {c with met := some (c.unit,s.lo,s.hi)} (k+1) Γ) :
     ∃ v, tr (k+2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.match_ x xs) s) = .ok ⟨τ,v⟩ := by
-  refine flatValueDispatch (ctors := [("None",[]),("Some",[⟨"0",.bool⟩])])
-    here recorded (.marked hit) rfl target read layout ⟨a,child⟩ rfl ?_ ?_ (fun _ _ _ _ => queue)
-  · intro pts types known
-    rw [ordered] at known
-    contradiction
-  intro pts types known
+  refine scannedValueDispatch (k := k) (fee := 1) (σ := σ)
+    (ctors := [("None",[]),("Some",[⟨"0",.bool⟩])])
+    here scan recorded (.marked hit) rfl target read layout rfl (fun _ _ _ => ⟨a,child⟩) ?_ queue
+  intro sc same pts types known
   rw [ordered] at known
   contradiction
 
