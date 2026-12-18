@@ -253,4 +253,94 @@ theorem guardPositionalLocals {path ps}
   simp only [hit,Bind.bind,Except.bind,length,bne_self_eq_false,Bool.false_eq_true,↓reduceIte] at matched
   exact (guardPayloadLocals child order checks children same unit mapped matched).before lex
 
+/-- Erase the slot array only after the checker has validated each
+name, duplicate check and child pattern. Keep the source visit order. -/
+theorem namedGuardChecks {k : Check.Ctor} {xs : Named} {acc last : Slots}
+    (checks : (forIn xs acc (visitNamed d k)).run b = .ok (last,z)) :
+    ∃ pats, (checkList d (namedSites k.fields xs)).run b = .ok (pats,z) := by
+  induction xs generalizing b acc with
+  | nil => cases checks; exact ⟨[],rfl⟩
+  | cons pair xs ih =>
+    obtain ⟨f,q⟩ := pair
+    rw [List.forIn_cons] at checks
+    obtain ⟨step,u,head,tail⟩ := bindRun checks
+    unfold visitNamed at head
+    dsimp only at head
+    split at head
+    · rename_i j index
+      obtain ⟨field,_,direct,_,read,_⟩ := fieldFound index
+      split at head
+      · contradiction
+      simp only [read] at head
+      have lifted : (do
+          let sp ← Check.patternAt d (shorthand f q) field.ty none
+          pure (ForInStep.yield (acc.set! j (some sp)))).run b = .ok (step,u) := by
+        cases q <;> exact head
+      obtain ⟨pat,_,first,done⟩ := bindRun lifted
+      cases done
+      obtain ⟨pats,later⟩ := ih tail
+      have names : namedSites k.fields ((f,q)::xs) =
+          (shorthand f q,field.ty) :: namedSites k.fields xs := by simp [namedSites,direct]
+      refine ⟨pat::pats,?_⟩
+      rw [names]
+      unfold checkList at *
+      rw [List.mapM_cons,StateT.run_bind,first,BodyHistory.okBind,StateT.run_bind,later]
+      rfl
+    · contradiction
+
+theorem guardNamedLocals {path xs other}
+    (child : GuardLocalStep a d)
+    (checked : (Check.patternAt (d+1) (.mk (.named path xs other) s) t none).run b =
+      .ok (pat,z))
+    (sites : Lookups a (d+1) b (.mk (.named path xs other) s) t)
+    (same : c.st = a.st) (unit : c.unit = a.unit)
+    (layout : Front.lay a.st Front.layDepth t = some τ)
+    (matched : matchPat .testing (n+1) c (.mk (.named path xs other) s) t τ v = .ok r) :
+    GuardLocals b z c r.cx := by
+  rw [Lookups] at sites
+  obtain ⟨miss,sites⟩ := sites
+  rw [Check.patternAt.eq_def,StateT.run_bind,miss,BodyHistory.okBind] at checked
+  obtain ⟨opt,_,resolve,rest⟩ := bindRun checked
+  obtain _ | ⟨vt,i⟩ := opt
+  · contradiction
+  dsimp only at rest
+  split at rest
+  · obtain ⟨_,_,_,bad⟩ := bindRun rest; contradiction
+  rename_i eq
+  have sameTy : vt = t := Classical.byContradiction fun diff => eq (bne_iff_ne.mpr diff)
+  subst vt
+  obtain ⟨cs,_,ctors,fields⟩ := bindRun rest
+  let k := (cs.getD [])[i]!
+  obtain ⟨after,w,checks,last⟩ := bindRun fields
+  have back : z = w := by
+    repeat' first | split at last | contradiction | (cases last; rfl)
+  subst w
+  obtain ⟨lex,table,children⟩ := sites resolve ctors
+  obtain ⟨pts,_,ctor,_,_,mapped,items⟩ := table.2 τ layout
+  obtain ⟨subs,args,order⟩ := namedOrder (k := k) (last := after) (xs := xs)
+    (acc := k.fields.toArray.map fun _ => none) (BodyStmt.Guard.checked a d) checks children items
+  obtain ⟨_,runs⟩ := namedGuardChecks (k := k) (last := after) (xs := xs) (d := d)
+    (acc := k.fields.toArray.map fun _ => none) checks
+  have noStruct : ∀ id, t = .def_ id → ∀ name fs,
+      c.st.types[id]? ≠ some ⟨name,.struct fs⟩ := by
+    rintro id rfl name fs row
+    have fields := table.1
+    rw [same] at row
+    simp [BodyLimits.constructorFields,Cx.lookupCtor,Cx.ctorInfo,row,throw] at fields
+  have plan : payload n c (generated "m") pts i k.fields subs τ v = .ok r := by
+    rw [matchPat.eq_def] at matched
+    simp only [(sameCtor same unit).trans ctor,Bind.bind,Except.bind] at matched
+    split at matched
+    · split at matched
+      · exact False.elim (noStruct _ rfl _ _ (by assumption))
+      · change (namedArgs k.fields xs >>= fun us =>
+          payload n c (generated "m") pts i k.fields us τ v) = .ok r at matched
+        rw [args] at matched
+        exact matched
+    change (namedArgs k.fields xs >>= fun us =>
+      payload n c (generated "m") pts i k.fields us τ v) = .ok r at matched
+    rw [args] at matched
+    exact matched
+  exact (guardPayloadLocals child order runs children same unit mapped plan).before lex
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

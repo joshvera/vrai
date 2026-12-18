@@ -1899,6 +1899,14 @@ temporary, then keeps its final locals through the outer wrapping.
 Positional patterns use the shared zip order and the committed
 constructor layout.
 
+## Checkpoint 130
+
+Named patterns check fields in source order while storing the result
+in declaration slots. `namedGuardChecks` recovers the child runs in
+source order, including shorthand expansion. `guardNamedLocals`
+pairs those runs with the shared projection order and actual payload
+plan. It uses the variant branch required by the shared guard lookups.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

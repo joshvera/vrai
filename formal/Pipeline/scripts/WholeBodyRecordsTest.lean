@@ -577,6 +577,15 @@ example {a c : Cx} {b z : Check.St} {d n path ps s sp t pat τ Φ v} {r : PRes �
     r.cx.locals.lookup "(tuple)" = c.locals.lookup "(tuple)" :=
   (guardPositionalLocals child checked sites same unit layout matched "(tuple)" absent).2
 
+-- The first named field is shorthand. The second is explicitly tested.
+-- The checker visits both in that order even if their slot indices decrease.
+example {b z : Check.St} {k : Check.Ctor} {d acc last} {x y : Ident} {q : _root_.Surface.Pattern}
+    (checked : (forIn [(x,none),(y,some q)] acc (BodyStmt.Guard.visitNamed d k)).run b =
+      .ok (last,z)) :
+    ∃ pats, (BodyStmt.Guard.checkList d (BodyStmt.Guard.namedSites k.fields
+      [(x,none),(y,some q)])).run b = .ok (pats,z) :=
+  namedGuardChecks checked
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2306,6 +2315,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``namedGuardChecks, ``guardNamedLocals,
     ``guardPayloadLocals, ``guardPositionalLocals,
     ``guardFieldLocals, ``guardTupleLocals,
     ``GuardLocals.trans, ``guardPathLocals,
