@@ -201,7 +201,7 @@ theorem definitions (steps : Pass.Fills s t) :
     refine ⟨?_,fun pre order => fill (Safe.fields _ pre read) blank write order⟩
     cases write
     exact ((Pass.Safe.fields _).tables read).units
-  | @ctors s t z id key ds x cs owner read blank write =>
+  | @ctors s t z id key ds x cs owner read blank _ write =>
     have tags : Tracks (forIn (ds.zip (List.range ds.length)) [] (Pass.extendVariant x id)) := by
       unfold Pass.extendVariant
       tag_effect

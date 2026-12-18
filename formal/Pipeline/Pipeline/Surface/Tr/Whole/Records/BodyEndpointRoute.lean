@@ -169,14 +169,6 @@ inductive RemainingSite (g : Graph) (m : String) (st : Check.St)
       (state : a.st = st) (stored : st.boundExprs.get? key = some (x,u,adj))
       (same : leaf = .job (endpoint a key u) f (.value (.mk kind s))) (site : DispatchSite kind pos)
       (failure : Inherited (endpoint a key u) key x pos err) : RemainingSite g m st j leaf err
-  | input {a : ScanCx} {k u adj key x n d b z v f kind s loc}
-      (state : a.st = st) (stored : st.boundExprs.get? key = some (x,u,adj))
-      (writer : EndpointRun (endpoint a key u) key x d b z v)
-      (path : ChildPath k (.job (endpoint a key u) n (.value x)) j leaf)
-      (same : leaf = .job (endpoint a key u) f (.value (.mk kind s)))
-      (seen : EndpointValue (endpoint a key u) st (.mk kind s))
-      (address : Located (endpoint a key u) loc err)
-      (issue : EmptyForward (endpoint a key u) s kind) : RemainingSite g m st j leaf err
   | constant {a : ScanCx} {k key row x f code root d b z v} {hist : History g m a.st} {phase : Phases hist}
       (state : a.st = st) (writer : EndpointRun a code root d b z v)
       (outside : ∀ {idx q}, At hist idx q → a.key ≠ q.key)
@@ -225,8 +217,7 @@ theorem RecursiveSite.route {st : Check.St} {chosen : RequestRoots st}
         · exact (dispatch head rfl).elim again (fun failed => .inherited rfl stored rfl head failed)
         have clean := StatementSlot.cleanBeforeMissing (c := endpoint a code u)
           (d := j) (n := f') (x := .mk kind s) hc gap.missingRecord (.inl bad)
-        exact .input rfl stored writer path rfl seen address
-          (seen.recordMissing hc selected clean (issue.onlyRecord hc seen))
+        exact (seen.recordMissing hc selected clean (issue.onlyRecord hc seen)).elim
       exact again out
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
