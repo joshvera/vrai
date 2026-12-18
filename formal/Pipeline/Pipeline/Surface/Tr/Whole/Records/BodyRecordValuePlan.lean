@@ -130,11 +130,6 @@ theorem ValueRetry.scan (retry : ValueRetry sc k xs Γ (cs.zip pts) t msg)
   have paid := retry.paid known types ok
   obtain ⟨bodies,eq⟩ := retry.ordered (sc := sc) (s := s) paid known types
   rw [eq] at ok
-  clear eq
-  induction bodies with
-  | nil => exact ok
-  | cons e es ih =>
-    rw [List.foldr_cons,ArmPlan.run] at ok
-    exact ih (BodyLimits.splitRun ok).choose_spec.2
+  exact orderedSuffix ok
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

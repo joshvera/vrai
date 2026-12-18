@@ -205,6 +205,28 @@ example (s : Span) (c : Cx) (e body : SExpr) (depth : Nat)
       4 body := .here
   exact ⟨sc,same,test,edge.passes arms⟩
 
+-- A step first translates None in the original target environment.
+-- Some(None) then needs the ordered queue in the scanner's context.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
+    (alg : Alg Φ F) (out : Out Φ F) (Γ : TypedTLA.TyEnv) (c : Cx) (sc : BodyLimits.ScanCx)
+    (same : sc.toCx = BodyStmt.scanCx c) (s : Span) (left right other : SExpr) (depth : Nat) :
+    let n := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
+    let p := Pattern.mk (.positional ⟨[⟨"Some",s⟩],s⟩ [n]) s
+    let xs : Arms := [.mk n left s,.mk p right s,.mk (.mk .wild s) other s]
+    let t := Check.Ty.option (.option .bool)
+    let pts : List TypedTLA.Ty := [.bool,.sum .bool .bool]
+    FlatChild Γ c alg out 8 xs pts ("None",[]) 0 →
+    (BodyLayout.ArmPlan.plan sc s true t 8 xs).run depth sc true t = .ok () →
+    (BodyLayout.ArmPlan.ordered sc s t 8 xs).run depth sc true t = .ok () := by
+  intro n p xs t pts first plan
+  let cs : List Families.Matching.Constructor := [("None",[]),("Some",[⟨"0",.option .bool⟩])]
+  have failure : FirstRefusal Γ c alg out 8 xs pts cs "translator: nested constructor pattern" := by
+    refine ⟨[(("None",[]),0)],"Some",[⟨"0",.option .bool⟩],1,[],rfl,?_,rfl⟩
+    intro ctor i mem
+    cases List.mem_singleton.mp mem
+    exact first
+  exact failure.scan same (by decide) rfl rfl plan
+
 -- Inference visits the third arm first. Plainness still comes from
 -- index zero, even when two source arms produce equal values.
 example :
@@ -382,6 +404,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``probeName, ``probeMiss, ``scannedExhaustion, ``probeExhausted,
     ``selectedPattern, ``probeSelected, ``probeRetry,
     ``ProbeAt.stepReaches, ``StepSpent.issue, ``FirstRefusal.ordered,
+    ``orderedSuffix, ``FirstRefusal.scan,
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

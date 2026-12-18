@@ -299,11 +299,14 @@ theorem StepSpent.issue {d : Nat} {state : Check.Ty} {b : Check.St} {loc : Span}
 
 open TypedTLA
 
-/-- A completed refusal resumes the full ordered plan with the
-original budget after the earlier flat bodies. -/
-theorem FirstRefusal.ordered {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {alg : Alg Φ F}
-    {out : Out Φ F} {pts : List Ty} {msg : String}
-    (failed : FirstRefusal Γ sc.toCx alg out k xs pts cs msg) (paid : msg ≠ exhausted)
+variable {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {alg : Alg Φ F}
+  {out : Out Φ F} {pts : List Ty} {msg : String} {c : Cx}
+
+/-- Earlier action translations keep their target context. Only their
+constructor tests are needed to recover the scanner's prefix. -/
+private theorem FirstRefusal.orderedWith
+    (failed : FirstRefusal Γ c alg out k xs pts cs msg) (fields : c.patternField = sc.toCx.patternField)
+    (paid : msg ≠ exhausted)
     (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
     ∃ bodies : List SExpr, ArmPlan.plan sc s true t k xs =
       bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t k xs) := by
@@ -312,12 +315,44 @@ theorem FirstRefusal.ordered {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {a
     refine ⟨pre,rest,split,?_⟩
     rintro ⟨ctor,j⟩ mem
     obtain ⟨binds,e,_,hit,_⟩ := prior ctor j mem
+    rw [fields] at hit
     exact ⟨(binds,e),hit⟩
   obtain ⟨bodies,tail,eq⟩ :=
     path.planPrefix (sc := sc) (step := true) (s := s) (n := k) known flat rfl
   refine ⟨bodies,?_⟩
   rw [eq,ArmPlan.flat]
+  rw [fields] at refused
   rcases (probeRetry (sc := sc) (ctor := ⟨name,fs⟩)).mpr ⟨msg,refused,paid⟩ with h | ⟨e,h⟩
   all_goals rw [h]
+
+/-- A completed refusal resumes the full ordered plan with the
+original budget after the earlier flat bodies. -/
+theorem FirstRefusal.ordered {Φ : FnTyEnv} {Γ : TyEnv} {F : TyEnv → Type} {alg : Alg Φ F}
+    {out : Out Φ F} {pts : List Ty} {msg : String}
+    (failed : FirstRefusal Γ sc.toCx alg out k xs pts cs msg) (paid : msg ≠ exhausted)
+    (known : sc.toCx.ctorInfo t = .ok cs) (flat : flatNames sc.toCx t xs = true) :
+    ∃ bodies : List SExpr, ArmPlan.plan sc s true t k xs =
+      bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t k xs) :=
+  failed.orderedWith rfl paid known flat
+
+theorem orderedSuffix {depth n : Nat} {step : Bool} {bodies : List SExpr}
+    (ok : (bodies.foldr (ArmPlan.arm k) (ArmPlan.ordered sc s t n xs)).run
+      depth sc step t = .ok ()) :
+    (ArmPlan.ordered sc s t n xs).run depth sc step t = .ok () := by
+  induction bodies with
+  | nil => exact ok
+  | cons e es ih =>
+    rw [List.foldr_cons,ArmPlan.run] at ok
+    exact ih (BodyLimits.splitRun ok).choose_spec.2
+
+theorem FirstRefusal.scan {depth : Nat}
+    (failed : FirstRefusal Γ c alg out k xs pts cs msg) (same : sc.toCx = BodyStmt.scanCx c)
+    (paid : msg ≠ exhausted) (known : sc.toCx.ctorInfo t = .ok cs)
+    (flat : flatNames sc.toCx t xs = true)
+    (ok : (ArmPlan.plan sc s true t k xs).run depth sc true t = .ok ()) :
+    (ArmPlan.ordered sc s t k xs).run depth sc true t = .ok () := by
+  obtain ⟨_,eq⟩ := failed.orderedWith (sc := sc) (s := s) (by rw [same]; rfl) paid known flat
+  rw [eq] at ok
+  exact orderedSuffix ok
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
