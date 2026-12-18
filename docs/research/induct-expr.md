@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 48
+# F0019 expression induction, #440 checkpoint 49
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 49 derives constructor exclusion for an ordinary struct
+row. `ctorSource` identifies either a variant search with an in-bounds
+index or a singleton entry in the global constructor table. The latter
+uses the checked model's registry from `VisitPath.checkedModel`.
+`BraceCtor` retains the checker effects from resolution through the
+field arguments and the resolution write. `BraceCtor.exclude` rules
+out both sources at a final struct declaration.
+
+`RowWork` retains declaration origin, post-body row stability and,
+for ordinary literals, preservation of the global constructor table.
+The control rejects an ambiguous bare name and checks the second
+slot of a different variant via qualification and expected type.
+There are 22 named obligations.
 
 Checkpoint 48 derives the explicit initializer translations for
 ordinary structs and spread overrides in the same induction step.

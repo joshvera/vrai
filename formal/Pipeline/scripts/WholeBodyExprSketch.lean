@@ -227,8 +227,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | struct p args gs base =>
     have work : (Pending c r.ty (.struct p args gs base) →
         ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨target,a⟩) ∧
-        (¬ Pending c r.ty (.struct p args gs base) → RowWork depth b p args w r z n c s target gs base) := by
-      sorry -- [recordFields] variants, shorthand, declaration origin and post-body row stability, constructor exclusion
+        (¬ Pending c r.ty (.struct p args gs base) → RowWork z n c s r.ty target gs base) := by
+      sorry -- [recordFields] variants, shorthand, declaration origin and post-body type and constructor table stability
     refine ⟨target,rawLayout,?_⟩
     by_cases pending : Pending c r.ty (.struct p args gs base)
     · exact work.1 pending

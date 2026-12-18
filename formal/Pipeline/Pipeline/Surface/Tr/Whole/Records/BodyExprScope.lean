@@ -257,16 +257,18 @@ private theorem roomAt {actual i b e w} (path : VisitPath rs c actual i b e w n)
 
 /-- Both kinds of roots come from a completed model check. In particular,
 the visibility of nominal types follows from the pass schedule. -/
-theorem VisitPath.noOpaque {actual i b e w} (path : VisitPath rs c actual i b e w n) :
-    st.opaqueTys = [] := by
-  suffices ∃ g m, Check.checkModel g m true = .ok st by
-    obtain ⟨_,_,checked⟩ := this
-    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact BodyHistory.Pass.noOpaque history
+theorem VisitPath.checkedModel {actual i b e w} (path : VisitPath rs c actual i b e w n) :
+    ∃ g m, Check.checkModel g m true = .ok st := by
   induction path with
   | root checked _ _ => exact ⟨_,_,checked⟩
   | predicate site | returned site _ _ | guard site | guardLet site => exact site.checked
   | _ => assumption
+
+theorem VisitPath.noOpaque {actual i b e w} (path : VisitPath rs c actual i b e w n) :
+    st.opaqueTys = [] := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  exact BodyHistory.Pass.noOpaque history
 
 /-- These paths follow source children. The translator marks a span
 only during its recursive call on that same expression. -/

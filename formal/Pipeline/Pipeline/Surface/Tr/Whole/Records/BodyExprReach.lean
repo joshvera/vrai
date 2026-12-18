@@ -171,7 +171,7 @@ def BraceCtor (pre : Check.M (Option (List Check.Field × St))) (b : St)
     (i : Nat) (p : Path) (w : Option Check.Ty) (v : V) (z : St) : Prop :=
   ∃ a u j m, pre.run b = .ok (none,a) ∧
     (Check.resolveCtorAt i p w).run a = .ok (some (v.ty,j),u) ∧
-    (Check.noteRes p.span (.ctor v.ty j)).run m = .ok ((),z)
+    BodyHistory.Pass.Tables u z ∧ (Check.noteRes p.span (.ctor v.ty j)).run m = .ok ((),z)
 
 /-- An ordinary initializer loop finishes the body. For a spread,
 only the base expression remains. -/
@@ -236,13 +236,19 @@ private theorem recordRun {i p args gs base s w b v z}
           | some => contradiction
           | none =>
             dsimp only at rest
+            have tables : BodyHistory.Pass.Tables u z := by
+              refine BodyHistory.Pass.Safe.tables ?_ rest
+              have _ih := BodyHistory.Pass.step j
+              intro lock r
+              unfold valueOf expr pathExpr
+              checker_effect
             obtain ⟨_,_,_,tail⟩ := bindRun rest
             obtain ⟨_,m,_,last⟩ := bindRun tail
             split at last
             · contradiction
             obtain ⟨_,_,note,ret⟩ := bindRun last
             cases ret
-            exact ⟨rfl,st,u,k,m,rfl,resolve,note⟩
+            exact ⟨rfl,st,u,k,m,rfl,resolve,tables,note⟩
         · contradiction
       split
       · rename_i id name

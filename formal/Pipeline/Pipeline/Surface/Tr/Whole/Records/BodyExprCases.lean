@@ -531,15 +531,102 @@ theorem BodyUse.initializers {p args gs base fs d Δ cx id name}
     exact ((under x rfl path _).ready (Nat.le_succ _) path (frame.temporary here.path.baseSpace)
       checked (fun _ _ _ _ => shape)).2
 
-/-- No child translations are assumed. The remaining facts identify
-the struct branch and the declaration in the final state. -/
-def RowWork (i : Nat) (b : St) (p : Path) (args : List TypeExpr) (w : Option Check.Ty)
-    (r : V) (u : St) (n : Nat) (c : Cx) (s : Span) (τ : Ty)
+section
+open BodyStmt.Guard (variantRun variants)
+open BodyHistory (bindRun okBind)
+
+/-- Resolution either indexes a variant directly or uses a singleton
+entry in the unqualified constructor table. -/
+def CtorSource (z : St) (t : Check.Ty) (i : Nat) : Prop :=
+  (∃ cs, variants z t = some cs ∧ i < cs.length) ∨
+  ∃ key id, t = .def_ id ∧ z.ctors.get? key = some [(id,i)]
+
+private theorem indexedCtor {t cs i} {test : Check.Ctor → Bool}
+    (rows : variants z t = some cs) (index : cs.findIdx? test = some i) : CtorSource z t i :=
+  .inl ⟨cs,rows,List.findIdx?_eq_some_iff_getElem.mp index |>.choose⟩
+
+theorem ctorSource {p t i}
+    (hit : (Check.resolveCtorAt n p w).run b = .ok (some (t,i),z)) : CtorSource z t i := by
+  cases n with
+  | zero => rw [Check.resolveCtorAt.eq_def] at hit; contradiction
+  | succ n =>
+    rw [Check.resolveCtorAt.eq_def] at hit
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at hit
+    generalize Check.scopedPath.go b b.cur p.segments = pair at hit
+    obtain ⟨j,xs⟩ := pair
+    match xs with
+    | [] | _::_::_::_ => dsimp only at hit; cases hit
+    | [x] =>
+      dsimp only at hit
+      cases w
+      case' none => dsimp only at hit
+      case' some t =>
+        simp only [StateT.run_bind,variantRun,okBind] at hit
+        split at hit
+        case' h_1 cs rows =>
+          split at hit
+          · rename_i idx index
+            cases hit
+            exact indexedCtor rows index
+      all_goals
+        split at hit
+        · obtain ⟨_,_,bad,_⟩ := bindRun hit; contradiction
+        simp only [StateT.run_bind,StateT.run_get,pure_bind] at hit
+        split at hit
+        · rename_i id tag key
+          cases hit
+          exact .inr ⟨_,_,rfl,key⟩
+        · contradiction
+        · split at hit <;> cases hit
+    | [y,x] =>
+      -- Both generic owners and qualified names consult the variant list.
+      -- An alias lookup can move the state before that read.
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at hit
+      repeat' first
+        | solve | cases hit
+        | solve | cases hit; apply indexedCtor <;> assumption
+        | simp only [StateT.run_bind,StateT.run_get,pure_bind,variantRun,okBind] at hit
+        | split at hit
+        | obtain ⟨⟨_,_⟩,_,hit⟩ := BodyHistory.bindResult hit
+
+theorem CtorSource.declared {t i}
+    (source : CtorSource z t i) (table : BodyStmt.Guard.Registry st)
+    (same : RetainsType z st t) (globals : z.ctors = st.ctors) (clear : st.opaqueTys = []) :
+    ∃ cs, DeclaredCtors st t cs ∧ i < cs.length := by
+  rcases source with ⟨cs,read,bound⟩ | ⟨key,id,rfl,global⟩
+  · have hit := variantRun z t
+    rw [read] at hit
+    exact ⟨cs,same.constructors clear hit bound,bound⟩
+  · rw [globals] at global
+    obtain ⟨cs,k,read,slot⟩ := table _ _ _ global
+    have bound := (List.getElem?_eq_some_iff.mp slot).choose
+    have hit := variantRun st (.def_ id)
+    rw [read] at hit
+    exact ⟨cs,(retainsTypeOfTables (.refl st) _).constructors clear hit bound,bound⟩
+
+theorem BraceCtor.exclude {pre j p id name fs}
+    (registry : BodyStmt.Guard.Registry st) (clear : st.opaqueTys = [])
+    (stable : RetainsType u st r.ty) (globals : u.ctors = st.ctors)
+    (ty : r.ty = .def_ id) (decl : st.types[id]? = some ⟨name,.struct fs⟩) :
+    ¬ BraceCtor pre b j p w r u := by
+  rintro ⟨a,m,k,last,_,hit,tables,_⟩
+  have retained : RetainsType m st r.ty := fun i eq bound =>
+    (stable i eq (Nat.lt_of_lt_of_le bound tables.size)).trans (tables.rows i bound)
+  obtain ⟨cs,ctors,_⟩ := (ctorSource hit).declared registry retained (tables.globals.symm.trans globals) clear
+  rw [ty] at ctors
+  cases ctors with
+  | variant _ row => rw [decl] at row; cases row
+
+end
+
+/-- The remaining facts concern declaration origin and preservation
+of the type row and global constructor table after the body. -/
+def RowWork (u : St) (n : Nat) (c : Cx) (s : Span) (raw : Check.Ty) (τ : Ty)
     (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
-  ∀ {k id name fs ts}, n = k+1 → r.ty = .def_ id → τ = Front.tupTy ts →
+  ∀ {k id name fs ts}, n = k+1 → raw = .def_ id → τ = Front.tupTy ts →
     Families.Records.Layout c s id name fs ts → (gs ≠ [] ∨ (base = none ∧ fs ≠ [])) →
-    FieldsBuilt fs ∧ RetainsType u c.st r.ty ∧
-      (base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w r u)
+    FieldsBuilt fs ∧ RetainsType u c.st raw ∧ (base = none → u.ctors = c.st.ctors)
 
 /-- The spread check is the last action of a successful struct check.
 Use the outer and inner preservation theorems at their common endpoint. -/
@@ -561,7 +648,7 @@ theorem BodyUse.recordTerm {p args gs base}
     (go : Descent rs i Φ Γ c) (history : TypeHistory rs c)
     (plain : c.wantAtRec c.unit s = none) (ordinary : ¬ Pending c r.ty (.struct p args gs base))
     (under : ∀ x, base = some x → BaseDescent rs i Φ c)
-    (kids : RowWork i b p args w r u n c s τ gs base) :
+    (kids : RowWork u n c s r.ty τ gs base) :
     ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,a⟩ := by
   obtain ⟨room,id,name,read,kind⟩ := (go.budget here.path).2.2.2
   change c.tyAtRec c.unit s = some (.def_ id) at read
@@ -589,7 +676,15 @@ theorem BodyUse.recordTerm {p args gs base}
     exact here.spreadTerm go plain
   refine RowValues.children ?_ reads full spread
   by_cases work : gs ≠ [] ∨ (base = none ∧ fs ≠ [])
-  · obtain ⟨built,stable,branch⟩ := kids rfl ty rfl row work
+  · obtain ⟨built,stable,globals⟩ := kids rfl ty rfl row work
+    have branch : base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w r u := by
+      intro eq j _
+      obtain ⟨_,_,checked⟩ := here.path.checkedModel
+      obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+      have registry := BodyStmt.Guard.registered h here.selected
+      have clear := here.path.noOpaque
+      rw [← here.finalState] at registry clear
+      exact BraceCtor.exclude registry clear stable (globals eq) ty decl
     have recording : LayoutRecording rs c := history.layouts go.budget
     have direct := here.initializers go plain full reads recording under branch
       (.inl ⟨rfl,rfl⟩) built stable ty decl
@@ -662,7 +757,7 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
-    RowWork i b p args w r u n c s τ gs base
+    RowWork u n c s r.ty τ gs base
 
 /-- The induction extends its starting context only at visited pattern
 bodies, named lets, sequence accumulators, computed spreads, guarded map values and subset tests. -/

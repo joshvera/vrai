@@ -116,6 +116,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.tables, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
+    ``VisitPath.checkedModel, ``ctorSource, ``CtorSource.declared, ``BraceCtor.exclude,
     ``ordinaryRun, ``spreadRun, ``recordInitializers, ``recordPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
     ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
@@ -1083,6 +1084,19 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
   unless row.isNone && resolved == some (.def_ 0,0) && v.ty == .def_ 0 do
     throw <| IO.userError "named constructor took the ordinary field path"
   IO.println "Checked explicit field coverage and named constructor fallback"
+  let shared := { variant with
+    types := variant.types.push ⟨"Other",.variant [⟨"Skip",[]⟩,⟨"Make",fs⟩]⟩
+    typeUnits := #[0,0], names := start.names.insert "Other" (.def_ 1)
+    ctors := start.ctors.insert "Make" [(0,0),(1,1)] }
+  let qualified : Path := ⟨[⟨"Other",0,5⟩,⟨"Make",7,11⟩],⟨0,11⟩⟩
+  let .error diag := (Check.resolveCtorAt 32 ctor none).run shared
+    | throw <| IO.userError "ambiguous constructor picked a global entry"
+  unless diag.msg == "Make is a constructor of several types" do throw <| IO.userError diag.msg
+  for (path,want) in [(ctor,some (Check.Ty.def_ 1)),(qualified,none)] do
+    let (choice,_) ← IO.ofExcept (((Check.resolveCtorAt 32 path want).run shared).mapError (·.msg))
+    unless choice == some (.def_ 1,1) do
+      throw <| IO.userError "qualified or expected constructor lost its second slot"
+  IO.println "Checked ambiguous global and indexed constructor resolution"
   let spreadPath : Path := ⟨[⟨"Self",34,38⟩],⟨34,38⟩⟩
   let inheritAll (e : Expr) := Expr.mk (.struct spreadPath [] [] (some e)) ⟨34,65⟩
   let inner : Path := ⟨[⟨"Self",43,47⟩],⟨43,47⟩⟩
