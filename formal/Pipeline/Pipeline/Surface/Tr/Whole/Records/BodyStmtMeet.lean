@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtLeaves
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtWant
 
 /-! F0019, #440. A recorded conversion spends one expression step,
 independently of the statement's own destination wrapper. -/
@@ -72,12 +72,13 @@ theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
 /-- For a matching conversion, the only recursive translation is the
 marked child. If the recorded target has a different layout, the
 writer still needs to be identified. Do not assume layout agreement. -/
-def RhsWork (n : Nat) (Γ : TyEnv) (c : Cx) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
+def RhsWork (n : Nat) (Γ : TyEnv) (c : Cx) (d : Nat) (z : St) (e : SExpr)
+    (w : Option Check.Ty) (v : Check.V) (u : St) (σ : Ty) : Prop :=
   match c.wantAtRec c.unit e.sp with
   | none => ¬ RhsLeaf e → ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩
   | some dst =>
     (w ≠ some dst → lay c.st layDepth dst ≠ some σ →
-      ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩) ∧
+      Want.Origin c d z e w v u dst → ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩) ∧
     (lay c.st layDepth dst = some σ → ¬ RhsLeaf e →
       ∃ a, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) } e = .ok ⟨σ,a⟩)
 
@@ -85,7 +86,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w} (fresh : c.met = none)
     (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (seen : BodyLimits.Scanned 1000 (scanCx c) n (.value e))
-    (layout : lay st layDepth v.ty = some σ) (work : RhsWork n Γ c e w σ) :
+    (layout : lay st layDepth v.ty = some σ) (work : RhsWork n Γ c d z e w v u σ) :
     ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
   unfold RhsWork at work
   cases want : c.wantAtRec c.unit e.sp with
@@ -99,10 +100,11 @@ theorem rhsValue {e : SExpr} {z u : St} {v w} (fresh : c.met = none)
     obtain ⟨conflict,child⟩ := work
     by_cases target : lay c.st layDepth dst = some σ
     case neg =>
-      refine conflict ?_ target
-      rintro rfl
-      obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
-      exact target (by rw [frame.finalState,← trace.expectedLayout]; exact layout)
+      have different : w ≠ some dst := by
+        rintro rfl
+        obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+        exact target (by rw [frame.finalState,← trace.expectedLayout]; exact layout)
+      exact conflict different target (Want.origin run seen different)
     have inner : ∃ a, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) }
         e = .ok ⟨σ,a⟩ := by
       by_cases leaf : RhsLeaf e

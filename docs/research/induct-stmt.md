@@ -523,6 +523,11 @@ and marked leaves need no recursive translation. Non-leaves still need
 their value translation in the appropriate context. When a recorded
 target differs from the expectation and its layout disagrees, the
 whole value remains open pending an account of the effective writer.
+[`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
+separates a later write from a destination already visible at entry and
+one introduced during the intrinsic body check. Only non-leaves can
+have that last case. The checker-level replay control preserves a prior
+conversion across a check with the original source type.
 
 [`actionLetChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
 restores the caller scope and constructs the draw from its checked

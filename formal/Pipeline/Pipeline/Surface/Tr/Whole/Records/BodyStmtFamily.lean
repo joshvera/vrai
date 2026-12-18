@@ -69,7 +69,7 @@ def OtherRhs (rs : RequestRoots st) : Prop :=
     Front.lay st Front.layDepth v.ty = some σ →
     (step = true ∨ ann ≠ none ∨ j < 997) →
     ¬ BodyExpr.ValuePath rs c d z e w (rhsFuel j w) →
-    RhsWork (rhsFuel j w) Γ c e w σ
+    RhsWork (rhsFuel j w) Γ c d z e w v u σ
 
 theorem rhsChildren (selected : BodyLimits.roots st = .ok rs) (expr : Expressions rs)
     (other : OtherRhs rs) : RhsChildren rs .empty where

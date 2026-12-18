@@ -104,6 +104,13 @@ destination takes two steps, then the conversion and receiver one each. -/
       let env := fun x => if x == "self" then some ty else none
       unless c.tyAtRec 0 e.sp == some src && c.wantAtRec 0 e.sp == some dst do
         throw <| IO.userError "recorded conversion lost its source or target"
+      -- Replay the same occurrence with its source type. This is a
+      -- checker-level control for inheritance, not a selected graph.
+      let .ok (_,again) := (Check.exprAt 12 e (some src)).run st
+        | throw <| IO.userError "checking the unconverted receiver failed"
+      unless BodyStmt.Want.atState c e.sp start == none &&
+          BodyStmt.Want.atState c e.sp again == some dst do
+        throw <| IO.userError "an unconverted read lost the earlier destination"
       let .error "translator: out of fuel" := trDest 3 .empty env c dst ty e
         | throw <| IO.userError "destination skipped the conversion charge"
       let .ok converted := trDest 4 .empty env c dst ty e
@@ -121,6 +128,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.valueBindings, ``BodyStmt.actionLets, ``BodyStmt.guardCases, ``BodyStmt.remainder,
   ``BodyExpr.parsedMagnitude, ``BodyStmt.rhsNumericRead, ``BodyStmt.rhsLeafReady,
   ``BodyStmt.RhsLeaf.notSet, ``BodyStmt.markedLeaf, ``BodyStmt.StmtPath.unmet,
+  ``BodyStmt.RhsLeaf.allowed, ``BodyStmt.Want.inner, ``BodyStmt.Want.expected,
+  ``BodyStmt.Want.beforeExpected, ``BodyStmt.Want.leaf, ``BodyStmt.Want.origin,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

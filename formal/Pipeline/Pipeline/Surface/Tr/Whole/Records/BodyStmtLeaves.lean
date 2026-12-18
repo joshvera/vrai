@@ -28,7 +28,7 @@ specific limit. The suffix guard supplies a separate magnitude check. -/
 def RhsLeaf (e : SExpr) : Prop :=
   (∃ tag, BodyLimits.Failure.Leaf e.k tag) ∨ ∃ raw, e.k = .bitVec raw
 
-private theorem allowedLeaf {k : ExprKind}
+theorem RhsLeaf.allowed {k : ExprKind}
     (leaf : RhsLeaf (.mk k s))
     (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
     charge c s < n ∧ (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw ∧ ∃ m, bvLitValue raw = some m) := by
@@ -134,7 +134,7 @@ theorem rhsLeafReady (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
     BodyExpr.Ready n .empty Γ c e σ := by
   obtain ⟨k,sp⟩ := e
-  obtain ⟨room,valid⟩ := allowedLeaf leaf seen
+  obtain ⟨room,valid⟩ := leaf.allowed seen
   cases n with
   | zero => exact (Nat.not_lt_zero _ room).elim
   | succ n =>
@@ -146,7 +146,7 @@ theorem markedLeaf {dst} (leaf : RhsLeaf e) (want : c.wantAtRec c.unit e.sp = so
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
     ∃ t, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
-  obtain ⟨room,valid⟩ := allowedLeaf leaf seen
+  obtain ⟨room,valid⟩ := leaf.allowed seen
   change c.wantAtRec c.unit sp = some dst at want
   simp only [charge,want,Option.isSome_some,↓reduceIte] at room
   rw [show n-1 = (n-2)+1 by omega]
