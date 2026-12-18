@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 126
+# F0019 expression induction, #440 checkpoint 127
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 127, model settings and spec selection
+
+`Ordinary.modelValues` proves that collecting model settings preserves
+the checker state and gives supported expressions. With contract
+feasibility disabled, the contracts branch fails before calling its
+resolver. `foundSpec` and `specValues` recover the selected spec's
+declaring unit and support for the settings read there. `selectSpec`
+passes that evidence to the actual continuation, including the case
+with no spec.
+
+`behaviorStep` separates spec, local model and stateless behavior.
+It still takes the behavior and stateless intervals as inputs. The
+rest of model lowering remains to be framed. There are 22 open
+obligations.
 
 ### Checkpoint 126, callable registration
 

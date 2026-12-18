@@ -3296,6 +3296,140 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
     simp [BodyEntry.recordingStart,Std.HashMap.get?_eq_getElem?] at hit
   · intro item mem; cases mem
   · exact Entries.ofRegistry sig
+section
+variable {pol : Policy} {k : Focus}
+open Check (ModelInfo)
+
+/-- The spec lookup uses the qualified path in the caller. The result
+carries its own unit for all subsequent expression checks. -/
+theorem foundSpec {p : _root_.Surface.Path} {sp : SpecItem}
+    (live : Active k b) (run : (Check.findSpec p).run b = .ok ((sp,j),z)) :
+    z = b ∧ Good (quiet k.key j) sp := by
+  rw [Check.findSpec,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨key,_,read,tail⟩ := bindRun run
+  cases qualifyState read
+  split at tail
+  · rename_i row hit
+    cases tail
+    exact ⟨rfl,Good.forSpec (live.sources.specs _ _ hit)⟩
+  · contradiction
+
+theorem specValues {sp : SpecItem} {xs}
+    (src : Good (quiet a j) sp) (run : (Check.specSettings sp j).run b = .ok (xs,z)) :
+    z = b ∧ Good (quiet a j) xs := by
+  rw [Check.specSettings,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨_,_,loop,last⟩ := bindRun run
+  cases last
+  refine readLoop loop (Good (quiet a j)) Good.nil ?_
+  intro e mem acc y t good one
+  have input := src.specEntries e mem
+  cases e <;> dsimp only at one <;> try (cases one; exact ⟨rfl,good⟩)
+  split at one
+  · contradiction
+  split at one
+  · contradiction
+  cases one
+  exact ⟨rfl,Good.append good (Good.cons ⟨trivial,input⟩ Good.nil)⟩
+
+open Check (err findSpec pathText specSettings) in
+theorem selectSpec {settings : Slots.Entries} {spec : Option _root_.Surface.Path}
+    {next : Option (Slots.Entries × Nat × SpecItem) → M ModelInfo} {info}
+    (live : Active (quiet a) b)
+    (run : (match spec with
+      | some p => do
+        for key in ["init", "next", "fairness"] do
+          if let some e := settings.lookup key then
+            err e.sp s!"the model's spec, {pathText p}, gives its {key}"
+        let (sp, u) ← findSpec p
+        let choice ← pure (some (← specSettings sp u, u, sp))
+        next choice
+      | none => do
+        let choice ← pure none
+        next choice : M ModelInfo).run b = .ok (info,z)) :
+    ∃ choice, Good (quiet a) choice ∧ (next choice).run b = .ok (info,z) := by
+  split at run
+  · obtain ⟨⟨⟩,_,loop,tail⟩ := bindRun run
+    obtain ⟨rfl,_⟩ := readLoop loop (fun _ => True) trivial (by
+      intro key _ _ _ _ _ one
+      split at one
+      · contradiction
+      · cases one; exact ⟨rfl,trivial⟩)
+    obtain ⟨⟨item,u⟩,_,read,remaining⟩ := bindRun tail
+    obtain ⟨rfl,source⟩ := foundSpec live read
+    obtain ⟨xs,_,values,last⟩ := bindRun remaining
+    obtain ⟨rfl,input⟩ := specValues source values
+    rw [pure_bind] at last
+    exact ⟨_,Good.some (Good.pack input source),last⟩
+  · rw [pure_bind] at run
+    exact ⟨none,Good.none,run⟩
+
+open Check (behavior noStates) in
+/-- Dispatch to a spec at its own unit, or to one of the two local
+model branches. Preserve the actual continuation after behavior. -/
+theorem behaviorStep {settings : Slots.Entries} {rs : List Refinement} {name : Ident}
+    {choice : Option (Slots.Entries × Nat × SpecItem)} {noSt : Bool}
+    {next : String × String × Check.Ty → M ModelInfo} {info}
+    (ok : Passive pol) (model : Good (quiet a) settings) (spec : Good (quiet a) choice)
+    (action : ∀ u xs kind name, Good (quiet a u) xs →
+      Walks pol (quiet a u) (Check.behavior xs kind name))
+    (empty : ∀ xs rs, Good (quiet a) xs → Walks pol (quiet a) (Check.noStates xs rs))
+    (run : (match choice with
+      | some (ss,u,item) => Check.inUnit u (behavior ss "spec" item.name) >>= next
+      | none => if noSt then noStates settings rs >>= next
+        else behavior settings "model" name >>= next : M ModelInfo).run b = .ok (info,z)) :
+    ∃ x c, Carries pol (Active (quiet a)) b c ∧ (next x).run c = .ok (info,z) := by
+  cases choice with
+  | some value =>
+    obtain ⟨xs,u,item⟩ := value
+    obtain ⟨x,c,first,tail⟩ := bindRun run
+    have good := Good.unpack (spec _ rfl)
+    exact ⟨x,c,Walks.inUnit ok (action u xs _ _ good.1) first,tail⟩
+  | none =>
+    dsimp only at run
+    split at run
+    · obtain ⟨x,c,first,tail⟩ := bindRun run
+      exact ⟨x,c,empty _ _ model first,tail⟩
+    · obtain ⟨x,c,first,tail⟩ := bindRun run
+      exact ⟨x,c,action 0 _ _ _ model first,tail⟩
+
+open Check (err settingKeys) in
+/-- The regular checker rejects contracts before resolving them, so
+the settings pass is read-only for every contract resolver. -/
+theorem modelValues {resolver : SExpr → M (List Check.Contract)}
+    {out : ModelInfo × Slots.Entries × Option _root_.Surface.Path × List Refinement}
+    (live : Active (quiet a) b)
+    (run : (forIn b.model.entries (({} : ModelInfo), [], none, []) fun e acc => do
+      let (info,settings,spec,refinements) := acc
+      match e with
+      | .set k v _ =>
+        if k.text == "contracts" then
+          unless false do err k.span "`contracts` requires --contract-feasibility"
+          let info := { info with contracts := ← resolver v }
+          return .yield (info, settings, spec, refinements)
+        if !settingKeys.contains k.text then
+          err k.span s!"a model has no setting {k.text}; it has {", ".intercalate settingKeys}, spec and refines"
+        if (settings.lookup k.text).isSome then err k.span s!"{k.text} is set twice"
+        return .yield (info,settings ++ [(k.text,v)],spec,refinements)
+      | .spec p sp =>
+        if spec.isSome then err sp "spec is set twice"
+        return .yield (info,settings,some p,refinements)
+      | .refines rs sp =>
+        if !refinements.isEmpty then err sp "refines is set twice"
+        return .yield (info,settings,spec,rs)
+      | _ => return .yield acc :
+      M (ModelInfo × Slots.Entries × Option _root_.Surface.Path × List Refinement)).run b =
+        .ok (out,z)) :
+    z = b ∧ Good (quiet a) out.2.1 := by
+  refine readLoop run (fun r => Good (quiet a) r.2.1) Good.nil ?_
+  intro e mem acc y t good one
+  have entry := live.sources.model.settings e mem
+  cases e <;> dsimp only at one
+  all_goals repeat' first | split at one | contradiction
+  all_goals cases one
+  all_goals first | exact ⟨rfl,good⟩ | exact ⟨rfl,Good.append good (Good.cons ⟨trivial,entry⟩ Good.nil)⟩
+
+end
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

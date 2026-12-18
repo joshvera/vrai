@@ -376,6 +376,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.headerChecks,
     ``Ordinary.prepareHeaders,
     ``Ordinary.callableInterval,
+    ``Ordinary.foundSpec, ``Ordinary.specValues, ``Ordinary.selectSpec,
+    ``Ordinary.behaviorStep, ``Ordinary.modelValues,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
