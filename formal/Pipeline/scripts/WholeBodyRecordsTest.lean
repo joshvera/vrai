@@ -3322,6 +3322,18 @@ example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
   cases List.mem_singleton.mp mem
   exact ⟨([],left),rfl⟩
 
+-- A specialized binding cannot be rescued by a constructor in the
+-- ordinary table when the final path lookup has changed.
+example {c : Cx} {k i : Nat} {t u : Check.Ty} {s : Span}
+    {p : _root_.Surface.Path} {name fs}
+    (recorded : c.st.patternRoles.get? (some c.key,c.unit,s.lo,s.hi) = some (u,.binding))
+    (hit : c.lookupCtor t p = some (i,name,fs)) :
+    BodyLimits.replayPattern c k t (.mk (.path p) s) ≠ none := by
+  intro pass
+  have agrees := replayPathRole pass
+  rw [hit] at agrees
+  rcases roleRecording agrees with seen | ⟨seen,_⟩ <;> rw [recorded] at seen <;> cases seen
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4959,6 +4971,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmLeaf.replayed, ``ArmLeaf.pathRole,
     ``QueueAt.leaf,
     ``replayNamed, ``replayPathRole,
+    ``roleRecording,
     ``replayPositional,
     ``replayField,
     ``scannedEntry, ``Visit.replayLeaf,

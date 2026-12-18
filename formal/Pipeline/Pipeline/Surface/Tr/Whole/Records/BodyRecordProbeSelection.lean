@@ -279,6 +279,33 @@ theorem ArmLeaf.replayed {step : Bool} {n depth : Nat} {arm : _root_.Surface.Arm
     | zero => rw [BodyLimits.replayPattern] at child; contradiction
     | succ j => exact ⟨j,by omega,child⟩
 
+section
+local instance : LawfulBEq Check.PatternRole where
+  rfl := by
+    intro role
+    cases role with
+    | binding => rfl
+    | ctor t i => change ((t == t) && (i == i)) = true; simp
+  eq_of_beq := by
+    intro x y
+    cases x <;> cases y <;> intro h <;> first | rfl | contradiction | skip
+    rename_i t i u j
+    change ((t == u) && (i == j)) = true at h
+    obtain ⟨rfl,rfl⟩ := (by simpa using h : t = u ∧ i = j)
+    rfl
+
+/-- Replay identifies an actual recording. An ordinary recording is
+usable only when the specialized key is absent. -/
+theorem roleRecording {c : Cx} {role : Check.PatternRole}
+    (pass : BodyLimits.roleAgrees c s t role = true) :
+    c.st.patternRoles.get? (some c.key,c.unit,s.lo,s.hi) = some (t,role) ∨
+    (c.st.patternRoles.get? (some c.key,c.unit,s.lo,s.hi) = none ∧
+      c.st.patternRoles.get? (none,c.unit,s.lo,s.hi) = some (t,role)) := by
+  unfold BodyLimits.roleAgrees at pass
+  simpa using (eq_of_beq pass)
+
+end
+
 /-- Compare the final lookup to the recorded decision at the pattern
 span. A binding is distinct from every constructor index. -/
 theorem replayPathRole {c : Cx} {p : _root_.Surface.Path}

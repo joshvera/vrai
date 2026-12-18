@@ -3468,6 +3468,13 @@ leaf's origin, actual payload bindings, replay and full-budget action
 scan. The Option control passes the first constructor and takes the
 second through a wildcard, with no separate replay assumption.
 
+## Checkpoint 352
+
+`roleRecording` extracts the scrutinee type and full role from the
+scanner comparison. Ordinary fallback requires an absent specialized
+entry. The control rules out replay of a constructor when that entry
+records a binder, regardless of what the ordinary table contains.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
