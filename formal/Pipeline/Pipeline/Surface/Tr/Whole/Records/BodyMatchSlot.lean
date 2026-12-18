@@ -13,7 +13,7 @@ namespace MatchSlot
 variable {d n : Nat} {b u z : St} {x : Expr} {xs : List Arm} {s : Span}
   {v sv : V} {want : Option Check.Ty} {state : Check.Ty} {k : Focus}
 
-private theorem afterFirst {α} [Support α] {f : M V} {g : V → M α} {a}
+private theorem afterFirst {names : Bool} {k : FocusAt names} {α} [Support α] {f : M V} {g : V → M α} {a}
     (run : (f >>= g).run b = .ok (a,z)) (first : f.run b = .ok (sv,u))
     (h : State k u) (later : Slots.Safe k (g sv)) : State k z := by
   obtain ⟨_,_,hit,rest⟩ := bindRun run
@@ -33,7 +33,8 @@ theorem action (run : (Check.stepAt (d+1) (.mk (.match_ x xs) s) state).run b = 
   refine afterFirst run first h ?_
   checker_slots
 
-theorem value (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
+theorem valueAt {names : Bool} {k : FocusAt names}
+    (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
     (first : (Check.exprAt d x none).run b = .ok (sv,u))
     (h : State k u) (_arms : Good k xs) : State k z := by
   have _ih := step d
@@ -41,6 +42,11 @@ theorem value (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b 
   dsimp only [_root_.Surface.Expr.k] at run
   refine afterFirst run first h ?_
   checker_slots
+
+theorem value (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
+    (first : (Check.exprAt d x none).run b = .ok (sv,u))
+    (h : State k u) (_arms : Good k xs) : State k z :=
+  valueAt run first h _arms
 
 theorem wrapInner {e : Expr} {a : V}
     (run : (Check.exprInnerAt (d+1) e want).run b = .ok (a,z))
@@ -53,33 +59,45 @@ theorem wrapInner {e : Expr} {a : V}
 
 local notation "walk" => BodyLimits.Occurrence.visit
 
-theorem costOf {sp : Span} (inside : ∀ m, Cost sp (walk m (.expr x)) 1) :
-    Cost sp (walk n (.expr (.mk (.match_ x xs) s))) 1 := by
+theorem costOfAt {names : Bool} {sp : Span} (inside : ∀ m, ByRole.Cost sp (walk m (.expr x)) 1 (role names)) :
+    ByRole.Cost sp (walk n (.expr (.mk (.match_ x xs) s))) 1 (role names) := by
   cases n with
   | zero => intro a b h; contradiction
   | succ n =>
     rw [BodyLimits.Occurrence.visit]
-    exact Cost.seq growsAdd (Cost.seq (inside n) (growsList fun _ => growsVisit))
+    exact ByRole.Cost.seq ByRole.growsAdd (ByRole.Cost.seq (inside n) (ByRole.growsList fun _ => ByRole.growsVisit))
 
-theorem separate {sp : Span} (same : k.key.span = sp)
-    (inside : ∀ m, Cost sp (walk m (.expr x)) 1)
-    (room : Room sp (walk (n+1) (.expr (.mk (.match_ x xs) s))) 1) :
-    Room sp (walk n (.expr x)) 1 ∧ Good k xs ∧ k.clear s := by
+theorem separateAt {names : Bool} {k : FocusAt names} {sp : Span} (same : k.key.span = sp)
+    (inside : ∀ m, ByRole.Cost sp (walk m (.expr x)) 1 (role names))
+    (room : ByRole.Room sp (walk (n+1) (.expr (.mk (.match_ x xs) s))) 1 (role names)) :
+    ByRole.Room sp (walk n (.expr x)) 1 (role names) ∧ Good k xs ∧ k.clear s := by
   rw [BodyLimits.Occurrence.visit] at room
-  have arms := growsList (sp := sp) (l := xs) (f := fun a => walk n (.arm a))
-    fun _ => growsVisit
-  obtain ⟨parent,rest⟩ := room.split growsAdd (Cost.seq (inside n) arms)
+  have arms := ByRole.growsList (sp := sp) (role := role names) (l := xs) (f := fun a => walk n (.arm a))
+    fun _ => ByRole.growsVisit
+  obtain ⟨parent,rest⟩ := room.split ByRole.growsAdd (ByRole.Cost.seq (inside n) arms)
   obtain ⟨node,others⟩ := rest.split (inside n) arms
   refine ⟨node,fun a mem => child.arm (d := n) ?_,?_⟩
   · intro _
     rw [same]
-    exact (others.none arms).each (fun _ => growsVisit) _ mem
+    exact (others.none arms).each (fun _ => ByRole.growsVisit) _ mem
+  cases names
+  case true => trivial
   intro _ eq
-  obtain ⟨l,r,hit,apart⟩ := parent.none growsAdd
+  obtain ⟨l,r,hit,apart⟩ := parent.none ByRole.growsAdd
   cases hit
   rw [eq,same] at apart
-  change (pin sp :: l).count (pin sp) = _ at apart
+  change (pin sp :: l).count (pin sp) = l.count (pin sp) at apart
   simp at apart
+
+theorem costOf {sp : Span} (inside : ∀ m, Cost sp (walk m (.expr x)) 1) :
+    Cost sp (walk n (.expr (.mk (.match_ x xs) s))) 1 :=
+  costOfAt (names := false) inside
+
+theorem separate {sp : Span} (same : k.key.span = sp)
+    (inside : ∀ m, Cost sp (walk m (.expr x)) 1)
+    (room : Room sp (walk (n+1) (.expr (.mk (.match_ x xs) s))) 1) :
+    Room sp (walk n (.expr x)) 1 ∧ Good k xs ∧ k.clear s :=
+  separateAt same inside room
 
 theorem cost : Cost x.sp (walk n (.expr (.mk (.match_ x xs) s))) 1 :=
   costOf (fun m => costRoot m x)
