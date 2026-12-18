@@ -279,10 +279,52 @@ def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : CTy) :
     | _ => pure ()
     sequential go c s step t n rest
 
+/-- A bound can be checked while a variant is still being declared.
+Compare with the first recording, including the declaration and index.
+Use the same specialized-then-ordinary lookup as the type recordings. -/
+def roleAgrees (c : Cx) (s : Span) (t : CTy) (role : Check.PatternRole) : Bool :=
+  let roles := c.st.patternRoles
+  let seen := (roles.get? (some c.key,c.unit,s.lo,s.hi)).orElse fun _ =>
+    roles.get? (none,c.unit,s.lo,s.hi)
+  seen == some (t,role)
+
+/-- Check every alternative in source order, including synthesized named
+fields. Even a flat arm without a read of its binder can change meaning. -/
+def replayPattern (c : Cx) : Nat → CTy → Pattern → Option Span
+  | 0, _, q => some q.sp
+  | d+1, t, .mk k s =>
+    let payload (p : Path) (next : List Check.Field → Option Span) :=
+      match c.lookupCtor t p with
+      | none => some s
+      | some (i,_,fs) => if roleAgrees c s t (.ctor t i) then next fs else some s
+    match k with
+    | .path p =>
+      let role := match c.lookupCtor t p with
+        | some (i,_,_) => Check.PatternRole.ctor t i
+        | none => .binding
+      if roleAgrees c s t role then none else some s
+    | .positional p ps => payload p fun fs =>
+      (ps.zip fs).findSome? fun (q,f) => replayPattern c d f.ty q
+    | .named p ps _ =>
+      if (c.structFields t).isOk then none else
+      payload p fun fs => ps.findSome? fun (x,v) =>
+        match fs.find? (·.name == x.text) with
+        | none => some x.span
+        | some f => replayPattern c d f.ty (v.getD (.mk (.path ⟨[x],x.span⟩) x.span))
+    | .tuple ps =>
+      (ps.zip ((Check.tupleTys? t).getD [])).findSome? fun (q,u) => replayPattern c d u q
+    | .or ps => ps.findSome? (replayPattern c d t)
+    | .wild | .bool _ | .int _ | .bitVec _ => none
+
+def replaySite (c : Cx) (t : CTy) (arms : List Arm) : Option Span :=
+  arms.findSome? fun (.mk p _ _) => replayPattern c checkDepth t p
+
 def matching (go : Visit) (c : ScanCx) (n : Nat) (step : Bool) (x : Expr)
     (arms : List Arm) : Result := do
   value go c n x
   let some t := typed c x.sp | missing c x.sp "scrutinee"
+  if let some z := replaySite c.toCx t arms then
+    return ← stop c z .patternReplay "pattern decision changed"
   let cs := ctors c t
   let retry := fun () => sequential go c x.sp step t n arms
   -- The same source names and checked field types drive both matchers.

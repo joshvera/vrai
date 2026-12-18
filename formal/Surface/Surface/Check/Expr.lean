@@ -2631,10 +2631,12 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
           if cs[i]?.isNone || vt != t then err span s!"{pathText path} isn't a {← showQ t}"
           unless cs[i]!.fields.isEmpty do
             bad span s!"{pathText path} has fields: `{pathText path}(..)` or `{pathText path} \{ .. }`"
+          modify fun s => { s with patternRoles := s.observePattern span t (.ctor vt i) }
           return .ctor i []
         let firstUpper := path.segments.getLast?.any fun x => x.text.toList.head?.any isUpper
         if path.segments.length > 1 || (firstUpper && (← get).ctors.contains (pathText path)) then
           err span s!"{pathText path} isn't a constructor of {← showQ t}"
+        modify fun s => { s with patternRoles := s.observePattern span t .binding }
         bindName (pathText path)
       | .mk (.positional path items) _ =>
         let some (vt, i) ← resolveCtor path (some t) | err span s!"there's no constructor {pathText path}"
@@ -2642,6 +2644,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         let c := ((← variantCtors t).getD [])[i]!
         if c.fields.length != items.length then err span s!"{c.name} has {c.fields.length} fields"
         let subs ← (items.zip c.fields).mapM fun (it, f) => pattern it f.ty bound
+        modify fun s => { s with patternRoles := s.observePattern span t (.ctor vt i) }
         return .ctor i subs
       | .mk (.named path fields rest) _ =>
         if let some (id, fs) ← structFields t then
@@ -2664,6 +2667,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         if !rest then
           if let some j := (List.range subs.size).find? (subs[·]!.isNone) then
             err span s!"this pattern doesn't say field {c.fields[j]!.name}; add it or `..`"
+        modify fun s => { s with patternRoles := s.observePattern span t (.ctor vt i) }
         return .ctor i (subs.toList.map (·.getD .wild))
       | .mk (.tuple items) _ =>
         let some ts := tupleTys? t | err span s!"expected a {← showQ t} pattern, found a tuple"
