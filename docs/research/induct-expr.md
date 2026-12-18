@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 122
+# F0019 expression induction, #440 checkpoint 123
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 123, callable header checks
+
+`Ordinary.headerChecks` follows the registration loop over supported
+headers, including trait return shapes and duplicate-key rejection.
+The owner, parameters and return use the supported type traversal.
+Registering a formula adds the body at the current unit to the lookup
+invariant. Function and action rows require only the signature.
+
+Connecting the header loop to the enclosing unit loop still requires
+the preceding trait and impl pass and transport of the header list
+across units. There are 22 open obligations.
 
 ### Checkpoint 122, constant type and value visits
 

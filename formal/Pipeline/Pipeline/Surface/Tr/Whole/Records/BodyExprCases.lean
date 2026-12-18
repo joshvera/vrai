@@ -3005,6 +3005,136 @@ theorem declarationVisits (p : Phases w) (ok : Passive pol)
 
 end
 
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem install {name : String} {row : Check.Callable}
+    (ok : Passive pol) (src : Good (quiet k.key) row) :
+    Walks pol k (modify fun s : St => {s with callables := s.callables.insert name row} : M Unit) := by
+  apply Walks.edit ok
+  · exact fun _ => ⟨rfl,rfl,rfl⟩
+  intro s h
+  have known : Good (quiet k.key) s.callables := by
+    intro key value hit
+    cases value with
+    | formula => exact h.sources.calls _ _ _ _ hit
+    | _ => trivial
+  have hs := h.sources
+  exact ⟨⟨hs.names,hs.consts,hs.structs,hs.types,hs.impls,hs.builtin,hs.model,hs.specs,
+    registeredBodies (Good.insert known src),hs.files,hs.used⟩,h.mode⟩
+
+private theorem fieldRead (t : Check.Ty) : Walks pol k (Check.structFields t) := by
+  unfold Check.structFields
+  split
+  · unfold Check.defOf
+    intro s v z run
+    rw [StateT.run_bind,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,pure_bind] at run
+    split at run <;> cases run <;> exact .refl _
+  · exact Walks.pure _
+
+/-- Registration checks ordinary signatures under the owner's self
+type. Only a formula entry can make a body available by lookup. -/
+private theorem headerVisit {o : Option Ident} {f : FnItem} {key : String}
+    (ok : Passive pol) (src : Good (quiet a j) f)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t)) :
+    Walks pol (quiet a j) (commitHeader j o f key (Pass.formulaClass f)) := by
+  unfold commitHeader
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  cases form : Pass.formulaClass f with
+  | some fair =>
+    dsimp only
+    split
+    · intro _ _ _ bad; contradiction
+    apply Walks.read
+    intro s active
+    have cur : s.cur = j := congrArg Mode.cur active.mode
+    rw [cur]
+    apply Walks.bind (install ok (Good.putFormula (k := quiet a) (u := j) src form))
+    intro _; exact Walks.pure _
+  | none =>
+    dsimp only
+    apply Walks.bind
+    · cases o with
+      | none => exact Walks.pure _
+      | some id =>
+        rw [Option.mapM_some,← bind_pure_comp]
+        apply Walks.bind
+        · exact namedType (n := checkDepth-2) ok (fun u t h => ty u t h _ (Nat.sub_le _ _))
+        intro _; exact Walks.pure _
+    intro owner
+    cases self : f.selfParam <;> dsimp only
+    case' some sp =>
+      cases owner
+      case none => intro _ _ _ bad; contradiction
+    all_goals
+      apply Walks.bind
+      · apply Walks.loop
+        rintro ⟨x,t,s⟩ mem _
+        apply Walks.bind (Walks.withSelfTy ok (ty j t (src.1 _ mem) _ (Nat.le_refl _)))
+        intro _; exact Walks.pure _
+      intro _
+      apply Walks.bind (Walks.withSelfTy ok (ty j _ src.2.1 _ (Nat.le_refl _)))
+      intro ret
+      cases f.kind <;> dsimp only
+      case fn =>
+        apply Walks.bind (install ok Good.makeFn)
+        intro _; exact Walks.pure _
+      case action =>
+        apply Walks.read
+        intro _ _
+        apply Walks.bind (fieldRead _)
+        intro _
+        split
+        · intro _ _ _ bad; contradiction
+        apply Walks.bind (install ok Good.makeAction)
+        intro _; exact Walks.pure _
+open Check (err callableKey Opaque) in
+theorem headerChecks {hs : List Header} {declaredReturns : Std.HashMap (String × String) TypeExpr}
+    (ok : Passive pol) (src : Good (quiet a j) hs)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t)) :
+    Walks pol (quiet a j) (forIn hs PUnit.unit fun (owner, iface, f) _ => do
+      unless f.typeParams.isEmpty do err f.name.span "unsupported generic function"
+      let key ← callableKey owner f iface
+      if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+      if let some ⟨[i], _⟩ := iface then
+        if let some declared := declaredReturns.get? (i.text, f.name.text) then
+          let result := if f.kind == .fn then f.ret else declared
+          match Opaque.ofType result (.iface i.text) with
+          | .none => pure ()
+          | shape => modify fun s => { s with plainReturns := s.plainReturns.insert key shape }
+      commitHeader j owner f key (Pass.formulaClass f) : M PUnit) := by
+  apply Walks.loop
+  rintro ⟨o,i,f⟩ mem ⟨⟩
+  have good : Good (quiet a j) f := (src _ mem).2.2
+  dsimp only
+  split
+  case isFalse => intro _ _ _ bad; contradiction
+  apply Walks.bind
+  · intro s v z run
+    rw [Pass.keyRun s (o,i,f)] at run
+    cases run; exact .refl _
+  intro key
+  apply Walks.read
+  intro _ _
+  split
+  · intro _ _ _ bad; contradiction
+  split
+  · split
+    · split
+      · exact headerVisit ok good ty
+      · apply Walks.bind
+        · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+            (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+        intro _; exact headerVisit ok good ty
+    · exact headerVisit ok good ty
+  · exact headerVisit ok good ty
+end
+
 /-- Replay the committed declaration stages at their actual inputs.
 The callables pass receives headers only after type definitions. -/
 theorem setupActive {g m} {w : History g m st} (p : Phases w)
