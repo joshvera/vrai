@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
@@ -174,6 +175,56 @@ def IndexedRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : T
       ((∃ name, term.e = .var name) → OtherFields d depth k Φ Γ c a m fs gs) ∧
       ((∀ name, term.e ≠ .var name) →
         OtherFields d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
+
+/-- With unique declarations all written destinations close from
+the checked visit and the smaller values. A computed spread changes
+locals, but the field's recorded type and conversion scan are shared. -/
+theorem Visit.otherFields {k : Nat} {Δ : TyEnv} {cx : Cx}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (names : (fs.map (·.name)).Nodup) (same : scanCx cx = scanCx c)
+    (child : ∀ {f g x e σ j}, ExplicitSite d depth k cx a m fs gs f g x e →
+      cx.lay g.ty = .ok σ → k = j+2 → Scanned depth (scanCx cx) j (.value e) →
+      BodyExpr.Ready j Φ Δ cx e σ) :
+    OtherFields d depth k Φ Δ cx a m fs gs := by
+  intro f g x rhs σ site layout miss _ pending
+  have eq := site.sameDeclaration names
+  subst g
+  have original : ExplicitSite d depth k c a m fs gs f f x rhs := by
+    refine ⟨site.member,site.found,site.decl,site.checked,?_⟩
+    rw [← same]
+    exact site.passed
+  have readCx : cx.tyAtRec cx.unit rhs.sp = c.tyAtRec c.unit rhs.sp :=
+    congrArg (fun z => z.tyAtRec z.unit rhs.sp) same
+  have wantCx : cx.wantAtRec cx.unit rhs.sp = c.wantAtRec c.unit rhs.sp :=
+    congrArg (fun z => z.wantAtRec z.unit rhs.sp) same
+  have immCx : immediate cx rhs = immediate c rhs := by
+    change immediate (scanCx cx) rhs = immediate (scanCx c) rhs
+    rw [same]
+  cases imm : immediate cx rhs with
+  | true =>
+    obtain ⟨_,_,bits,read⟩ := original.immediateType here selected ty start decl finish
+      (immCx.symm.trans imm)
+    exact False.elim (pending (DirectBits.ofImmediate site bits layout (readCx.trans read) imm))
+  | false =>
+    have active : (immediate cx rhs ||
+        (natNested f.ty && (cx.wantAtRec cx.unit rhs.sp).isNone)) = true := by
+      have yes (b : Bool) (h : b ≠ false) : b = true := by cases b <;> trivial
+      exact yes _ (fun bad => miss ⟨layout,bad⟩)
+    rw [imm] at active
+    rw [active,ite_eq_left rfl]
+    simp only [Bool.false_or,Bool.and_eq_true,Option.isNone_iff_eq_none] at active
+    obtain ⟨src,j,read,scan,cost,value⟩ := original.nestedScan here selected ty start decl
+      finish active.1 (wantCx.symm.trans active.2)
+    have lay : Front.lay cx.st Front.layDepth f.ty = some σ := by
+      rw [Cx.lay] at layout
+      split at layout <;> cases layout
+      assumption
+    have ready := child site layout cost (by rw [same]; exact value)
+    rw [cost]
+    exact nestedDestination active.1 active.2 (readCx.trans read) ready (PartsAt.ofScan scan lay)
 
 /-- The same checked row serves constructors, variable spreads and
 computed spreads. Literal destinations use their protected recording

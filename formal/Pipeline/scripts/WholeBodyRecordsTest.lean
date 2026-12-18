@@ -1079,12 +1079,13 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
   intro f g x e σ site
   exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
 
--- Arbitrary ordinary overrides under a computed base. The checker
+-- All written overrides under a computed base. The checker
 -- selects each declaration and the smaller visit supplies its value.
 example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth k fuel id : Nat} {raw result v : Check.V} {p args s w gs fs spread}
     {term : Tm Φ Γ τ}
+    (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (room : k+2 ≤ fuel)
@@ -1094,17 +1095,18 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     (check : (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid))
     (layout : c.lay (.def_ id) = .ok τ)
     (run : trAt (k+1) Φ Γ c τ spread = .ok term) (nonvar : ∀ y, term.e ≠ .var y)
-    (names : (fs.map (·.name)).Nodup) (flat : ∀ f ∈ fs, natNested f.ty = false)
-    (regular : ∀ x e, (x,some e) ∈ gs → BodyLimits.Failure.immediate c e = false) :
+    (names : (fs.map (·.name)).Nodup) :
     FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs := by
   refine closeComputed here plain room smaller ty start decl rows check layout run nonvar ?_
-  intro f g x e σ hit lay miss
-  apply False.elim
-  apply miss
-  have ordinary : BodyLimits.Failure.immediate c.deeper e = false :=
-    regular x e (List.mem_of_find?_eq_some hit.found)
-  rw [← hit.sameDeclaration names,ordinary,flat _ hit.member]
-  exact ⟨lay,rfl⟩
+  intro f g x e σ site lay
+  refine here.otherFields (cx := c.deeper) selected ty start decl (.update check) names
+    rfl ?_ site lay
+  have held : ComputedBase Γ c d b p args gs s w spread τ fuel :=
+    .checked (.atEnd here.body ty start decl rows check) layout room run nonvar
+  intro f' g' x' e' σ' j hit layout' cost scan
+  obtain ⟨i,u,r,q,val,z,eq,sub⟩ :=
+    hit.computedVisit here plain ty start decl (.update check) held layout' (by omega) scan
+  exact smaller (by omega) sub (by omega) scan
 
 -- A computed spread with ordinary locals and any number of
 -- interleaved Boolean overrides needs no field translation input.
@@ -1848,6 +1850,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``PartsAt.same, ``PartsAt.meet, ``nestedDestination,
     ``PartsAt.narrow, ``PartsAt.option, ``PartsAt.set, ``PartsAt.map,
     ``PartsAt.tuple,
+    ``Visit.otherFields,
     ``PartsAt.ofScan,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,

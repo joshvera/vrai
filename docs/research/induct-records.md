@@ -1422,6 +1422,15 @@ payload, value and tuple projection layouts. The control produces
 `trDest` from an arbitrary scanned pair and a ready child, with no
 input term for the conversion.
 
+## Checkpoint 77
+
+`Visit.otherFields` closes the remaining explicit destinations for
+unique declarations. Equality of scan contexts keeps the recorded
+type, coercion lookup and conversion scan available in the computed
+base environment. The computed override control now accepts arbitrary
+written fields, including nested Nat and immediate literals, using
+the smaller induction and the actual spread check.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
