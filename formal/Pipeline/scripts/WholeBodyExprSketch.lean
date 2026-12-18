@@ -38,7 +38,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     intro scope
     apply TypeHistory.ofSlots reached.selected reached.scan
     intro i start x hint fuel raw recorded path inner outside otherAction
-    sorry -- [typeHistory] slot persistence outside statement slots and ordinary guards, including substitution and pair siblings
+    sorry -- [typeHistory] slot persistence outside covered statement and action slots, including substitution and pair siblings
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout

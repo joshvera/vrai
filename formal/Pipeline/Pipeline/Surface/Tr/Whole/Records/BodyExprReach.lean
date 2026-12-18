@@ -564,9 +564,8 @@ theorem rootTrace (entry : Entry rs step r b c (.graph g model))
   | returned body form probe =>
     obtain ⟨_,run⟩ := rootSuffix entry body
     simp only [BodyStmt.steps,List.forIn_nil,pure_bind] at run
-    rcases stepValue (d := checkDepth-2) run form with ⟨_,_,h⟩ | ⟨_,_,h,checked⟩
-    · rw [probe] at h; cases h
-    · rw [probe] at h; cases h; exact ⟨_,_,checked⟩
+    obtain ⟨_,rhs⟩ := returnedValue form probe run
+    exact ⟨_,_,traceExpr rhs⟩
   | @guard x sp _ _ _ body =>
     obtain ⟨_,suffix⟩ := rootSuffix entry body
     obtain ⟨_,head,_⟩ := BodyStmt.stepsCons suffix
@@ -639,6 +638,11 @@ inductive ActionSlot (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) (b : S
   | guard {tail sp xs n Γ}
       (path : BodyStmt.StmtPath rs tail true (d+1) b (.require x sp :: xs) n Γ c) :
       ActionSlot rs c d b x (some .bool)
+  | returned {start n Γ}
+      (path : BodyStmt.StmtPath rs x true (d+1) start [] n Γ c)
+      (ordinary : Ordinary x)
+      (miss : (Check.actionCallAt d x).run start = .ok (none,b)) :
+      ActionSlot rs c d b x (some rs.state)
 
 theorem ActionSlot.rootGuard {sp xs tail s}
     (checked : Check.checkModel g model true = .ok st)
@@ -646,6 +650,14 @@ theorem ActionSlot.rootGuard {sp xs tail s}
     (body : r.fn.body = .mk (.require x sp :: xs) tail s) :
     ActionSlot rs c (checkDepth-2) b x (some .bool) :=
   .guard (Γ := fun _ => none) (.root (replayEntry checked entry) body)
+
+theorem ActionSlot.rootReturn {s}
+    (checked : Check.checkModel g model true = .ok st)
+    (entry : Entry rs true r b c (.graph g model))
+    (body : r.fn.body = .mk [] x s) (ordinary : Ordinary x)
+    (miss : (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u)) :
+    ActionSlot rs c (checkDepth-2) u x (some rs.state) :=
+  .returned (Γ := fun _ => none) (.root (replayEntry checked entry) body) ordinary miss
 
 private theorem statementState {tail xs n}
     (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : c.st = st := by
@@ -663,6 +675,11 @@ theorem ActionSlot.committed (h : BodyHistory.History g model st)
     obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
     obtain ⟨_,test⟩ := BodyStmt.guardRun (d := d) (sp := sp) head
     exact ⟨statementState path,_,_,test,committedGuard h selected path test⟩
+  | returned path ordinary miss =>
+    obtain ⟨_,run⟩ := suffixRun path
+    simp only [BodyStmt.steps,List.forIn_nil,pure_bind] at run
+    obtain ⟨_,rhs⟩ := returnedValue ordinary miss run
+    exact ⟨statementState path,_,_,rhs,committedReturn h selected path ordinary miss rhs⟩
 
 /-- Use the committed visit for this exact graph. Coverage alone may
 identify a later invocation of the same key. -/

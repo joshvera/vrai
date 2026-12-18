@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 63
+# F0019 expression induction, #440 checkpoint 64
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,16 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 64 covers ordinary values returned by `init` and `next`.
+`returnedValue` recovers the expression check from the state left by
+a negative action probe. The probe can check a receiver. Its children
+are disjoint from the tail slot. `committedReturn` identifies the
+selected state type from the committed declaration at the entry key
+and carries the value slot through block exit and later visits.
+`ActionSlot.returned` covers a tail after a statement prefix, and
+`ActionSlot.rootReturn` covers a direct return. The open `typeHistory`
+case still includes nested expressions outside the covered suffixes.
 
 Checkpoint 63 carries the guard slot into `TypeHistory.ofSlots`.
 `ActionSlot.guard` covers a reached guard after a prefix, and
