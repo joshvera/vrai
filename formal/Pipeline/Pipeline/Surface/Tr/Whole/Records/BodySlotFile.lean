@@ -11,14 +11,18 @@ variable {sp : Span} {s st : St} {u : Nat} {f : FnItem}
 abbrev sourceFns (s : St) (u : Nat) :=
   s.units[u]!.file.items.flatMap functions
 
-theorem fileRoom (inj : BodyLimits.SpanInjective s) (lt : u < s.units.size) (sp : Span) :
-    Room sp (s.units[u]!.file.items.forM itemSites) 1 := by
+theorem ByRole.fileRoom {role : Role} (inj : BodyLimits.SpanInjective s) (lt : u < s.units.size) (sp : Span) :
+    ByRole.Room sp (s.units[u]!.file.items.forM itemSites) 1 role := by
   obtain ⟨ks,eq,nd⟩ := inj s.units[u]!.file (by
     rw [getElem!_pos s.units u lt]
     exact List.mem_map.mpr ⟨_,by simp,rfl⟩)
   unfold keys at eq
   obtain ⟨⟨⟨⟩,ys⟩,run,rfl⟩ := Option.map_eq_some_iff.mp eq
   exact ⟨[],ys,run,by simp [nd.count]; split <;> decide⟩
+
+theorem fileRoom (inj : BodyLimits.SpanInjective s) (lt : u < s.units.size) (sp : Span) :
+    Room sp (s.units[u]!.file.items.forM itemSites) 1 :=
+  ByRole.fileRoom (role := .expression) inj lt sp
 
 theorem sourceRoom (inj : BodyLimits.SpanInjective s) (lt : u < s.units.size)
     (mem : f ∈ sourceFns s u) (sp : Span) : Room sp (bodySites f) 1 := by
