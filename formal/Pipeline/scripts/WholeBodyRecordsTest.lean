@@ -3064,6 +3064,22 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     here.armDestination (mark := some (parent.unit,s.lo,s.hi)) selected expr row frame rfl scan dest
   exact layout
 
+-- The field case can use the same wrapper as a local path.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ c τ v u pat x f pos a m hint Δ dst depth k} {cx : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.field x f) pos) a m hint)
+    (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx cx) (k+1) (.value (.mk (.field x f) pos)))
+    (hit : cx.wantAtRec cx.unit pos = some dst)
+    (read : BodyExpr.Ready k Φ Δ {cx with met := some (cx.unit,pos.lo,pos.hi)} (.mk (.field x f) pos) τ) :
+    ArmAt Φ τ Δ cx (k+2) (.mk (.field x f) pos) :=
+  here.convertedArm (mark := c.met) selected expr row frame caller scan hit
+    (by rintro ⟨_,bad⟩; contradiction) read
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4733,6 +4749,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.armFree,
     ``Visit.armLocal,
     ``Visit.armDestination,
+    ``Visit.convertedArm,
     ``Visit.closeArm,
     ``ArmTrace.receiver,
     ``ArmTrace.pending,

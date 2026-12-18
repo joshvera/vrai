@@ -1038,6 +1038,29 @@ theorem Visit.armDestination {xs v u pat body a m hint Δ dst mark} {cx : Cx}
   exact ⟨src,(congrArg (fun q => q.tyAtRec q.unit body.sp) caller).trans stored,pair,final,
     PartsAt.ofSite site stored saved final⟩
 
+/-- Reinstall the destination around an arm body translated under its
+own marker. When the caller already carries that marker, only the
+expected translation needs lifting to the original budget. -/
+theorem Visit.convertedArm {xs v u pat kind pos a m hint Δ dst mark} {cx : Cx}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk kind pos) a m hint)
+    (frame : BodyStmt.Frame m Δ cx)
+    (caller : BodyStmt.caller cx = BodyStmt.caller {c with met := mark})
+    (scan : Scanned depth (scanCx cx) (n+1) (.value (.mk kind pos)))
+    (hit : cx.wantAtRec cx.unit pos = some dst) (other : ¬ ∃ es, kind = .set es)
+    (inner : BodyExpr.Ready n Φ Δ {cx with met := some (cx.unit,pos.lo,pos.hi)} (.mk kind pos) τ) :
+    ArmAt Φ τ Δ cx (n+2) (.mk kind pos) := by
+  by_cases current : cx.met = some (cx.unit,pos.lo,pos.hi)
+  · rw [← current] at inner
+    obtain ⟨t,run⟩ := inner.2
+    exact ⟨t,Fuel.atType (by omega) run⟩
+  obtain ⟨_,stored,_,lay,parts⟩ :=
+    here.armDestination selected expr row frame caller scan hit
+  exact (BodyExpr.readyOfValue (e := .mk kind pos) other
+    (parts.convert (s := pos) stored hit lay (by simpa using current) inner.1)).2
+
 /-- The row's body runs at the installed pattern state. Recover its
 layout, suffix and recording mode without a separate path visit. -/
 theorem Visit.armLocal {xs v u pat p pos a m hint Δ cx mark} {parent : Cx} {sc : BodyLimits.ScanCx}
@@ -1076,14 +1099,9 @@ theorem Visit.armLocal {xs v u pat p pos a m hint Δ cx mark} {parent : Cx} {sc 
   cases hit : cx.wantAtRec cx.unit pos with
   | none => exact localArmValue frame seen run target later free scan hit
   | some dst =>
-    have inner := (localArmReady (Φ := Φ) frame seen run target later free scan (.marked hit)).1
-    by_cases current : cx.met = some (cx.unit,pos.lo,pos.hi)
-    · rw [← current] at inner
-      exact (Enclosing.more (k := .path p) trivial inner).2
-    obtain ⟨src,stored,_,lay,parts⟩ :=
-      here.armDestination selected expr row frame caller scan hit
-    exact (BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      (parts.convert (s := pos) stored hit lay (by simpa using current) inner)).2
+    exact here.convertedArm selected expr row frame caller scan hit
+      (by rintro ⟨_,bad⟩; contradiction)
+      (localArmReady frame seen run target later free scan (.marked hit))
 
 /-- An unconverted receiver in an arm reads the installed frame.
 The expected scan pays for both the wrapper and receiver read. -/

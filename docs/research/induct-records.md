@@ -3220,6 +3220,14 @@ uses the recorded conversion parts. Both match strategies exclude
 local reads from OtherArm. The named payload control no longer assumes
 the absence of a conversion. Other expressions remain open.
 
+## Checkpoint 321
+
+Visit.convertedArm takes a smaller marked result at a checked row
+and returns the expected translation. It uses the actual destination
+and handles an inherited marker by lifting the expected result alone.
+Local reads use it directly. The field control is conditional on the
+smaller translation. Set literals still require their own handling.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
