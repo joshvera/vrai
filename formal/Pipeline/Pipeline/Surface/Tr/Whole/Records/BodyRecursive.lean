@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyPathVisit
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyMembership
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
@@ -32,6 +32,8 @@ inductive ChildEdge : Nat → Child → Nat → Child → Prop where
       ChildEdge (d+1) (.job c n (.value (.mk (.binary .in_ x y) s))) d child
   | path (form : PathVisit.Form k pos) (edge : PathVisit.Edge c (valueBudget c n s) s pos child) :
       ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
+  | record (edge : RecordVisit.Edge c (valueBudget c n s) s path rows base child) :
+      ChildEdge (d+1) (.job c n (.value (.mk (.struct path args rows base) s))) d child
   | returned {e : Expr} (plain : directValue e.k = true) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
@@ -60,6 +62,8 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
       ChildFault (d+1) (.job c n (.value (.mk (.binary .in_ x y) s))) c z t
   | path (form : PathVisit.Form k pos) (why : PathVisit.Issue c (valueBudget c n s) s pos z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
+  | record (why : RecordVisit.Issue c (valueBudget c n s) s path rows z (.limit t)) :
+      ChildFault (d+1) (.job c n (.value (.mk (.struct path args rows base) s))) c z t
   | conversion {c : ScanCx} {e : Expr} (nested : natNested ty = true)
       (raw : (c.wantAtRec c.unit e.sp).isNone = true)
       (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
@@ -85,11 +89,15 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
   | path {cx : ScanCx} (form : PathVisit.Form k pos) (kind : err.kind = .missingRecord)
       (loc : Located cx z err) (why : PathVisit.Issue cx (valueBudget cx fuel s) s pos z .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
+  | record {cx : ScanCx} (kind : err.kind = .missingRecord) (loc : Located cx z err)
+      (why : RecordVisit.Issue cx (valueBudget cx fuel s) s path rows z .missingRecord) :
+      Frontier err (i+1) (.job cx fuel (.value (.mk (.struct path args rows base) s)))
   | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (other : ¬ ValueBranch x.k)
       (notLiteral : ¬ ∃ a : CollectionLiteral, x.k = a.kind)
       (notOperand : ¬ ValueOperands.Form x.k)
       (notMember : ¬ ∃ a b, x.k = .binary .in_ a b)
-      (notPath : ¬ ∃ pos, PathVisit.Form x.k pos) :
+      (notPath : ¬ ∃ pos, PathVisit.Form x.k pos)
+      (notRecord : ¬ ∃ p ts fs b, x.k = .struct p ts fs b) :
       Frontier err (i+1) (.job cx fuel (.value x))
   | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
@@ -137,6 +145,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
   | branch edge => exact edge.passes ok
   | entry edge => exact edge.passes ok
   | member edge => exact edge.passes ok
+  | record edge => exact edge.passes ok
   | path form edge => exact edge.passes form ok
   | operand form edge => exact edge.passes form ok
   | returned plain =>
@@ -155,6 +164,7 @@ theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.s
   | call edge => exact edge.state
   | entry edge => exact edge.state
   | member edge => exact edge.state
+  | record edge => exact edge.state
   | path _ edge => exact edge.state
   | operand _ edge => exact edge.state
   | branch edge => cases edge <;> rfl
@@ -177,6 +187,7 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | branch why => exact why.rejects ok
   | literal why => exact why.rejects ok
   | member why => exact why.rejects ok
+  | record why => exact why.rejects ok
   | path form why => exact why.rejects form ok
   | operand form why => exact why.rejects form ok
   | dispatch why => exact why.rejects ok
@@ -325,7 +336,20 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
         rw [eq] at why
         exact localFault loc eq (.path read why)
       exact .up (.path read edge) (go _ edge.state err)
-    exact .inr ⟨_,_,.here,.value more form literal operand member path,bad⟩
+    by_cases record : ∃ p ts fs b, x.k = .struct p ts fs b
+    · obtain ⟨k,s⟩ := x
+      change ∃ p ts fs b, k = .struct p ts fs b at record
+      obtain ⟨p,ts,fs,b,rfl⟩ := record
+      have run := (RecordVisit.valueRun (s := s) (path := p) (args := ts) (rows := fs) (base := b)
+        more.clean more.room).symm.trans bad
+      rcases RecordVisit.failure run with ⟨_,loc,why⟩ | ⟨_,edge,err⟩
+      · rcases why.kinds with miss | ⟨t,eq⟩
+        · rw [miss] at why
+          exact .inr ⟨_,_,.here,.record miss loc why,bad⟩
+        rw [eq] at why
+        exact localFault loc eq (.record why)
+      exact .up (.record edge) (go _ edge.state err)
+    exact .inr ⟨_,_,.here,.value more form literal operand member path record,bad⟩
   | action x =>
     cases n with
     | zero =>

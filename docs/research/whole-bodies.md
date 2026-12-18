@@ -452,6 +452,14 @@ destination type. A constant value runs in its assignment unit with
 the key on the active stack. Missing declarations, assignments and
 type records remain separate from resolution conflicts and cycles.
 
+[RecordVisit.failure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordVisit.lean)
+distinguishes direct record declarations from recorded variant
+constructors. It follows an explicit field through its destination
+type and a spread through its expected type. A shorthand field uses
+the identifier's resolution and, for a local with nested Nat, the
+recorded source type. At four units the explicit field in the control
+exhausts its budget. At five the failure moves to the spread base.
+
 `OpenVisit` keeps the failed leaf of each such path with its original
 diagnostic. The remaining leaves are nonterminal values,
 missing literal, scrutinee, pattern or bound records and the first failing

@@ -648,6 +648,62 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     | throw <| IO.userError "constant recursion must be detected inside its assignment"
   IO.println "Checked constant lookup spans, assignment unit, conflict and recursion"
 
+/-- A rejected spread base is enough to refute a successful record
+visit, even when earlier fields may fail first. -/
+theorem spreadLimit {c : BodyLimits.ScanCx} {d : Nat} {s z : Span} {x : Expr}
+    {path args fs} (plain : charge c s = 0) :
+    ChildLimit (d+2) (.job c 3 (.value (.mk (.struct path args fs
+      (some (.mk (.try_ x) z))) s))) c z .resultTry := by
+  have slow : immediate c (.mk (.try_ x) z) = false := by
+    unfold immediate
+    cases BodyLimits.typed c (Expr.mk (.try_ x) z).sp <;> try rfl
+    rename_i t
+    cases t <;> rfl
+  refine ⟨_,_,.down (.record (child := .expected c 2 (.mk (.try_ x) z)) ?_)
+    (.down (.expected slow) .here),.value (.terminal .result)⟩
+  rw [valueBudget,plain]
+  exact .spread
+
+#eval show IO Unit from do
+  let path : _root_.Surface.Path := ⟨[⟨"R",0,1⟩],⟨0,1⟩⟩
+  let name : Ident := ⟨"x",4,5⟩
+  let x := Expr.mk (.int 7) ⟨7,8⟩
+  let base := Expr.mk (.try_ x) ⟨11,15⟩
+  let start := emptyContext.st
+  let fields : List Check.Field := [⟨"x",.int⟩]
+  let st := { start with
+    types := #[⟨"R",.struct fields⟩,⟨"V",.variant [⟨"R",fields⟩]⟩]
+    tyAt := start.tyAt.insert (0,0,17) (.def_ 0) }
+  let run := fun ctx n v b => visit 10 { emptyContext with st := ctx } n
+    (.value (.mk (.struct path [] [(name,v)] b) ⟨0,17⟩))
+  let .error ⟨.limit .bodyFuel,_,_,⟨7,8⟩,_⟩ := run st 4 (some x) (some base)
+    | throw <| IO.userError "explicit field destination should exhaust before the spread"
+  let .error ⟨.limit .resultTry,_,_,⟨11,15⟩,_⟩ := run st 5 (some x) (some base)
+    | throw <| IO.userError "spread refusal must survive the preceding explicit field"
+  let deep := {st with types := #[⟨"R",.struct [⟨"x",.option .nat⟩]⟩]}
+  let short := fun r => {deep with resAt := st.resAt.insert (0,4,5) r}
+  for (r,tag) in [(Check.Res.const "K",BodyLimits.Tag.constantShorthand),
+      (.atom 0 0,.atomShorthand),(.local_ "x",.nestedNatShorthand),(.ctor .bool 0,.bodyFuel)] do
+    let .error ⟨.limit actual,_,_,⟨4,5⟩,_⟩ := run (short r) 2 none none
+      | throw <| IO.userError "shorthand should stop at the field name"
+    unless actual == tag do throw <| IO.userError "wrong shorthand limit"
+  let localField := { short (.local_ "x") with tyAt := st.tyAt.insert (0,4,5) (.option .int) }
+  let .ok () := run localField 2 none none
+    | throw <| IO.userError "recorded local should permit the nested Nat comparison"
+  let .error ⟨.limit .optionStruct,_,_,⟨0,17⟩,_⟩ :=
+      run {st with tyAt := st.tyAt.insert (0,0,17) (.option .int)} 5 (some x) none
+    | throw <| IO.userError "Option in record syntax should stop before field lookup"
+  let variant := {st with tyAt := st.tyAt.insert (0,0,17) (.def_ 1)}
+  let .error ⟨.missingRecord,_,_,⟨0,1⟩,_⟩ := run variant 5 (some x) none
+    | throw <| IO.userError "variant fields need a recorded constructor"
+  let hit := {variant with resAt := st.resAt.insert (0,0,1) (.ctor (.def_ 1) 0)}
+  let .ok () := run hit 5 (some x) none
+    | throw <| IO.userError "recorded variant payload should accept its explicit field"
+  let .error ⟨.limit .siteConflict,_,_,⟨0,1⟩,_⟩ :=
+      run {hit with resClash := st.resClash.insert (none,0,0,1)} 5 (some x) none
+    | throw <| IO.userError "conflicting variant resolution must stop at the constructor"
+  IO.println "Checked record destinations, spread, shorthand and variant field lookup"
+
 /-- A later predicate occurrence still supplies a real refusal at its
 own tail, without requiring successful scans of earlier occurrences. -/
 theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
@@ -761,6 +817,12 @@ end Bindings
     ``MemberVisit.Fault.rejects, ``MemberVisit.failure, ``memberItemLimit,
     ``PathVisit.Form.run, ``PathVisit.resolutionRun, ``PathVisit.Edge.state, ``PathVisit.Edge.passes,
     ``PathVisit.Issue.kinds, ``PathVisit.Issue.rejects, ``PathVisit.failure, ``constantValueLimit,
+    ``RecordVisit.ShortIssue.kinds, ``RecordVisit.ShortIssue.rejects, ``RecordVisit.shortFailure,
+    ``RecordVisit.RowIssue.kinds, ``RecordVisit.RowIssue.rejects, ``RecordVisit.RowEdge.passes,
+    ``RecordVisit.rowFailure, ``RecordVisit.LookupIssue.rejects, ``RecordVisit.lookupFailure,
+    ``RecordVisit.valueRun, ``RecordVisit.Issue.kinds, ``RecordVisit.Issue.rejects,
+    ``RecordVisit.Edge.state, ``RecordVisit.Edge.passes, ``RecordVisit.failure,
+    ``spreadLimit,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
