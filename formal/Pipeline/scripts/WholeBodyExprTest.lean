@@ -117,6 +117,15 @@ private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots 
     False.elim ((separated.resolve_left (by simp [queued])) overlap)
   exact ⟨vacant.early,absent,fun typed => typed.absent absent⟩
 
+-- Entering a lazy declaration can reset the owner. Both the plain and
+-- keyed coverage facts survive the scope and the return to the caller.
+open Surface in
+private theorem declarationTrace {d u sub x w}
+    (body : Lexical.Keeps CoercionsTyped (Check.exprBodyAt d x w)) :
+    Lexical.Keeps CoercionsTyped
+      (Check.inDeclaration u sub (Check.scope (Check.exprAt (d+2) x w))) :=
+  Coercion.Safe.inDeclaration (Coercion.Safe.scope (Coercion.checkedExpr body))
+
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
 example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
@@ -282,6 +291,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``omittedFallback,
     ``CoercionsTyped.inner, ``CoercionsTyped.expected, ``Trace.coercions,
     ``CoercionsTyped.absent, ``CoercionsTyped.literalProbe,
+    ``Coercion.checkedExpr, ``Coercion.checkedInner, ``Coercion.Safe.scope,
+    ``Coercion.Safe.inDeclaration, ``declarationTrace,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

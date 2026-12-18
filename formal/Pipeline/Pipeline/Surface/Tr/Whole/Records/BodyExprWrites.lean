@@ -36,9 +36,9 @@ def ActiveType (s : St) (sp : Span) : Prop :=
 
 /-- Every coercion has a source type in the same table and at the same
 address. The type can change by literal narrowing. -/
-structure CoercionsTyped (s : St) : Prop where
-  ordinary : ∀ k, k ∈ s.wantAt → k ∈ s.tyAt
-  keyed : ∀ k, k ∈ s.monoWant → k ∈ s.monoTy
+def CoercionsTyped (s : St) : Prop :=
+  (∀ k, k ∈ s.wantAt → k ∈ s.tyAt) ∧
+  (∀ k, k ∈ s.monoWant → k ∈ s.monoTy)
 
 set_option maxHeartbeats 2000000 in
 private theorem innerEffects (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
@@ -132,8 +132,8 @@ theorem CoercionsTyped.absent {c : Cx} (typed : CoercionsTyped c.st)
   split at empty
   · contradiction
   rename_i keyed
-  have noKey := mt (typed.keyed (c.key,u,sp.lo,sp.hi)) (by simpa using keyed)
-  have noPlain := mt (typed.ordinary (u,sp.lo,sp.hi)) (by simpa using empty)
+  have noKey := mt (typed.2 (c.key,u,sp.lo,sp.hi)) (by simpa using keyed)
+  have noPlain := mt (typed.1 (u,sp.lo,sp.hi)) (by simpa using empty)
   simp [Cx.wantAtRec,Std.HashMap.get?_eq_getElem?,noKey,noPlain]
 
 /-- In the literal-set membership branch, the probe either stops with

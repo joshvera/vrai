@@ -25,8 +25,10 @@ theorem Same.trans {u} (a : Same b s t) (d : Same b t u) : Same b s u :=
 
 /-- Keep a reference state through a sequence. This also covers a
 `set` that starts from a snapshot obtained by an earlier `get`. -/
-def From (b : Bool) (r : St) (f : M α) : Prop :=
-  ∀ ⦃s⦄, Same b r s → ∀ ⦃v t⦄, f.run s = .ok (v,t) → Same b r t
+def Keeps (p : St → Prop) (f : M α) : Prop :=
+  ∀ ⦃s⦄, p s → ∀ ⦃v t⦄, f.run s = .ok (v,t) → p t
+
+abbrev From (b : Bool) (r : St) (f : M α) := Keeps (Same b r) f
 
 def Safe (f : M α) := ∀ b r, From b r f
 
@@ -34,41 +36,44 @@ theorem Safe.run {a} (h : Safe f) (eq : f.run s = .ok (a,t)) :
     t.body = s.body ∧ t.within = s.within :=
   h false s ⟨rfl,rfl⟩ eq
 
-theorem seq (x : From b r f) (y : ∀ a, From b r (k a)) : From b r (f >>= k) := by
+section
+variable {p : St → Prop}
+
+theorem seq (x : Keeps p f) (y : ∀ a, Keeps p (k a)) : Keeps p (f >>= k) := by
   intro s pre a t ok
   obtain ⟨v,z,hx,hy⟩ := bindRun ok
   exact y v (x pre hx) hy
 
-theorem read {k : St → M α} (y : ∀ s, Same b r s → From b r (k s)) :
-    From b r (get >>= k) := by
+theorem read {k : St → M α} (y : ∀ s, p s → Keeps p (k s)) :
+    Keeps p (get >>= k) := by
   intro s pre v t ok
   exact y s pre pre ok
 
-theorem ret {a : α} : From b r (pure a) := by
+theorem ret {a : α} : Keeps p (pure a) := by
   intro s pre a t h; cases h; exact pre
 
-theorem query : From b r (get : M St) := by
+theorem query : Keeps p (get : M St) := by
   intro s pre a t h; cases h; exact pre
 
-theorem failure {d : Diag} : From b r (throw d : M α) := by
+theorem failure {d : Diag} : Keeps p (throw d : M α) := by
   intro s pre a t h; contradiction
 
-theorem changeState {m : St → St} (h : ∀ s, Same b s (m s)) :
-    From b r (modify m : M Unit) := by
-  intro s pre a t eq; cases eq; exact pre.trans (h s)
+theorem changeState {m : St → St} (h : ∀ s, p s → p (m s)) :
+    Keeps p (modify m : M Unit) := by
+  intro s pre a t eq; cases eq; exact h s pre
 
-theorem replaceState {u : St} (h : Same b r u) : From b r (set u : M Unit) := by
+theorem replaceState {u : St} (h : p u) : Keeps p (set u : M Unit) := by
   intro s pre a t eq; cases eq; exact h
 
-theorem either {c : Prop} [Decidable c] {g : M α} (x : From b r f) (y : From b r g) :
-    From b r (if c then f else g) := by split <;> assumption
+theorem either {c : Prop} [Decidable c] {g : M α} (x : Keeps p f) (y : Keeps p g) :
+    Keeps p (if c then f else g) := by split <;> assumption
 
 theorem dependent {c : Prop} [Decidable c] {f : c → M α} {g : ¬c → M α}
-    (x : ∀ h, From b r (f h)) (y : ∀ h, From b r (g h)) :
-    From b r (if h : c then f h else g h) := by split <;> solve_by_elim
+    (x : ∀ h, Keeps p (f h)) (y : ∀ h, Keeps p (g h)) :
+    Keeps p (if h : c then f h else g h) := by split <;> solve_by_elim
 
-theorem attempt {g : Diag → M α} (x : From b r f) (y : ∀ d, From b r (g d)) :
-    From b r (tryCatch f g) := by
+theorem attempt {g : Diag → M α} (x : Keeps p f) (y : ∀ d, Keeps p (g d)) :
+    Keeps p (tryCatch f g) := by
   intro s pre a t ok
   change tryCatch (f.run s) (fun d => (g d).run s) = _ at ok
   cases eq : f.run s with
@@ -76,7 +81,7 @@ theorem attempt {g : Diag → M α} (x : From b r f) (y : ∀ d, From b r (g d))
   | ok p => cases p; rw [eq] at ok; cases ok; exact x pre eq
 
 theorem loop {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
-    (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
+    (h : ∀ a c, Keeps p (step a c)) : Keeps p (forIn xs init step) := by
   induction xs generalizing init with
   | nil => rw [List.forIn_nil]; apply ret
   | cons a xs ih =>
@@ -87,12 +92,12 @@ theorem loop {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
     · apply ih
 
 theorem rangeLoop {xs : Std.Legacy.Range} {init : β} {step : Nat → β → M (ForInStep β)}
-    (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
+    (h : ∀ a c, Keeps p (step a c)) : Keeps p (forIn xs init step) := by
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
   exact loop h
 
 theorem listMap {xs : List α} {step : α → M β}
-    (h : ∀ a ∈ xs, From b r (step a)) : From b r (xs.mapM step) := by
+    (h : ∀ a ∈ xs, Keeps p (step a)) : Keeps p (xs.mapM step) := by
   induction xs with
   | nil => rw [List.mapM_nil]; apply ret
   | cons a xs ih =>
@@ -101,13 +106,13 @@ theorem listMap {xs : List α} {step : α → M β}
     exact seq ha fun _ => seq (ih hs) fun _ => ret
 
 theorem optMap {x : Option α} {step : α → M β}
-    (h : ∀ a, From b r (step a)) : From b r (x.mapM step) := by
+    (h : ∀ a, Keeps p (step a)) : Keeps p (x.mapM step) := by
   cases x with
   | none => apply ret
   | some a => exact seq (h a) fun _ => ret
 
 theorem allM {xs : List α} {step : α → M Bool}
-    (h : ∀ a, From b r (step a)) : From b r (xs.allM step) := by
+    (h : ∀ a, Keeps p (step a)) : Keeps p (xs.allM step) := by
   induction xs with
   | nil => apply ret
   | cons a xs ih =>
@@ -115,7 +120,7 @@ theorem allM {xs : List α} {step : α → M Bool}
     exact seq (h a) fun _ => either ih ret
 
 theorem findM {xs : List α} {step : α → M Bool}
-    (h : ∀ a, From b r (step a)) : From b r (xs.findM? step) := by
+    (h : ∀ a, Keeps p (step a)) : Keeps p (xs.findM? step) := by
   induction xs with
   | nil => apply ret
   | cons a xs ih =>
@@ -125,15 +130,17 @@ theorem findM {xs : List α} {step : α → M Bool}
     · exact ih
     · apply ret
 
-theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
-    (h : ∀ a, From b r (step a)) : From b r (xs.mapM step) := by
+theorem arrayMap {α β : Type} {xs : Array α} {step : α → M β}
+    (h : ∀ a, Keeps p (step a)) : Keeps p (xs.mapM step) := by
   rw [Array.mapM_eq_mapM_toList,← bind_pure_comp]
   exact seq (listMap fun a _ => h a) fun _ => ret
 
-theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
-    (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
+theorem arrayLoop {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
+    (h : ∀ a c, Keeps p (step a c)) : Keeps p (forIn xs init step) := by
   rw [← Array.forIn_toList]
   exact loop h
+
+end
 
 theorem Safe.bind {name ty plain} : From true r (Check.bind name ty plain) := by
   intro s pre a t ok
@@ -190,22 +197,26 @@ theorem Safe.inDeclaration {i sub} : From b r (Check.inDeclaration i sub f) := b
   cases last
   exact pre
 
-/- The shape of checker_effect with a lexical observation at each
-state write. Check a shared do-continuation once, in the same scope. -/
+/- Prove preservation through the monadic checker syntax. The rule
+namespace chooses the checker-specific leaves. A shared do-continuation
+is checked once at the same invariant. -/
 open Lean Meta Elab Tactic in
-private partial def lexicalProof (g : MVarId) : TacticM Unit := g.withContext do
+partial def preserveProof (rules : Name) (g : MVarId) : TacticM Unit := g.withContext do
   let t := (← instantiateMVars (← g.getType)).consumeMData
   if t.isForall then
     let (_,g) ← g.intro1
-    return ← lexicalProof g
+    return ← preserveProof rules g
   if t.isAppOf ``Same then
     if (← observing? g.assumption).isSome then return
     for m in ← g.applyConst ``And.intro do m.refl
     return
   if t.isAppOf ``Safe then
     let (_,g) ← g.introN 2
-    return ← lexicalProof g
-  unless t.isAppOf ``From do return ← g.assumption
+    return ← preserveProof rules g
+  if t.isAppOf ``From then
+    let some expanded ← unfoldDefinition? t true | throwError "cannot unfold {t}"
+    return ← preserveProof rules (← g.change expanded)
+  unless t.isAppOf ``Keeps do return ← g.assumption
   let mut e := t.appArg!
   repeat
     e := e.headBeta.consumeMData
@@ -224,16 +235,16 @@ private partial def lexicalProof (g : MVarId) : TacticM Unit := g.withContext do
     if e.letName!.eraseMacroScopes == `__do_jp && e.letType!.isForall && e.letType!.getForallBody.isAppOf ``M then
       let ty ← forallTelescope e.letType! fun args _ => do
         let call := mkAppN e.letValue! args
-        mkForallFVars args (← mkAppM ``From #[t.getAppArgs[1]!, t.getAppArgs[2]!, call])
+        mkForallFVars args (← mkAppM ``Keeps #[t.getAppArgs[1]!, call])
       let p ← mkFreshExprMVar ty
-      lexicalProof p.mvarId!
+      preserveProof rules p.mvarId!
       let proof ← mkAuxTheorem ty (← instantiateMVars p)
       return ← withLocalDeclD e.letName! e.letType! fun jp => do
         let prop ← forallTelescope e.letType! fun args _ => do
-          mkForallFVars args (← mkAppM ``From #[t.getAppArgs[1]!, t.getAppArgs[2]!, mkAppN jp args])
+          mkForallFVars args (← mkAppM ``Keeps #[t.getAppArgs[1]!, mkAppN jp args])
         withLocalDeclD `cont prop fun rule => do
           let q ← mkFreshExprMVar (mkApp t.appFn! (e.letBody!.instantiate1 jp))
-          lexicalProof q.mvarId!
+          preserveProof rules q.mvarId!
           let f ← mkLambdaFVars #[jp,rule] (← instantiateMVars q)
           g.assign (mkApp2 f e.letValue! proof)
     e := e.letBody!.instantiate1 e.letValue!
@@ -257,8 +268,8 @@ private partial def lexicalProof (g : MVarId) : TacticM Unit := g.withContext do
     | ``Option.mapM => pure <| ``optMap
     | ``List.allM => pure <| ``allM
     | ``List.findM? => pure <| ``findM
-    | _ => pure <| if head.isAnonymous then .anonymous else ``Safe ++ head.getString!.toName
-  let step := if head.isAnonymous then .anonymous else (``Safe).getPrefix ++ `Step ++ head.getString!.toName
+    | _ => pure <| if head.isAnonymous then .anonymous else rules ++ head.getString!.toName
+  let step := if head.isAnonymous then .anonymous else rules.getPrefix ++ `Step ++ head.getString!.toName
   let g ← if e == t.appArg! then pure g else g.change (mkApp t.appFn! e)
   let sub ← if (← matchMatcherApp? e).isSome then Split.splitMatch g e
     else if (← getEnv).contains rule && (← Term.getDeclName?) != some rule then g.applyConst rule
@@ -278,17 +289,17 @@ private partial def lexicalProof (g : MVarId) : TacticM Unit := g.withContext do
               g.assign app
               return
             continue
-          if type.isForall || type.isAppOf ``From || type.isAppOf ``Safe then
+          if type.isForall || type.isAppOf ``Keeps || type.isAppOf ``From || type.isAppOf ``Safe then
             if let some gs ← observing? (g.apply d.toExpr) then
-              for m in gs do lexicalProof m
+              for m in gs do preserveProof rules m
               return
       throwError "no effect rule for {head} in {e}\n{g}"
-  for m in sub do lexicalProof m
+  for m in sub do preserveProof rules m
 
 open Lean Elab Tactic in
 elab "lexical_effect" : tactic => do
   let g ← getMainGoal
-  lexicalProof g
+  preserveProof ``Safe g
   replaceMainGoal []
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Lexical

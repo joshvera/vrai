@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCoercion
 import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables

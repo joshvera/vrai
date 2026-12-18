@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 77
+# F0019 expression induction, #440 checkpoint 78
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 78, coverage across scopes and declarations
+
+`Lexical.Keeps` generalizes the expression lane's traversal of the
+checker to a predicate on states. The lexical proof still uses the
+same observation of the caller's scope and owner. The coercion proof
+uses membership in the four recording tables. A state saved by an
+earlier read must itself carry that observation before it can be
+restored.
+
+`Coercion.checkedExpr` and `Coercion.checkedInner` pass coverage
+through the two wrappers given coverage through their checked body.
+The audited `declarationTrace` applies the former under a fresh scope
+inside `inDeclaration`. Coverage through the full recursive checker
+and the pass schedule remains open. The count stays at 21.
 
 ### Checkpoint 77, coercions in expression traces
 
