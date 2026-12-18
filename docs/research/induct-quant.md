@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 55, membership in the parent induction
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `probeChildrenAtVisit` in `ValueInputs.cases`. At statement depth
+the parent supplies the domain and probe recordings. For nonliteral
+bit sets the same domain history also supplies element recordings,
+including reuse of a pivot. For deeper membership expressions
+`PendingWrite` retains those premises in
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean).
+
+The [literal range guard](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses only a reached visit, statement depth, the scan, and plain
+lookups. The audits cover 328 local results and four integration
+results. The general membership case still needs child translations
+and absence of an outer coercion.
+
 ## Checkpoint 54, operand and endpoint recordings
 
 [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)

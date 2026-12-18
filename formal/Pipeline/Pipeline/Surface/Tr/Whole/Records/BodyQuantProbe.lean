@@ -528,10 +528,11 @@ theorem literalChildren {j} (lit : Check.literalSet r = true) :
 /-- When the bit-set shortcut fires, descend at the right operand's
 actual checker state. The element loop has its own depth and budget. -/
 def BitInputs (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (τ : Ty)
-    (start : St) (expected : Option Check.Ty) (r : SExpr) (y : V) (u : St) : Prop :=
+    (start : St) (expected : Option Check.Ty) (r : SExpr) (y : V) (u : St)
+    (pending : Prop := True) : Prop :=
   match r.k with
   | .set (a::xs) => ∀ i raw z, d = i+4 → BodyExpr.Trace (i+2) start r expected raw z y u →
-      SetChildren cx.st i j (k-1) Φ Γ cx start z (a::xs) expected raw
+      SetChildren cx.st i j (k-1) Φ Γ cx start z (a::xs) expected raw pending
   | _ => BodyLimits.AtTypeScan j cx k r → ∃ b, trAt k Φ Γ cx (.set τ) r = .ok b
 
 theorem checkedBitChildren {j : Nat}
@@ -668,27 +669,28 @@ theorem RangeVisit.noBits (visit : RangeVisit d before after l lo hi inc pos)
   simp only [bvAt,left,read,exactType rfl,visit.element,Bind.bind,Option.bind,int]
   rfl
 
-/-- Range operands come from the actual checker visits. Only the
-recording history is needed to select the integer branch. -/
+/-- Range operands come from the actual checker visits. The
+parent supplies writes at statement depth. Nested checks retain
+their recording obligations, including those of bit-set elements. -/
 def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
-    (before after : St) (l r : SExpr) : Prop :=
+    (before after : St) (l r : SExpr) (pending : Prop := True) : Prop :=
   match r with
   | .mk (.range lo hi inc) pos =>
       ∀ visit : RangeVisit d before after l lo hi inc pos,
-      BodyStmt.TypeWrite.Survives cx visit.mid pos ∧
-      BodyStmt.TypeWrite.Survives cx after l.sp ∧
+      (pending → BodyStmt.TypeWrite.Survives cx visit.mid pos) ∧
+      (pending → BodyStmt.TypeWrite.Survives cx after l.sp) ∧
       (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx .int l = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k lo → ∃ u, trAt k Φ Γ cx .int lo = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k hi → ∃ u, trAt k Φ Γ cx .int hi = .ok u)
   | _ => ∀ x m t start expected y u, ProbeOrder d before l r after x m t start expected y u →
-    BodyStmt.TypeWrite.Survives cx u r.sp ∧
+    (pending → BodyStmt.TypeWrite.Survives cx u r.sp) ∧
     match bvAt cx l.sp <|> bvAt cx r.sp with
-    | some (s,w) => BodyStmt.TypeWrite.Survives cx m l.sp ∧
+    | some (s,w) => (pending → BodyStmt.TypeWrite.Survives cx m l.sp) ∧
         (Front.lay cx.st Front.layDepth x.ty = some (.bv s w) →
           BodyLimits.AtTypeScan j cx k l → ¬ BodyExpr.BVLiteral (.bv s w) l →
           ∃ a, trAt k Φ Γ cx (.bv s w) l = .ok a) ∧
         (Front.lay cx.st Front.layDepth y.ty = some (.set (.bv s w)) →
-          Check.literalSet r ≠ true → BitInputs d j k Φ Γ cx (.bv s w) start expected r y u)
+          Check.literalSet r ≠ true → BitInputs d j k Φ Γ cx (.bv s w) start expected r y u pending)
     | none => ∀ σ, Front.lay cx.st Front.layDepth x.ty = some σ →
         Front.lay cx.st Front.layDepth y.ty = some (.set σ) →
         (BodyLimits.AtTypeScan j cx k l → ∃ a, trAt k Φ Γ cx σ l = .ok a) ∧
@@ -703,7 +705,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
   split at children
   · obtain ⟨visit⟩ := rangeVisit run
     obtain ⟨domain,probe,lhs,lo,hi⟩ := children visit
-    erw [visit.noBits record domain probe]
+    erw [visit.noBits record (domain trivial) (probe trivial)]
     exact ⟨lhs left,lo right.1,hi right.2⟩
   · rename_i ordinary
     split at right
@@ -720,7 +722,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
         obtain ⟨s,w⟩ := pair
         rw [hit] at terms right
         obtain ⟨probe,lhs,rhs⟩ := terms
-        obtain ⟨lt,rt⟩ := order.bits record domain probe right hit
+        obtain ⟨lt,rt⟩ := order.bits record (domain trivial) (probe trivial) right hit
         refine ⟨probeArgument left (lhs lt left),bitSetTerm right ?_⟩
         by_cases literal : Check.literalSet r = true
         · exact literalChildren literal
@@ -728,7 +730,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
       | none =>
         rw [hit] at terms right
         change BodyLimits.Scanned j cx k (.value r) at right
-        obtain ⟨σ,lt,rt⟩ := order.layouts record domain (.inl right)
+        obtain ⟨σ,lt,rt⟩ := order.layouts record (domain trivial) (.inl right)
         obtain ⟨lhs,rhs⟩ := terms σ lt rt
         change PlainProbe k Φ Γ cx l r
         unfold PlainProbe

@@ -580,6 +580,29 @@ theorem rangeGuardRecordings {st b mid z : Check.St} {rs : BodyLimits.RequestRoo
   exact ⟨range,lower (.here range.lower),upper (.here range.upper),
     range.noBits here.recording (rhs (.here range.right)) lhs⟩
 
+/-- Given plain literal lookups, the parent supplies write survival.
+Each integer argument has at least two units of translation fuel. -/
+theorem plainRangeGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d j n : Nat} {sp pos : Span} {l lo hi : SExpr} {inc : Bool} {raw v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)
+      (some .bool) raw mid v z (n+4) Φ Γ c .bool)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    (plain : c.wantAtRec c.unit sp = none)
+    (lhs : PlainEndpoint c l) (lower : PlainEndpoint c lo) (upper : PlainEndpoint c hi)
+    (scan : BodyLimits.Scanned (j+1) c (n+4)
+      (.value (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp))) :
+    BodyExpr.Ready (n+4) Φ Γ c (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp) .bool := by
+  apply scannedMembership here plain scan
+  intro i eq _
+  cases Nat.succ.inj eq
+  apply probeChildrenAtVisit here
+  intro range
+  have shallow : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
+  exact ⟨fun h => False.elim (shallow h),fun h => False.elim (shallow h),
+    fun _ => lhs.term (k := n),fun _ => lower.term (k := n),fun _ => upper.term (k := n)⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2011,6 +2034,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``probeChildrenAtVisit, ``plainRangeGuard,
     ``ProbeOrder.writes, ``RangeVisit.writes, ``RangeVisit.endpoints, ``rangeGuardRecordings,
     ``membershipInsideAtVisit, ``guardProbeWrite,
     ``intrinsicProbeTables, ``ProbeOrder.tables, ``membershipTables, ``suffixProbeFallback,

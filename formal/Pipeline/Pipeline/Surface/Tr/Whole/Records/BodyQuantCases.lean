@@ -530,12 +530,11 @@ theorem setInsideAtVisit {xs : List SExpr} {sp : Span} {post : St}
   obtain ⟨_,_,_,run⟩ := here.continuation
   exact childAtVisit here.selected here.path run shallow (fun _ => setProbe) site
 
-/-- Use the committed write at the checker-selected occurrence,
-including an element checked before the loop and reused later. -/
-theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
-    {raw mid result Φ Γ τ}
-    (here : ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid result z (n+1) Φ Γ c τ)
-    (children : SetChildren st d l n Φ Γ c b mid xs w raw (PendingWrite (d+4))) :
+private theorem completeSet {l : Nat} {xs : List SExpr} {sp : Span}
+    {raw mid result Φ Γ} {p : Prop}
+    (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid result z)
+    (keep : ¬ p → WritesInside c b z (.mk (.set xs) sp))
+    (children : SetChildren st d l n Φ Γ c b mid xs w raw p) :
     SetChildren st d l n Φ Γ c b mid xs w raw := by
   intro vs t σ p s r kind lay run init loop done i x pre rest h a v u hit order len prior op last child
   apply completeArgument (children vs t σ p s r kind lay run init loop done
@@ -545,8 +544,55 @@ theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
     cases op with
     | reused found skip find read => exact .reused found skip find read.checked
     | fresh diff read => exact .fresh diff read.checked
-  exact setInsideAtVisit here shallow
-    (setElementInside here.toTrace hit init loop order prior checked last)
+  exact keep shallow (setElementInside visit hit init loop order prior checked last)
+
+/-- Use the committed write at the checker-selected occurrence,
+including an element checked before the loop and reused later. -/
+theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
+    {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid result z (n+1) Φ Γ c τ)
+    (children : SetChildren st d l n Φ Γ c b mid xs w raw (PendingWrite (d+4))) :
+    SetChildren st d l n Φ Γ c b mid xs w raw := by
+  exact completeSet here.toTrace (fun shallow {_ _} => setInsideAtVisit here shallow) children
+
+private theorem completeBits {l : Nat} {Φ Γ τ v} {p : Prop}
+    (keep : ¬ p → WritesInside c b z e)
+    (children : BitInputs d l n Φ Γ c τ b w e v z p) :
+    BitInputs d l n Φ Γ c τ b w e v z := by
+  obtain ⟨kind,pos⟩ := e
+  cases kind <;> try exact children
+  case set xs =>
+    cases xs with
+    | nil => exact children
+    | cons a xs =>
+      intro i raw mid depth visit
+      exact completeSet visit keep (children i raw mid depth visit)
+
+/-- At statement depth the selected check supplies the two operands
+and the nested element writes used by the bit-set shortcut. -/
+theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
+    (children : ProbeChildren d j k Φ Γ c b mid l r (PendingWrite (d+4))) :
+    ProbeChildren d j k Φ Γ c b mid l r := by
+  unfold ProbeChildren at children ⊢
+  split
+  · intro range
+    obtain ⟨domain,probe,terms⟩ := children range
+    have saved := fun h => range.writes here.toTrace (membershipInsideAtVisit here h)
+    exact ⟨fun _ => Classical.byCases domain fun h => (saved h).2 (.here range.right),
+      fun _ => Classical.byCases probe fun h => (saved h).1,terms⟩
+  · rename_i other
+    split at children
+    · exact False.elim (other _ _ _ _ rfl)
+    intro x m t start expected y u order
+    obtain ⟨domain,terms⟩ := children x m t start expected y u order
+    have saved := fun h => order.writes here.toTrace (membershipInsideAtVisit here h)
+    refine ⟨fun _ => Classical.byCases domain fun h => (saved h).2 (.here order.right),?_⟩
+    split <;> rename_i bits <;> rw [bits] at terms
+    · obtain ⟨probe,left,right⟩ := terms
+      exact ⟨fun _ => Classical.byCases probe fun h => (saved h).1,left,
+        fun layout other => completeBits (fun h => (saved h).2) (right layout other)⟩
+    · exact terms
 
 private theorem collectionWrite {raw mid v n Φ Γ τ}
     (here : ExprReached rs d b e w raw mid v z n Φ Γ c τ)
@@ -649,7 +695,8 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
             MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3)))
     | .mk (.binary .in_ a domain) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          ∀ d, i = d+1 → ProbeRun d b a domain u → ProbeChildren d j (n-1) Φ Γ c b u a domain
+          ∀ d, i = d+1 → ProbeRun d b a domain u →
+            ProbeChildren d j (n-1) Φ Γ c b u a domain (PendingWrite (i+3))
     | .mk (.method recv m args) _ =>
         if m.text = "contains" ∨ m.text = "contains_key" then
           ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →
@@ -693,7 +740,10 @@ theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases 
       exact scannedMapLiteral here plain (collectionWrite here keep) scan
         (mapChildrenAtVisit here (pairs need))
     · obtain ⟨j,scan,operands⟩ := children
-      exact scannedMembership here plain scan operands
+      apply scannedMembership here plain scan
+      intro d eq run
+      subst i
+      exact probeChildrenAtVisit here (operands d rfl run)
     · split at children
       · rename_i name
         obtain ⟨j,scan,operands⟩ := children
