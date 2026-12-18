@@ -53,6 +53,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordInline
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWant
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
@@ -2921,6 +2922,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (by intro _ eq; cases eq) (by intro _ _ eq; cases eq)
   exact fun skip => False.elim (skip path pos rfl (seen row) plain)
 
+-- The recorded getter scan excludes any argument after self.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ τ depth k id key σ} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b e f raw mid depth k id key σ) :
+    ∃ fn home, c.st.fnDefs.get? key = some (fn,home) ∧
+      fn.selfParam.isSome = true ∧ fn.params = [] := by
+  obtain ⟨fn,home,_,decl,recv,noArgs⟩ :=
+    (site.getter selected here).declaration here.checked selected here.finalState
+  exact ⟨fn,home,decl.item,recv,noArgs⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4820,6 +4834,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedDerived,
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``DerivedSite.dispatch,
+    ``DerivedSite.getter,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,

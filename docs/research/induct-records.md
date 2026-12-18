@@ -3139,6 +3139,14 @@ ArmContext.sameCaller and ordered branches reuse patternCaller. The
 named payload control discharges the residual callback by exclusion.
 Converted local reads and general compound bodies remain open.
 
+## Checkpoint 311
+
+BodyRecordInline imports BodyExprGetter downstream of BodyRecordScanCases
+to avoid a cycle. DerivedSite.getter supplies the receiver check, name
+write, dispatch, signature and actual inline scan at the scanner context.
+The control recovers the registered getter with self and no explicit
+parameters using GetterSite.declaration from induct-expr at 1e0a12c36.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
