@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 49, literal trees in the parent induction
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `collectionOfScan` in both literal branches of
+`ValueInputs.cases`. A reached plain literal tree at statement
+depth now uses only the value scan. `NeedsChildren` retains the
+indexed obligations for deeper visits and expressions outside
+the plain tree, including children with recorded coercions.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+characterize the exact residual condition for an integer singleton
+and show that a receiver still requires the child proof at any
+depth. The audits cover 310 local results and four integration
+results. Earlier and later coercion reads, nonliteral operands,
+and writes at deeper positions outside these trees remain open.
+
 ## Checkpoint 48, recursive literal inputs
 
 [BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)

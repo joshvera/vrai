@@ -461,6 +461,47 @@ theorem nestedStatementMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
     cases kind
     exact .atom .integer plain
 
+/-- For a singleton integer set with a plain parent, a deeper
+checker visit and a recorded child coercion each keep the fallback
+open. At statement depth an ordinary child closes it. -/
+theorem singletonChildObligation {c : Cx} {d : Nat} {outer inner : Span} {i : Int}
+    (plain : c.wantAtRec c.unit outer = none) :
+    NeedsChildren c d (.mk (.set [.mk (.int i) inner]) outer) ↔
+      PendingWrite d ∨ c.wantAtRec c.unit inner ≠ none := by
+  constructor
+  · rintro (pending | missing)
+    · exact .inl pending
+    right
+    intro read
+    apply missing
+    refine .set plain ?_
+    intro x mem
+    obtain rfl := List.mem_singleton.mp mem
+    exact .atom .integer read
+  · rintro (pending | recorded)
+    · exact .inl pending
+    right
+    intro tree
+    cases tree with
+    | atom leaf _ => cases leaf
+    | set _ items =>
+      have item := items _ (List.mem_singleton_self _)
+      cases item with
+      | atom _ read => exact recorded read
+
+/-- A receiver is a genuine child even if the collection needs no
+coercion and no earlier write can be lost. -/
+theorem receiverChildObligation {c : Cx} {d : Nat} {outer inner : Span} :
+    NeedsChildren c d (.mk (.set [.mk .selfValue inner]) outer) := by
+  right
+  intro tree
+  cases tree with
+  | atom leaf _ => cases leaf
+  | set _ items =>
+    have item := items _ (List.mem_singleton_self _)
+    cases item with
+    | atom leaf _ => cases leaf
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1853,6 +1894,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,
     ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedStatementMap,
     ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,

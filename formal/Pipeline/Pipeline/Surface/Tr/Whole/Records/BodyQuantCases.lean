@@ -557,6 +557,24 @@ theorem LiteralTree.collection {l : Nat} {raw mid result Φ Γ τ}
     apply scannedMapLiteral here plain keep scan
     exact tree.mapInputs here.toTrace fun site => mapInsideAtVisit here shallow site
 
+/-- At statement depth an ordinary literal tree has no residual
+child obligation. Other syntax and recorded coercions still use
+the indexed child induction. -/
+def NeedsChildren (c : Cx) (depth : Nat) (e : SExpr) : Prop :=
+  PendingWrite depth ∨ ¬ LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
+
+theorem collectionOfScan {l : Nat} {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+1) b e w raw mid result z (n+1) Φ Γ c τ)
+    (group : ¬ Atomic e)
+    (scan : Scanned (l+1) c (n+1) (.value e))
+    (rest : NeedsChildren c (d+3) e → Ready (n+1) Φ Γ c e τ) :
+    Ready (n+1) Φ Γ c e τ := by
+  by_cases pending : PendingWrite (d+3)
+  · exact rest (.inl pending)
+  by_cases tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e
+  · exact tree.collection group here pending scan
+  exact rest (.inr tree)
+
 end Recording
 
 
@@ -601,11 +619,13 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
     | .mk (.set xs) sp =>
         (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          ∀ d, i = d+1 → xs ≠ [] → SetChildren st d j n Φ Γ c b u xs w r (PendingWrite (i+3))
+          (NeedsChildren c (i+3) e → ∀ d, i = d+1 → xs ≠ [] →
+            SetChildren st d j n Φ Γ c b u xs w r (PendingWrite (i+3)))
     | .mk (.map pairs) sp =>
         (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3))
+          (NeedsChildren c (i+3) e →
+            MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3)))
     | .mk (.binary .in_ a domain) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           ∀ d, i = d+1 → ProbeRun d b a domain u → ProbeChildren d j (n-1) Φ Γ c b u a domain
@@ -640,12 +660,17 @@ theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases 
     · obtain ⟨keep,j,scan,inputs⟩ := children
       exact scannedMapProjection here plain (collectionWrite here keep) scan inputs
     · obtain ⟨keep,j,scan,items⟩ := children
+      apply collectionOfScan here (by intro leaf; cases leaf) scan
+      intro need
       apply scannedSetLiteral here plain (collectionWrite here keep) scan
       intro d eq nonempty
       subst i
-      exact setChildrenAtVisit here (items d rfl nonempty)
+      exact setChildrenAtVisit here (items need d rfl nonempty)
     · obtain ⟨keep,j,scan,pairs⟩ := children
-      exact scannedMapLiteral here plain (collectionWrite here keep) scan (mapChildrenAtVisit here pairs)
+      apply collectionOfScan here (by intro leaf; cases leaf) scan
+      intro need
+      exact scannedMapLiteral here plain (collectionWrite here keep) scan
+        (mapChildrenAtVisit here (pairs need))
     · obtain ⟨j,scan,operands⟩ := children
       exact scannedMembership here plain scan operands
     · split at children
