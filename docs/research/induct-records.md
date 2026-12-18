@@ -3567,6 +3567,14 @@ the control derives both intervals around the pattern with no role
 premises. The outer checker history still needs to reach the match
 and carry the result to the final read.
 
+## Checkpoint 365
+
+`BeforeRow.frame` composes the shared `armPreserves` proof across
+earlier rows. `InferenceOrder.patternFrame` also accounts for the
+scrutinee, seed probes and scope entry. `Visit.roleIntervals` now
+returns the frame at the exact pattern input. The path control checks
+the recording flag, unit and callable owner at that state.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

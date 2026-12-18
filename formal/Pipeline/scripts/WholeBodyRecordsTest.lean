@@ -3532,10 +3532,11 @@ example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
       [.mk (.mk (.path p) sp) (.mk (.bool false) t) l]) pos)
       w raw mid result after n Γ c τ) :
     ∃ ty a pat m, PatternPath rs d a (.mk (.path p) sp) ty ∧
+      a.record = true ∧ a.cur = c.unit ∧ a.within = some c.key ∧
       slot c sp a = slot c sp b ∧
       (Check.patternAt d (.mk (.path p) sp) ty none).run a = .ok (pat,m) ∧
       slot c sp after = slot c sp m := by
-  obtain ⟨v,_,a,pat,m,_,_,_,_,path,before,run,child,_,later,_⟩ :=
+  obtain ⟨v,_,a,pat,m,_,_,_,_,path,frame,before,run,child,_,later,_⟩ :=
     here.roleIntervals (i := 0) (sp := sp) (p := .mk (.path p) sp)
       (body := .mk (.bool false) t) (loc := l) selected rfl
       (fun h => boolInterval h) (by
@@ -3543,7 +3544,8 @@ example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
         cases j with
         | zero => contradiction
         | succ k => simp at hit)
-  exact ⟨v.ty,a,pat,m,path,survives before,run,survives (.seq (boolInterval child) later)⟩
+  exact ⟨v.ty,a,pat,m,path,frame.recording,frame.unit,frame.owner,survives before,
+    run,survives (.seq (boolInterval child) later)⟩
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -5198,6 +5200,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``SiblingRole.shortBool, ``ValueRuns.roleInterval,
     ``ValueRuns.patternIntervals,
     ``coverageState, ``Visit.roleIntervals,
+    ``BeforeRow.frame, ``InferenceOrder.patternFrame,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

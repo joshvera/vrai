@@ -84,6 +84,28 @@ theorem ValueRuns.patternIntervals (runs : ValueRuns d xs t b w order rows z)
 open TypedTLA
 open Front (lay layDepth)
 
+/-- The earlier rows leave the active recording frame intact. In
+particular the initial owner is still the owner at the target row. -/
+theorem BeforeRow.frame {q target Γ}
+    (prior : BeforeRow d xs t i q target b w order)
+    (frame : BodyStmt.Frame b Γ c) : BodyStmt.Frame q Γ c := by
+  induction prior with
+  | here => exact frame
+  | next _ enter pattern child leave _ ih =>
+    exact ih (frame.restore (BodyExpr.armPreserves enter pattern child leave))
+
+theorem InferenceOrder.patternFrame {u start q target Γ e}
+    (picked : InferenceOrder xs w u start order)
+    (frame : BodyStmt.Frame b Γ c)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (prior : BeforeRow d xs v.ty i q target start w order)
+    (enter : Check.enter.run q = .ok ((),a)) : BodyStmt.Frame a Γ c := by
+  rw [picked.state] at prior
+  have ready := prior.frame (frame.restore (BodyExpr.exprPreserves expr))
+  cases enter
+  exact ⟨ready.unit,ready.owner,ready.active,ready.recording,
+    ⟨ready.scope.receiver,ready.scope.visible⟩⟩
+
 /-- The inference seed, coverage query, recording step and expected
 conversion contribute no extra role obligations at a selected match.
 The scrutinee and sibling hypotheses are at the smaller checker depth. -/
@@ -97,7 +119,7 @@ theorem Visit.roleIntervals {st mid : St} {rs : BodyLimits.RequestRoots st} {e :
       ∀ j, j ≠ i → ∀ {q x s}, xs[j]? = some (.mk q x s) → SiblingRole c sp d v.ty q x) :
     ∃ v u a pat m target r y,
       (Check.exprAt d e none).run b = .ok (v,u) ∧
-      PatternPath rs d a p v.ty ∧ Interval c sp b a ∧
+      PatternPath rs d a p v.ty ∧ BodyStmt.Frame a Γ c ∧ Interval c sp b a ∧
       (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
       (Check.exprAt d body target).run m = .ok (r,y) ∧
       lay st layDepth r.ty = some τ ∧ Interval c sp y z ∧
@@ -113,7 +135,7 @@ theorem Visit.roleIntervals {st mid : St} {rs : BodyLimits.RequestRoots st} {e :
   have init := scrutinee expr
   rw [picked.state] at before
   refine ⟨v,u,a,pat,m,target,r,y,expr,picked.patternPath here.path index expr prior enter,
-    .seq init before,run,child,layout,?_,here.replayLeaf selected expr
+    picked.patternFrame here.frame expr prior enter,.seq init before,run,child,layout,?_,here.replayLeaf selected expr
       (.source (List.mem_of_getElem? index))⟩
   obtain ⟨k,x,middle,depth,trace⟩ := BodyExpr.traceExpr here.effective
   have eq := Nat.succ.inj (Nat.succ.inj depth)
