@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 81
+# F0019 expression induction, #440 checkpoint 82
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,24 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 82, matching a queued method to a direct header
+
+`queuedSource` obtains an impl containing the queued method from the
+schedule. If the method is also listed directly, `directImpl` shows
+that the checker ran `monoImpl` on this very impl and returned false.
+The proof uses the header loop's actual classification and the unique
+body span to identify the source item. It needs no unique-name premise.
+`DirectSource.concrete` rules out type parameters, type arguments and
+trait arguments in that case.
+
+The regular branch of `QueuedOverlap` now carries this classification.
+The selected-model control checks that the direct headers omit all
+three methods, including a neighbour with the ordinary parameter name
+`T`. It still checks the keyed outer sum and both tables at the skipped
+prefix. Connecting the queue to the registering impl and handling
+formula lookup remain open under `flatArithmeticRecording`. There
+are 21 named obligations.
 
 ### Checkpoint 81, formula return syntax in the queue
 

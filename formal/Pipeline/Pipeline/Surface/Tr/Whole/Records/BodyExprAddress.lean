@@ -189,6 +189,150 @@ def DirectApart (st : St) (unit : Nat) (sp : Span) : Prop :=
   ∀ ⦃v : Visit⦄ ⦃q : BodyHistory.Block⦄, Line st v → Slots.generated v.job = false →
     home v.job = unit → blockAt v = some q → Slots.Apart sp (bodySites q.item)
 
+private theorem consumes {α : Type} {xs : List α} {a : α} {sp : Span} {walk : α → Collect}
+    (base : ∀ x, Grows sp (walk x)) (mem : a ∈ xs) (cost : Cost sp (walk a) 1) :
+    Cost sp (xs.forM walk) 1 := by
+  induction xs with
+  | nil => contradiction
+  | cons x xs ih =>
+    rcases List.mem_cons.mp mem with rfl | tail
+    · exact cost.seq (growsList base)
+    · exact Cost.seq (base x) (ih tail)
+
+private theorem consumesItem {f : FnItem} {x : Item} {sp : Span} (mem : f ∈ functions x)
+    (cost : Cost sp (bodySites f) 1) : Cost sp (itemSites x) 1 := by
+  have fn : Cost sp (functionSites f) 1 := Cost.seq costSignature cost
+  cases x <;> simp only [functions,List.not_mem_nil] at mem <;> try contradiction
+  case fn => cases List.mem_singleton.mp mem; exact fn
+  case struct =>
+    simp only [itemSites,typeSites]
+    refine Cost.seq ?_ (consumes (walk := functionSites) (fun _ => growsFunction) mem fn)
+    site_growth
+  case impl =>
+    simp only [itemSites]
+    refine Cost.seq (i := 0) ?_ (Cost.seq (i := 0) ?_
+      (consumes (walk := functionSites) (fun _ => growsFunction) mem fn))
+    all_goals site_growth
+
+private theorem sameItem {xs : List Item} {x y : Item} {sp : Span}
+    (room : Room sp (xs.forM itemSites) 1) (left : x ∈ xs) (right : y ∈ xs)
+    (a : Cost sp (itemSites x) 1) (b : Cost sp (itemSites y) 1) : x = y := by
+  induction xs with
+  | nil => contradiction
+  | cons z zs ih =>
+    change Room sp (itemSites z >>= fun _ => zs.forM itemSites) 1 at room
+    rcases List.mem_cons.mp left with rfl | l <;> rcases List.mem_cons.mp right with rfl | r
+    · rfl
+    · have := room.bound (a.seq (consumes (fun _ => growsItem) r b))
+      omega
+    · have := room.bound (b.seq (consumes (fun _ => growsItem) l a))
+      omega
+    · exact ih (room.split growsItem (growsList (fun _ => growsItem))).2 l r
+
+private def eligible (s : St) : Item → Prop
+  | .impl imp => (Check.monoImpl imp).run s = .ok (false,s)
+  | _ => True
+
+private theorem headerOrigin {s t : St} {xs : List Item} {init ys : List Header} {f : FnItem}
+    {fn : Item → List Header → Check.M (ForInStep (List Header))}
+    (step : ∀ a hs r z, (fn a hs).run s = .ok (r,z) →
+      ∃ more, z = s ∧ r = .yield (hs ++ more) ∧
+        (f ∈ more.map (·.2.2) → f ∈ functions a ∧ eligible s a))
+    (run : (forIn xs init fn).run s = .ok (ys,t)) (mem : f ∈ ys.map (·.2.2)) :
+    f ∈ init.map (·.2.2) ∨ ∃ x ∈ xs, f ∈ functions x ∧ eligible s x := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil] at run; cases run; exact .inl mem
+  | cons a xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨z,c,h,rest⟩ := bindRun run
+    obtain ⟨more,rfl,rfl,ok⟩ := step _ _ _ _ h
+    rcases ih rest with old | ⟨x,m,hit⟩
+    · rw [List.map_append] at old
+      exact (List.mem_append.mp old).imp_right fun h => ⟨a,.head _,ok h⟩
+    · exact .inr ⟨x,.tail _ m,hit⟩
+
+private theorem headerSource {unit : Nat} {f : FnItem}
+    (mem : f ∈ (Pass.items st unit).map (·.2.2)) :
+    ∃ x ∈ st.units[unit]!.file.items, f ∈ functions x ∧ eligible {st with cur := unit} x := by
+  have run := Pass.itemsRun {st with cur := unit}
+  unfold Check.fnItems at run
+  obtain ⟨_,_,a,h⟩ := bindRun run
+  cases a
+  obtain ⟨_,_,loop,last⟩ := bindRun h
+  cases last
+  refine (headerOrigin ?_ loop mem).resolve_left (by simp)
+  intro a xs r c one
+  cases a <;> dsimp only at one
+  case fn f => cases one; exact ⟨[(none,none,f)],rfl,rfl,by simp [functions,eligible]⟩
+  case impl i =>
+    obtain ⟨b,z,read,part⟩ := bindRun one
+    have eq : z = {st with cur := unit} := by
+      unfold Check.monoImpl Check.builtinHead Check.q Check.unit at read
+      repeat' first
+        | split at read
+        | (cases read; rfl)
+        | simp only [StateT.run_bind,StateT.run_pure,StateT.run_get,pure_bind] at read
+    subst z
+    cases b <;> cases part
+    · exact ⟨i.items.map (some i.ty, i.traitPath, ·),rfl,rfl,by simp [functions,eligible,Function.comp_def,read]⟩
+    · exact ⟨[],rfl,by simp,by simp⟩
+  case struct s =>
+    split at one <;> cases one
+    · exact ⟨s.derived.map (some s.name, none, ·),rfl,rfl,by simp [functions,eligible,Function.comp_def]⟩
+    · exact ⟨[],rfl,by simp,by simp⟩
+  all_goals cases one; exact ⟨[],rfl,by simp,by simp⟩
+
+/-- The span pins the source item even if the input repeats a function's
+name or its whole signature. A direct header for this method therefore
+requires the checker to classify its own impl as non-monomorphised. -/
+theorem directImpl {unit : Nat} {sp : Span} {f : FnItem} {imp : ImplItem}
+    (inj : BodyLimits.SpanInjective st) (lt : unit < st.units.size)
+    (source : Item.impl imp ∈ st.units[unit]!.file.items) (method : f ∈ imp.items)
+    (cost : Cost sp (bodySites f) 1) (direct : f ∈ (Pass.items st unit).map (·.2.2)) :
+    (Check.monoImpl imp).run {st with cur := unit} = .ok (false,{st with cur := unit}) := by
+  obtain ⟨x,mem,fn,allowed⟩ := headerSource direct
+  have eq := sameItem (fileRoom inj lt sp) source mem (consumesItem method cost) (consumesItem fn cost)
+  subst x
+  exact allowed
+
+theorem queuedSource {v : Visit} (p : Phases w) (mem : v ∈ w.visits)
+    (gen : Slots.generated v.job = true) (row : Line st v) (hit : blockAt v = some q) :
+    Pass.HasMethod st.units (home v.job) q.item := by
+  rw [(row.block _ hit).2.1]
+  rw [p.visits,List.append_assoc] at mem
+  rcases List.mem_append.mp mem with direct | queued
+  · have pos := List.mem_map_of_mem (f := Visit.job) direct
+    rw [(Pass.direct p.calls).jobs] at pos
+    obtain ⟨_,_,job⟩ := List.mem_map.mp pos
+    rw [← job] at gen
+    contradiction
+  · exact ((queueOrder p).methods _ queued).2
+
+/-- A possible collision with a direct header must survive the actual
+checker classification at the declaring unit, for every candidate impl. -/
+def DirectSource (st : St) (unit : Nat) (f : FnItem) : Prop :=
+  ∀ imp, Item.impl imp ∈ st.units[unit]!.file.items → f ∈ imp.items →
+    (Check.monoImpl imp).run {st with cur := unit} = .ok (false,{st with cur := unit})
+
+theorem directSource {unit sp f} (inj : BodyLimits.SpanInjective st)
+    (lt : unit < st.units.size) (cost : Cost sp (bodySites f) 1)
+    (direct : f ∈ (Pass.items st unit).map (·.2.2)) : DirectSource st unit f :=
+  fun _ source method => directImpl inj lt source method cost direct
+
+/-- In particular a method with type parameters or explicit type arguments
+cannot come from a direct header, regardless of the type-name tables. -/
+theorem DirectSource.concrete {unit f} (direct : DirectSource st unit f)
+    {imp} (source : Item.impl imp ∈ st.units[unit]!.file.items) (method : f ∈ imp.items) :
+    imp.typeParams = [] ∧ imp.tyArgs = [] ∧ imp.traitArgs = [] := by
+  have run := direct imp source method
+  unfold Check.monoImpl at run
+  obtain ⟨_,_,_,last⟩ := bindRun run
+  simp only [Check.q,Check.unit,StateT.run_bind,StateT.run_get,StateT.run_pure,
+    pure_bind] at last
+  have vals := congrArg Prod.fst (Except.ok.inj last)
+  simp at vals
+  exact ⟨vals.1.1.1.2,vals.1.1.2,vals.1.2⟩
+
 /-- A possible ordinary read from a queued visit must be explained
 by the very same source function, either a formula-shaped declaration
 or a function also included in the direct headers. -/
@@ -196,8 +340,10 @@ def QueuedOverlap (st : St) (key : String) (unit : Nat) (sp : Span) : Prop :=
   ∃ g model, ∃ (h : History g model st) (v : Visit) (q : BodyHistory.Block),
     v ∈ h.visits ∧ blockAt v = some q ∧ Slots.generated v.job = true ∧
     home v.job = unit ∧ q.key = key ∧ Cost sp (bodySites q.item) 1 ∧
+    Pass.HasMethod st.units unit q.item ∧
     ((Pass.formulaClass q.item ≠ none ∧ DirectApart st unit sp) ∨
-      (Pass.formulaClass q.item = none ∧ q.item ∈ (Pass.items st unit).map (·.2.2)))
+      (Pass.formulaClass q.item = none ∧ q.item ∈ (Pass.items st unit).map (·.2.2) ∧
+        DirectSource st unit q.item))
 
 structure SavedAddress (q : BodyHistory.Block) (e : Expr) (u st : St) : Prop where
   unit : u.cur = q.start.cur
@@ -277,14 +423,16 @@ theorem savedAddress (selected : BodyLimits.roots st = .ok rs)
       (show m.owner = some q.key by simp [mode,active])
   · intro queued present
     rw [homeEq] at present ⊢
-    refine ⟨_,_,w,v,q,mem,hit,gen.trans queued,rfl,rfl,cost,?_⟩
+    refine ⟨_,_,w,v,q,mem,hit,gen.trans queued,rfl,rfl,cost,
+      queuedSource p mem (gen.trans queued) row hit,?_⟩
     have source : q.item ∈ sourceFns st (home v.job) := by
       rw [(row.block _ hit).2.1]; exact row.source
     by_cases regular : Pass.formulaClass q.item = none
-    · refine .inr ⟨regular,?_⟩
-      apply Classical.byContradiction
-      intro missing
-      exact present (omittedFallback p inj uniq row.unit source cost regular missing)
+    · have direct : q.item ∈ (Pass.items st (home v.job)).map (·.2.2) := by
+        apply Classical.byContradiction
+        intro missing
+        exact present (omittedFallback p inj uniq row.unit source cost regular missing)
+      exact .inr ⟨regular,direct,directSource inj row.unit cost direct⟩
     · refine .inl ⟨regular,?_⟩
       intro other block
       exact formulaDirectApart (formulaWeight inj row.unit source cost regular)

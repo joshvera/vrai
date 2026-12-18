@@ -297,6 +297,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Coercion.start, ``Coercion.checked, ``Coercion.Safe.declarations,
     ``Coercion.Safe.defineCallables, ``Coercion.Safe.lowerModel, ``Coercion.Safe.drainPending,
     ``formulaWeight, ``formulaDirectApart,
+    ``directImpl, ``directSource, ``DirectSource.concrete,
+    ``queuedSource,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -395,9 +397,9 @@ private def graph (pred : Expr) (extra : List Item := []) : Graph :=
   IO.println "Checked a receiver predicate with range membership after a nested let"
 
 -- A type parameter can resolve before the reserved formula spelling.
--- Both methods enter the queue as ordinary Int-returning functions.
+-- All three methods enter the queue as Int-returning functions.
 #eval show IO Unit from do
-  for (name,fair) in [("Temporal",false),("Fairness",true)] do
+  for (name,form) in [("T",none),("Temporal",some false),("Fairness",some true)] do
     let recv := Expr.mk (.seq [.mk (.int 0) ⟨384,385⟩]) ⟨383,386⟩
     let call := Expr.mk (.method recv (ident "total" 387) []) ⟨383,394⟩
     let pred := Expr.mk (.binary .eq call (.mk (.int 6) ⟨398,399⟩)) ⟨383,399⟩
@@ -414,11 +416,13 @@ private def graph (pred : Expr) (extra : List Item := []) : Graph :=
     let .ok _ := BodyLimits.roots st | throw <| IO.userError "queued method lost root selection"
     let .ok () := BodyLimits.scan st | throw <| IO.userError "queued method failed the selected scan"
     let [key] := st.callableOrder | throw <| IO.userError "missing queued method"
-    unless BodyHistory.Pass.formulaClass total == some fair &&
+    let (direct,_) ← IO.ofExcept (Check.fnItems.run st |>.mapError (·.msg))
+    unless !(direct.any fun h => h.2.2.name.text == "total") &&
+        BodyHistory.Pass.formulaClass total == form &&
         st.monoTy.get? (key,0,sum.sp.lo,sum.sp.hi) == some .int &&
         BodyExpr.observations key 0 first.sp st == (none,none,none,none) do
-      throw <| IO.userError "formula-shaped method lost its keyed sum or recorded its skipped prefix"
-  IO.println "Checked skipped additions in queued methods with Temporal and Fairness type parameters"
+      throw <| IO.userError "queued method was listed directly or lost its expected prefix recordings"
+  IO.println "Checked skipped additions with ordinary and formula-shaped type parameters"
 
 end ReceiverFixture
 
