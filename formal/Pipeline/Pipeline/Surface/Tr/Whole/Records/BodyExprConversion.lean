@@ -306,6 +306,28 @@ theorem alias {p : _root_.Surface.Path} {raw : V} {depth j target loc}
     (Bool.eq_false_iff.mpr fun clash =>
       (BodyLayout.PathVisit.Issue.conflict clash).rejects .plain scan)
 
+/-- The atom branch writes its name at the assignment unit. There is
+no intervening cache lookup before the expression continuation. -/
+theorem atomRead {p : _root_.Surface.Path} {raw : V} {tid idx j}
+    (visit : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (note : (Check.noteRes p.span (.atom tid idx)).run (entering visit.before item) = .ok ((),z))
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ()) :
+    q.resAtRec q.unit p.span = some (.atom tid idx) := by
+  obtain ⟨_,_,_,full⟩ := trace.continuation
+  have run : BodyLayout.ValueRun d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) visit.after := ⟨_,.inl full⟩
+  obtain ⟨post,mode⟩ := run.afterBody trace.body
+  exact recorded visit selected assigned caller state name unit
+    (BodyLayout.PathVisit.Form.plain.resolutionCost checkDepth)
+    (.refl _) note post (mode.trans (BodyLayout.PathVisit.resOwner note))
+    (Bool.eq_false_iff.mpr fun clash =>
+      (BodyLayout.PathVisit.Issue.conflict clash).rejects .plain scan)
+
 end ConstantPath
 
 /-- Conversion writes are compatible at every expression slot of
@@ -969,8 +991,10 @@ following an alias only at an atom or a nullary constructor. Keep the
 actual check for the remaining translation in either case. -/
 inductive Terminal (b : St) (w : Option Check.Ty) (result : V) (out : St) : SExpr → Prop where
   | other {x : SExpr} (different : ∀ p s, x ≠ .mk (.path p) s) : Terminal b w result out x
-  | atom {p : _root_.Surface.Path} {s : Span} {d : Nat} {raw : V} {z : St} {tid i}
+  | atom {p : _root_.Surface.Path} {s : Span} {d : Nat} {raw : V} {z : St} {tid i atoms} {x : Ident}
       (trace : Trace (d+2) b (.mk (.path p) s) w raw z result out)
+      (single : p.segments = [x]) (found : b.atoms.get? x.text = some atoms)
+      (entry : (tid,i) ∈ atoms)
       (ty : raw.ty = .def_ tid) (ctx : Check.ctxIsModelConst b.body.ctx = true)
       (write : (Check.noteRes p.span (.atom tid i)).run b = .ok ((),z)) :
       Terminal b w result out (.mk (.path p) s)
@@ -1006,7 +1030,8 @@ theorem dispatch {declared key item} (visit : Visit st declared key item x) :
         change (none : Option (Check.Ty × Check.Opaque)) = some _ at visible
         contradiction
       | const _ _ _ write look => exact .inr ⟨_,_,_,_,_,_,_,_,rfl,trace,write,look⟩
-      | atom _ _ _ ty ctx write => exact .inl (.atom trace ty ctx write)
+      | atom single found entry ty ctx write =>
+        exact .inl (.atom trace single found entry ty ctx write)
       | ctor pick decl empty write => exact .inl (.ctor trace pick decl empty write)
   exact .inl (.other fun p s eq => path ⟨p,s,eq⟩)
 

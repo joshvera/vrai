@@ -896,6 +896,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.destination,
     ``BodyUse.constantAssignment,
     ``ConstantPath.ready,
+    ``ConstantPath.atomRead,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

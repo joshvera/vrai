@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 384
+# F0019 expression induction, #440 checkpoint 385
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 385, atom resolution in a committed assignment
+
+`ConstantPath.atomRead` recovers the exact type id and index at
+the name span in the value unit, including for specialized callers.
+The terminal case retains the checked label and atom table membership.
+Showing that the id still names an atom declaration is separate.
+All 13 named obligations remain.
 
 ### Checkpoint 384, Alias replay from body reads
 
