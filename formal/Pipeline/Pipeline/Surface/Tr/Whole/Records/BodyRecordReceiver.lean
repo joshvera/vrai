@@ -43,6 +43,67 @@ private theorem localRun (seen : LocalPath b p)
         cases run
         exact ⟨_,_,hit,note⟩
 
+private theorem pathResolution {kind : ExprKind} {pos : Span} {a₀ : St} {r : Check.Res}
+    (form : BodyLayout.PathVisit.Form kind pos)
+    (wrote : ResFrame.Wrote a₀ c.st (if a₀.inMono || a₀.synthetic then some c.key else none)
+      (c.unit,pos.lo,pos.hi) r)
+    (free : (a₀.inMono || a₀.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (scan : Scanned depth (scanCx c) n (.value (.mk kind s))) :
+    1 < n ∧ c.resAtRec c.unit pos = some r := by
+  obtain ⟨a,same,ok,_⟩ := openScan scan
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite ok
+    rw [form.run (s := s) site room,BodyLayout.PathVisit.run,BodyLayout.PathVisit.resolutionRun] at ok
+    obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun ok
+    obtain ⟨_,read,_⟩ := BodyLimits.splitRun rest
+    split at read
+    · contradiction
+    rename_i clean
+    have actual := BodyLayout.PathVisit.selected (c := a) (sp := pos)
+      (a := a₀) (r := r) (by rw [same]; exact wrote)
+      (by rw [same]; exact free) (Bool.eq_false_iff.mpr clean)
+    rw [same] at actual
+    refine ⟨?_,actual⟩
+    apply Nat.lt_of_not_ge
+    intro short
+    have empty : BodyLayout.valueBudget a n s = 0 := by
+      unfold BodyLayout.valueBudget
+      omega
+    rw [empty] at paid
+    contradiction
+
+/-- A selected path reads the resolution written during this check,
+including any work before the write and the expected-value check after it. -/
+theorem Visit.pathRead {kind : ExprKind} {pos : Span}
+    (here : Visit rs d b (.mk kind s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (form : BodyLayout.PathVisit.Form kind pos)
+    (scan : Scanned depth (scanCx c) n (.value (.mk kind s))) :
+    1 < n ∧ ∃ a r u, BodyHistory.Pass.Progress true b a ∧ (∀ key, r ≠ Check.Res.fn key) ∧
+      BodyLayout.PathVisit.Present c.st r ∧ (Check.noteRes pos r).run a = .ok ((),u) ∧
+      BodyHistory.Pass.Progress true u after ∧ c.resAtRec c.unit pos = some r := by
+  have enc : Enclosing kind := by cases form <;> trivial
+  obtain ⟨a,r,u,pre,val,defined,note,post,mode⟩ := form.writes here.effective
+  have later := post.during.trans (here.following selected)
+  have active := pre.record.trans here.frame.recording
+  have unit := pre.cur.trans here.frame.unit
+  have same := Prod.mk.inj mode
+  have wrote : ResFrame.Wrote a c.st (if a.inMono || a.synthetic then some c.key else none)
+      (c.unit,pos.lo,pos.hi) r := by
+    rw [← unit]
+    split
+    · rename_i mono
+      have within := same.1.symm.trans ((here.survives selected enc).1 (same.2.trans mono)).1
+      exact (ResFrame.specialized note active mono within).later later.resolutions
+    exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later later.resolutions
+  obtain ⟨room,hit⟩ := pathResolution form wrote
+    (fun off => here.noShadow selected enc (same.2.trans off)) scan
+  refine ⟨room,a,r,u,pre,val,?_,note,post,hit⟩
+  unfold BodyLayout.PathVisit.Present
+  rw [later.constants,((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).constants]
+  exact defined
+
 private theorem localResolution {name : String}
     (frame : BodyStmt.Frame b Γ c)
     (note : (Check.noteRes p.span (.local_ name)).run b = .ok ((),mid))
@@ -57,30 +118,7 @@ private theorem localResolution {name : String}
     · exact (ResFrame.specialized note frame.recording (by assumption) frame.owner).later later.resolutions
     exact (ResFrame.ordinary note frame.recording (Bool.eq_false_iff.mpr (by assumption))).later
       later.resolutions
-  obtain ⟨a,same,ok,_⟩ := openScan scan
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite ok
-    have form : BodyLayout.PathVisit.Form (.path p) p.span := .plain
-    rw [form.run (s := s) site room,BodyLayout.PathVisit.run,BodyLayout.PathVisit.resolutionRun] at ok
-    obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun ok
-    obtain ⟨_,read,_⟩ := BodyLimits.splitRun rest
-    split at read
-    · contradiction
-    rename_i clean
-    have actual := BodyLayout.PathVisit.selected (c := a) (sp := p.span)
-      (a := b) (r := .local_ name) (by rw [same]; exact wrote)
-      (by rw [same]; exact free) (Bool.eq_false_iff.mpr clean)
-    rw [same] at actual
-    refine ⟨?_,actual⟩
-    apply Nat.lt_of_not_ge
-    intro short
-    have empty : BodyLayout.valueBudget a n s = 0 := by
-      unfold BodyLayout.valueBudget
-      omega
-    rw [empty] at paid
-    contradiction
+  exact pathResolution .plain wrote free scan
 
 private theorem localValue
     (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)

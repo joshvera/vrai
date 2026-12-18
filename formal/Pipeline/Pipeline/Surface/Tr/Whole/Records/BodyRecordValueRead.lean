@@ -108,7 +108,7 @@ private theorem SuffixSlot.rhs {p : Pattern} {ann : BodyStmt.Ann}
 -- These forms can be returned through an ordinary value check.
 -- A path can be the operand itself. None of these is a call probe.
 def Enclosing : ExprKind → Prop
-  | .match_ .. | .field .. | .component .. | .tuple .. | .struct .. | .path .. => True
+  | .match_ .. | .field .. | .component .. | .tuple .. | .struct .. | .path .. | .genericPath .. => True
   | _ => False
 
 private theorem SuffixSlot.returned (slot : ValueSlot x u d a e (some ret))

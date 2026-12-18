@@ -474,6 +474,20 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases mem
     exact ⟨_,_,rfl,py⟩
 
+-- A generic value path pays for the path lookup, and the recorded
+-- resolution at the name cannot name a function.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
+    {d n fuel depth : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {p : _root_.Surface.Path} {ts member} {s : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs d b (.mk (.genericPath p ts member) s) w raw mid result after fuel Γ c τ)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.genericPath p ts member) s))) :
+    1 < n ∧ ∀ key, c.resAtRec c.unit p.span ≠ some (.fn key) := by
+  obtain ⟨room,_,_,_,_,val,_,_,_,hit⟩ := here.pathRead selected .generic scan
+  exact ⟨room,fun key bad => val key (Option.some.inj (hit.symm.trans bad))⟩
+
 -- A local scrutinee needs neither a resolution premise nor a target
 -- variable. In particular the source path and expression spans may differ.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -833,6 +847,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.noShadow,
     ``scannedDerived,
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
+    ``Visit.following, ``Visit.pathRead,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

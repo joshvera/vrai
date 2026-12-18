@@ -777,6 +777,20 @@ the later method name write. `PendingCall` asks for a receiver term
 only in the remaining cases. The method key and inline result are
 still open. The audit covers 216 results in 35 modules.
 
+## Checkpoint 24
+
+For both ordinary and generic paths, `Visit.pathRead` derives the
+resolution at the name span from the selected checker run and the
+local scan. It exposes the actual `noteRes` write between the prefix
+and suffix of that check. `Visit.following` then carries the write
+from the end of the visit to the final tables. A constant resolution
+still has a declaration there. The gate checks that a generic path
+requires at least two units and cannot read a function. The audit
+covers 218 results in 35 modules.
+
+Identifying the nullary constructor and its slot from the successful
+checker branch remains separate from reading that resolution.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

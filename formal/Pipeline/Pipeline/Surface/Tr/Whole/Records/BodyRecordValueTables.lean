@@ -170,6 +170,15 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
       fun flag r => Pass.listMap fun p _ => (Pass.step i).exprAt _ _ flag r
     exact ⟨_,_,expr,(tailInterval tail safe).trans post⟩
 
+theorem Visit.following {raw result : V} {mid : St} {τ : Ty}
+    (here : BodyRecords.Visit rs d b e want raw mid result z n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) : During z c.st := by
+  obtain ⟨_,_,run,post⟩ := pathEnd here.path selected
+  rw [here.effective] at run
+  cases run
+  rw [here.finalState]
+  exact post
+
 /-- The selected path fixes the actual checker output, including the
 recording and coercion after the body and the rest of the block. -/
 theorem Visit.during {raw result : V} {mid : St} {τ : Ty}
