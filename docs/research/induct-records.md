@@ -1023,6 +1023,20 @@ The control uses the shared builder to derive both the `trFields`
 result and exact component layout for arbitrary complete explicit
 rows. The audit covers 259 results in 43 modules.
 
+## Checkpoint 42
+
+`closeExplicit` reduces ordinary destinations to smaller checked
+values. An unconverted Boolean is discharged directly when the
+two field types agree. `ExplicitSite.boolean` derives the Boolean
+expectation and layout from the expression check. A separate lemma
+identifies the two declarations under unique names. Uniqueness is
+needed by the Boolean control, not added to the selection premise.
+
+The gate assembles two Boolean fields written in reverse order,
+with arbitrary values and spans and no supplied child translations.
+Immediate bitvectors and nested Nat without a recording still need
+destination proofs. The audit covers 264 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

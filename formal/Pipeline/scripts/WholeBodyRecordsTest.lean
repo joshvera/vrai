@@ -633,6 +633,31 @@ example {a m : Check.St} {d depth k id : Nat} {fs gs ts} {c : Cx}
     (base := (none : Option (Tm Φ Γ (Front.tupTy ts)))) decl rfl terms
   exact ⟨xs,row,Families.Records.fields row,row.types⟩
 
+-- Two different names, written in reverse order. No Ready or
+-- destination term is assumed for either Boolean expression.
+example {a m : Check.St} {d depth k id : Nat} {c : Cx}
+    {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
+    {x y : Ident} {s t : Span} {u v : Bool}
+    (diff : x.text ≠ y.text)
+    (left : c.wantAtRec c.unit s = none) (right : c.wantAtRec c.unit t = none) :
+    let fs : List Check.Field := [⟨x.text,.bool⟩,⟨y.text,.bool⟩]
+    let gs : Families.Records.Entries := [(y,some (.mk (.bool v) t)),(x,some (.mk (.bool u) s))]
+    RowChecks d fs a gs m → RowFinish d id fs gs m none m → RecordScan depth k c fs gs none →
+    ∃ xs, trFields (k+1) Φ Γ c fs [.bool,.bool] gs none = .ok xs ∧
+      xs.map (·.ty) = [.bool,.bool] := by
+  intro fs gs rows finish scan
+  have values : BooleanFields c gs := by
+    intro name rhs mem
+    simp only [gs,List.mem_cons,List.not_mem_nil,or_false,Prod.mk.injEq] at mem
+    rcases mem with ⟨_,rfl⟩ | ⟨_,rfl⟩
+    · exact ⟨_,_,rfl,right⟩
+    · exact ⟨_,_,rfl,left⟩
+  have terms := scan.explicitFields (Φ := Φ) (Γ := Γ) rows finish values.explicit
+    (closeExplicit (values.children (by simp [fs,diff])))
+  obtain ⟨xs,row⟩ := BodyExpr.orderedFields (j := 0) (us := [.bool,.bool])
+    (base := (none : Option (Tm Φ Γ (Front.tupTy [.bool,.bool])))) rfl rfl terms
+  exact ⟨_,Families.Records.fields row,row.types⟩
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1191,6 +1216,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedUnwritten,
     ``destinationValue, ``RecordScan.explicit, ``fieldDestination,
     ``ExplicitSite.value, ``RecordScan.explicitFields,
+    ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

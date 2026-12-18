@@ -69,4 +69,108 @@ theorem RecordScan.explicitFields (scan : RecordScan depth k c fs gs base)
       exact children (f := f) (g := g) (x := x) (e := e)
         ⟨mem,found,decl,⟨pre,rest,u,v,_,pos,first,run,last⟩,sc,same,child,dest⟩ lay
 
+private theorem boolField {t : Check.Ty} (ok : Check.compatible .bool t = true) :
+    t = .bool := by
+  rw [Check.compatible.eq_def] at ok
+  split at ok
+  · exact (eq_of_beq (by assumption : (Check.Ty.bool == t) = true)).symm
+  cases t <;> contradiction
+
+/-- An unconverted Boolean field consumes its own expression check.
+A duplicate declaration with a different type still needs a proof. -/
+theorem ExplicitSite.boolean {v : Bool}
+    (site : ExplicitSite d depth k c a m fs gs f g x (.mk (.bool v) s))
+    (layout : c.lay f.ty = .ok τ)
+    (same : f.ty = g.ty) (plain : c.wantAtRec c.unit s = none) :
+    Destination Φ Γ c k f g τ (.mk (.bool v) s) := by
+  obtain ⟨_,_,_,_,_,_,_,run,_⟩ := site.checked
+  obtain ⟨i,raw,_,_,trace⟩ := BodyExpr.traceExpr run
+  obtain ⟨j,rfl,scan⟩ := site.value (by
+    simp only [immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl)
+  obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨_,ty,term⟩ := BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := l) body plain
+    have ok := trace.accepts _ rfl
+    rw [ty] at ok
+    have dest := same.trans (boolField ok)
+    rw [dest] at layout
+    change Except.ok (ε := String) Ty.bool = .ok τ at layout
+    cases layout
+    unfold Destination
+    rw [dest]
+    exact fieldDestination rfl (.inr rfl)
+      (BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨_,term⟩)
+
+private theorem firstDeclaration (unique : (fs.map (·.name)).Nodup)
+    (mem : f ∈ fs) : fs.find? (·.name == f.name) = some f := by
+  induction fs with
+  | nil => contradiction
+  | cons head tail ih =>
+    obtain ⟨fresh,rest⟩ := List.nodup_cons.mp unique
+    rcases List.mem_cons.mp mem with rfl | later
+    · simp
+    have diff : head.name ≠ f.name := fun eq =>
+      fresh (List.mem_map.mpr ⟨f,later,eq.symm⟩)
+    simp [diff,ih rest later]
+
+theorem ExplicitSite.sameDeclaration (site : ExplicitSite d depth k c a m fs gs f g x e)
+    (unique : (fs.map (·.name)).Nodup) : f = g :=
+  Option.some.inj ((firstDeclaration unique site.member).symm.trans site.decl)
+
+/-- An immediate bitvector literal bypasses value translation. A
+nested Nat conversion without a recording also needs the destination
+branch. Ordinary values use only the smaller value obligation. -/
+def PendingField (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (depth k : Nat)
+    (f g : Check.Field) (τ : Ty) (e : SExpr) : Prop :=
+  (∀ v s, e = .mk (.bool v) s → c.wantAtRec c.unit s = none → f.ty ≠ g.ty) →
+  if immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone) then
+    Destination Φ Γ c k f g τ e
+  else
+    ∀ j, k = j+2 → Scanned depth (scanCx c) j (.value e) → BodyExpr.Ready j Φ Γ c e τ
+
+theorem closeExplicit
+    (other : ExplicitChildren d depth k c a m fs gs (PendingField Φ Γ c depth k)) :
+    ExplicitChildren d depth k c a m fs gs (Destination Φ Γ c k) := by
+  intro f g x e τ site layout
+  by_cases leaf : ∃ v s, e = .mk (.bool v) s ∧ c.wantAtRec c.unit s = none ∧ f.ty = g.ty
+  · obtain ⟨v,s,rfl,plain,same⟩ := leaf
+    exact site.boolean layout same plain
+  have todo := other site layout (fun v s eq plain same => leaf ⟨v,s,eq,plain,same⟩)
+  split at todo
+  · exact todo
+  rename_i ordinary
+  have regular : immediate c e = false := by
+    cases h : immediate c e
+    · rfl
+    · simp [h] at ordinary
+  have direct : c.wantAtRec c.unit e.sp ≠ none ∨ natNested f.ty = false := by
+    by_cases plain : c.wantAtRec c.unit e.sp = none
+    · right
+      simpa [plain,regular] using ordinary
+    · exact .inl plain
+  obtain ⟨j,rfl,scan⟩ := site.value regular
+  exact fieldDestination layout direct (todo j rfl scan)
+
+def BooleanFields (c : Cx) (gs : Entries) : Prop :=
+  ∀ x rhs, (x,rhs) ∈ gs → ∃ v s, rhs = some (.mk (.bool v) s) ∧ c.wantAtRec c.unit s = none
+
+theorem BooleanFields.explicit (values : BooleanFields c gs) : AllExplicit gs := by
+  intro x mem
+  obtain ⟨_,_,bad,_⟩ := values x none mem
+  contradiction
+
+/-- No field child remains for an arbitrary list of unconverted
+Booleans when the two name lookups select the same declaration. -/
+theorem BooleanFields.children (values : BooleanFields c gs)
+    (unique : (fs.map (·.name)).Nodup) :
+    ExplicitChildren d depth k c a m fs gs (PendingField Φ Γ c depth k) := by
+  intro f g x e τ site _ pending
+  obtain ⟨v,s,eq,plain⟩ := values _ _ (List.mem_of_find?_eq_some site.found)
+  exact False.elim (pending v s (Option.some.inj eq) plain
+    (congrArg Check.Field.ty (site.sameDeclaration unique)))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
