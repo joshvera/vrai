@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
 
 /-! F0019, #440. Connect quantified and collection values to the
@@ -122,6 +122,43 @@ private theorem ActionWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary 
         cases last
         exact ⟨saved.atNode,saved⟩
 
+/-- A child recording protected through its parent expression can be
+lifted through a non-call return. The probe for a literal map reads
+no action signature and leaves the checker state unchanged. -/
+private theorem ActionWrite.returnedEntry {a out : St} {v sp pairs}
+    (check : (Check.actionCallAt d (.mk (.map pairs) sp)).run b = .ok (none,a))
+    (run : (Check.exprAt d (.mk (.map pairs) sp) (some ret)).run a = .ok (v,out))
+    (cost : ∀ n, Cost e.sp (BodyLimits.Occurrence.visit n (.expr (.mk (.map pairs) sp))) 1)
+    (protect : ∀ {mode n}, let k := focus mode e.sp
+      State k a → a.record = true →
+      Room e.sp (BodyLimits.Occurrence.visit n (.expr (.mk (.map pairs) sp))) 1 →
+      State (save k z) out ∧ Recorded k e z) :
+    ActionWrite ret (d+1) b [] (.mk (.map pairs) sp) e z where
+  cost n := by rw [suffixNil]; exact cost n
+  protect := by
+    intro mode n u actual k h active room trace
+    rw [suffixNil] at room
+    have same : b = a := by
+      cases d with
+      | zero => contradiction
+      | succ d =>
+        rw [Check.actionCallAt.eq_def] at check
+        simp only [_root_.Surface.Expr.k] at check
+        cases check
+        rfl
+    subst a
+    cases trace with
+    | action step =>
+      rcases BodyExpr.stepValue step (by trivial) with ⟨_,_,test⟩ | ⟨_,_,test,j,r,m,eq,visit⟩
+      · rw [check] at test
+        cases test
+      · rw [check] at test
+        cases test
+        obtain ⟨_,_,_,last⟩ := visit.continuation
+        rw [← eq,run] at last
+        cases last
+        exact protect h active room
+
 private theorem actionRoot {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
     (entry : BodyEntry.Entry rs true r b c) (body : r.fn.body = .mk xs tail s)
@@ -184,6 +221,36 @@ private theorem graphAction {g : Graph} {model : String} {r : BodyLimits.Root} {
   have replay := BodyStmt.stateEntry history
     (recordingStartOfStable (w := history) (resolvedInputStability history)) entry
   exact actionRoot history selected replay body slot
+
+/-- For an action tail, either operand of an indexed map entry is
+read at its own post-state, even after later committed checks. -/
+theorem returnedEntryWrite {a s m u last out : St} {sp : Span} {Γ : TyEnv}
+    {x y : SExpr} {pre rest : List (SExpr × SExpr)} {h r : PairHistory}
+    {v t raw result : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs (.mk (.map (pre ++ (x,y)::rest)) sp) true (d+4) b [] n Γ c)
+    (checked : ∃ g model, Check.checkModel g model true = .ok st)
+    (check : (Check.actionCallAt (d+3) (.mk (.map (pre ++ (x,y)::rest)) sp)).run b =
+      .ok (none,a))
+    (visit : BodyExpr.Trace (d+1) a (.mk (.map (pre ++ (x,y)::rest)) sp)
+      (some rs.state) raw last result out)
+    (prior : (pairLoop d pre (firstPair (some rs.state))).run a = .ok (h,s))
+    (left : (Check.exprAt d x h.1).run s = .ok (v,m))
+    (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
+    (later : (pairLoop d rest (advancePair h v t)).run u = .ok (r,last)) :
+    BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
+  obtain ⟨_,_,hc⟩ := checked
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨_,_,_,run⟩ := visit.continuation
+  constructor
+  · apply actionPath history selected path rfl
+    apply ActionWrite.returnedEntry check run (fun _ => entryCost (.inl rfl))
+    intro mode j k before active room
+    exact mapEntrySnapshot true visit prior left right later active before room
+  · apply actionPath history selected path rfl
+    apply ActionWrite.returnedEntry check run (fun _ => entryCost (.inr rfl))
+    intro mode j k before active room
+    exact mapEntrySnapshot false visit prior left right later active before room
 
 end Actions
 

@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 38, committed writes for returned maps
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+lifts both operand snapshots through the return and the committed
+action. `returnedEntryWrite` uses the actual map prefix and suffix,
+with the key post-state as the value input. For a literal map the
+negative action probe leaves the state unchanged.
+
+The [last-entry proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers both checker states from the returned map, with no survival
+or translation hypothesis. The audits cover 269 local results and
+four integration results. The next step is to specialize the child
+obligations at those visits. Nested maps and set pivots still need
+their enclosing recording history.
+
 ## Checkpoint 37, inner map recordings
 
 [BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)

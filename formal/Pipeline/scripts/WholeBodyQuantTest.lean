@@ -153,6 +153,27 @@ theorem sharedEntrySpan {pre rest : List (SExpr × SExpr)} {inner outer : Span}
   change b.count (pin inner) = a.count (pin inner) at eq
   omega
 
+/-- A returned map with a nontrivial prefix needs no lookup law for
+its last key or value. Recover both post-states from the body run. -/
+theorem lastReturnedEntry {st b a z out : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {c : Cx} {Γ : TyEnv} {raw v : Check.V}
+    {x y : SExpr} {pre : List (SExpr × SExpr)} {sp : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (site : BodyStmt.StmtReached rs true (d+4) b []
+      (.mk (.map (pre ++ [(x,y)])) sp) n Γ c)
+    (probe : (Check.actionCallAt (d+3) (.mk (.map (pre ++ [(x,y)])) sp)).run b = .ok (none,a))
+    (visit : BodyExpr.Trace (d+1) a (.mk (.map (pre ++ [(x,y)])) sp)
+      (some rs.state) raw z v out) :
+    ∃ h s k m t, (pairLoop d pre (firstPair (some rs.state))).run a = .ok (h,s) ∧
+      (Check.exprAt d x h.1).run s = .ok (k,m) ∧
+      (Check.exprAt d y h.2.1).run m = .ok (t,z) ∧
+      BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c z y.sp := by
+  obtain ⟨_,_,_,_,loop⟩ := mapPairsRun visit.body
+  obtain ⟨h,s,k,m,t,u,prior,left,right,last⟩ := pairVisit pre [] loop
+  have both := returnedEntryWrite selected site.path site.checked probe visit prior left right last
+  cases last
+  exact ⟨h,s,k,m,t,prior,left,right,both⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1545,6 +1566,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``returnedEntryWrite, ``lastReturnedEntry,
     ``entryCost, ``entryRoom, ``entrySnapshot, ``mapEntrySnapshot, ``sharedEntrySpan,
     ``ChildValue.term, ``LiteralOperand.argument, ``LiteralOperand.entry, ``ElementCheck.atPost, ``booleanSetChildren, ``atomicEntry,
     ``destinationTables, ``noCoercion, ``atomicTables, ``pairTables, ``mapWithoutDestination,
