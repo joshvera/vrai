@@ -840,6 +840,15 @@ theorem VisitSites.arithmetic {op l r} (sites : VisitSites rs c)
     (ArithPrefix.here (by cases op <;> rfl))
   exact (sites parent).arithmetic selected parent kind pos
 
+theorem VisitSites.typed {op l r} (sites : VisitSites rs c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : VisitPath rs c false d b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) : PrefixVacancy c b sp := by
+  obtain ⟨j,_,_,_,_,parent,pos⟩ := path.typedParent rfl kind
+    (ArithPrefix.here (by cases op <;> rfl))
+  exact VisitSite.prefixVacancy (d := j+1) selected parent (sites parent)
+    fun full => During.typed full kind pos
+
 theorem VisitSites.boolean {op l r} (sites : VisitSites rs c)
     (selected : BodyLimits.roots st = .ok rs)
     (path : VisitPath rs c false d b (.mk (.binary op l r) sp) w n)

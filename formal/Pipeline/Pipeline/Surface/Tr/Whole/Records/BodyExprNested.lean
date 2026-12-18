@@ -520,6 +520,87 @@ theorem Nested.sibling (kind : UsesPair op l w) (order : LeftFirst b l r)
     Nested (d+8) b (.mk (.binary op l r) sp) w r u :=
   During.sibling true kind order lhs inner (.here inner)
 
+private theorem typedNext {p q} (input : Good k r) (h : State k b)
+    (run : (TypedOp.next op d w v r).run b = .ok ((p,q),a)) :
+    State k a := by
+  unfold TypedOp.next at run
+  split at run
+  · obtain ⟨_,_,right,done⟩ := bindRun run
+    cases done
+    exact ((Slots.step d).exprAt _ _ input h right).1
+  · exact ((Slots.step d).pairRhsAt _ _ input h run).1
+
+/-- The first step reads two source expressions. Later steps read
+only the right operand and combine it with the accumulator. -/
+private theorem typedChildren (tree : TypedOp.Spine op d w b e v z)
+    (good : Good k e.k) (h : State k b) : State k z := by
+  induction tree with
+  | start _ pair combine =>
+    obtain ⟨left,right⟩ := good.takeExprKind_binary
+    refine ((Slots.step d).binaryValuesAt _ _ _ _ ?_ combine).1
+    unfold TypedOp.first at pair
+    split at pair
+    · obtain ⟨_,_,first,rest⟩ := bindRun pair
+      obtain ⟨_,_,second,done⟩ := bindRun rest
+      cases done
+      exact ((Slots.step d).exprAt _ _ right ((Slots.step d).exprAt _ _ left h first).1 second).1
+    · exact ((Slots.step d).pairAt _ _ left right h pair).1
+  | extend prev pair combine ih =>
+    obtain ⟨left,right⟩ := good.takeExprKind_binary
+    exact ((Slots.step d).binaryValuesAt _ _ _ _ (typedNext right (ih left.ofExpr) pair) combine).1
+
+theorem ArithPrefix.typed {m} (p : ArithPrefix op x e)
+    (tree : TypedOp.Spine op d w b e v z)
+    (room : Room x.sp (sitesOf n (.expr e)) 1)
+    (h : State (focus m x.sp) b) : State (focus m x.sp) z := by
+  induction p generalizing n v z with
+  | here _ =>
+    obtain ⟨l,r,sp,rfl⟩ : ∃ l r sp, x = .mk (.binary op l r) sp := by
+      cases tree <;> exact ⟨_,_,_,rfl⟩
+    have kids : Good (focus m sp) l ∧ Good (focus m sp) r := children room rfl
+    exact typedChildren tree kids h
+  | @left l r sp prev ih =>
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      change Room _ (add .expression sp >>= fun _ => both l r n) 1 at room
+      have rest := (room.split growsAdd (Cost.seq (prev.cost n) growsVisit)).2
+      obtain ⟨left,right⟩ := Room.split rest (prev.cost n) growsVisit
+      cases tree with
+      | start atomic => exact False.elim (atomic prev.same)
+      | extend tree pair combine =>
+        have input : Good (focus m x.sp) r := child.expr fun _ => right.none growsVisit
+        exact ((Slots.step d).binaryValuesAt _ _ _ _
+          (typedNext input (ih tree left) pair) combine).1
+
+/-- At the actual parent, the left operand is a typed prefix, so
+the checker must extend a fold. Its last right operand can use a
+collection hint or the sibling path. Neither stamps the prefix. -/
+theorem During.typed {x} (full : Bool) (kind : TypedOp op)
+    (p : ArithPrefix op x l) :
+    During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (d+5) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (d+4) (.mk (.binary op l r) sp) w) x b := by
+  apply encloseEither full (sites := both l r) (by noAction)
+    (fun _ => rfl) (fun n => Cost.seq (p.cost n) growsVisit)
+  intro n m y a h active room body
+  obtain ⟨left,right⟩ := Room.split room (p.cost n) growsVisit
+  obtain ⟨i,depth,tree⟩ := TypedOp.recover kind body
+  cases depth
+  cases tree with
+  | start atomic => exact False.elim (atomic p.same)
+  | extend tree pair combine =>
+    have input : Good (focus m x.sp) r := child.expr fun _ => right.none growsVisit
+    have prior := typedNext input (p.typed tree left h) pair
+    have saved := ((Slots.step d).binaryValuesAt _ _ _ _ prior combine).1
+    have empty : (focus m x.sp).key.value b = none := by
+      have read := h.stored
+      simp only [focus,Address.stored,Address.value] at read ⊢
+      cases eq : m.owner <;> rw [eq] at read <;> first | exact read | exact read.1
+    unfold Snapshot
+    rw [save,empty]
+    exact ⟨saved,h,active⟩
+
 private theorem spineSame (tree : TypedOp.Spine op d w b l v a) : sameLeft op l = true := by
   cases tree <;> simp [sameLeft,Expr.k] <;> cases op <;> rfl
 

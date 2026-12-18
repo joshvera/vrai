@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 152
+# F0019 expression induction, #440 checkpoint 155
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,31 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 155, typed prefix recording
+
+`Ordinary.typedRecordings` uses the ordinary frame to exclude a
+fallback type at an omitted formula-shaped method. The effective
+type slot is empty by `VisitSites.typed`, so neither a bit-vector
+read nor a recorded coercion is possible. This discharges
+`typedPrefixRecording` with the same site coverage premise as
+the other flattened expressions. There are 19 open obligations.
+
+### Checkpoint 154, typed slot preservation
+
+`ArithPrefix.typed` follows the first pair and each subsequent
+accumulator check. `During.typed` rules out a fresh first pair when
+the left branch is already a prefix of the same operator.
+`VisitSites.typed` uses the actual ancestor check to recover
+`PrefixVacancy` at the skipped span. There are 20 open obligations.
+
+### Checkpoint 153, parent of a skipped typed prefix
+
+`VisitPath.typedParent` follows skipped left links to an actual
+check of the same operator. A typed fold preserves the initial
+expectation and checker input on those links. An arithmetic or
+Boolean link cannot be a typed prefix, since the operator sets
+are disjoint. There are 20 open obligations.
 
 ### Checkpoint 152, both ordinary fallback exclusions
 
