@@ -507,6 +507,39 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked nested endpoint call arguments and both action probes across target writes"
 
 open _root_.Surface in
+private def checkAliasTargets (bounds : _root_.Surface.TypeExpr) : IO Unit := do
+  let leaf : Ident := ⟨"leaf",4,8⟩
+  let band : Ident := ⟨"Band",284,288⟩
+  let other : Ident := ⟨"Other",20,25⟩
+  let ref : Ident := ⟨"Band",360,364⟩
+  let graph (direct missing : Bool) : Graph :=
+    let args : List _root_.Surface.Given := [.type other (.mk (.path ⟨[⟨"Bool",31,35⟩],⟨31,35⟩⟩ []) ⟨31,35⟩)
+      ⟨20,36⟩] ++ if direct || missing then [] else [.type ⟨"Band",40,44⟩ bounds ⟨40,317⟩]
+    let imp : UseItem := ⟨⟨[],leaf,leaf.span⟩,none,.path,args,⟨0,320⟩⟩
+    let entry : List _root_.Surface.Item := [.use imp,.model ⟨⟨"demo",330,334⟩,none,[],⟨324,338⟩⟩]
+    let imported : List _root_.Surface.Item := [.type ⟨other,[],.atoms,⟨19,26⟩⟩,
+      .type ⟨band,[],if direct then .alias bounds else .atoms,⟨279,317⟩⟩,
+      .type ⟨⟨"Relay",352,357⟩,[],.alias (.mk (.path ⟨[ref],ref.span⟩ []) ref.span),⟨347,365⟩⟩]
+    ⟨"main.spock","",["demo"],[],[⟨"main.spock",none,⟨entry⟩⟩,⟨"leaf.spock",some "leaf",⟨imported⟩⟩]⟩
+  for direct in [true,false] do
+    let src ← IO.ofExcept ((BodyHistory.resolve (graph direct false) "demo").mapError (·.msg))
+    let (_,st) ← IO.ofExcept (BodyHistory.declarations.run src |>.mapError (·.msg))
+    let some (.alias _ home) := st.names.get? "leaf::Band"
+      | throw <| IO.userError "missing qualified alias"
+    let some (.range key _) := st.aliasTys.get? "leaf::Relay"
+      | throw <| IO.userError "did not follow the imported alias to the range"
+    let some (.mk (.method _ m _) _,unit,false) := st.boundExprs.get? key
+      | throw <| IO.userError "lost the terminal alias endpoint"
+    unless home == (if direct then 1 else 0) && unit == home && m.span == Span.mk 307 310 do
+      throw <| IO.userError "alias endpoint assigned to the wrong file"
+  let src ← IO.ofExcept ((BodyHistory.resolve (graph false true) "demo").mapError (·.msg))
+  let .error d := Check.declareTypes.run src
+    | throw <| IO.userError "unrelated given supplied a missing alias"
+  unless d.file == some "main.spock" && d.span == Span.mk 0 320 && d.msg.contains "type Band" do
+    throw <| IO.userError s!"wrong missing-given diagnostic: {d.msg}"
+  IO.println "Checked alias endpoint units for direct and supplied types and rejected an unrelated given"
+
+open _root_.Surface in
 private def checkNamedBounds (lo : _root_.Surface.FnItem)
     (pathAt : String → Nat → _root_.Surface.Expr) (named : String → Nat → _root_.Surface.TypeExpr)
     (empty : Check.St) (scenario : _root_.Surface.Item → _root_.Surface.FnItem → Graph) :
@@ -866,6 +899,7 @@ open _root_.Surface in
     let recv := Expr.mk (.set [.mk (.bool true) ⟨i+1,i+5⟩]) ⟨i,i+6⟩
     let len := Expr.mk (.method recv ⟨"len",i+7,i+10⟩ []) ⟨i,i+12⟩
     .mk (.range len (.mk (.int 5) ⟨i+15,i+16⟩) true) ⟨i,i+16⟩
+  checkAliasTargets (intrinsic 300)
   let one := { row with ret := intrinsic 120 }
   let two := { row with name := ⟨"again",150,155⟩, ret := intrinsic 160 }
   for reverseOrder in [false,true] do
@@ -2921,6 +2955,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``boundInConstantType, ``cachedConstantBound,
     ``BoundOrigin.declarationExit, ``BoundOrigin.Inserted.typeNamed, ``BoundOrigin.Inserted.named,
     ``BoundOrigin.JobSource.resolve, ``cachedAliasBound,
+    ``ConstantRows.givenTypeSource, ``BoundOrigin.AliasTarget.source, ``BoundOrigin.definitionNames,
+    ``BoundOrigin.aliasTarget, ``BoundOrigin.AliasWrite.source, ``BoundOrigin.JobSource.locate,
     ``BodyHistory.Index.PatternSlots.refl, ``BodyHistory.Index.PatternSlots.trans,
     ``NamedDispatch.BinderPath.Present.resolve, ``NamedDispatch.BinderPath.Present.patternOnly,
     ``earlierPattern, ``EndpointValue.patternEntry, ``checkedEndpointBinders,
