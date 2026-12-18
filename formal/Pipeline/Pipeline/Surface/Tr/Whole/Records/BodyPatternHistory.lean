@@ -105,7 +105,7 @@ private theorem beforeNote {prior : List Binder} {r m : St} {t : Check.Ty}
     | type => exact .type domain
   have visits : Visits start (inputs prior ++ [.binder (.mk pat dom pat.sp)]) m :=
     (BinderVisit.binders loop.valid init).append
-      (.cons step (.skip (quiet (Pass.Safe.notePat _ _) (fun {_ _} => Safe.notePat _ _) note) .nil))
+      (.cons step (.skip (quiet (Pass.Safe.notePat _ _) (fun {_ _} => Safe.notePatOther _ _) note) .nil))
   exact ⟨visits.progress,PathVisit.inactiveOwner fun {_} off =>
     visits.safe (m := 0) (fun _ _ on => (off on).elim)⟩
 

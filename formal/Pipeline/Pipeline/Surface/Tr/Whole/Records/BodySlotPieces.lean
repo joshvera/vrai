@@ -4,8 +4,8 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open BodyLimits.Occurrence
 open _root_.Surface.Check (St M)
-variable {ρ : Bool}
-variable {n : FocusAt ρ}
+variable {ρ : SlotRole}
+variable {n : FocusFor ρ}
 
 theorem sameState {s : St} (h : Good n s) : State n s := h
 theorem goodState {s : St} (h : State n s) : Good n s := h
@@ -76,7 +76,7 @@ theorem takeArg_mk {x e} (h : Good n (Arg.mk x e)) :
 theorem takeParam_mk {x t s} (h : Good n (Param.mk x t s)) :
     Good n t := h
 theorem takeBinder_mk {p d s} (h : Good n (Binder.mk p d s)) :
-    Good n d := h
+    n.marked p.sp ∧ Good n d := h
 theorem takeArm_mk {p e s} (h : Good n (Arm.mk p e s)) :
     Good n e := h
 theorem takeStmt_let_ {p t e s} (h : Good n (Stmt.let_ p t e s)) :
@@ -145,7 +145,7 @@ theorem emptyTy : Good n (default : TypeExpr) :=
   .source (fun _ => ⟨0,[],[],rfl,rfl⟩)
 theorem headTy {p ts s} (h : Good n ts) : Good n (TypeExpr.mk (.path p ts) s) := AllowedAt.head h
 theorem emptyArm : Good n (default : Arm) := hole
-theorem emptyBinder : Good n (default : Binder) := hole
+
 
 private theorem chainRest {op : BinaryOp} {x : Expr} {xs : List (Expr × Span)}
     (h : Good n x) (hs : Good n xs) : Good n (Check.chain.go op x xs) := by

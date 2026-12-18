@@ -3,8 +3,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodySlotTactic
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open _root_.Surface.Check (St M)
-variable {ρ : Bool}
-variable {k : FocusAt ρ}
+variable {ρ : SlotRole}
+variable {k : FocusFor ρ}
 
 set_option maxHeartbeats 1500000
 
@@ -43,6 +43,9 @@ theorem noteSiteAt {s t : St} {sp r owner site}
 theorem Protected.note {a b s t} (h : State k s) (clear : k.named a)
     (run : (Check.noteRes a b).run s = .ok ((),t)) : Protected ρ k.key t := by
   cases ρ
+  case pattern =>
+    simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+    repeat' first | split at run | solve | cases run; exact h.protectedSite
   · simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
     repeat' first | split at run | solve | cases run; exact h.protectedSite
   · apply Classical.byContradiction
@@ -66,15 +69,45 @@ theorem Safe.noteRes a b (clear : k.named a) : Safe k (Check.noteRes a b) := by
     exact ⟨⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
       h.mode,held,h.outside,saved⟩,trivial⟩
 
-theorem Safe.notePat a b : Safe k (Check.notePat a b) := by
+theorem Protected.pattern {a b s t} (h : State k s) (clear : k.marked a)
+    (run : (Check.notePat a b).run s = .ok ((),t)) : Protected ρ k.key t := by
+  simp only [Check.notePat,StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · cases run; exact h.protectedSite
+  split at run
+  · rename_i active
+    split at run
+    · rename_i name within
+      cases run
+      cases ρ
+      · exact h.protectedSite
+      · exact h.protectedSite
+      intro key own
+      have away : (name,s.cur,a.lo,a.hi) ≠ (key,k.key.unit,k.key.span.lo,k.key.span.hi) := by
+        intro eq
+        obtain ⟨rfl,cur,lo,hi⟩ := (Prod.mk.inj eq).imp_right fun h =>
+          (Prod.mk.inj h).imp_right Prod.mk.inj
+        have live : k.live := by
+          rw [FocusFor.live,← h.mode]
+          exact ⟨cur,by simp [Mode.owner,Mode.ofState,active,within,own]⟩
+        exact clear live (congr (congrArg Span.mk lo) hi)
+      simpa [Std.HashMap.getElem?_insertIfNew,away] using h.protectedSite key own
+    cases run; exact h.protectedSite
+  cases run; exact h.protectedSite
+
+theorem Safe.notePat a b (clear : k.marked a) : Safe k (Check.notePat a b) := by
   intro s h v t run
   cases v
+  have held := Protected.pattern h clear run
   have saved := h.vacant.pattern h.outside h.mode run
   simp only [Check.notePat,StateT.run_bind,StateT.run_get,pure_bind] at run
   repeat' first | split at run | solve |
     cases run
     exact ⟨⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
-      h.mode,h.protectedSite,h.outside,saved⟩,trivial⟩
+      h.mode,held,h.outside,saved⟩,trivial⟩
+
+theorem Safe.notePatOther {names : Bool} {k : FocusAt names} a b : Safe k (Check.notePat a b) :=
+  Safe.notePat a b FocusFor.markedOther
 
 theorem Safe.q a : Safe k (Check.q a) := by
   unfold Check.q

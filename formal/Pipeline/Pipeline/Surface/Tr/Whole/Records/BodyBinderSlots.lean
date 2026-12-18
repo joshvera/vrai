@@ -37,8 +37,8 @@ theorem Step.safeAt {names} {k : FocusAt names} (step : Step b n a)
     cases x with
     | expr => exact ((Slots.step d).exprAt _ _ (child.expr (d := m) off) h run).1
     | block => exact ((Slots.step d).blockAt _ _ (child.block (d := m) off) h run).1
-  | @value _ d _ _ _ _ _ run _ _ => exact ((Slots.step d).exprAt _ _ off.binder h run).1
-  | @type _ d _ _ _ _ _ run => exact ((Slots.step d).domainWantAt _ _ off.binder h run).1
+  | @value _ d _ _ _ _ _ run _ _ => exact ((Slots.step d).exprAt _ _ off.binder.2 h run).1
+  | @type _ d _ _ _ _ _ run => exact ((Slots.step d).domainWantAt _ _ off.binder.2 h run).1
 
 theorem Step.safe (step : Step b n a)
     (off : child k (walk m n)) (h : State k b) : State k a :=

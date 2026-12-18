@@ -5,8 +5,8 @@ open _root_.Surface
 open BodyLimits.Occurrence
 
 open _root_.Surface.Check (St M)
-variable {ρ : Bool}
-variable {k : FocusAt ρ}
+variable {ρ : SlotRole}
+variable {k : FocusFor ρ}
 
 theorem Safe.expectedV (a : Expr) b c (_sp : k.clear a.sp) :
     Safe k (Check.expectedV a b c) := by

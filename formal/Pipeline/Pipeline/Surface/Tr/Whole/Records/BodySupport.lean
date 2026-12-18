@@ -4,9 +4,13 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open BodyLimits.Occurrence
 
-/-- Protect an entire specialized namespace or a single name in it.
-The latter lets other names in the same method be recorded normally. -/
-abbrev Reservation := Option (String × Option (Nat × Nat × Nat))
+/-- A single reservation keeps the other table at the same byte
+range available. An owner reservation covers both tables. -/
+inductive Watch where
+  | name (site : Nat × Nat × Nat)
+  | pattern (site : Nat × Nat × Nat)
+
+abbrev Reservation := Option (String × Option Watch)
 
 /-- A write is relevant only at its declaration unit and recording
 owner. Ordinary records use none, even inside a named callable. -/
@@ -27,31 +31,36 @@ def Mode.ofState (s : Check.St) : Mode := ⟨s.cur,s.within,s.inMono,s.synthetic
 
 def Mode.owner (m : Mode) := if m.instance_ || m.synthetic then m.within else none
 
-/-- Use the same checker induction for type slots and resolution sites.
-Only the syntactic role of the protected occurrence changes. -/
-structure FocusAt (names : Bool) where
+abbrev SlotRole := BodyLimits.Occurrence.Role
+
+/-- A checker write only spends an occurrence of its own role.
+Expression and name traversals can still select their role as a pair. -/
+structure FocusFor (ρ : SlotRole) where
   key : Address
   mode : Mode
 
+def role (names : Bool) : Role := if names then .resolution else .expression
+abbrev FocusAt (names : Bool) := FocusFor (role names)
 abbrev Focus := FocusAt false
 
-variable {names : Bool}
+variable {ρ : SlotRole}
 
-def role (names : Bool) : Role := if names then .resolution else .expression
+def FocusFor.home (k : FocusFor ρ) (u : Nat) : FocusFor ρ := ⟨k.key,u,none,false,false⟩
+def FocusFor.live (k : FocusFor ρ) : Prop := k.mode.cur = k.key.unit ∧ k.mode.owner = k.key.owner
+def FocusFor.clear (k : FocusFor ρ) (sp : Span) : Prop :=
+  if ρ = .expression then k.live → sp ≠ k.key.span else True
+def FocusFor.named (k : FocusFor ρ) (sp : Span) : Prop :=
+  if ρ = .resolution then k.live → sp ≠ k.key.span else True
 
-def FocusAt.home (k : FocusAt names) (u : Nat) : FocusAt names := ⟨k.key,u,none,false,false⟩
-def FocusAt.live (k : FocusAt names) : Prop := k.mode.cur = k.key.unit ∧ k.mode.owner = k.key.owner
-def FocusAt.clear (k : FocusAt names) (sp : Span) : Prop :=
-  if names then True else k.live → sp ≠ k.key.span
-def FocusAt.named (k : FocusAt names) (sp : Span) : Prop :=
-  if names then k.live → sp ≠ k.key.span else True
+def FocusFor.marked (k : FocusFor ρ) (sp : Span) : Prop :=
+  if ρ = .pattern then k.live → sp ≠ k.key.span else True
 
 class Support (α : Type) where
-  holds : {names : Bool} → FocusAt names → α → Prop
+  holds : {ρ : SlotRole} → FocusFor ρ → α → Prop
 
-abbrev Good {α} [Support α] {names : Bool} (k : FocusAt names) (a : α) := Support.holds k a
+abbrev Good {α} [Support α] {ρ : SlotRole} (k : FocusFor ρ) (a : α) := Support.holds k a
 
-variable {α β κ : Type} {k : FocusAt names}
+variable {α β κ : Type} {k : FocusFor ρ}
 instance (priority := low) trivialSupport : Support α := ⟨fun _ _ => True⟩
 instance [Support α] [Support β] : Support (α × β) :=
   ⟨fun k p => Good k p.1 ∧ Good k p.2⟩
@@ -63,15 +72,15 @@ instance [Support α] : Support (ForInStep α) :=
 instance [BEq κ] [Hashable κ] [Support α] : Support (Std.HashMap κ α) :=
   ⟨fun k xs => ∀ j, Good k (xs.get? j)⟩
 
-def Disjoint (k : FocusAt names) (node : Node) :=
-  k.live → ∃ d, ByRole.Apart k.key.span (visit (d+1) node) (role names)
+def Disjoint (k : FocusFor ρ) (node : Node) :=
+  k.live → ∃ d, ByRole.Apart k.key.span (visit (d+1) node) ρ
 
 instance : Support Expr := ⟨fun k e => e.k = .hole ∨ Disjoint k (.expr e)⟩
 /-- pureMethodAt assembles an impl head from its type arguments. -/
-inductive AllowedAt (names : Bool) (live : Prop) (sp : Span) : TypeExpr → Prop where
-  | source {t} : (live → ∃ d, ByRole.Apart sp (visit (d+1) (.ty t)) (role names)) → AllowedAt names live sp t
-  | head {p ts s} : (∀ t ∈ ts, AllowedAt names live sp t) → AllowedAt names live sp (.mk (.path p ts) s)
-abbrev AllowedType (k : FocusAt names) := AllowedAt names k.live k.key.span
+inductive AllowedAt (ρ : SlotRole) (live : Prop) (sp : Span) : TypeExpr → Prop where
+  | source {t} : (live → ∃ d, ByRole.Apart sp (visit (d+1) (.ty t)) ρ) → AllowedAt ρ live sp t
+  | head {p ts s} : (∀ t ∈ ts, AllowedAt ρ live sp t) → AllowedAt ρ live sp (.mk (.path p ts) s)
+abbrev AllowedType (k : FocusFor ρ) := AllowedAt ρ k.live k.key.span
 instance : Support TypeExpr := ⟨AllowedType⟩
 instance : Support Block := ⟨fun k b => Disjoint k (.block b) ∨ b = default⟩
 instance : Support Arm := ⟨fun k a => match a with | .mk _ e _ => Good k e⟩
@@ -83,7 +92,7 @@ instance : Support Stmt := ⟨fun k a => match a with
 instance : Support Domain := ⟨fun k a => match a with
   | .type t => Good k t
   | .in_ e => Good k e⟩
-instance : Support Binder := ⟨fun k b => match b with | .mk _ d _ => Good k d⟩
+instance : Support Binder := ⟨fun k b => match b with | .mk p d _ => k.marked p.sp ∧ Good k d⟩
 instance : Support AnyBody := ⟨fun k b => match b with
   | .arms es => Good k es
   | .block body => Good k body⟩
@@ -92,7 +101,7 @@ instance : Support AnyBody := ⟨fun k b => match b with
 instance : Support (Ident × Option Expr) := ⟨fun k p =>
   (match p.2 with | none => k.named p.1.span | some _ => True) ∧ Good k p.2⟩
 
-def kindSupport (k : FocusAt names) : ExprKind → Prop
+def kindSupport (k : FocusFor ρ) : ExprKind → Prop
   | .path p => k.named p.span
   | .genericPath p ts _ => k.named p.span ∧ Good k ts
   | .tuple es | .set es | .seq es => Good k es
@@ -117,15 +126,15 @@ def kindSupport (k : FocusAt names) : ExprKind → Prop
   | _ => True
 instance : Support ExprKind := ⟨kindSupport⟩
 
-def child (k : FocusAt names) (f : Collect) := k.live → ByRole.Apart k.key.span f (role names)
+def child (k : FocusFor ρ) (f : Collect) := k.live → ByRole.Apart k.key.span f ρ
 
 variable {a b : Collect} {d : Nat}
-theorem child.split (h : child k (a >>= fun _ => b)) (p : ByRole.Grows k.key.span a (role names))
-    (q : ByRole.Grows k.key.span b (role names)) : child k a ∧ child k b :=
+theorem child.split (h : child k (a >>= fun _ => b)) (p : ByRole.Grows k.key.span a ρ)
+    (q : ByRole.Grows k.key.span b ρ) : child k a ∧ child k b :=
   ⟨fun l => ((h l).seq p q).1, fun l => ((h l).seq p q).2⟩
 
 theorem child.each {xs : List α} {f : α → Collect} (h : child k (xs.forM f))
-    (p : ∀ x, ByRole.Grows k.key.span (f x) (role names)) : ∀ x ∈ xs, child k (f x) :=
+    (p : ∀ x, ByRole.Grows k.key.span (f x) ρ) : ∀ x ∈ xs, child k (f x) :=
   fun x i l => (h l).each p x i
 
 theorem child.opt {xs : Option α} {f : α → Collect} (h : child k (xs.forM f)) :
@@ -147,16 +156,31 @@ theorem Disjoint.childOf {node} (h : Disjoint k node) : ∃ d, child k (visit (d
   · exact ⟨0,fun on => False.elim (live on)⟩
 
 theorem child.name {s} (h : child k (add .resolution s)) : k.named s := by
-  cases names
+  cases ρ
   · exact True.intro
   · exact fun on => ByRole.Apart.add (role := .resolution) (h on)
+  · exact True.intro
+
+theorem child.pattern {p : Pattern} (h : child k (visit d (.pat p))) : k.marked p.sp := by
+  cases ρ
+  · exact True.intro
+  · exact True.intro
+  obtain ⟨n,h⟩ := h.node.childOf
+  obtain ⟨kind,sp⟩ := p
+  rw [visit.eq_def] at h
+  dsimp only at h
+  have parts := h.split ByRole.growsAdd (by
+    have g : ∀ n node, ByRole.Grows k.key.span (visit n node) .pattern := fun _ _ => ByRole.growsVisit
+    count_sites)
+  exact fun live => ByRole.Apart.add (role := .pattern) (parts.1 live)
 
 theorem child.binder {b : Binder} (h : child k (visit d (.binder b))) : Good k b := by
   obtain ⟨n,h⟩ := h.node.childOf
   obtain ⟨p,d,s⟩ := b
-  cases d <;> rw [visit] at h
-  · exact (h.split ByRole.growsVisit ByRole.growsVisit).2.expr
-  · exact (h.split ByRole.growsVisit ByRole.growsVisit).2.ty
+  cases d <;> rw [visit] at h <;>
+    obtain ⟨pat,dom⟩ := h.split ByRole.growsVisit ByRole.growsVisit
+  · exact ⟨pat.pattern,dom.expr⟩
+  · exact ⟨pat.pattern,dom.ty⟩
 
 theorem child.arm {a : Arm} (h : child k (visit d (.arm a))) : Good k a := by
   obtain ⟨n,h⟩ := h.node.childOf
@@ -243,13 +267,13 @@ macro "site_growth" : tactic => `(tactic|
 
 /-- The selected node can spend one occurrence at its own key.
 All writes in its children must still be disjoint. -/
-def Inside (k : FocusAt names) (e : Expr) (n : Nat) :=
+def Inside (k : FocusFor ρ) (e : Expr) (n : Nat) :=
   k.live → ∃ x y, (visit (n+1) (.expr e)).run x = some ((),y) ∧
-    y.count (ByRole.pin k.key.span (role names)) ≤ (pin e.sp :: x).count (ByRole.pin k.key.span (role names))
+    y.count (ByRole.pin k.key.span ρ) ≤ (pin e.sp :: x).count (ByRole.pin k.key.span ρ)
 
-private theorem insideRest {s} {body : Collect} (g : ByRole.Grows k.key.span body (role names))
+private theorem insideRest {s} {body : Collect} (g : ByRole.Grows k.key.span body ρ)
     (h : k.live → ∃ x y, ((add .expression s) >>= fun _ => body).run x = some ((),y) ∧
-      y.count (ByRole.pin k.key.span (role names)) ≤ (pin s :: x).count (ByRole.pin k.key.span (role names))) : child k body := by
+      y.count (ByRole.pin k.key.span ρ) ≤ (pin s :: x).count (ByRole.pin k.key.span ρ)) : child k body := by
   intro on
   obtain ⟨x,y,r,l⟩ := h on
   change body.run (pin s :: x) = some ((),y) at r
@@ -262,7 +286,7 @@ theorem Inside.kind {e : Expr} {n} (h : Inside k e n) : Good k e.k := by
   rw [visit.eq_def] at h
   dsimp only at h
   have hs := insideRest (k := k) (s := s) (by
-    have g : ∀ n node, ByRole.Grows k.key.span (visit n node) (role names) := fun _ _ => ByRole.growsVisit
+    have g : ∀ n node, ByRole.Grows k.key.span (visit n node) ρ := fun _ _ => ByRole.growsVisit
     count_sites) h
   change kindSupport k kind
   clear h
@@ -334,12 +358,13 @@ theorem Good.decompose {e : Expr} (h : Good k e) : (e.k ≠ .hole → k.clear e.
   rw [visit.eq_def] at h
   dsimp only at h
   have hs := h.split ByRole.growsAdd (by
-    have g : ∀ n node, ByRole.Grows k.key.span (visit n node) (role names) := fun _ _ => ByRole.growsVisit
+    have g : ∀ n node, ByRole.Grows k.key.span (visit n node) ρ := fun _ _ => ByRole.growsVisit
     count_sites)
   refine ⟨?_,?_⟩
   · intro _
-    cases names
+    cases ρ
     · exact fun on => ByRole.Apart.add (role := .expression) (hs.1 on)
+    · exact True.intro
     · exact True.intro
   apply Inside.kind (n := n)
   intro live
