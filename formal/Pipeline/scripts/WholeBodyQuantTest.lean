@@ -85,6 +85,37 @@ theorem mapWithoutDestination {c : Cx} {d : Nat} {sp : Span} {before mid z : Che
   apply noCoercion trace (by intro _ h; contradiction)
   simpa only [Cx.wantAtRec,ordinary,instanceEq,_root_.Surface.Expr.sp] using fresh
 
+/-- Every Boolean element can use its actual allowance, including the
+prechecked pivot. No type survival or recursive translation is needed. -/
+theorem booleanSetChildren {d l n : Nat} {st b z : Check.St} {Φ : FnTyEnv} {Γ : TyEnv}
+    {c : Cx} {xs : List SExpr} {w : Option Check.Ty} {raw : Check.V}
+    (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
+    SetChildren st d l n Φ Γ c b z xs w raw := by
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _ _
+  obtain ⟨⟨q,kind⟩,plain⟩ := items x (List.mem_of_getElem? hit)
+  cases x
+  cases kind
+  exact ⟨by intro lit; contradiction,fun recur => False.elim (recur .boolean plain)⟩
+
+/-- With the checker post-state as the recording source, both entry
+branches use absence from before the leaf. The integer write still
+has to agree with the type read. -/
+theorem atomicEntry {d l k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : Ty}
+    {b z : Check.St} {v : Check.V} {w : Option Check.Ty} {x : SExpr}
+    (acc : Tm Φ Γ (.map kt vt)) (key : Tm Φ Γ kt)
+    (op : LiteralOperand d l k c b x w v z vt)
+    (leaf : Atomic x) (finalState : c.st = z)
+    (fresh : ({ c with st := b } : Cx).wantAtRec c.unit x.sp = none)
+    (keep : Check.untypedLiteral x = true → BodyStmt.TypeWrite.Survives c z x.sp) :
+    EntryValue k c acc key x := by
+  obtain ⟨ordinary,instanceEq⟩ := atomicTables leaf op.checked
+  have plain : c.wantAtRec c.unit x.sp = none := by
+    simpa only [Cx.wantAtRec,finalState,ordinary,instanceEq] using fresh
+  apply op.entry
+  intro _
+  unfold EntryInput
+  split <;> exact ⟨keep,fun recur => False.elim (recur leaf plain)⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1076,6 +1107,24 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified independent coercion recordings"
 
 #eval show IO Unit from do
+  let Γ : TyEnv := fun _ => none
+  let byte := Ty.bv .signed .w8
+  let seven : SExpr := .mk (.int 7) ⟨55,56⟩
+  let singleton : SExpr := .mk (.set [seven]) ⟨54,57⟩
+  let _ ← IO.ofExcept (trAt 2 .empty Γ ctx .bool truth)
+  let _ ← IO.ofExcept (trAt 2 .empty Γ ctx .int seven)
+  let .error _ := trAt 1 .empty Γ ctx .bool truth
+    | throw (IO.userError "Boolean arguments need a value visit")
+  let _ ← IO.ofExcept (trAt 3 .empty Γ ctx (.set byte) singleton)
+  let .error _ := tr 2 .empty Γ ctx singleton
+    | throw (IO.userError "ordinary set translation needs its type slot")
+  let .error _ := trAt 2 .empty Γ ctx (.set byte) singleton
+    | throw (IO.userError "the fixed-width override must pay for the element")
+  let .error _ := trAt 3 .empty Γ ctx (.set byte) (.mk (.set []) ⟨54,57⟩)
+    | throw (IO.userError "the empty set still needs ordinary translation")
+  IO.println "Verified literal argument allowances"
+
+#eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
   for q in [_root_.Surface.Quant.all, .exists_] do
     unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
@@ -1459,6 +1508,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``ChildValue.term, ``LiteralOperand.argument, ``LiteralOperand.entry, ``ElementCheck.atPost, ``booleanSetChildren, ``atomicEntry,
     ``destinationTables, ``noCoercion, ``atomicTables, ``pairTables, ``mapWithoutDestination,
     ``bindingChildren, ``drawCheck, ``DrawCheck.layouts, ``DrawCheck.domainLayout,
     ``LiteralOperand.value, ``ElementCheck.operand, ``ProbeOrder.rightRecord,

@@ -1,5 +1,29 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 35, child translations for literal collections
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+derives the argument translation in `MapChildren` and `SetChildren`.
+`LiteralOperand.argument` uses the scan at the indexed allowance.
+Boolean and integer leaves with no recorded coercion take no
+recursive hypothesis. Direct bit-vector literals still bypass the
+value visit. A nonempty fixed-width set takes the list translation
+one step below the argument, while empty braces use the value.
+
+`elementPost` selects the preliminary write for a reused pivot and
+the current write for a fresh element. `EntryInput` keeps the scan
+in the parent context and uses the environment selected by the
+actual translated prefix and key for the value. The [checks](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive all Boolean set children and both atomic entry branches
+and distinguish the fixed-width override from the ordinary path.
+The audits cover 261 local results and four integration results.
+
+`ArgumentInput` still needs `BodyStmt.TypeWrite.Survives` for
+unsuffixed literals outside the direct bit-vector branch. It asks
+for `ChildValue` at the paid visit for other syntax and for leaves
+with a recorded coercion. The example with the immediate post-state
+does not cover preservation through later checker writes.
+
 ## Checkpoint 34, coercion recording through checked visits
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
