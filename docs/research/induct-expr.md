@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 134
+# F0019 expression induction, #440 checkpoint 135
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,25 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 135, recording through model lowering
+
+`Ordinary.modelLowering` now proves the interval for
+`Check.lowerModel false` with four recursive inputs. These cover
+integer range bounds, temporal expressions, fairness formulas and
+fairness entries. The predicate checks use the actual settings
+collector at both arities. Inline properties stay in the model unit.
+A path to a formula uses the installed callable row and follows the
+body tail in its declaring unit. The proof also covers assumptions,
+action settings, view, symmetry, deadlock, terminal, refinements
+and the final expectation.
+
+There are 22 open obligations. The first two targeted by this work
+are `flatArithmeticRecording` and `booleanMeet`. Once the supported
+expression and formula checks give the model, block and setup
+intervals of `RecordingFrame.Rules.ofBodies`, `ordinaryFrames` gives
+both table projections. The type projection suffices for both cases
+via `skippedWritesOfFrame` and `booleanFallbackOfTypeFrame`.
 
 ### Checkpoint 134, refinement settings
 
