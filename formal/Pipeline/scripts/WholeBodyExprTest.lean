@@ -1270,6 +1270,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.Smaller.pair,
     ``ConstantPath.ValueSite.fuel,
     ``BinaryResult.interval,
+    ``PairRuns.inputs,
+    ``PairInput.expected,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

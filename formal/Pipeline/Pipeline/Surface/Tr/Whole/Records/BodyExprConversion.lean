@@ -1623,6 +1623,49 @@ theorem PairChildren.expected {q : BodyLimits.ScanCx} {l r parent j mark depth i
   intro m spent seen
   exact child edge (by unfold valueBudget at spent; omega) run good reg pairs layout seen
 
+/-- One operand in source order, with its own checker interval and
+the edge back to the parent job. Keep the result indexed so its
+scalar type can be recovered even when the pair join erased it. -/
+def PairInput (q : BodyLimits.ScanCx) (d : Nat) (b : St) (parent : SExpr)
+    (w : Option Check.Ty) (v : V) (z : St) (l r : SExpr) (i : Nat) (x : SExpr) (y : V) : Prop :=
+  ∃ a hint u, PairEdge d b parent w v z l r i a x hint y u ∧
+    (Check.exprAt i x hint).run a = .ok (y,u) ∧ Index.Good (Index.extent a) hint ∧
+    ConstantRegion q a u x true
+
+theorem PairRuns.inputs {q : BodyLimits.ScanCx} {l r i mid lv rv op}
+    (runs : PairRuns i b l r lv rv mid)
+    (result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s))
+    (reg : ConstantRegion q b mid (.mk (.binary op l r) s) false) :
+    PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv ∧
+    PairInput q d b (.mk (.binary op l r) s) w v z l r i r rv := by
+  cases runs with
+  | left order lhs rhs =>
+    have good := (PairPosition.sibling order lhs).indices reg.slots.valid
+    obtain ⟨one,two⟩ := reg.split .binary (BodyLayout.Operand.interval lhs Index.Good.none)
+      (BodyLayout.Operand.interval rhs good.2)
+    exact ⟨⟨_,_,_,.first (.forward result order) lhs rhs,lhs,Index.Good.none,one⟩,
+      ⟨_,_,_,.second (.forward result order) lhs rhs,rhs,good.2,two⟩⟩
+  | right order rhs lhs =>
+    have good := (PairPosition.inferred order rhs).indices reg.slots.valid
+    obtain ⟨one,two⟩ := reg.reverse .binary (BodyLayout.Operand.interval rhs Index.Good.none)
+      (BodyLayout.Operand.interval lhs good.2)
+    exact ⟨⟨_,_,_,.second (.reverse result order) rhs lhs,lhs,good.2,one⟩,
+      ⟨_,_,_,.first (.reverse result order) rhs lhs,rhs,Index.Good.none,two⟩⟩
+
+/-- The binary translator reserves two levels before expected-type
+translation. An immediate literal may spend the last level directly. -/
+theorem PairInput.expected {q : BodyLimits.ScanCx} {l r parent i j k mark depth}
+    (operand : PairInput q d b parent w v z l r i x y)
+    (child : PairChildren q Φ Γ d b parent w v z l r (k+3) depth)
+    (pairs : ConstantPairs q x) (layout : Front.lay q.st Front.layDepth y.ty = some τ)
+    (scan : BodyLimits.Failure.expected j q (k+1) x = .ok ()) :
+    ∃ t, trAt (k+1) Φ Γ {q.toCx with met := mark, tempDepth := depth, locals := [], self := none}
+      τ x = .ok t := by
+  obtain ⟨_,_,_,edge,run,good,reg⟩ := operand
+  apply expectedFrom run reg layout scan
+  intro m spent seen
+  exact child edge (by omega) run good reg pairs layout seen
+
 def PairStep (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (l r parent : SExpr) : Prop :=
   ∀ {d b w v z τ j n mark depth}, (Check.exprAt d parent w).run b = .ok (v,z) →
     Index.Good (Index.extent b) w → ConstantRegion q b z parent true → ConstantPairs q parent →
