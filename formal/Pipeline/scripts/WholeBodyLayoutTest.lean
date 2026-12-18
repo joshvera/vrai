@@ -744,6 +744,70 @@ private def checkConstantSlots (scenario : _root_.Surface.Item → Graph)
         throw <| IO.userError s!"unexpected constant type recording at {repr child}"
 
 open _root_.Surface in
+private def checkAssignmentSlots (scenario : _root_.Surface.Item → Graph)
+    (ty : _root_.Surface.TypeExpr) (sum : _root_.Surface.Expr) (child : Span)
+    (skipped : Bool) : IO Unit := do
+  let named (n : String) (i : Nat) : _root_.Surface.TypeExpr :=
+    .mk (.path ⟨[⟨n,i,i+n.length⟩],⟨i,i+n.length⟩⟩ []) ⟨i,i+n.length⟩
+  let name : Ident := ⟨"K",230,231⟩
+  let decl : ConstItem := ⟨name,named "Int" 233,none,⟨224,237⟩⟩
+  let plain := scenario (.const decl)
+  let tail := _root_.Surface.Expr.mk (.block (.mk [] sum ⟨248,261⟩)) ⟨248,261⟩
+  let bind := _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"v",246,247⟩],⟨246,247⟩⟩) ⟨246,247⟩)
+    (some ty) (.mk (.int 7) ⟨267,268⟩) ⟨242,269⟩
+  let localTy := _root_.Surface.Expr.mk (.block (.mk [bind] (.mk (.int 7) ⟨270,271⟩)
+    ⟨240,272⟩)) ⟨240,272⟩
+  -- A different constant records the same child span in the declaring
+  -- file. The given must still read only the supplying file's slot.
+  let marker := _root_.Surface.Item.const ⟨⟨"Mark",240,244⟩,named "Bool" 245,
+    some (.mk (.bool true) child),⟨234,260⟩⟩
+  for rhs in [tail,localTy] do
+    let inlineGraph := scenario (.const {decl with value := some rhs, span := ⟨224,273⟩})
+    let modelGraph := {plain with files := plain.files.map fun f =>
+      {f with ast := ⟨f.ast.items.map fun
+        | .model a => .model {a with entries := .const name rhs ⟨239,274⟩ :: a.entries}
+        | i => i⟩}}
+    let importedGraph (first : Bool) := {plain with files := plain.files.map fun f =>
+      if f.module.isSome then
+        let items := if first then [.const decl,marker] else [marker,.const decl]
+        {f with ast := ⟨items ++ f.ast.items⟩}
+      else {f with ast := ⟨f.ast.items.filterMap fun
+        | .const _ => none
+        | .use a => some (.use {a with givens := [.const name rhs ⟨239,274⟩]})
+        | i => some i⟩}}
+    for (graph,key,home,first) in [(inlineGraph,"K",0,true),(modelGraph,"K",0,true),
+        (importedGraph true,"leaf::K",1,true),(importedGraph false,"leaf::K",1,false)] do
+      let st ← IO.ofExcept (Check.checkModel graph "demo" true |>.mapError (·.msg))
+      let .ok _ := BodyLimits.roots st | throw <| IO.userError s!"lost selection for {key}"
+      let some row := st.consts.get? key | throw <| IO.userError s!"missing assignment for {key}"
+      unless row.unit == home && row.valueUnit == 0 do
+        throw <| IO.userError s!"wrong declaration or value unit for {key}"
+      let (_,headers) ← IO.ofExcept (ConstantRows.headers.run (BodyEntry.recordingStart st)
+        |>.mapError (·.msg))
+      let types ← headers.constOrder.foldlM (fun a k =>
+        Prod.snd <$> IO.ofExcept ((ConstantRows.checkType a k).run a |>.mapError (·.msg))) headers
+      let expected := if home == 0 then [key] else
+        if first then [key,"leaf::Mark"] else ["leaf::Mark",key]
+      unless headers.constOrder == expected do
+        throw <| IO.userError s!"unexpected assignment schedule {headers.constOrder}"
+      let before ← if first then pure types else
+        Prod.snd <$> IO.ofExcept ((ConstantRows.checkValue types "leaf::Mark").run types
+          |>.mapError (·.msg))
+      unless (BodyLimits.typed (BodyLimits.stateScope before 0) sum.sp).isNone &&
+          (before.tyAt.get? (0,child.lo,child.hi)).isNone &&
+          (before.tyAt.get? (1,child.lo,child.hi)).isSome == !first do
+        throw <| IO.userError s!"unexpected recording before the assignment of {key}"
+      let (_,done) ← IO.ofExcept ((ConstantRows.checkValue before key).run before |>.mapError (·.msg))
+      for phase in [done,st] do
+        let c := BodyLimits.stateScope phase 0
+        unless (BodyLimits.typed c sum.sp).isSome && (BodyLimits.typed c child).isNone == skipped &&
+            (c.wantAtRec 0 child).isNone do
+          throw <| IO.userError s!"wrong assignment recording for {key} at {repr child}"
+      if home == 1 then
+        unless st.tyAt.get? (1,child.lo,child.hi) == some .bool do
+          throw <| IO.userError "lost the distinct marker in the declaring file"
+
+open _root_.Surface in
 private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO Unit := do
   let x := _root_.Surface.Expr.mk (.int 1) ⟨250,251⟩
   let y := _root_.Surface.Expr.mk (.int 2) ⟨254,255⟩
@@ -758,6 +822,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
     checkInstanceSlots ty child.sp sum.sp left
     checkRegistrationSlots ty child.sp sum.sp left
     checkConstantSlots scenario ty child.sp sum.sp left
+    checkAssignmentSlots scenario ty sum child.sp left
     let field : _root_.Surface.FieldDecl := ⟨⟨"x",246,247⟩,ty,⟨246,264⟩⟩
     let name : _root_.Surface.Ident := ⟨"Cell",222,226⟩
     let decl (body : _root_.Surface.TypeDef) := _root_.Surface.Item.type ⟨name,[],body,⟨217,269⟩⟩
@@ -782,6 +847,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
   IO.println "Checked skipped prefixes in fresh and cached generic declarations"
   IO.println "Checked skipped prefixes in action parameter and result types under Self"
   IO.println "Checked skipped prefixes in direct and lazy constant types before assignments"
+  IO.println "Checked skipped prefixes in inline, model and imported constant assignments"
 
 open _root_.Surface in
 private def checkDeclarationNames (pathAt : String → Nat → _root_.Surface.Expr)
@@ -3580,6 +3646,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Passes.registrationWriter, ``Early.Passes.beforeConstants,
     ``Early.Written.constTy, ``Early.Written.checkType, ``Early.Passes.headers,
     ``Early.Passes.constantTypeWriter, ``Early.Passes.beforeValues,
+    ``Early.Written.checkValue, ``Early.Passes.constantValueWriter, ``Early.AssignmentWrite.notSkippedChild,
+    ``Early.declarationWrites, ``Early.expressionWriter,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
