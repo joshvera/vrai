@@ -1085,4 +1085,37 @@ theorem modelChecks {settings : Slots.Entries} {choice : SpecChoice}
       intro _
       exact modelFinish rs ty _ settings noSt
 
+/-- Recover the selected spec at the continuation of lowerModel. The
+conflict checks and both spec reads leave the starting state unchanged. -/
+theorem modelSelectSpec {settings : Slots.Entries} {spec : Option Path}
+    {next : SpecChoice → M α} (h : ModelInputs u sp s j)
+    (run : (match spec with
+      | some p => do
+        for key in ["init", "next", "fairness"] do
+          if let some e := settings.lookup key then
+            Check.err e.sp s!"the model's spec, {Check.pathText p}, gives its {key}"
+        let (item, unit) ← Check.findSpec p
+        let choice ← pure (some (← Check.specSettings item unit, unit, item))
+        next choice
+      | none => do
+        let choice ← pure none
+        next choice : M α).run s = .ok (x,t)) :
+    ∃ choice, Good ((ordinaryName u sp).home j) choice ∧ (next choice).run s = .ok (x,t) := by
+  split at run
+  · obtain ⟨⟨⟩,_,loop,tail⟩ := bindRun run
+    obtain ⟨rfl,_⟩ := readSettings (k := ordinaryName u sp) loop trivial (by
+      intro key _ _ _ _ _ one
+      split at one
+      · contradiction
+      cases one
+      exact ⟨rfl,trivial⟩)
+    obtain ⟨⟨item,unit⟩,_,find,rest⟩ := bindRun tail
+    obtain ⟨rfl,src⟩ := modelFindSpec h find
+    obtain ⟨ss,_,read,last⟩ := bindRun rest
+    obtain ⟨rfl,values⟩ := modelSpecSettings src read
+    rw [pure_bind] at last
+    exact ⟨some (ss,unit,item),Good.some ⟨values,src⟩,last⟩
+  · rw [pure_bind] at run
+    exact ⟨none,Good.none,run⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

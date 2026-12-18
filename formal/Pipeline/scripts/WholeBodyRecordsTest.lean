@@ -1484,6 +1484,26 @@ example {u j sp p item unit settings ss a b rs ty noSt info out} {s t : Check.St
     Good.some ⟨values,spec⟩
   exact ((modelChecks src chosen rs ty noSt info).preserve run nd h).initial.protectedSite
 
+-- The checker itself selects the source of the fairness list.
+open BodyHistory.Slots in
+example {u j sp rs ty noSt info out} {settings : BodyHistory.Slots.Entries}
+    {spec : Option _root_.Surface.Path} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) settings)
+    (run : (match spec with
+      | some p => do
+        for key in ["init", "next", "fairness"] do
+          if let some e := settings.lookup key then
+            Check.err e.sp s!"the model's spec, {Check.pathText p}, gives its {key}"
+        let (item, unit) ← Check.findSpec p
+        let choice ← pure (some (← Check.specSettings item unit, unit, item))
+        modelSuffix settings choice rs ty noSt info
+      | none => modelSuffix settings none rs ty noSt info
+      : Check.M Check.ModelInfo).run s = .ok (out,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  obtain ⟨choice,selected,rest⟩ := modelSelectSpec (spec := spec) (settings := settings)
+    (next := fun c => modelSuffix settings c rs ty noSt info) h run
+  exact ((modelChecks src selected rs ty noSt info).preserve rest nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3280,6 +3300,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelRefinement,
     ``modelRefinements, ``modelFinish,
     ``modelChecks,
+    ``modelSelectSpec,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

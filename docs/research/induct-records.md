@@ -2393,6 +2393,10 @@ Each successful refinement appends the generated property and step labels to the
 
 modelChecks connects the property list to both fairness sources and then the refinement and expectation checks. It gets imported settings from the selected spec and uses the same iteration for inline settings. The control composes a successful lookup and spec read directly with this suffix, without a new assumption on the imported entries.
 
+## Checkpoint 200
+
+The checker rejects conflicting inline init, next or fairness settings when a spec is selected. A successful choice passes the spec's supported entries to the continuation at the unchanged input state. The no-spec branch carries none. The control uses either choice to supply the model suffix without any separate support premise on the choice.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
