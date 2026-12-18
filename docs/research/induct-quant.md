@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 140, discharge literal membership at predicate depth
+
+[literalPredicateInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+discharges the membership branch of `ValueInputsAt.remaining` and the
+parent lookup at predicate depth. The predicate and guard proofs now
+share the traversal of the actual probe order. In the predicate case
+each operand lookup follows from `predicateMemberPlain`.
+
+`reachedPredicateReady` takes arbitrary residual fuel and obtains its
+lower bound from the suffix scan. Its inputs are the reached Boolean
+expectation at predicate depth and the two literal trees. The focused
+control verified 626 axiom reports and all 53 output checks. Combining
+the two depths under selection and handling nested tests remain open.
+
 ## Checkpoint 139, preserve predicate destinations across the committed call
 
 [predicateBlock](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPredicate.lean)
