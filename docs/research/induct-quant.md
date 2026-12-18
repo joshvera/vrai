@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 217, preserve atom indices through closed enumeration
+
+`Listed.closedAtoms` uses `IR.canonSet_inc` at each set insertion.
+Strictly increasing atom indices survive both evaluation and quotation
+at an arbitrary base, including an empty list. `twoAtomValues` runs
+both translator dispatches at the minimum allowance of two and
+recovers the exact two indices in order. The integration audit
+verified 138 reports.
+
 ## Checkpoint 216, supply direct atom domain inputs
 
 A successful size scan rules out both insufficient dispatch budgets.

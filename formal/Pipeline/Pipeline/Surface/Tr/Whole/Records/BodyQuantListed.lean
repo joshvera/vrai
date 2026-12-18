@@ -1,3 +1,4 @@
+import Pipeline.IR.Values
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutTerms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
@@ -492,6 +493,41 @@ theorem atomInputs {id : Nat} {name labels}
     rw [tyDom.eq_def]
     simp only [decl]
     exact ⟨_,rfl⟩
+
+namespace Listed
+
+/-- The indices in an atom domain increase even when a previous
+declaration has already consumed the first atom IDs. Canonicalizing
+each suffix of the literal set therefore preserves every index. -/
+theorem closedAtoms (what : String) (offset count : Nat) :
+    let terms := (List.range count).map (Tm.atomLit (Φ := Φ) (Γ := Γ) <| offset + ·)
+    closedElems what .atom (setLit .atom terms).e = .ok terms := by
+  have loop (xs : List Nat) (asc : xs.Pairwise (· < ·)) :
+      evalM elabCfg .empty (fun _ => none)
+        (setLit (Φ := Φ) (Γ := Γ) .atom (xs.map Tm.atomLit)).e = .ok (.set (xs.map Val.atom)) ∧
+      quoteAllAt (Φ := Φ) (Γ := Γ) .atom (xs.map Val.atom) = some (xs.map Tm.atomLit) := by
+    induction xs with
+    | nil => exact ⟨rfl,rfl⟩
+    | cons x xs ih =>
+      obtain ⟨run,quote⟩ := ih (List.pairwise_cons.mp asc).2
+      have ordered : IR.Inc ((x :: xs).map Val.atom) := by
+        refine List.pairwise_map.mpr (asc.imp ?_)
+        intro i j lt
+        rw [Val.cmp]
+        exact Nat.compare_eq_lt.mpr lt
+      constructor
+      · rw [List.map_cons,setLit,Tm.setInsert,evalM,run]
+        exact congrArg (fun vs => EvalRes.ok (.set vs)) (IR.canonSet_inc ordered)
+      · rw [List.map_cons,quoteAllAt,quote,quoteAt]; rfl
+  have asc : ((List.range count).map (offset + ·)).Pairwise (· < ·) :=
+    List.pairwise_map.mpr (List.pairwise_lt_range.imp fun lt => Nat.add_lt_add_left lt offset)
+  obtain ⟨run,quote⟩ := loop _ asc
+  simp only [List.map_map,Function.comp_def] at run quote
+  dsimp only
+  simp only [closedElems,run,quote]
+  rfl
+
+end Listed
 
 /-- Boolean leaves may be nested through tuple, option, record and
 variant fields. Each nominal edge is indexed by the exact checked

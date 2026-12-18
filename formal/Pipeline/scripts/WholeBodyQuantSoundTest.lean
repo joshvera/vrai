@@ -847,6 +847,18 @@ private theorem scannedAtomMap {a : BodyLimits.ScanCx} {c : Cx}
   cases eq
   exact ⟨atomInputs clear decl key,atomInputs clear decl value,atomInputs clear decl value⟩
 
+/-- Exercise both dispatches at the minimum fuel. The result uses
+the declaration's base and preserves the order of its two labels. -/
+private theorem twoAtomValues {c : Cx} {id : Nat} {name x y : String} {Φ : FnTyEnv} {Γ : TyEnv}
+    (decl : c.st.types[id]? = some ⟨name,.atoms [x,y]⟩) :
+    tyVals 2 Φ Γ c (.def_ id) .atom =
+      .ok [Tm.atomLit (c.atomBase id),Tm.atomLit (c.atomBase id + 1)] := by
+  rw [tyVals.eq_def]
+  simp only [decl]
+  rw [tyDom.eq_def]
+  simp only [decl,Bind.bind,Except.bind,pure,Except.pure,Cx.atomBase]
+  exact Listed.closedAtoms _ _ 2
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -895,6 +907,7 @@ private theorem scannedAtomMap {a : BodyLimits.ScanCx} {c : Cx}
     ``nominalInputs, ``scannedNominalVariant,
     ``BooleanField.inputs, ``nominalProjectionDomain,
     ``atomInputs, ``scannedAtomMap,
+    ``Listed.closedAtoms, ``twoAtomValues,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
