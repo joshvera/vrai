@@ -873,6 +873,12 @@ disjoint write. Given the traversal rule and the resolver hypothesis,
 `apartVisits` carries the interval across checked later alternatives,
 including entry and exit of their temporary scopes.
 
+`BodyStmtRolePattern` uses the shared lexical traversal for the
+constructor probe and checks the committed role update separately.
+Tuple and positional children follow the zipped input. Alternatives
+check their first branch in the current scope and their tail in fresh
+scopes. An empty list uses the checker's default wildcard.
+
 `ReplayAt.alternative` and `Sibling.Route.replayed` descend from the
 selected arm to a leaf. Each expansion spends a level in both the
 occurrence walk and replay scan. Skipping a queue entry spends neither.

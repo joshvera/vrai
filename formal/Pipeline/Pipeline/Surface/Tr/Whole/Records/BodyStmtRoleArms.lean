@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleWalk
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRolePattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 
