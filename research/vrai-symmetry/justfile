@@ -178,3 +178,40 @@ vocab: v2-build
     python3 -B -c 'from v1 import ROOT, campaign; campaign(ROOT / "spock")' 2>&1 | tee results/v1.log || status=1
     (cd ../../spock && cargo +1.97 test --locked -p spock_trace --tests --config 'profile.dev.package."*".opt-level=0') 2>&1 | tee results/drive.log || status=1
     exit "$status"
+
+# Run only on the hosted controller with two independently pinned checkouts.
+public-freeze:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "$GITHUB_ACTIONS" = true
+    public="$PWD"
+    export CONTROLLER="$GITHUB_SHA"
+    cd ../../candidate/research/vrai-symmetry
+    candidate=fe7348d005f4c8db5fe1cef3a6aa2bace1b0bb71
+    test "$(git -c safe.directory='*' rev-parse HEAD)" = "$candidate"
+    test "$(git -c safe.directory='*' -C ../../reference rev-parse HEAD)" = b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01
+    test ! -e ../../spock/target
+    test ! -e ../../reference/spock/target
+    export GITHUB_SHA="$candidate" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    ENGINE_TREE="$(git -c safe.directory='*' rev-parse HEAD:spock/crates/spock_engine/src)"
+    test "$ENGINE_TREE" = 67d84494e2970500e1b5a0790979b510f8735bdd
+    ADAPTER_SHA256="$(sha256sum adapter.py | cut -d' ' -f1)"
+    export ENGINE_TREE ADAPTER_SHA256
+    just v2-build
+    V2_ARM=clean V2_BASELINE='' just v2
+    for batch in dev1 dev2 history; do
+        PYTHONPATH="$PWD" python3 -PB "$public/public_controls.py" "$batch" 2>&1 | tee "results/$batch.log"
+    done
+    git -c safe.directory='*' diff --exit-code HEAD -- ../../spock/crates/spock_engine/src
+    (cd results && sha256sum --check --strict --quiet SHA256SUMS)
+    PYTHONPATH="$PWD" python3 -PB "$public/public_freeze.py"
+
+# On a Linux controller checkout with the public artifact restored under candidate.
+check-public-freeze:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../..
+    manifest=research/vrai-symmetry/FROZEN.sha256
+    cmp "$manifest" candidate/research/vrai-symmetry/results/FROZEN.sha256
+    sha256sum --check --strict --quiet "$manifest"
+    sha256sum "$manifest"
