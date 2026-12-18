@@ -1,5 +1,44 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 204, combine both probe paths at a union prefix
+
+`UnionScan.probeAt` fills the budget and preservation part
+of `UnionInputs`. It requests a free mapDomain slot only after
+a nonfinal expression binder successfully enumerates its closed
+element type. `refusedUnionProbe` uses a failed enumeration to
+discharge this condition and proves that the failure was not
+exhaustion. The integration audit verified 107 reports after the first-let correction.
+
+## Checkpoint 203, read the typed probe from binderDom
+
+`typedBinderProbe` extracts the actual `typeDom` call
+from the translated binder. Its budget suffices for the later
+probe. The union leaves the environment unchanged for every
+suffix. `typedOuterStep` runs the outer binder with only the
+ordinary extended environment at its continuation, without
+a temporary freshness or fuel premise. The quantifier audit
+verified 702 reports and all 53 gate markers.
+
+## Checkpoint 202, derive typed probe fuel from the original domain
+
+`typedProbeBudget` starts with a successful `typeDom`.
+For an unlisted type the inner `tyDom` has two fewer steps
+than the probe, so `Fuel.domain` applies. Options, tuples
+and nominal definitions dispatch directly at the probe.
+`raisedRangeProbe` needs only the original two endpoint
+visits. `listedProbeFallback` checks that the translator
+selects the symbolic union for a tuple. The quantifier audit
+verified 700 reports and all 53 gate markers.
+
+## Checkpoint 201, lift completed domain probes to larger budgets
+
+`Fuel.domain` projects the existing adjacent-budget induction
+for `tyDom`. Only a completed call can be lifted. A refusal stays
+the same refusal, so a retry can still choose the symbolic union.
+`raisedProbe` checks both a nested powerset and an option at
+larger budgets. The quantifier audit verified 697 reports and
+all 53 gate markers.
+
 ## Review correction for checkpoints 191 through 200
 
 The old set-comprehension controls asked the checker for a Boolean
