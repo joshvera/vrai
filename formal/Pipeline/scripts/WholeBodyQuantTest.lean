@@ -372,6 +372,31 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified map entry branch contexts"
 
 #eval show IO Unit from do
+  let start := { ctx.st with
+    units := #[default], record := true
+    body := {ctx := .fn, hasSelf := true, selfTy := .nat} }
+  let check := fun (kind : _root_.Surface.ExprKind) (expected : Check.Ty) (layout : Ty) => do
+    let e : SExpr := .mk kind ⟨30,65⟩
+    let (v,z) ← IO.ofExcept (((Check.exprAt 48 e none).run start).mapError (·.msg))
+    unless v.ty == expected do throw (IO.userError "unexpected sibling join")
+    let c := { ctx with st := z, self := some "receiver" }
+    let Γ := TyEnv.extend (fun _ => none) "receiver" .int
+    let result ← IO.ofExcept (tr 18 .empty Γ c e)
+    unless result.ty == layout do throw (IO.userError "sibling join changed the layout")
+  let self := fun i => _root_.Surface.Expr.mk .selfValue ⟨i,i+4⟩
+  let key : SExpr := .mk (.int 3) ⟨47,48⟩
+  let value : SExpr := .mk (.int 4) ⟨56,57⟩
+  let first := (self 31,self 39)
+  check (.map [first,(key,self 56)]) (.map .int .nat) (.map .int .int)
+  check (.map [first,(self 47,value)]) (.map .nat .int) (.map .int .int)
+  check (.set [self 31,self 47]) (.set .nat) (.set .int)
+  check (.set [self 31,key]) (.set .int) (.set .int)
+  let left : SExpr := .mk (.tuple [self 32,self 39]) ⟨31,44⟩
+  let right : SExpr := .mk (.tuple [key,self 56]) ⟨46,61⟩
+  check (.set [left,right]) (.set (.tuple [.int,.int])) (.set (.pair .int .int))
+  IO.println "Verified independent sibling layouts"
+
+#eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
   for q in [_root_.Surface.Quant.all, .exists_] do
     unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
@@ -755,6 +780,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``joinLayout, ``ElementCheck.layout, ``mapResultLayout, ``pairLayouts,
     ``setElementTerms, ``ProbeOrder.right, ``checkedBitChildren,
     ``ProbeOrder.domain, ``ProbeOrder.probe, ``ProbeOrder.layouts, ``ProbeOrder.bits,
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,

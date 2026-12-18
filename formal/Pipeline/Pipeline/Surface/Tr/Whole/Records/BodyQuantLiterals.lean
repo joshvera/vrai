@@ -25,6 +25,31 @@ private theorem splitIndex {α : Type} {xs : List α} {i : Nat} {x : α}
       obtain ⟨pre,rest,eq,len⟩ := ih (i := j) hit
       exact ⟨y :: pre,rest,by simp [eq],by simp [len]⟩
 
+private theorem siblingLayouts (st : St) (n : Nat) :
+    (∀ t, Front.lay st n (Check.siblingTy t) = Front.lay st n t) ∧
+    (∀ ts, Front.layAll st n (ts.map Check.siblingTy) = Front.layAll st n ts) := by
+  induction n with
+  | zero => exact ⟨fun _ => rfl, fun _ => rfl⟩
+  | succ n ih =>
+    obtain ⟨one,many⟩ := ih
+    constructor
+    · intro t
+      rw [Check.siblingTy.eq_def]
+      split <;> first | rfl | simp only [Front.lay,one,many]
+    · intro ts
+      cases ts with
+      | nil => rfl
+      | cons t ts => rw [List.map_cons,Front.layAll,Front.layAll,one,many]
+
+/-- Sibling widening only changes Nat leaves, even inside tuple
+components. Joining keeps the layout at the original fuel. -/
+theorem joinLayout (st : St) (n : Nat) (t : Check.Ty) (ts : List Check.Ty) :
+    Front.lay st n (Check.joinSiblings t ts) = Front.lay st n t := by
+  unfold Check.joinSiblings
+  split
+  · rfl
+  · exact (siblingLayouts st n).1 t
+
 abbrev PairHistory := Option Check.Ty × Option Check.Ty × List (V × V)
 
 def firstPair (w : Option Check.Ty) : PairHistory :=
@@ -69,6 +94,87 @@ private theorem pairCons {x y : SExpr} {a r : PairHistory} :
   · rintro ⟨k,m,v,u,left,right,done⟩
     simp only [StateT.run_bind,left,right,BodyHistory.okBind]
     exact done
+
+private theorem pairTargets {a r : PairHistory} {kt vt : Check.Ty}
+    (loop : (pairLoop d pairs a).run before = .ok (r,after))
+    (ks : a.1 = some kt) (vs : a.2.1 = some vt) :
+    r.1 = some kt ∧ r.2.1 = some vt ∧ ∃ tail, r.2.2 = a.2.2 ++ tail := by
+  induction pairs generalizing a before with
+  | nil => cases loop; exact ⟨ks,vs,[],by simp⟩
+  | cons pair pairs ih =>
+    obtain ⟨x,y⟩ := pair
+    obtain ⟨k,_,v,_,_,_,rest⟩ := pairCons.mp loop
+    obtain ⟨kt',vt',tail,out⟩ := ih rest (by simp [advancePair,ks]) (by simp [advancePair,vs])
+    exact ⟨kt',vt',(k,v)::tail,by simp [out,advancePair]⟩
+
+private theorem firstTargets {r : PairHistory} {x y : V}
+    (loop : (pairLoop d pairs (firstPair none)).run before = .ok (r,after))
+    (head : r.2.2.head? = some (x,y)) :
+    r.1 = some (Check.siblingTy x.ty) ∧ r.2.1 = some (Check.siblingTy y.ty) := by
+  cases pairs with
+  | nil => cases loop; contradiction
+  | cons pair pairs =>
+    obtain ⟨l,r⟩ := pair
+    obtain ⟨k,_,v,_,_,_,rest⟩ := pairCons.mp loop
+    obtain ⟨keys,values,tail,eq⟩ := pairTargets (kt := Check.siblingTy k.ty)
+      (vt := Check.siblingTy v.ty) rest rfl rfl
+    rw [eq] at head
+    change some (k,v) = some (x,y) at head
+    cases head
+    exact ⟨keys,values⟩
+
+/-- The returned key and value types can each be more precise than the
+loop expectation. Their layouts agree independently. -/
+theorem mapResultLayout {r : PairHistory} {a b : Check.Ty}
+    (run : (Check.exprBodyAt (d+1) (.mk (.map pairs) sp) w).run before = .ok (raw,after))
+    (loop : (pairLoop d pairs (firstPair w)).run before = .ok (r,after))
+    (shape : raw.ty = .map a b) (st : St) (n : Nat) :
+    r.1.bind (Front.lay st n) = Front.lay st n a ∧
+    r.2.1.bind (Front.lay st n) = Front.lay st n b := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  obtain ⟨res,s,actual,last⟩ := bindRun run
+  change (pairLoop d pairs (firstPair w)).run before = .ok (res,s) at actual
+  rw [loop] at actual
+  cases actual
+  split at last
+  · rename_i k v head
+    obtain ⟨ks,vs⟩ := firstTargets loop head
+    cases last
+    cases shape
+    simp [ks,vs,joinLayout,(siblingLayouts st n).1]
+  · split at last
+    · rename_i k v ks vs
+      cases last
+      cases shape
+      simp [ks,vs]
+    · contradiction
+
+private theorem operandTarget {x : SExpr}
+    (run : (Check.exprAt d x w).run before = .ok (v,after)) (st : St) (n : Nat) :
+    ∃ t, (w.orElse fun _ => some (Check.siblingTy v.ty)) = some t ∧
+      Front.lay st n v.ty = Front.lay st n t := by
+  cases w with
+  | none => exact ⟨_,rfl,((siblingLayouts st n).1 _).symm⟩
+  | some t =>
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    exact ⟨t,rfl,trace.expectedLayout⟩
+
+/-- Starting with this pair, the expectations are fixed on both sides.
+Use the actual suffix to connect the two checked results to the final
+loop state, even when this is the first pair. -/
+theorem pairLayouts {x y : SExpr} {s m u : St} {k : V} {h r : PairHistory}
+    (left : (Check.exprAt d x h.1).run s = .ok (k,m))
+    (right : (Check.exprAt d y h.2.1).run m = .ok (v,u))
+    (last : (pairLoop d pairs (advancePair h k v)).run u = .ok (r,after))
+    (st : St) (n : Nat) :
+    Front.lay st n k.ty = r.1.bind (Front.lay st n) ∧
+    Front.lay st n v.ty = r.2.1.bind (Front.lay st n) := by
+  obtain ⟨a,ks,key⟩ := operandTarget left st n
+  obtain ⟨b,vs,value⟩ := operandTarget right st n
+  obtain ⟨kt,vt,_⟩ := pairTargets last ks vs
+  rw [kt,vt]
+  exact ⟨key,value⟩
 
 /-- Keep the actual expectations and both intermediate states, even
 when an identical pair was already checked at a different index. -/
@@ -116,6 +222,7 @@ def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       (Check.exprAt d x h.1).run s = .ok (k,m) →
       (Check.exprAt d y h.2.1).run m = .ok (v,u) →
       (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) →
+      Front.lay st Front.layDepth k.ty = some σ → Front.lay st Front.layDepth v.ty = some ξ →
       AtTypeScan l cx (n-1-i) x → AtTypeScan l cx (n-1-i) y →
       (¬ BodyExpr.BVLiteral σ x → ∃ key, trAt (n-1-i) Φ Γ cx σ x = .ok key) ∧
       ∀ acc key, trEntries n Φ Γ cx σ ξ pre (Tm.mapEmpty σ ξ) = .ok acc →
@@ -132,6 +239,7 @@ theorem scannedMapLiteral
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.map pairs) sp) τ := by
   have read := reachedLayout here keep
   obtain ⟨a,b,r,kind,loop⟩ := mapPairsRun here.body
+  obtain ⟨keys,vals⟩ := mapResultLayout here.body loop kind st Front.layDepth
   have layout := here.toTrace.intrinsicLayout.trans here.layout
   rw [kind] at layout
   obtain ⟨σ,ξ,rfl,kl,vl⟩ := mapLayout layout
@@ -143,8 +251,9 @@ theorem scannedMapLiteral
   specialize children a b σ ξ r kind kl vl loop
   rw [eq] at loop
   obtain ⟨h,s,k,m,v,u,prior,left,right,last⟩ := pairVisit pre rest loop
+  obtain ⟨kt,vt⟩ := pairLayouts left right last st Front.layDepth
   obtain ⟨lhs,rhs⟩ := children pre.length x y pre rest h s k m v u eq rfl
-    prior left right last key value
+    prior left right last (kt.trans (keys.trans kl)) (vt.trans (vals.trans vl)) key value
   obtain ⟨a,found⟩ := probeArgument key lhs
   exact ⟨a,found,entryArgument value (rhs acc a translated found)⟩
 
@@ -304,6 +413,51 @@ theorem elementVisit {i : Nat} {x : SExpr} {p : Pivot} {s : St} {r : SetHistory}
         exact .reused rfl rfl find (by rw [← item]; exact check)
     · exact .fresh (by rintro j a eq; cases eq; exact same) (by simpa [readElement,item,same] using read)
 
+private theorem setTarget {p : Pivot} {h r : SetHistory} {t : Check.Ty} {indices}
+    (loop : (setLoop d xs p indices h).run before = .ok (r,after))
+    (known : h.1 = some t) : r.1 = some t := by
+  induction indices generalizing before h with
+  | nil => cases loop; exact known
+  | cons i is_ ih =>
+    obtain ⟨a,b,_,tail⟩ := setCons.mp loop
+    apply ih tail
+    simp [advanceSet,known]
+
+/-- Match an element's own result to the final layout. A pivot is
+reused without another check, while all fresh elements after it use
+the widened expectation. Without a pivot the first check fixes the
+expectation for the rest of the loop. -/
+theorem ElementCheck.layout {x : SExpr} {s b u : St} {i : Nat} {p : Pivot}
+    {h r : SetHistory} {pre rest} {vs : List V} {t : Check.Ty}
+    (check : ElementCheck d xs before s p i x b h.1 v u)
+    (prior : (setLoop d xs p pre (setSeed w p)).run s = .ok (h,b))
+    (last : (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after))
+    (done : finishSet p r = (vs,t)) (st : St) (n : Nat) :
+    Front.lay st n v.ty = Front.lay st n t := by
+  cases check with
+  | reused pivot =>
+    subst p
+    cases done
+    exact (joinLayout ..).symm
+  | fresh _ run =>
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    rcases p with _ | ⟨j,a⟩
+    · cases done
+      change Front.lay st n v.ty = Front.lay st n r.1.get!
+      cases known : h.1 with
+      | none =>
+        have endTy := setTarget (t := v.ty) last (by simp [advanceSet,known])
+        rw [endTy]; rfl
+      | some ty =>
+        have endTy := setTarget (t := ty) last (by simp [advanceSet,known])
+        rw [known] at trace
+        rw [endTy]
+        exact trace.expectedLayout
+    · cases done
+      have target := setTarget (t := Check.siblingTy a.ty) prior rfl
+      rw [target] at trace
+      exact trace.expectedLayout.trans (((siblingLayouts st n).1 _).trans (joinLayout ..).symm)
+
 def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     (before after : St) (xs : List SExpr) (w : Option Check.Ty) (raw : V) : Prop :=
   ∀ vs t σ p s r, raw.ty = .set t → Front.lay st Front.layDepth t = some σ →
@@ -315,6 +469,7 @@ def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       pre.length = i → (setLoop d xs p pre (setSeed (elementWant w) p)).run s = .ok (h,b) →
       ElementCheck d xs before s p i x b h.1 v u →
       (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) →
+      Front.lay st Front.layDepth v.ty = some σ →
       AtTypeScan l cx (n-1-i) x → ¬ BodyExpr.BVLiteral σ x →
       ∃ a, trAt (n-1-i) Φ Γ cx σ x = .ok a
 
@@ -331,8 +486,9 @@ theorem setElementTerms {t : Check.Ty} {vs : List V}
   intro i x hit
   obtain ⟨pre,rest,h,b,v,u,eq,len,prior,check,last⟩ := elementVisit hit init loop
   have scan := each i x hit
+  have childLayout := (check.layout prior last done st Front.layDepth).trans layout
   exact probeArgument scan (children vs t τ p s r kind layout run init loop done
-    i x pre rest h b v u hit eq len prior check last scan)
+    i x pre rest h b v u hit eq len prior check last childLayout scan)
 
 /-- Empty braces use the recorded layout directly. Only a nonempty
 literal enters sameTypeAt and can reuse a preliminary element check. -/

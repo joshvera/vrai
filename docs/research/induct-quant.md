@@ -1,5 +1,26 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 17, element and pair layouts
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves that joining siblings preserves layout at the same fuel, even
+when the checker widens nested `Nat` leaves. `ElementCheck.layout`
+uses the recorded pivot or a fresh check with its actual expectation.
+It covers a supplied expectation and the first element fixing the
+type when no pivot was found. Both set translation paths now pass
+the element's layout to the recursive obligation.
+
+For a map, `mapResultLayout` connects the loop's final expectations
+to the result type. `pairLayouts` follows the actual suffix from an
+indexed pair. Together they provide the key and value layouts to
+`MapChildren`, including when only one side widened.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check key-only and value-only widening, unchanged and widened sets,
+and a set of tuples. They check both the inferred type and translated
+layout. The local audit covers 205 results. These layout equalities
+do not establish survival of the children's type records.
+
 ## Checkpoint 16, map entry contexts
 
 At `12ead1e7` the value child had to translate in both the caller's
