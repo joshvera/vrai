@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantDomainWant
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
@@ -220,6 +220,31 @@ theorem literalBooleanDomain (all : Bool)
   rw [mode] at path
   exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
     path suffix domain tree translation.unit
+
+/-- A Boolean predicate supplies both entry indices and destination
+absence. The suffix and translation prefix may include earlier binders
+which shadow the caller or rename the function in the lowering. -/
+theorem predicateLiteralDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have valid := (statementIndices here (by unfold PendingWrite; omega)).1
+  have path := BinderPath.quantified valid enter here.body
+  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  have plain := predicateDomainPlain here depth path split tree
+  have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
+  rw [mode] at path
+  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    path suffix domain plain translation.unit
 
 end
 

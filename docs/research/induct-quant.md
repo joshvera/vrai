@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 185, derive literal destination absence at quantified predicate tails
+
+`predicateDestinationAt` exposes the charged tail's active mode
+and remaining occurrence count. `predicatePlainAt` supplies that
+context from the reached path, including the preceding lets. The
+earlier membership proof uses the same rule.
+
+`predicateDomainPlain` takes the expression run from the selected
+binder and follows every literal descendant through the actual
+parent. `predicateLiteralDomain` now supplies `DomainIH` for an all
+or exists predicate with just the literal shape, scope entry,
+checked suffix, translation prefix and domain run. `existsMapDomain`
+uses a set containing a map, with no destination or index premise.
+
+The focused lane checks verified 691 quantifier and 58 integration
+reports, plus both collection dispatch controls. Action and nested
+destination reads, nested entry indices, general child translations,
+pattern lookup, tuple keys, temporary freshness and picks remain.
+
 ## Checkpoint 184, separate the other binders and quantified body
 
 `Walks.bindersAtBy` accepts a proof per domain occurrence. The

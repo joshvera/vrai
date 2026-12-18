@@ -496,6 +496,37 @@ private theorem chargedDestination {entry : St}
 
 /-- The reached predicate supplies the caller identity at its tail.
 Use the charged operand to recover that mode through all earlier lets. -/
+theorem predicateDestinationAt {entry : St} {ss : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = false) (result : q.sig.result = .bool)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (prev : BodyLayout.TailSlot.Prefix (checkDepth-1) false b entry ss)
+    (run : (Check.exprAt (checkDepth-1) tail (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out tail e u)
+    (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (first : let k := Slots.focus (Slots.localMode job.job q.key) e.sp
+      Active k b → Slots.Room e.sp (BodyLimits.Occurrence.visit (checkDepth-1) (.expr tail)) 1 →
+        CommittedInterval (wantPolicy k.key) b out) :
+    c.wantAtRec c.unit e.sp = none := by
+  obtain ⟨leave,cost,slot⟩ := predicateBlock (BodyStmt.plainAt (atBlockOf atPos hit))
+    action result body enter prev run child
+  obtain ⟨start,_,room,_⟩ := loopStates p selected atPos hit cost slot enter leave
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) ss tail) 1 at room
+  let k := Slots.focus (Slots.localMode job.job q.key) e.sp
+  have ok := wantPassive k.key
+  have values := wantValues k.key
+  obtain ⟨prior,_,paid,pre⟩ := predicatePrefix (k := k) ok values
+    (BodyExpr.Ordinary.intrinsic ok values) prev (child.cost _) room start
+  have homeEq := unit.symm.trans (prior.cur.trans (Slots.modeUnit _ _))
+  have key := Option.some.inj (owner.symm.trans (prior.within.trans (Slots.modeKey _ _)))
+  have interval := pre.seq (first (activeOfState prior) paid)
+  unfold k Slots.focus at interval
+  rw [Slots.modeUnit] at interval
+  exact chargedDestination p selected atPos hit cost slot enter leave homeEq key interval
+
 theorem predicateDestination {entry : St} {ss : List SStmt}
     (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
     (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
@@ -509,21 +540,11 @@ theorem predicateDestination {entry : St} {ss : List SStmt}
     (first : let mode := Slots.localMode job.job q.key
       CommittedInterval (wantPolicy ⟨home job.job,mode.owner,e.sp,none,none⟩) b out) :
     c.wantAtRec c.unit e.sp = none := by
-  obtain ⟨leave,cost,slot⟩ := predicateBlock (BodyStmt.plainAt (atBlockOf atPos hit))
-    action result body enter prev run child
-  obtain ⟨start,_,room,_⟩ := loopStates p selected atPos hit cost slot enter leave
-  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
-  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) ss tail) 1 at room
-  let k := Slots.focus (Slots.localMode job.job q.key) e.sp
-  have ok := wantPassive k.key
-  have values := wantValues k.key
-  obtain ⟨prior,_,_,pre⟩ := predicatePrefix (k := k) ok values
-    (BodyExpr.Ordinary.intrinsic ok values) prev (child.cost _) room start
-  have homeEq := unit.symm.trans (prior.cur.trans (Slots.modeUnit _ _))
-  have key := Option.some.inj (owner.symm.trans (prior.within.trans (Slots.modeKey _ _)))
-  unfold k Slots.focus at pre
-  rw [Slots.modeUnit] at pre
-  exact chargedDestination p selected atPos hit cost slot enter leave homeEq key (.seq pre first)
+  apply predicateDestinationAt p selected atPos hit action result body enter prev run child unit owner
+  intro k _ _
+  unfold k Slots.focus
+  rw [Slots.modeUnit]
+  exact first
 
 /-- The local guard interval is needed only at its actual owner.
 Both final lookups start empty. Selection and the committed schedule
@@ -954,15 +975,16 @@ theorem predicateMembershipScan {st mid out : St} {rs : BodyLimits.RequestRoots 
   · exact scan
 
 open BodyHistory in
-/-- A reached literal membership tail pays for itself or a nested
-operand without requiring the caller to reconstruct the schedule. -/
-theorem predicateMemberPlain {st mid out u : St} {rs : BodyLimits.RequestRoots st}
+/-- The caller proves a single local interval at the active focus.
+A descendant of the tail supplies the charge for both final reads. -/
+theorem predicatePlainAt {st mid out u : St} {rs : BodyLimits.RequestRoots st}
     {raw : V} {τ : Ty}
-    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
-      (some .bool) raw mid v out n Φ Γ c τ)
-    (depth : d+4 = checkDepth-1)
-    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
-    (child : BodyLayout.InsideValue b out (.mk (.binary .in_ l r) sp) e u) :
+    (here : BodyExpr.ExprReached rs d b tail (some .bool) raw mid v out n Φ Γ c τ)
+    (depth : d+2 = checkDepth-1)
+    (child : BodyLayout.InsideValue b out tail e u)
+    (keep : ∀ mode, let k := Slots.focus mode e.sp
+      Active k b → Slots.Room e.sp (BodyLimits.Occurrence.visit (checkDepth-1) (.expr tail)) 1 →
+        CommittedInterval (wantPolicy k.key) b out) :
     c.wantAtRec c.unit e.sp = none := by
   have state := here.finalState
   subst st
@@ -975,9 +997,24 @@ theorem predicateMemberPlain {st mid out u : St} {rs : BodyLimits.RequestRoots s
   obtain ⟨job,atPos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
   obtain ⟨_,_,_,run⟩ := here.continuation
   have atTail := run
-  rw [show d+2+2 = checkDepth-1 from depth] at atTail
-  apply predicateDestination p here.selected atPos hit action result body enter prev atTail child
-    here.unit here.owner
+  rw [depth] at atTail
+  exact predicateDestinationAt p here.selected atPos hit action result body enter prev atTail child
+    here.unit here.owner (keep _)
+
+open BodyHistory in
+/-- A reached literal membership tail pays for itself or a nested
+operand without requiring the caller to reconstruct the schedule. -/
+theorem predicateMemberPlain {st mid out u : St} {rs : BodyLimits.RequestRoots st}
+    {raw : V} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
+    (child : BodyLayout.InsideValue b out (.mk (.binary .in_ l r) sp) e u) :
+    c.wantAtRec c.unit e.sp = none := by
+  apply predicatePlainAt here depth child
+  intro mode k _ _
+  obtain ⟨_,_,_,run⟩ := here.continuation
   refine .checked run ?_
   intro s x t call
   obtain ⟨_,_,_,eq,trace⟩ := BodyExpr.traceExpr call

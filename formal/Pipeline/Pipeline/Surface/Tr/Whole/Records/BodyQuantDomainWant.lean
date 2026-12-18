@@ -181,4 +181,31 @@ theorem quantifiedWant (mode : Slots.Mode) (fuel : d+4 ≤ checkDepth)
     (literalBinders calls split others tree)
     (calls.value ok (Nat.le_refl _) body _ (Slots.child.block (d := j) (tail _ List.mem_cons_self))))
 
+variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {n : Nat}
+
+/-- At a predicate tail there is no initial-destination premise, even
+for a nested key or value. Take the actual domain visit and charge
+each descendant separately to the enclosing predicate. -/
+theorem predicateDomainPlain {raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
+    (path : BinderPath.Path d seq bs b mid (.mk (.quant q bs body) sp) start [.block body])
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (tree : LiteralTree (fun _ => True) e) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) e := by
+  subst bs
+  obtain ⟨_,_,_,_,_,domain,part⟩ := path.atDomain
+  have step := BinderVisit.valueDomain (p := pat) (s := loc) part.window.valid Index.Good.none domain
+  obtain ⟨i,w,v,run,_,_⟩ := step.extract .domain
+  obtain ⟨_,_,_,full⟩ := here.continuation
+  have slice := (BinderPath.namesAt part).finish ⟨_,.inl full⟩ here.body
+  refine tree.observe (d := i) (w := w) (v := v) run ?_
+  intro y state child _
+  apply predicatePlainAt here depth (slice.inside child)
+  intro mode key active room
+  have walkHere := quantifiedWant (prior := prior) (rest := rest) (pat := pat) (loc := loc)
+    (w := some .bool) mode (by omega) path rfl tree child room
+  exact (walkHere full active).2
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

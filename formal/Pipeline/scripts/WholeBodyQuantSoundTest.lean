@@ -186,26 +186,29 @@ private theorem actionDomainIndices {st : St} {rs : RequestRoots st}
     BodyStmt.RhsIndices b (some .bool) :=
   statementIndices here (by unfold PendingWrite; decide)
 
+private def mapDomain (outer inner key value : Span) : SExpr :=
+  .mk (.set [.mk (.map [(.mk (.int 7) key, .mk (.bool true) value)]) inner]) outer
+
+private theorem mapDomainTree (outer inner key value : Span) :
+    LiteralTree (fun _ => True) (mapDomain outer inner key value) := by
+  refine .set trivial ?_
+  simp only [List.mem_singleton, forall_eq]
+  refine .map trivial ?_ ?_
+  · simp only [List.mem_singleton, forall_eq]
+    exact .atom .integer trivial
+  · simp only [List.mem_singleton, forall_eq]
+    exact .atom .boolean trivial
+
 open BodyHistory BodyHistory.RecordingFrame in
 /-- Protect the value of a map inside the selected binder. Later
 binders still have the same recording mode and declaration sources. -/
 private theorem nestedDestination {mode : Slots.Mode} {d : Nat} {s t : St}
     {outer inner key value : Span} {v : Check.V} {w : Option Check.Ty}
     (active : Active (Slots.focus mode value) s)
-    (run : (Check.exprAt d (.mk (.set [
-      .mk (.map [(.mk (.int 7) key, .mk (.bool true) value)]) inner]) outer) w).run s =
-        .ok (v,t)) :
+    (run : (Check.exprAt d (mapDomain outer inner key value) w).run s = .ok (v,t)) :
     Active (Slots.focus mode value) t ∧
       wantSlot (Slots.focus mode value).key t = wantSlot (Slots.focus mode value).key s := by
-  have tree : LiteralTree (fun _ => True) (.mk (.set [
-      .mk (.map [(.mk (.int 7) key, .mk (.bool true) value)]) inner]) outer) := by
-    refine .set trivial ?_
-    simp only [List.mem_singleton, forall_eq]
-    refine .map trivial ?_ ?_
-    · simp only [List.mem_singleton, forall_eq]
-      exact .atom .integer trivial
-    · simp only [List.mem_singleton, forall_eq]
-      exact .atom .boolean trivial
+  have tree := mapDomainTree outer inner key value
   obtain ⟨later,interval⟩ := tree.walks run active
   exact ⟨later,wantFrame interval⟩
 
@@ -222,6 +225,24 @@ private theorem duplicateDestination {d m : Nat} {b mid start a u post : St}
   intro room
   have away := (domainApart (Slots.Mode.ofState a) path split child room).1
   exact away ⟨rfl,rfl⟩ same
+
+/-- The predicate occurrence pays for the Boolean inside the map,
+the map itself and its enclosing set. No destination lookup is given. -/
+private theorem existsMapDomain {st : St} {rs : RequestRoots st}
+    {b start mid z a u : St} {n budget l k : Nat} {c target : Cx} {Δ : TyEnv}
+    {raw result Φ Γ τ acc t} {sp pos loc : Span} {body : SBlock}
+    {pat : _root_.Surface.Pattern} {bs rest : List SBinder} {inner key value : Span}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .exists_ bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-5) start bs budget Δ c a acc
+      (.mk pat (.in_ (mapDomain pos inner key value)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (mapDomain pos inner key value)) loc :: rest))
+    (domain : (checkDomain (checkDepth-5) (.in_ (mapDomain pos inner key value))).run a = .ok (t,u)) :
+    DomainIH l (checkDepth-5) k Φ Δ c target a u (.in_ (mapDomain pos inner key value)) t := by
+  apply predicateLiteralDomain false here (by decide) enter suffix translation domain
+  exact mapDomainTree _ _ _ _
 
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
@@ -241,6 +262,8 @@ private theorem duplicateDestination {d m : Nat} {b mid start a u post : St}
     ``LiteralTree.walks, ``nestedDestination,
     ``BodyHistory.RecordingFrame.Walks.bindersAtBy, ``domainApart, ``literalBinders,
     ``quantifiedWant, ``duplicateDestination,
+    ``predicateDestinationAt, ``predicatePlainAt, ``predicateDomainPlain,
+    ``predicateLiteralDomain, ``existsMapDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
