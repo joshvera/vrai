@@ -2963,6 +2963,10 @@ ValueEntry identifies a plain or converted descent by the recorded destination. 
 
 The same induction over BodyExpr.Items now translates every suffix in its actual caller context. ValueEntry.charge removes the recorded charge from the local scan independently of the expression path, keeping their original slack.
 
+## Checkpoint 284
+
+ValueEntry.tupleTerm translates a tuple using the same item and layout induction for both caller modes. The marked branch skips only the current tuple's conversion, and the ordinary branch keeps the caller's previous marker. The pair control supplies only smaller checked visits.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

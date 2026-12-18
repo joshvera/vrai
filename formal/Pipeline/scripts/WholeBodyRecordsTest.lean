@@ -2529,6 +2529,20 @@ example {d n c s x y z dst}
   have eq : k = n := by omega
   exact eq ▸ child
 
+-- Spend one conversion step at the tuple and keep both units of
+-- slack for the children of an annotated pair.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x y s w raw mid result after Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.tuple [x,y]) s) w raw mid result after (n+3) Γ c τ)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.tuple [x,y]) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ term, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.tuple [x,y]) s) = .ok ⟨τ,term⟩ := by
+  refine (ValueEntry.marked hit).tupleTerm (fuel := n+2) here (by omega) scan tuplePrefixScope ?_
+  intro i a e t p m v z σ k f _ eq _ fits sub test
+  exact (go (by omega) sub fits test).1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4184,6 +4198,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
     ``tupleRemaining,
     ``ValueEntry.charge, ``ValueEntry.tupleBudget,
+    ``ValueEntry.tupleTerm,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,

@@ -126,6 +126,51 @@ private theorem scannedItems {mark fee} {ys ws vs ts} {j k : Nat}
 
 /-- The list and layout traversals follow the same checked elements.
 The recursive call receives both budgets, with no equality assumed. -/
+theorem ValueEntry.tupleTerm {mark fee}
+    (entry : ValueEntry c s mark fee)
+    (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after (fuel+fee) Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.tuple xs) s)))
+    (stable : PreservesTuplePrefix rs Γ {c with met := mark} d b xs w fuel)
+    (child : ∀ {i u e t p m v y σ k f}, e ∈ xs → d = i+2 → k < n → k ≤ f →
+      Visit rs i u e t p m v y f Γ {c with met := mark} σ → Scanned (depth-1) (scanCx c) k (.value e) →
+      ∃ x, tr k Φ Γ {c with met := mark} e = .ok ⟨σ,x⟩) :
+    ∃ term, tr n Φ Γ {c with met := mark} (.mk (.tuple xs) s) = .ok ⟨τ,term⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have room := (entry.tupleBudget scan).1
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      obtain ⟨vs,items,ty⟩ := BodyExpr.tupleRun here.body
+      have layout := here.rawLayout
+      rw [ty] at layout
+      obtain ⟨ts,lay,rfl⟩ := BodyExpr.tupleLayout layout
+      have frame : Frame b Γ {c with met := mark} :=
+        ⟨here.frame.unit,here.frame.owner,here.frame.active,here.frame.recording,
+          ⟨here.frame.scope.receiver,here.frame.scope.visible⟩⟩
+      obtain ⟨terms,translated,types⟩ := scannedItems (pre := []) (seen := [])
+        here fits scan entry stable child items (fun _ => frame) rfl rfl rfl
+        (Nat.lt_of_succ_lt_succ room) (Nat.sub_le ..) lay
+      subst ts
+      cases entry with
+      | plain absent =>
+        change ∃ term, tr (n+1) Φ Γ c (.mk (.tuple xs) s) = .ok ⟨_,term⟩
+        rw [tr,absent]
+        simp only [translated]
+        exact ⟨_,rfl⟩
+      | marked hit =>
+        let cx := {c with met := some (c.unit,s.lo,s.hi)}
+        have skip : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+        change trList n Φ Γ cx xs = .ok terms at translated
+        change cx.wantAtRec cx.unit s = _ at hit
+        change ∃ term, tr (n+1) Φ Γ cx (.mk (.tuple xs) s) = .ok ⟨_,term⟩
+        rw [tr,hit]
+        simp only [skip,Bool.false_eq_true,↓reduceIte,translated]
+        exact ⟨_,rfl⟩
+
+/-- Without a new conversion the tuple is ready in the caller context. -/
 theorem scannedTuple
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
@@ -136,26 +181,8 @@ theorem scannedTuple
       Visit rs i u e t p m v y f Γ c σ → Scanned (depth-1) (scanCx c) k (.value e) →
       ∃ x, tr k Φ Γ c e = .ok ⟨σ,x⟩) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    have room := (tupleBudget scan plain).1
-    cases n with
-    | zero => contradiction
-    | succ n =>
-      obtain ⟨vs,items,ty⟩ := BodyExpr.tupleRun here.body
-      have layout := here.rawLayout
-      rw [ty] at layout
-      obtain ⟨ts,lay,rfl⟩ := BodyExpr.tupleLayout layout
-      obtain ⟨terms,translated,types⟩ := scannedItems (mark := c.met) (fee := 0)
-        (pre := []) (seen := []) here fits scan (.plain plain) stable child items
-        (fun _ => here.frame) rfl rfl rfl (Nat.lt_of_succ_lt_succ room)
-        (Nat.sub_le ..) lay
-      subst ts
-      apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      rw [tr,plain]
-      simp only [translated]
-      exact ⟨_,rfl⟩
+  apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+  exact (ValueEntry.plain plain).tupleTerm (n := n) (fuel := fuel) here fits scan stable child
 
 /-- The checked Boolean can be used as a value or through trAt at
 the next higher budget, even under a tuple expectation. -/
