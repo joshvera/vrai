@@ -95,7 +95,8 @@ theorem assignmentAnnotation
     (selected : BodyLimits.roots st = .ok rs)
     (assigned : row.value = some
       (.mk (.block (.mk (before ++ .let_ pat (some te) x loc :: after) tail s)) outer)) :
-    ∃ d b z t, (Check.tyAt d te).run b = .ok (t,z) ∧ b.cur = row.valueUnit ∧
+    ∃ d b z t, (Check.tyAt d te).run b = .ok (t,z) ∧
+      Index.State (Index.extent b) b ∧ b.cur = row.valueUnit ∧
       b.record = true ∧ (b.inMono || b.synthetic) = false ∧
       Pass.BoundFrame z p.declared ∧ Pass.During z st ∧
       ∀ {pos}, VacantType te pos b z → st.resAt.get? (row.valueUnit,pos.lo,pos.hi) = none := by
@@ -120,6 +121,8 @@ theorem assignmentAnnotation
     have trace := BodyStmt.valueSuffixes
       (pre.structLets.trans (run.progressOwner.1.structLets.symm.trans plain)) seq
     obtain ⟨_,_,prior,head,_,more⟩ := StatementSlot.splitAt trace
+    have entry := (Index.Safe.enter (Index.Extent.refl _) visit.indices.1 enter).2.1
+    have valid := (prior.indices (r := .int) entry (Index.Nominal.scalar trivial)).1
     have prefixFacts := prefixOwner prior
     have unit := prefixFacts.1.cur.trans pre.cur
     have active := prefixFacts.1.record.trans (pre.record.trans
@@ -138,7 +141,7 @@ theorem assignmentAnnotation
         (((Pass.step d).letPatternAt _ _ _).progress pattern)
       have exit := (Pass.Safe.leave.progress (b := true) leave).during.trans later
       have rest := post.during.trans ((StatementSlot.during more).trans exit)
-      refine ⟨_,_,_,_,ty,unit,active,off,rest.bounds.trans suffix.bounds,rest.trans visit.later,?_⟩
+      refine ⟨_,_,_,_,ty,valid,unit,active,off,rest.bounds.trans suffix.bounds,rest.trans visit.later,?_⟩
       intro pos site
       have first : VacantHead (.let_ pat (some te) x loc) pos _ _ :=
         site.annotation fun {_} clear h =>
@@ -180,7 +183,7 @@ theorem assignmentBounds (hist : History g m c.st)
       ClearEndpoint {c with key := "", unit := row.valueUnit} r (!inc) hi d (boundStart mid) t := by
   obtain ⟨phase⟩ := phases hist
   obtain ⟨visit⟩ := ConstantRows.committed phase found assigned
-  obtain ⟨depth,b,z,_,run,home,active,off,frame,later,keep⟩ := assignmentAnnotation visit selected assigned
+  obtain ⟨depth,b,z,_,run,_,home,active,off,frame,later,keep⟩ := assignmentAnnotation visit selected assigned
   match depth with
   | 0 => rw [Check.tyAt] at run; contradiction
   | 1 =>

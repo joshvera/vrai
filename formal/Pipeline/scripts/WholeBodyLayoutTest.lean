@@ -318,6 +318,41 @@ private def checkBinderNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked unwritten names across all endpoint binder forms and both path forms"
 
 open _root_.Surface in
+private def checkWriterNames (named : String → Nat → _root_.Surface.TypeExpr)
+    (project : Nat → _root_.Surface.Expr) (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  let low := project 250
+  let high := project 290
+  let range := _root_.Surface.TypeExpr.mk (.range low high true) ⟨249,314⟩
+  let ty := _root_.Surface.TypeExpr.mk (.tuple [named "Int" 242,range]) ⟨241,315⟩
+  let rhs := _root_.Surface.Expr.mk (.tuple [.mk (.int 1) ⟨320,321⟩,.mk (.int 2) ⟨323,324⟩]) ⟨319,325⟩
+  let stmt := _root_.Surface.Stmt.let_ (.mk .wild ⟨238,239⟩) (some ty) rhs ⟨234,326⟩
+  let code := _root_.Surface.Block.mk [stmt] (.mk (.int 2) ⟨328,329⟩) ⟨232,330⟩
+  let item := _root_.Surface.Item.const ⟨⟨"K",219,220⟩,named "Int" 222,
+    some (.mk (.block code) ⟨232,330⟩),⟨213,331⟩⟩
+  let helper := _root_.Surface.Item.fn ⟨false,.fn,⟨"bound",217,222⟩,none,[],named "Int" 226,
+    code,⟨214,330⟩,[]⟩
+  for decl in [item,helper] do
+    let st ← IO.ofExcept ((Check.checkModel (scenario decl) "demo" true) |>.mapError (·.msg))
+    let .ok _ := BodyLimits.roots st | throw <| IO.userError "annotation failed root selection"
+    let key := (Check.boundId st (low,0,false)).key
+    let some (writer,0,false) := st.boundExprs.get? key | throw <| IO.userError "no stored annotation"
+    unless key == (Check.boundId st (high,0,false)).key && writer.sp == low.sp do
+      throw <| IO.userError "equal annotation bounds did not keep the lower occurrence"
+    let scan (state : Check.St) := BodyLimits.boundVisit
+      (endpoint {BodyLimits.stateScope state 1 with key := "reader"} key 0) 100 writer
+    for atPos in [250,290] do
+      unless (st.resAt.get? (0,atPos,atPos+4)).isNone do throw <| IO.userError "inferred Some wrote a name"
+      let some (.fn "shift") := st.resAt.get? (0,atPos+12,atPos+17)
+        | throw <| IO.userError "missing sibling signature"
+    let .ok () := scan st | throw <| IO.userError s!"annotation failed: {repr (scan st)}"
+    let stale := {st with resAt := st.resAt.insert (0,290,294) (.fn "absent")}
+    let .ok () := scan stale | throw <| IO.userError "reader inherited the second occurrence"
+    let both := {stale with resAt := stale.resAt.insert (0,250,254) (.fn "absent")}
+    let .error ⟨.missingRecord,0,"",⟨250,254⟩,"absent"⟩ := scan both
+      | throw <| IO.userError s!"missed stale first-writer name: {repr (scan both)}"
+  IO.println "Checked shared endpoint names in nested callable and constant annotations"
+
+open _root_.Surface in
 private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     (named : String → Nat → _root_.Surface.TypeExpr)
     (scenario : _root_.Surface.Item → Graph) : IO Unit := do
@@ -327,6 +362,7 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
     let pair := _root_.Surface.Expr.mk (.tuple [call "Some" i,call "shift" (i+12)]) ⟨i-1,i+22⟩
     .mk (.component pair 1 ⟨i+23,i+24⟩) ⟨i-1,i+24⟩
   checkBinderNames pathAt named project scenario
+  checkWriterNames named project scenario
   let getter : _root_.Surface.FnItem := ⟨false,.fn,⟨"extra",148,153⟩,
     some ⟨.move,154,158⟩,[],named "Int" 159,.mk [] (project 165) ⟨163,190⟩,⟨147,190⟩,[]⟩
   let cell := _root_.Surface.Item.struct ⟨⟨"Cell",116,120⟩,[],
@@ -2744,6 +2780,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ProbeInput.inputs, ``NameInput.enabled, ``NameInput.stepsTo, ``NameSource.call,
     ``NameInput.quantified, ``NameBoundary.weaken, ``PathVisit.Edge.nameBoundary,
     ``NameInput.binder, ``NameSource.turn, ``ChildPath.endpointNames, ``ChildPath.boundNames,
+    ``NameOperand.step, ``ChildPath.endpointVisit, ``WriterNames.child,
+    ``NamedDispatch.ClearEndpoint.names, ``DispatchSite.compound, ``WriterNames.excludes,
+    ``ChildPath.writerBoundary, ``NamedDispatch.ClearEndpoint.protectedAt, ``RangeProtection.ofChecked,
+    ``callableProtection, ``assignmentProtection,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

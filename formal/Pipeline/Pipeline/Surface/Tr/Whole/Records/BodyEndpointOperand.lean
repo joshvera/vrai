@@ -70,7 +70,7 @@ def NameOperand (kind : ExprKind) : Prop :=
   ValueOperands.Form kind ∨ (∃ l r, kind = .binary .in_ l r) ∨
     ∃ lit : CollectionLiteral, kind = lit.kind
 
-private theorem operandStep {kind}
+theorem NameOperand.step {kind}
     (form : NameOperand kind)
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf)
     (lt : j < i) (gap : Frontier err j leaf) :
@@ -104,7 +104,7 @@ theorem ChildPath.operandVisits {fuel}
     by_cases lt : j < i
     · obtain ⟨kind,atSite⟩ := e
       by_cases form : NameOperand kind
-      · obtain ⟨_,_,_,less,visit,rest⟩ := operandStep form path lt gap
+      · obtain ⟨_,_,_,less,visit,rest⟩ := NameOperand.step form path lt gap
         rcases ih _ less rest with done | ⟨k,f,x,le,low,stop,lift,tail⟩
         · exact .inl (done.child visit)
         exact .inr ⟨k,f,x,Nat.le_trans le (Nat.le_of_lt less),low,stop,

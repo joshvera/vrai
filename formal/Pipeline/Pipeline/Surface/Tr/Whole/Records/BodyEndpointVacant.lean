@@ -160,12 +160,13 @@ theorem annotationVisit
     (selected : roots c.st = .ok rs)
     (body : f.body = .mk (before ++ .let_ pat (some te) x loc :: after) tail s) :
     ∃ b a ty, (Check.tyAt (if act then checkDepth-2 else checkDepth-1) te).run b = .ok (ty,a) ∧
-      ProbeScope c b ∧ b.cur = c.unit ∧ Pass.During a c.st ∧
+      Index.State (Index.extent b) b ∧ ProbeScope c b ∧ b.cur = c.unit ∧ Pass.During a c.st ∧
       ∀ {pos}, VacantType te pos b a → BodyLimits.resolved c pos = none := by
   obtain ⟨_,_,_,_,loop,entry,result,loc,tables,base,_,frame⟩ := interval evidence selected body
   obtain ⟨b,t,pre,head,actual,more⟩ := StatementSlot.splitAt loop
   have scope := (base.scope selected).move (prefixOwner pre).1 (prefixOwner pre).2
-  have home := (pre.indices entry result).2.2.trans loc
+  obtain ⟨valid,_,unit⟩ := pre.indices entry result
+  have home := unit.trans loc
   have later := (StatementSlot.during more).trans tables
   have keep := fun {pos} (site : VacantHead _ pos b t) => frame ((site.suffix more).prefix pre)
   cases head with
@@ -175,7 +176,7 @@ theorem annotationVisit
     cases ret
     have e := ((Pass.step _).exprAt _ _).progress (b := true) expr
     have p := ((Pass.step _).letPatternAt _ _ _).progress (b := true) pattern
-    refine ⟨_,_,_,ty,scope,home,(e.trans p).during.trans later,fun site => keep (site.annotation ?_)⟩
+    refine ⟨_,_,_,ty,valid,scope,home,(e.trans p).during.trans later,fun site => keep (site.annotation ?_)⟩
     intro k clear h
     exact ((Slots.step _).letPatternAt _ _ _
       ((Slots.step _).exprAt _ _ clear h expr).1 pattern).1
@@ -184,7 +185,7 @@ theorem annotationVisit
     rw [Option.mapM_some,← bind_pure_comp] at read
     obtain ⟨_,_,ty,ret⟩ := bindRun read
     cases ret
-    exact ⟨_,_,_,ty,scope,home,(actionAfter actual orig).trans later,
+    exact ⟨_,_,_,ty,valid,scope,home,(actionAfter actual orig).trans later,
       fun site => keep (site.annotation (fun clear h => actionRest actual orig clear h))⟩
 
 /-- An endpoint can use its enclosing specialization or the ordinary
@@ -326,7 +327,7 @@ theorem annotationBounds {outer}
       (Check.boundConstAt (d+1) hi (!inc)).run mid = .ok (r,z) ∧
       ClearEndpoint c l false lo d (boundStart b) lowExit ∧
       ClearEndpoint c r (!inc) hi d (boundStart mid) highExit := by
-  obtain ⟨b,z,ty,run,scope,home,later,frame⟩ := annotationVisit evidence selected body
+  obtain ⟨b,z,ty,run,_,scope,home,later,frame⟩ := annotationVisit evidence selected body
   let depth := if act then checkDepth-4 else checkDepth-3
   have depthEq : (if act then checkDepth-2 else checkDepth-1) = depth + 2 := by
     cases act <;> rfl
