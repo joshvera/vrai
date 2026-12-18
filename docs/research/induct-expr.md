@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 526
+# F0019 expression induction, #440 checkpoint 527
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 527, recordFields, struct layout and field budget
+
+BodyUse.writtenLayout retains the struct declaration through the field loop
+and any spread. It recovers the tuple layout, unique field names and exact
+field scan at the expression budget. The gate verifies 1,503 expression
+reports. Twelve obligations remain.
 
 ### Checkpoint 526, recordFields, derive the explicit child translations
 

@@ -959,6 +959,52 @@ theorem BodyUse.braceConstruction {base}
   | succ j =>
     exact ⟨j,id,rfl,owner,by rw [Cx.checkTy,slot]; rfl,(BodyRecords.structChecks run).1⟩
 
+/-- The checker can allocate a fresh struct before the first
+initializer. Keep that row through all fields and the possible
+spread, then recover the payload layouts at the final table. -/
+theorem BodyUse.writtenLayout {base fs}
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs base) sp) w raw mid result z n Φ Γ c τ)
+    (ty : raw.ty = .def_ id) (read : c.checkTy sp = .ok (.def_ id))
+    (plain : c.wantAtRec c.unit sp = none)
+    (decl : a.types[id]!.kind = .struct fs)
+    (rows : BodyRecords.RowChecks d fs a gs m)
+    (finish : BodyRecords.RowFinish d id fs gs m base mid)
+    (trace : ScanTrace rs c) :
+    ∃ name ts, τ = Front.tupTy ts ∧ Families.Records.Layout c sp id name fs ts ∧
+      (fs.map (·.name)).Nodup ∧ ∃ depth k, n = k+2 ∧ BodyRecords.RecordScan depth k c fs gs base := by
+  have allocated : ∃ name, a.types[id]? = some ⟨name,.struct fs⟩ := by
+    rw [getElem!_def] at decl
+    cases hit : a.types[id]? with
+    | none => rw [hit] at decl; contradiction
+    | some item =>
+      obtain ⟨name,kind⟩ := item
+      rw [hit] at decl
+      cases decl
+      exact ⟨_,rfl⟩
+  obtain ⟨name,row⟩ := allocated
+  have after := here.path.afterExit here.selected here.finish.body
+  rw [← here.finalState] at after
+  have tables := rows.tables.trans (finish.tables.trans after.toTables)
+  have kept := (tables.rows id (Array.getElem?_eq_some_iff.mp row).1).trans row
+  have visible : c.st.opaqueTys.contains id = false := by
+    rw [here.finalState,here.path.noOpaque]; rfl
+  have layout : Front.lay c.st Front.layDepth (.def_ id) = some τ := by
+    rw [here.finalState,← ty]
+    exact (here.finish.layout st Front.layDepth).symm.trans here.layout
+  obtain ⟨ts,rfl,mapped⟩ := recordTuple visible kept layout
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨h⟩ := checkedHistory checked
+  have published := BodyRecords.checkedPublications h
+  rw [← here.finalState] at published
+  have shape : Families.Records.Layout c sp id name fs ts :=
+    ⟨plain,read,by rw [Cx.lay,layout]; rfl,kept,mapped⟩
+  obtain ⟨depth,seen⟩ := trace.composite here.path (by intro lit; cases lit)
+  have scan := VisitScan.canonical.mpr seen
+  have normal : BodyStmt.scanCx c = BodyRecords.ValueScan.scanCx c := by
+    simp [BodyStmt.scanCx,BodyStmt.caller,BodyRecords.ValueScan.scanCx,here.path.unmet]
+  rw [normal] at scan
+  exact ⟨name,ts,rfl,shape,(published.record kept).names,depth,BodyRecords.structBudget shape scan⟩
+
 end NamedRow
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
