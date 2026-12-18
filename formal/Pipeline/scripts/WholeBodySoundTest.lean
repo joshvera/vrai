@@ -420,6 +420,34 @@ destination takes two steps, then the conversion and receiver one each. -/
     | _,_ => throw <| IO.userError s!"wrong chain result {repr op}"
   IO.println "Checked logical and arithmetic chains at the nested fuel boundary"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for reverse in [false,true] do
+    for bits in [false,true] do
+      let elt : SExpr := .mk (.int 3) ⟨168,169⟩
+      let seed : SExpr := .mk (if bits then .bitVec "3i8" else .set [elt]) ⟨167,170⟩
+      let other : SExpr := .mk (if bits then .int 3 else .set []) ⟨172,174⟩
+      let (l,r) := if reverse then (other,seed) else (seed,other)
+      for op in [_root_.Surface.BinaryOp.eq,.ne] do
+        let e : SExpr := .mk (.binary op l r) ⟨166,175⟩
+        let .ok (_,st) := (Check.exprAt 32 e none).run start
+          | throw <| IO.userError s!"equality check failed for bits {bits}, reverse {reverse}"
+        let c := Cx.forCall st 0 "test" "test"
+        let ty : Check.Ty := if bits then .bv true 8 else .set .int
+        unless c.tyAtRec 0 other.sp == some ty do
+          throw <| IO.userError "contextual operand lost its sibling type"
+        let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+        let .ok () := BodyLimits.Failure.visit 1000 a 8 (.value e)
+          | throw <| IO.userError "equality scan failed"
+        let .ok ⟨.bool,term⟩ := tr 8 .empty (fun _ => none) c e
+          | throw <| IO.userError "equality failed to translate"
+        let .ok (.bool result) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.e
+          | throw <| IO.userError "equality failed to evaluate"
+        unless result == (bits == (op == .eq)) do
+          throw <| IO.userError "wrong equality result"
+  IO.println "Checked equality in both operand orders on sets and fixed-width integers"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -442,6 +470,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.rhsIndex,
   ``BodyStmt.Binary.operands, ``BodyStmt.Binary.number, ``BodyStmt.Binary.numericTerms, ``BodyStmt.Binary.rhsPair,
   ``BodyStmt.Binary.logicalChain, ``BodyStmt.Binary.arithmeticChain, ``BodyStmt.Binary.rhsChain,
+  ``BodyStmt.Binary.siblings, ``BodyStmt.Binary.innerRead, ``BodyStmt.Binary.siblingTerms, ``BodyStmt.Binary.rhsEquality,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

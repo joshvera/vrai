@@ -575,6 +575,12 @@ checked left child. Intermediate branches still require absence of a
 conversion and, for arithmetic, absence of a bit-vector override.
 The gate checks all seven operators at six and seven fuel and evaluates
 the translated terms, including left-associated division and implication.
+`Binary.rhsEquality` uses `pairAt` in both inference orders. For a
+left-first check `Binary.innerRead` uses the actual `exprInnerAt`
+recording on the right. `Binary.dispatch` uses the surviving reads to
+select the same fixed-width or ordinary left operand as the scanner.
+The gate evaluates `==` and `!=` for a typed and an untyped integer,
+then an empty and a nonempty set, in both orders.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded
