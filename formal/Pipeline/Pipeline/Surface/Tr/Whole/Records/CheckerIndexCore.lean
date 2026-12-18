@@ -163,7 +163,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       exact .first start.input start.flags run checked old rfl write
         ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
         trail.occupied trail.types frame.resolutions (by rw [start.constants]; exact .refl)
-        (CallTrail.ofFrame frame.toEffect.calls)
+        ⟨CallTrail.ofFrame frame.toEffect.calls,by rw [(frame.tables rfl).globals]; exact .refl⟩
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write

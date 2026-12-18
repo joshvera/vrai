@@ -12,16 +12,54 @@ open BodyHistory (bindRun)
 variable {s t z : St} {keys more : List Key} {k : String} {id i : Nat}
   {cs : List Ctor} {row : Check.TypeDef}
 
+abbrev CtorTable := Std.HashMap String (List (Nat × Nat))
+
+/-- A global name can acquire additional owners. Keep all earlier
+owner/index pairs without assuming the final name is unambiguous. -/
+def Published (a b : CtorTable) : Prop :=
+  ∀ k, a.getD k [] ⊆ b.getD k []
+
+namespace Published
+variable {a b c : CtorTable}
+
+theorem refl : Published a a := fun _ => List.Subset.refl _
+
+theorem trans (x : Published a b) (y : Published b c) : Published a c :=
+  fun k => List.Subset.trans (x k) (y k)
+
+theorem insert {k row} : Published a (a.insert k (a.getD k [] ++ [row])) := by
+  intro q pair hit
+  rw [Std.HashMap.getD_insert]
+  split
+  · rename_i eq
+    cases eq_of_beq eq
+    exact List.mem_append_left _ hit
+  exact hit
+
+theorem singleton (trail : Published a b) (hit : a.get? k = some [(id,i)]) :
+    (id,i) ∈ b.getD k [] := by
+  apply trail k
+  rw [Std.HashMap.getD_eq_getD_getElem?,← Std.HashMap.get?_eq_getElem?,hit]
+  exact List.mem_cons_self
+end Published
+
 structure Ready (s : St) (keys : List Key) : Prop where
   names : ∀ k id, s.names.get? k = some (.def_ id) →
     (s.types[id]?).map Check.TypeDef.name = some k
-  single : ∀ k id i, s.ctors.get? k = some [(id,i)] →
+  published : ∀ k id i, (id,i) ∈ s.ctors.getD k [] →
     ∃ name cs, s.types[id]? = some ⟨name,.variant cs⟩ ∧ i < cs.length ∧ .typeName name ∉ keys
+
+/-- A later declaration can make an unqualified name ambiguous. It
+does not invalidate an index resolved before the second publication. -/
+theorem Ready.single (h : Ready s keys) (k : String) (id i : Nat)
+    (hit : s.ctors.get? k = some [(id,i)]) :
+    ∃ name cs, s.types[id]? = some ⟨name,.variant cs⟩ ∧ i < cs.length ∧ .typeName name ∉ keys := by
+  exact h.published k id i (Published.refl.singleton hit)
 
 theorem Ready.less (h : Ready s keys) (sub : more ⊆ keys) : Ready s more := by
   refine ⟨h.names,?_⟩
   intro k id i hit
-  obtain ⟨x,cs,slot,lt,out⟩ := h.single _ _ _ hit
+  obtain ⟨x,cs,slot,lt,out⟩ := h.published _ _ _ hit
   exact ⟨x,cs,slot,lt,fun p => out (sub p)⟩
 
 theorem Tables.slot (later : Tables s t) (slot : s.types[id]? = some row) :
@@ -36,15 +74,15 @@ theorem Ready.later (h : Ready s keys) (later : Tables s t) : Ready t keys := by
     exact Option.map_eq_some_iff.mpr ⟨r,later.slot slot,eq⟩
   · intro k id i hit
     rw [later.globals] at hit
-    obtain ⟨x,cs,slot,lt,out⟩ := h.single _ _ _ hit
+    obtain ⟨x,cs,slot,lt,out⟩ := h.published _ _ _ hit
     exact ⟨x,cs,later.slot slot,lt,out⟩
 
 /-- The new entries are all for this owner and below the length of
 its partial list. The earlier type rows have not been overwritten. -/
 private structure Building (s t : St) (id n : Nat) : Prop where
   tables : Tables s {t with ctors := s.ctors}
-  single : ∀ k j i, t.ctors.get? k = some [(j,i)] →
-    s.ctors.get? k = some [(j,i)] ∨ j = id ∧ i < n
+  published : ∀ k j i, (j,i) ∈ t.ctors.getD k [] →
+    (j,i) ∈ s.ctors.getD k [] ∨ j = id ∧ i < n
 
 private theorem Building.start (later : Tables s t) : Building s t id 0 := by
   refine ⟨later.trans (.same rfl rfl rfl later.globals.symm rfl rfl rfl),?_⟩
@@ -57,14 +95,19 @@ private theorem Building.push {n : Nat} (h : Building s t id n)
   refine ⟨h.tables.trans ⟨later.units,later.names,later.generic,rfl,later.size,
     later.rows,later.origin,later.cache⟩,?_⟩
   intro q j i hit
-  simp only [Std.HashMap.get?_insert] at hit
+  rw [Std.HashMap.getD_insert] at hit
+  have old (prev : (j,i) ∈ z.ctors.getD q []) :
+      (j,i) ∈ s.ctors.getD q [] ∨ j = id ∧ i < n+1 := by
+    rw [later.globals] at prev
+    exact (h.published _ _ _ prev).imp_right fun a => ⟨a.1,Nat.lt_succ_of_lt a.2⟩
   split at hit
-  · right
-    have last := congrArg List.getLast? (Option.some.inj hit)
-    simp at last
-    exact ⟨last.1.symm,by omega⟩
-  · rw [later.globals] at hit
-    exact (h.single _ _ _ hit).imp_right fun a => ⟨a.1,Nat.lt_succ_of_lt a.2⟩
+  · rename_i eq
+    cases eq_of_beq eq
+    rcases List.mem_append.mp hit with prev | last
+    · exact old prev
+    cases List.mem_singleton.mp last
+    exact .inr ⟨rfl,Nat.lt_succ_self _⟩
+  exact old hit
 
 private theorem Building.finish {kind : Check.DefKind} {n : Nat}
     (h : Building s t id n) (pre : Ready s (.typeName k :: keys))
@@ -84,8 +127,8 @@ private theorem Building.finish {kind : Check.DefKind} {n : Nat}
     · exact own
   · intro key j i hit
     simp only [Array.getElem?_modify]
-    rcases h.single key j i hit with old | ⟨rfl,lt⟩
-    · obtain ⟨x,cs,pos,room,out⟩ := pre.single _ _ _ old
+    rcases h.published key j i hit with old | ⟨rfl,lt⟩
+    · obtain ⟨x,cs,pos,room,out⟩ := pre.published _ _ _ old
       have ne : id ≠ j := by
         rintro rfl
         rw [slot] at pos
@@ -180,7 +223,7 @@ theorem defineRegistry (run : Check.defineTypes.run s = .ok ((),t))
   let un := b.units[i]!
   have init : Ready start (un.file.items.flatMap (itemKeys un.pre) ++ rest) := by
     rw [← hu] at pre
-    have p : Ready start (ownerKeys b.units i ++ rest) := ⟨pre.names,pre.single⟩
+    have p : Ready start (ownerKeys b.units i ++ rest) := ⟨pre.names,pre.published⟩
     exact p
   obtain ⟨_,_,read,inside⟩ := bindRun inside
   cases read
@@ -189,7 +232,7 @@ theorem defineRegistry (run : Check.defineTypes.run s = .ok ((),t))
   have dist : (un.file.items.flatMap (itemKeys un.pre) ++ rest).Nodup := by
     rw [← hu] at unique; exact unique
   suffices Ready endState rest ∧ endState.units = b.units ∧ endState.cur = i from
-    ⟨rfl,⟨this.1.names,this.1.single⟩,this.2.1,rfl⟩
+    ⟨rfl,⟨this.1.names,this.1.published⟩,this.2.1,rfl⟩
   refine along (itemKeys un.pre) items init dist ?_
   intro item u v r tail units cur hu nd run
   have key : un.pre = u.units[u.cur]!.pre := by rw [units,cur]

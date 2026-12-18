@@ -1222,7 +1222,7 @@ theorem endpointBeforeRegistration {s t : Check.St} {n key owner f bound e u adj
   obtain ⟨depth,original,_,entry,v,z,post,_,_,ok,early,slots,types,res,_,_,_,_,expr,rfl,_,_,_,_,miss,_⟩ :=
     firstExit writer
   exact ⟨a,order,by rw [← names]; exact writer,trail,calls,depth,original,entry,v,z,ok,expr,
-    miss,⟨slots,types,res⟩,fun log => (early.frame log).trans calls⟩
+    miss,⟨slots,types,res⟩,fun log => (early.1.frame log).trans calls⟩
 
 open _root_.Surface BodyHistory BodyHistory.Pass in
 /-- Selection after both drains supplies the separation needed at the
@@ -1252,7 +1252,7 @@ theorem endpointOrdinaryHeader {g m st rs s t key e u adj js}
   have last := headerCalls p suffix d
   obtain ⟨depth,original,_,entry,v,z,post,_,_,ok,early,slots,types,res,_,_,_,_,expr,rfl,_,_,_,_,miss,_⟩ :=
     firstExit writer
-  have before := early.frame log
+  have before := early.1.frame log
   exact ⟨a,name,row,writer,absent,last.read (unique d).order sig,trail,calls.trans last,
     depth,original,entry,v,z,ok,expr,miss,⟨slots,types,res⟩,before,before.trans (calls.trans last)⟩
 
@@ -1321,6 +1321,54 @@ theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
     cases eq
     obtain ⟨recv,args⟩ := probe.inputs .method
     exact ⟨(recv rfl).checked,(args (.head _)).checked,target.checked⟩
+
+open _root_.Surface in
+#eval show IO Unit from do
+  let named (n : String) (i : Nat) : Ident := ⟨n,i,i+n.length⟩
+  let variant (name : String) (i : Nat) : _root_.Surface.Item :=
+    let int := named "Int" (i+12)
+    .type ⟨named name i,[],.variant [
+      ⟨named "Pack" (i+6),.positional [.mk (.path ⟨[int],int.span⟩ []) int.span],⟨i+6,i+16⟩⟩],
+      ⟨i,i+17⟩⟩
+  let pack := named "Pack" 44
+  let ref := Expr.mk (.path ⟨[pack],pack.span⟩) pack.span
+  let call := Expr.mk (.call ref [.mk none (.mk (.int 1) ⟨49,50⟩)]) ⟨44,51⟩
+  let bind := _root_.Surface.Stmt.let_ (.mk .wild ⟨40,41⟩) none call ⟨36,52⟩
+  let hi := Expr.mk (.block (.mk [bind] (.mk (.int 2) ⟨53,54⟩) ⟨34,56⟩)) ⟨34,56⟩
+  let range := TypeExpr.mk (.range (.mk (.int 0) ⟨30,31⟩) hi true) ⟨30,56⟩
+  let object := _root_.Surface.Item.struct ⟨named "S" 23,[],[⟨named "x" 27,range,⟨27,56⟩⟩],[],⟨22,58⟩⟩
+  let define (items : List _root_.Surface.Item) := do
+    let st : Check.St :=
+      { units := #[{ (default : Check.SrcUnit) with file := ⟨items⟩ }], model := default, record := true }
+    let (_,declared) ← Check.declareTypes.run st
+    Check.defineTypes.run declared
+  let first := variant "Left" 0
+  let last := variant "Right" 60
+  let (_,st) ← IO.ofExcept ((define [first,object,last]).mapError (·.msg))
+  let some (.ctor (.def_ 0) 0) := st.resAt.get? (0,44,48)
+    | throw <| IO.userError "endpoint lost its earlier Pack resolution"
+  let some [(0,0),(2,0)] := st.ctors.get? "Pack"
+    | throw <| IO.userError "expected two owners of Pack after the endpoint"
+  let some ⟨"Left",.variant [⟨"Pack",[⟨"0",.int⟩]⟩]⟩ := st.types[0]?
+    | throw <| IO.userError "later declaration changed the earlier payload"
+  let .error err := define [first,last,object]
+    | throw <| IO.userError "ambiguous Pack resolved without an expected type"
+  unless err.span.lo == 44 && err.span.hi == 48 && err.msg == "Pack is a constructor of several types" do
+    throw <| IO.userError s!"wrong ambiguous constructor diagnostic {err.msg}"
+  IO.println "Checked endpoint constructor registration before and after name ambiguity"
+
+open _root_.Surface in
+/-- The checker exit precedes the second declaration. The later global
+lookup need not be a singleton for the original constructor to exist. -/
+theorem endpointEarlierConstructor {c key d b z v e g m rs name id i id' j}
+    (run : EndpointRun c key e d b z v)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (early : z.ctors.get? name = some [(id,i)])
+    (late : (id',j) ∈ c.st.ctors.getD name []) :
+    (∃ row, (BodyLimits.ctors c (.def_ id))[i]? = some row) ∧
+      (∃ row, (BodyLimits.ctors c (.def_ id'))[j]? = some row) := by
+  exact ⟨publishedConstructor hc selected (run.published.singleton early),
+    publishedConstructor hc selected late⟩
 
 open _root_.Surface NamedDispatch in
 /-- Both ends of one annotation, including the later action probe.
@@ -1685,7 +1733,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ValueRun.methodName, ``NamedDispatch.boundVisit, ``NamedDispatch.Vacant.lower,
     ``NamedDispatch.Vacant.upper, ``NamedDispatch.VacantType.annotation, ``NamedDispatch.annotationVisit,
     ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
-    ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers]
+    ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
+    ``BodyHistory.Pass.Published.refl, ``BodyHistory.Pass.Published.trans,
+    ``BodyHistory.Pass.Published.insert, ``BodyHistory.Pass.Published.singleton,
+    ``BodyHistory.Pass.Ready.single, ``publishedConstructor, ``endpointEarlierConstructor]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

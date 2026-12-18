@@ -27,17 +27,20 @@ structure EndpointRegion (c : ScanCx) (cut : Check.St) (b z : St) : Prop where
   later : TypeTrail z c.st
   calls : Pass.CallFrame z cut
   input : BodyHistory.Stable b c.st
+  published : Pass.Published b.ctors c.st.ctors
 
 theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v)
     (later : Pass.CallFrame z cut) :
     EndpointRegion c cut b z := by
-  refine ⟨run.valid,run.active,run.unit,?_,?_,run.constants,⟨run.slots,run.types,run.resolutions⟩,later,run.input⟩
+  refine ⟨run.valid,run.active,run.unit,?_,?_,run.constants,⟨run.slots,run.types,run.resolutions⟩,later,run.input,?_⟩
   · intro on
     have same := Prod.mk.inj (PathVisit.exprOwner run.checked)
     exact same.1.symm.trans (run.owned (same.2.trans on))
-  intro off
-  rw [run.entryOwner,off]
-  rfl
+  · intro off
+    rw [run.entryOwner,off]
+    rfl
+  rw [← (run.progress.tables rfl).globals]
+  exact run.published
 
 namespace EndpointRegion
 
@@ -52,7 +55,7 @@ theorem after (r : EndpointRegion c cut b z) (pre : Pass.Progress true b a)
   exact ⟨valid,pre.record.trans r.active,pre.cur.trans r.home,
     fun on => owner.trans (r.owner (mode.symm.trans on)),
     fun off => r.ordinary (mode.symm.trans off),by rw [pre.constants]; exact r.constants,r.later,r.calls,
-    Eq.trans r.input (Eq.symm pre.input)⟩
+    Eq.trans r.input (Eq.symm pre.input),by rw [(pre.tables rfl).globals]; exact r.published⟩
 
 theorem body (r : EndpointRegion c cut b z) (run : ValueRun d b x w z)
     (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) : EndpointRegion c cut b a :=
