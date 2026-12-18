@@ -55,6 +55,67 @@ open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
 open BodyStmt (Suffixes StmtPath)
 variable {xs : List SStmt} {tail : SExpr} {ret : Check.Ty}
 
+/-- Syntactic cases whose checks leave both coercion tables unchanged.
+This makes no assumption about the destinations already recorded. -/
+inductive LiteralCheck : SExpr → Prop where
+  | tree {x} (literal : LiteralTree (fun _ => True) x) : LiteralCheck x
+  | member {l r sp}
+      (probe : LiteralTree (fun _ => True) l ∨ ∃ text pos, l = .mk (.bitVec text) pos)
+      (domain : LiteralTree (fun _ => True) r) :
+      LiteralCheck (.mk (.binary .in_ l r) sp)
+
+theorem LiteralCheck.tables {v : Check.V} (h : LiteralCheck e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z)) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  cases h with
+  | tree literal => exact literal.tables run
+  | member probe domain =>
+    obtain ⟨j,_,_,_,visit⟩ := BodyExpr.traceExpr run
+    have body := visit.body
+    match j with
+    | 0 => rw [Check.exprBodyAt] at body; contradiction
+    | 1 =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [_root_.Surface.Expr.k,Check.binaryAt] at body
+      contradiction
+    | _+2 => exact membershipTables visit probe domain
+
+def LiteralLet : SStmt → Prop
+  | .let_ _ none rhs _ => LiteralCheck rhs
+  | _ => False
+
+private theorem bindingTables (writes : List BodyBindings.Write) (s : St) :
+    (writes.foldl BodyBindings.push s).wantAt = s.wantAt ∧
+      (writes.foldl BodyBindings.push s).monoWant = s.monoWant := by
+  induction writes generalizing s with
+  | nil => exact ⟨rfl,rfl⟩
+  | cons w _ ih => exact ih (BodyBindings.push s w)
+
+/-- In a value suffix the checker pushes the pattern's actual writes
+after each unannotated RHS. They change scopes only, even on shadowing. -/
+theorem literalSuffixTables {v : Check.V}
+    (trace : Suffixes d ret tail z false (some v) b xs)
+    (lets : ∀ stmt ∈ xs, LiteralLet stmt) (last : LiteralCheck tail) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  induction xs generalizing b with
+  | nil =>
+    cases trace with
+    | value run => exact last.tables run
+  | cons stmt rest ih =>
+    have first := lets stmt List.mem_cons_self
+    cases trace with
+    | cons _ hd more =>
+      obtain ⟨ordinary,mono⟩ := ih more (fun x hx => lets x (List.mem_cons_of_mem _ hx))
+      rw [ordinary,mono]
+      cases hd with
+      | @value _ _ ann _ _ _ _ _ _ read rhs _ post _ =>
+        cases ann with
+        | some => contradiction
+        | none =>
+          cases read
+          rw [post,(bindingTables _ _).1,(bindingTables _ _).2]
+          exact LiteralCheck.tables first rhs
+
 /-- Protect a particular expression write through the actual
 statement suffix, including pattern bindings and the tail. -/
 private structure SuffixWrite (act : Bool) (ret : Check.Ty) (d : Nat) (b : St) (xs : List SStmt)

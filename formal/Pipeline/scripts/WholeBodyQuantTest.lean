@@ -701,6 +701,31 @@ theorem computedUpperGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
     fun h => False.elim (h.elim shallow fun missing => missing lhs),
     fun h => False.elim (h.elim shallow fun missing => missing lower),upper range⟩
 
+/-- From the real value loop, carry a missing destination across a
+collection binding, its pattern writes, and a fixed-width membership
+return. The lookup can be at any span, including a reused span. -/
+theorem literalLetAbsence {b z : Check.St} {d : Nat} {v : Check.V}
+    {p : _root_.Surface.Pattern} {value : SExpr} {s sp left right item pos : Span}
+    {c : Cx} {i : Int} (plain : b.structLets = false)
+    (tree : LiteralTree (fun _ => True) value)
+    (run : (BodyStmt.values d (some .bool) [.let_ p none value s]
+      (.mk (.binary .in_ (.mk (.bitVec "1u8") left)
+        (.mk (.set [.mk (.int i) item]) right)) sp)).run b = .ok (v,z))
+    (clear : ({ c with st := b } : Cx).wantAtRec c.unit pos = none) :
+    ({ c with st := z } : Cx).wantAtRec c.unit pos = none := by
+  have domain : LiteralTree (fun _ => True) (.mk (.set [.mk (.int i) item]) right) := by
+    refine .set trivial ?_
+    intro x mem
+    obtain rfl := List.mem_singleton.mp mem
+    exact .atom .integer trivial
+  obtain ⟨ordinary,mono⟩ := literalSuffixTables (BodyStmt.valueSuffixes plain run)
+    (by
+      intro stmt mem
+      obtain rfl := List.mem_singleton.mp mem
+      exact LiteralCheck.tree tree)
+    (.member (.inr ⟨_,_,rfl⟩) domain)
+  simpa only [Cx.wantAtRec,ordinary,mono] using clear
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2132,6 +2157,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``LiteralCheck.tables, ``literalSuffixTables, ``literalLetAbsence,
     ``RangeVisit.order, ``computedUpperGuard,
     ``ProbeOrder.literalArgument, ``literalSetGuardReady,
     ``LiteralTree.bitInputs, ``setGuardReady,

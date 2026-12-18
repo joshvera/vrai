@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 60, unannotated value suffixes
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `literalSuffixTables` by induction over the successful
+`BodyStmt.Suffixes` run. Each unannotated let checks a literal tree or
+literal membership and pushes the actual pattern writes. The tail
+can use either form too. Both coercion tables retain their initial
+contents through the entire suffix.
+
+The [lookup control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the value loop with a binding and a fixed-width membership
+return. An absent lookup stays absent at any queried span. Initial
+absence, other statements and checks after the suffix remain open.
+The audits cover 341 local results and four integration results.
+
 ## Checkpoint 59, separate membership child premises
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
