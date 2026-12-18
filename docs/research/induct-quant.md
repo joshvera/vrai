@@ -1,5 +1,30 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 75, shared checker rules
+
+[BodyRecordingPass](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPass.lean)
+recovers model and import support from the resolved input using only
+entry signatures. The projection to models preserves their order.
+`Rules.gaps` cuts the declaration pass at the registration input and
+threads its output into derived declarations, specs and constants.
+`Rules.selected` reconstructs the required source inputs for a charged
+slot. `Rules.typeSlot` consumes the three ordinary registry inputs
+conditional on the checker rules. No proof of those rules is assumed
+as an axiom.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check this conditional signature, recover the resolved model without
+a registered-body input, and distinguish a nested conditional's type
+stamp in another unit from one at the protected address. The audits
+cover 427 local and four integration results.
+
+The full `OrdinaryFrame` and `GuardSite.outside` proofs remain open.
+`Rules.initial`, `register`, `derived`, `specs`, `define`, `named`,
+`blocks` and `lower` require checker induction. The selected guard
+also needs its scope cut and exit support, with a separate ordinary
+fallback argument for generated visits. The deeper `PendingWrite`,
+general child translations and domain inputs are unchanged.
+
 ## Checkpoint 74, dispatch and block boundaries
 
 [BodyRecordingVisit](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingVisit.lean)
