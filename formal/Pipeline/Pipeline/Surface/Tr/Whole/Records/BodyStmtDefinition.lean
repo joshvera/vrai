@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 
 /-! F0019, #440. A constant definition has an ordinary assignment
 visit even when a specialized caller reads the constant. -/
@@ -30,6 +31,31 @@ theorem StmtPath.definitionCaller {rs : BodyLimits.RequestRoots st} {tail step x
     exact ⟨i,block,atJob,(congrArg Cx.key (moveCaller move)).trans key⟩
 
 namespace Paths
+
+/-- The assignment is outside specialization. A clean conversion therefore
+uses a source and destination from the same table, even in a keyed caller. -/
+theorem definitionTarget {g model} {h : History g model st} {phase : Phases h}
+    {rs : BodyLimits.RequestRoots st} {i block key item}
+    (assignment : BodyLayout.ConstantRows.Visit st phase.declared key item e)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some e)
+    (caller : At h i block) (state : c.st = st) (owner : c.key = block.key)
+    (unit : c.unit = item.valueUnit) (site : BodyLimits.site c e.sp = .ok ())
+    (numeric : BodyExpr.NumericRead c e.sp σ) :
+    ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ := by
+  intro dst want
+  obtain ⟨src,slot,layout⟩ := Option.bind_eq_some_iff.mp numeric
+  have read : c.checkTy e.sp = .ok src := by rw [Cx.checkTy,slot]; rfl
+  have sources : BodyRecords.ConversionSources c.st := by
+    rw [state]; exact BodyRecords.checkedSources h
+  have pair : BodyRecords.ConversionPair src dst := by
+    apply (sources.pairOrCrossed site read want).resolve_right
+    rintro ⟨specific,_⟩
+    obtain ⟨job,pos,hit⟩ := Option.bind_eq_some_iff.mp caller.position
+    rw [state,owner,unit] at specific
+    exact specific (assignment.valueLookup selected assigned
+      (BodyLayout.InsideValue.here assignment.run).cost (List.mem_of_getElem? pos) hit)
+  rw [← BodyExpr.compatibleLayout pair.compatible]
+  exact layout
 
 /-- The definition scan uses the path's declared destination and
 the assignment's own source slot. Its at-type budget is one smaller. -/
@@ -77,7 +103,7 @@ integer case excludes a fixed-width read at the assignment site. -/
 inductive DirectDefinition (c : Cx) : SExpr → Ty → Prop where
   | boolean {s flag} (plain : c.wantAtRec c.unit s = none) :
       DirectDefinition c (.mk (.bool flag) s) .bool
-  | integer {s i} (target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some .int)
+  | integer {s i}
       (ordinary : BodyExpr.NumericRead c s .int) :
       DirectDefinition c (.mk (.int i) s) .int
   | negative {s i pos} (plain : c.wantAtRec c.unit s = none)
@@ -89,14 +115,15 @@ inductive DirectDefinition (c : Cx) : SExpr → Ty → Prop where
 
 theorem DirectDefinition.term (direct : DirectDefinition c e σ)
     {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer })
-    (read : c.tyAtRec c.unit e.sp = some src) (pass : expected depth q (n+1) e = .ok ()) :
+    (read : c.tyAtRec c.unit e.sp = some src) (pass : expected depth q (n+1) e = .ok ())
+    (target : BodyExpr.NumericRead c e.sp σ → ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
     ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
   have regular : BodyLimits.Failure.immediate q e = false := by
     rw [same]
     cases direct with
     | boolean | suffixed =>
       simp only [BodyLimits.Failure.immediate,Expr.k]; split <;> first | rfl | contradiction
-    | @integer s i _ ordinary | @negative s i _ _ ordinary =>
+    | @integer s i ordinary | @negative s i _ _ ordinary =>
       simp only [BodyLimits.Failure.immediate,Expr.k,Expr.sp]
       split <;> first | rfl | contradiction | skip
       · rename_i hit _
@@ -116,7 +143,7 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
     · refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read ?_ ?_
       · cases direct with
         | boolean plain | negative plain _ | suffixed plain _ => intro dst hit; exact nomatch plain.symm.trans hit
-        | integer target _ => exact target
+        | integer numeric => exact target numeric
       intro j m enough _ skip
       change n - BodyLimits.Failure.charge c e.sp ≤ j at enough
       obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
@@ -149,7 +176,7 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
         change ∃ a, tr (i+1) .empty Γ inner (.mk (.bitVec raw) s) = .ok ⟨.bv sign width,a⟩
         simp only [tr,off,digits,parsed,pure,Except.pure,Bind.bind,Except.bind]
         exact ⟨_,rfl⟩
-      | @integer s v _ ordinary =>
+      | @integer s v ordinary =>
         let inner := { c with met := m }
         have digits : bvAt inner s = none := by
           unfold BodyExpr.NumericRead at ordinary
@@ -200,12 +227,11 @@ theorem ImmediateDefinition.term (direct : ImmediateDefinition q e σ)
   cases lit <;> simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,
     Expr.k,numeric,Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at valid <;> exact valid
 
-/-- Resolution belongs to the inner path. Both layout reads are at
-the outer expression span, in the unit of the supplying definition. -/
+/-- Resolution belongs to the inner path. The source type is recorded at
+the outer expression span in the unit of the supplying definition. -/
 structure ConstantLink (c : Cx) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop where
   hit : ∃ key, c.resAtRec c.unit p.span = some (.const key)
   source : BodyExpr.NumericRead c s σ
-  target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some σ
 
 theorem pathScan (pass : expected depth q (n+1) (.mk (.path p) s) = .ok ()) :
     BodyLimits.Failure.visit depth q n (.value (.mk (.path p) s)) = .ok () := by
@@ -220,6 +246,7 @@ expression and the name. An inherited marker can only add room. -/
 theorem ConstantLink.term (link : ConstantLink c p s σ)
     (same : q.toCx = scanCx c)
     (pass : expected (depth+1) q (n+1) (.mk (.path p) s) = .ok ())
+    (target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some σ)
     (child : ConstantChild depth c Γ (valueMarker c s mark)
       (n-BodyLimits.Failure.charge c s-2) p s σ) :
     ∃ a, trAt (n+1) .empty Γ { c with met := mark } σ (.mk (.path p) s) = .ok a := by
@@ -229,7 +256,7 @@ theorem ConstantLink.term (link : ConstantLink c p s σ)
   change 1 < n - BodyLimits.Failure.charge c s at room
   obtain ⟨_,read,_⟩ := Option.bind_eq_some_iff.mp link.source
   apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
-  refine visitedValue same seen read link.target ?_
+  refine visitedValue same seen read target ?_
   intro j inner enough marker skip
   change n - BodyLimits.Failure.charge c s ≤ j at enough
   simp only [Expr.sp] at marker skip
@@ -289,10 +316,14 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       (c := own) state owner rfl
     refine definitionDest eq scan read layout ?_
     intro k length pass
+    have site := expectedSite pass
+    rw [eq] at site
+    have target := definitionTarget (σ := σ) (c := scanCx { own with met := c.met })
+      assignment selected assigned caller state owner rfl site
     by_cases bits : ImmediateDefinition (home q key item) value σ
     · exact bits.term pass
     by_cases direct : DirectDefinition own value σ
-    · exact direct.term eq read pass
+    · exact direct.term eq read pass target
     have record : BodyLayout.ValueRecording (home q key item) value := by
       apply assignment.recording selected assigned caller
       · rw [eq]; exact state
@@ -309,7 +340,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     cases depth with
     | zero => exact nomatch pathScan pass
     | succ i =>
-      exact link.term (mark := mark) eq pass
+      exact link.term (mark := mark) eq pass (target link.source)
         (ih i (Nat.lt_succ_self i) (c := base) next owner state)
 
 end Paths

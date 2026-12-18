@@ -5108,6 +5108,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ImmediateDefinition.term,
   ``BodyStmt.Paths.pathScan,
   ``BodyStmt.Paths.ConstantLink.term,
+  ``BodyStmt.Paths.definitionTarget,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
