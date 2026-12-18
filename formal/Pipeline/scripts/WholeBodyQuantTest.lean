@@ -1392,7 +1392,7 @@ theorem drawWrapper {k : Focus} {x one : Ident} {path pat fn pos arg sp}
   exact wantFrame ((pre.trans (Walks.bindName (wantPassive k.key) _ _ _ write)) start).2
 
 /-- Run both observations from the same recursive goals. There is
-no separate premise for callable registration, specs or alias misses. -/
+no separate premise for local types, probes, registration or alias misses. -/
 theorem ordinaryFromBodies (st : Check.St)
     (bounds : ∀ u sp d, d+3 < checkDepth → ∀ j e,
       let k := quiet ⟨u,none,sp,none,none⟩ j
@@ -1400,17 +1400,22 @@ theorem ordinaryFromBodies (st : Check.St)
     (assign : ∀ u sp j e ty,
       let k := quiet ⟨u,none,sp,none,none⟩ j
       Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt (checkDepth-2) e (some ty)))
-    (children : ∀ u sp j key, BlockCalls (BodyExpr.Ordinary.policy u sp)
-      ⟨⟨u,none,sp,none,none⟩,localMode j key⟩ checkDepth)
-    (model : ∀ u sp, Walks (BodyExpr.Ordinary.policy u sp)
-      (quiet ⟨u,none,sp,none,none⟩) (Check.lowerModel false)) :
+    (expr : ∀ u sp j key d, d ≤ checkDepth → ∀ e w,
+      let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w))
+    (temporal : ∀ u sp j e state,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.temporal e state 0 false none))
+    (fairness : ∀ u sp d, d = checkDepth-1 ∨ d = checkDepth → ∀ j e state,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.fairnessInAt d e state 0)) :
     BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
       BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
   apply ordinaryFrames
   intro u sp
   have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
-  exact Rules.ofBodies BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
-    (Blocks.ofChildren BodyExpr.Ordinary.passive values (bounds u sp) (children u sp)) (model u sp)
+  exact Rules.ofChecks BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
+    (expr u sp) (temporal u sp) (fairness u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -2818,6 +2823,65 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified action call and value fallback recordings"
 
 #eval show IO Unit from do
+  let key := "Box<Int>::put"
+  let base := { ctx.st with
+    units := #[default], cur := 0, record := true, within := some "caller"
+    genericStructs := .ofList [("Box",(⟨⟨"Box",60,63⟩,[⟨"T",64,65⟩],[],[],⟨60,68⟩⟩,0))] }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" .int).run base).mapError (·.msg))
+  let arg : SExpr := .mk (.path ⟨[⟨"x",17,18⟩],⟨17,18⟩⟩) ⟨17,18⟩
+  let int := TypeExpr.mk (.path ⟨[⟨"Int",5,8⟩],⟨5,8⟩⟩ []) ⟨5,8⟩
+  let callee : SExpr := .mk (.genericPath ⟨[⟨"Box",0,3⟩],⟨0,3⟩⟩ [int] (some ⟨"put",12,15⟩)) ⟨0,15⟩
+  let probe := Check.actionCallAt 24 (.mk (.call callee [.mk none arg]) ⟨0,19⟩)
+  let .ok (none,miss) := probe.run start
+    | throw (IO.userError "a missing generic action must return none")
+  unless miss.monoDone.contains start.types.size && miss.tyAt.get? (0,17,18) == none &&
+      miss.resAt.get? (0,0,3) == none do
+    throw (IO.userError "a missed action must retain the instance and skip arguments and resolution")
+  let .ok (some call,hit) := probe.run { miss with
+      callables := miss.callables.insert key (.action [.nat] .bool) }
+    | throw (IO.userError "expected a cached instance action")
+  unless call.key == key && hit.types.size == miss.types.size &&
+      hit.wantAt.get? (0,17,18) == some .nat && hit.resAt.get? (0,0,3) == some (.fn key) &&
+      hit.tyAt.get? (0,0,19) == none do
+    throw (IO.userError "a hit must narrow the argument and resolve the base path only")
+  IO.println "Verified generic action probe miss and cached hit"
+
+#eval show IO Unit from do
+  let pat := TypeExpr.mk (.path ⟨[⟨"T",7,8⟩],⟨7,8⟩⟩ []) ⟨7,8⟩
+  let imp : ImplItem := ⟨[⟨"T",0,1⟩],[],none,[],⟨"Box",3,6⟩,[pat],[],⟨0,11⟩⟩
+  let st := { ctx.st with
+    units := #[default,default], cur := 1, inMono := true, within := some "caller"
+    types := #[⟨"Box<Int>",.struct []⟩], typeUnits := #[0], monoDone := []
+    monoOrigin := .ofList [(0,("Box",[.int]))], genericImpls := .ofList [("Box",[(0,imp)])] }
+  if ((Check.ensureMonoAt 1 0).run st).isOk then
+    throw (IO.userError "depth one cannot match the type parameter")
+  let .ok ((),after) := (Check.ensureMonoAt 2 0).run st
+    | throw (IO.userError "an empty implementation can finish at depth two")
+  unless after.monoDone == [0] && after.cur == 1 && after.inMono &&
+      after.within == some "caller" && after.pending.isEmpty do
+    throw (IO.userError "an empty implementation must return to the generated caller without jobs")
+  IO.println "Verified shallow generic registration"
+
+#eval show IO Unit from do
+  let start := { ctx.st with
+    units := #[default], cur := 0, record := true
+    callables := ctx.st.callables.insert "go" (.action [.int] .int) }
+  let op : SExpr := .mk (.path ⟨[⟨"weakly_fair",0,11⟩],⟨0,11⟩⟩) ⟨0,11⟩
+  let action : SExpr := .mk (.path ⟨[⟨"go",12,14⟩],⟨12,14⟩⟩) ⟨12,14⟩
+  let e : SExpr := .mk (.call op [.mk none action]) ⟨0,15⟩
+  let .ok ((),direct) := (Check.fairnessInAt 1 e .int 0).run start
+    | throw (IO.userError "one level must suffice for a direct fairness entry")
+  if ((Check.fairAt 1 e .int 0).run start).isOk then
+    throw (IO.userError "the formula must consume a level before checking the entry")
+  let .ok (.fair,wrapped) := (Check.fairAt 2 e .int 0).run start
+    | throw (IO.userError "two levels must suffice for a fairness formula")
+  for out in [direct,wrapped] do
+    unless out.resAt.get? (0,12,14) == some (.fn "go") && out.tyAt.get? (0,0,15) == none &&
+        out.wantAt.get? (0,0,15) == none do
+      throw (IO.userError "fairness must resolve its action without a value stamp")
+  IO.println "Verified direct and wrapped fairness entry depths"
+
+#eval show IO Unit from do
   let site : Span := ⟨1,9⟩
   let base := { ctx.st with
     units := #[default], record := true, cur := 0, patTy := ∅
@@ -3355,6 +3419,9 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
     ``BodyHistory.RecordingFrame.Walks.expectTy, ``BodyHistory.RecordingFrame.Walks.actionReturn,
     ``BodyHistory.RecordingFrame.Walks.stepAt,
+    ``BodyHistory.RecordingFrame.Walks.focusType, ``BodyHistory.RecordingFrame.BlockCalls.ofExpressions,
+    ``BodyHistory.RecordingFrame.Walks.ensureMonoAt, ``BodyHistory.RecordingFrame.BlockCalls.ofChildren,
+    ``BodyHistory.RecordingFrame.Walks.callArgsAt, ``BodyHistory.RecordingFrame.Walks.actionCallAt,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
@@ -3363,6 +3430,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.BlockCalls.statement, ``BodyHistory.RecordingFrame.BlockCalls.domain,
     ``BodyHistory.RecordingFrame.BlockCalls.binders, ``BodyHistory.RecordingFrame.Blocks.ofCalls,
     ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
+    ``BodyHistory.RecordingFrame.Walks.rangeInput, ``BodyHistory.RecordingFrame.Walks.fairAt,
+    ``BodyHistory.RecordingFrame.Rules.ofChecks,
     ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,

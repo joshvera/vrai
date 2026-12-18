@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingGuards
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingProbes
 
 /-! F0019, #440. Assemble the recording rules with the expression
 lane's type traversal. The only expression calls from type declarations
@@ -13,6 +13,17 @@ open Slots (Address Good quiet)
 open BodyExpr (OrdinaryFrame ordinaryType ordinaryWant)
 
 variable {policy : Policy} {r : Address}
+
+/-- Model settings and declarations evaluate integer bounds with the
+same two outer expression steps. A successful run pays both steps. -/
+theorem Walks.rangeInput (values : ValueRules policy r)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)))
+    (d : Nat) (lt : d+1 < checkDepth) (j e) (src : Good (quiet r j) e) :
+    Walks policy (quiet r j) (Check.exprAt d e (some .int)) := by
+  intro s v z run
+  obtain ⟨i,_,_,rfl,_⟩ := BodyExpr.traceExpr run
+  exact Walks.exprAt values src (bound i (by omega) j e src) run
 
 /-- A generic instantiation may check arguments at the use site, then
 switch to a declaration site. Recur on the remaining type depth in both
@@ -31,13 +42,7 @@ theorem Walks.declarationType (ok : Passive policy) (values : ValueRules policy 
       cases d with
       | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
       | succ d =>
-        apply BodyExpr.Ordinary.endpoint ok
-        match d with
-        | 0 | 1 =>
-          intro s v z run
-          obtain ⟨_,_,_,eq,_⟩ := BodyExpr.traceExpr run
-          omega
-        | d+2 => exact Walks.exprAt values input (bound d (by omega) j e input)
+        exact BodyExpr.Ordinary.endpoint ok (Walks.rangeInput values bound d (by omega) j e input)
     · intro d lt j key args sp input
       cases d with
       | zero => rw [Check.instGenericAt.eq_def]; exact Walks.failure _
@@ -70,8 +75,100 @@ theorem Walks.guardPattern {k : Slots.Focus} (ok : Passive policy)
       exact BodyExpr.Ordinary.typeNamed ok
         (Walks.declarationType ok values bound i (by omega))
 
-/-- The parent need only supply expressions, local types and action
-probes for the current job. Both kinds of pattern are derived. -/
+/-- Local annotations keep the caller's mode for range endpoints and
+written type arguments. Alias targets and instance fields use their
+declaration unit. Recursive expressions consume at least two steps. -/
+theorem Walks.focusType {k : Slots.Focus} (ok : Passive policy) (n : Nat)
+    (expr : ∀ i, i+1 < n → ∀ e, Good k e → Walks policy k (Check.exprAt i e (some .int)))
+    (home : ∀ i, i+1 < n → ∀ u t, Good (quiet k.key u) t →
+      Walks policy (quiet k.key u) (Check.tyAt i t)) :
+    ∀ t, Good k t → Walks policy k (Check.tyAt n t) := by
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro t src
+    have localTy : ∀ i, i < n → ∀ a, Good k a → Walks policy k (Check.tyAt i a) :=
+      fun i lt => ih i lt (fun j h => expr j (by omega)) (fun j h => home j (by omega))
+    cases n with
+    | zero => rw [Check.tyAt.eq_def]; exact Walks.failure _
+    | succ d =>
+      refine BodyExpr.Ordinary.typeStep ok (localTy d (by omega)) ?_ ?_ ?_ ?_ src
+      · intro nm
+        match d with
+        | 0 => rw [Check.namedTypeAt.eq_def]; exact Walks.failure _
+        | 1 =>
+          rw [Check.namedTypeAt.eq_def]
+          dsimp only
+          apply Walks.bind
+          · intro _ _ _ run; cases run; exact .refl _
+          intro _
+          rw [Check.typeNamedAt.eq_def]
+          exact Walks.failure _
+        | i+2 => exact BodyExpr.Ordinary.namedType ok (home i (by omega))
+      · intro key nm
+        cases d with
+        | zero => rw [Check.typeNamedAt.eq_def]; exact Walks.failure _
+        | succ i => exact BodyExpr.Ordinary.typeNamed ok (home i (by omega))
+      · intro e neg good
+        cases d with
+        | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
+        | succ i => exact BodyExpr.Ordinary.endpoint ok (expr i (by omega) e good)
+      · intro key ts pos good
+        cases d with
+        | zero => rw [Check.instGenericAt.eq_def]; exact Walks.failure _
+        | succ i =>
+          apply BodyExpr.Ordinary.generic (localTy i (by omega)) _ good
+          intro tys
+          cases i with
+          | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
+          | succ j => exact BodyExpr.Ordinary.instanceTypes ok (home j (by omega))
+
+/-- All action probes in this job use the same checks as the ordinary
+block traversal. A cache miss checks the instance's fields at home,
+whereas written type arguments use the surrounding job's mode. -/
+theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
+    (values : ValueRules policy k.key)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
+    (expr : ∀ d, d ≤ checkDepth → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
+    (ty : ∀ d, d ≤ checkDepth → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
+    BlockCalls policy k checkDepth := by
+  refine ⟨expr,ty,?_⟩
+  intro d lt e src
+  have home := Walks.declarationType ok values bound
+  cases d with
+  | zero => rw [Check.actionCallAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    apply Walks.actionCallAt ok src.ofExpr (fun a => expr d (by omega) a none)
+    · intro as good ps name sp
+      cases d with
+      | zero => rw [Check.callArgsAt.eq_def]; exact Walks.failure _
+      | succ d => exact Walks.callArgsAt good (expr d (by omega)) ps name sp
+    · intro base ts sp good
+      cases d with
+      | zero => rw [Check.instGenericAt.eq_def]; exact Walks.failure _
+      | succ d =>
+        apply BodyExpr.Ordinary.generic (ty d (by omega)) _ good
+        intro tys
+        cases d with
+        | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
+        | succ d => exact BodyExpr.Ordinary.instanceTypes ok (home d (by omega))
+    · exact Walks.ensureMonoAt ok (fun i _ => home i (by omega))
+
+/-- Local annotation checks and action probes both follow from
+the job's recursive expression checks and the declaration bounds. -/
+theorem BlockCalls.ofExpressions {k : Slots.Focus} (ok : Passive policy)
+    (values : ValueRules policy k.key)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
+    (expr : ∀ d, d ≤ checkDepth → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w)) :
+    BlockCalls policy k checkDepth := by
+  apply BlockCalls.ofChildren ok values bound expr
+  intro n le
+  exact Walks.focusType ok n (fun i _ e => expr i (by omega) e (some .int))
+    (fun i _ => Walks.declarationType ok values bound i (by omega))
+
+/-- Assemble the block induction with guard patterns checked at their
+actual declaration units. -/
 theorem Blocks.ofChildren (ok : Passive policy) (values : ValueRules policy r)
     (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)))
@@ -111,6 +208,38 @@ theorem Rules.ofBodies (ok : Passive policy) (values : ValueRules policy r)
   · intro u s t name out active run
     exact BodyExpr.Ordinary.namedType (n := checkDepth-2) (k := quiet r u) (name := name)
       ok (ty _ (Nat.sub_le _ _)) run active
+
+/-- A fairness formula delegates to the entry checker one level
+below its own depth. The final tag is a pure return. -/
+theorem Walks.fairAt {k : Slots.Focus} {d e state depth}
+    (entry : Walks policy k (Check.fairnessInAt d e state depth)) :
+    Walks policy k (Check.fairAt (d+1) e state depth) := by
+  rw [Check.fairAt.eq_def]
+  exact entry.bind fun _ => Walks.pure _
+
+/-- Build both the job and model intervals from their recursive
+checks. Direct fairness entries start at full depth. A formula uses
+the preceding depth, with the same source and declaration unit. -/
+theorem Rules.ofChecks (ok : Passive policy) (values : ValueRules policy r)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)))
+    (assign : ∀ j e ty, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt (checkDepth-2) e (some ty)))
+    (expr : ∀ j key d, d ≤ checkDepth → ∀ e w,
+      let k : Slots.Focus := ⟨r,Slots.localMode j key⟩
+      Good k e → Walks policy k (Check.exprAt d e w))
+    (temporal : ∀ u e state, Good (quiet r u) e →
+      Walks policy (quiet r u) (Check.temporal e state 0 false none))
+    (fairness : ∀ d, d = checkDepth-1 ∨ d = checkDepth → ∀ u e state, Good (quiet r u) e →
+      Walks policy (quiet r u) (Check.fairnessInAt d e state 0)) :
+    Rules policy r := by
+  apply Rules.ofBodies ok values bound assign
+  · exact Blocks.ofChildren ok values bound fun j key =>
+      BlockCalls.ofExpressions ok values bound (expr j key)
+  · apply BodyExpr.Ordinary.modelLowering ok (Walks.rangeInput values bound) temporal
+    · intro u e state src
+      exact Walks.fairAt (fairness (checkDepth-1) (.inl rfl) u e state src)
+    · exact fairness checkDepth (.inr rfl)
 
 /-- The ordinary pair observer supplies both expression-lane projections
 from one traversal, even in the presence of generated same-span jobs. -/
