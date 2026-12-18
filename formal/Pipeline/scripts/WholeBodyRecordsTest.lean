@@ -2128,7 +2128,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   here.converted roots trivial hit (here.markedComponent roots scan hit child)
 
 -- A converted projection of a local tuple needs no supplied term
--- or path resolution when the local itself has no destination.
+-- or path resolution, including when the local has a destination.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b p x j pos s w raw mid result after fuel Γ c τ depth n dst}
@@ -2137,13 +2137,12 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (roots : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
       (.value (.mk (.component (.mk (.path p) x) j pos) s)))
-    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
-    (plain : c.wantAtRec c.unit x = none) :
+    (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk (.path p) x) j pos) s) τ := by
   apply here.converted roots trivial hit
   refine here.markedComponent roots scan hit ?_
   intro v σ cs base ty item
-  exact (here.directTuple (Φ := Φ) roots base (.path seen plain)).2
+  exact (here.tupleLocal (Φ := Φ) roots base ty item seen).2
 
 -- A second destination at the operand uses the operand's layout,
 -- independent of the projected component's destination.
@@ -4051,6 +4050,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.tupleFresh,
     ``ProjectionBase.ready, ``Visit.tupleArgument,
     ``ScanCases.field,
+    ``Visit.tupleLocal,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

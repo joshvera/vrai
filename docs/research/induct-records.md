@@ -2782,6 +2782,14 @@ operand address. Neither callback supplies an expected-layout
 translation or a conversion proof. General marked value translation
 and the derived-method continuation remain open.
 
+## Checkpoint 256
+
+The resolution scan pays for the path after the operand's own
+conversion charge. `Visit.tupleLocal` reads the checked local at
+the path span and applies that conversion at the expression span.
+The converted component control now succeeds without assuming that
+the local's destination is absent.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

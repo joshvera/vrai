@@ -192,7 +192,9 @@ theorem Visit.directBase {x f v σ k}
     BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
   cases direct with
   | self plain => exact base.selfValue here.frame.scope plain
-  | path seen plain => exact here.localBase selected (.inl ⟨_,rfl⟩) base seen plain
+  | path seen plain =>
+    simpa [BodyLimits.Failure.charge,plain] using
+      here.localBase (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected (.inl ⟨_,rfl⟩) base seen (.inl plain)
 
 /-- Direct tuple operands use the same checked scope and path
 recording as direct field receivers. The operand's own destination
@@ -204,7 +206,9 @@ theorem Visit.directTuple {x j pos v σ k}
     BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
   cases direct with
   | self plain => exact base.selfValue here.frame.scope plain
-  | path seen plain => exact here.localBase selected (.inr ⟨_,_,rfl⟩) base seen plain
+  | path seen plain =>
+    simpa [BodyLimits.Failure.charge,plain] using
+      here.localBase (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected (.inr ⟨_,_,rfl⟩) base seen (.inl plain)
 
 /-- Translation needs the destination's layout at this visit. The
 checker permits distinct source and destination types at that layout. -/
@@ -402,6 +406,24 @@ theorem Visit.tupleArgument {x j pos v σ k cs}
     change c.wantAtRec c.unit p = some dst at hit
     simpa only [Expr.sp,BodyLimits.Failure.charge,hit,Option.isSome_some,↓reduceIte,
       Nat.succ_sub_one] using inner
+
+/-- A local tuple operand reads the path resolution even when
+its own destination changes both the marker and the value budget. -/
+theorem Visit.tupleLocal {p x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component (.mk (.path p) x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b (.mk (.path p) x) v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
+    (seen : LocalPath b p) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) x) σ := by
+  apply here.tupleArgument selected base ty item
+  dsimp only [Expr.sp]
+  apply (here.localBase (Φ := Φ) selected (.inr ⟨_,_,rfl⟩) base seen ?_).1
+  by_cases plain : c.wantAtRec c.unit x = none
+  · exact .inl plain
+  right
+  simp [Option.isSome_iff_ne_none,plain]
 
 /-- Reassemble the translator's conversion wrapper from its marked
 recursive call. Scalar Nat and nested conversions share the same
