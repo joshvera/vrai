@@ -916,6 +916,31 @@ theorem Visit.armTrace {xs input u pat body a m hint}
   have target := (lay st Front.layDepth).trans here.rawLayout
   exact ⟨i,r,z,y,out,level,trace,trace.intrinsicLayout.trans target,target⟩
 
+/-- An unconverted receiver in an arm reads the installed frame.
+The expected scan pays for both the wrapper and receiver read. -/
+theorem ArmTrace.receiver {a : BodyLimits.ScanCx}
+    (trace : ArmTrace st d b (.mk .selfValue s) w τ)
+    (frame : BodyStmt.Frame b Γ c) (state : c.st = st)
+    (passed : BodyLimits.Failure.expected depth a n (.mk .selfValue s) = .ok ())
+    (plain : c.wantAtRec c.unit s = none) :
+    ArmAt Φ τ Γ c n (.mk .selfValue s) := by
+  have regular : BodyLimits.Failure.immediate a (.mk .selfValue s) = false := by
+    simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl
+  obtain ⟨_,k,_,rfl,_⟩ := expectedValueStart passed regular
+  obtain ⟨i,r,z,v,out,_,checked,target,_⟩ := trace
+  have body := checked.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨has,ty⟩ := BodyExpr.selfRun body
+    obtain ⟨x,σ,name,layout,bound⟩ := frame.scope.receiver has
+    rw [state,← ty,target] at layout
+    cases layout
+    have ready : BodyExpr.Ready (k+1) Φ Γ c (.mk .selfValue s) τ :=
+      BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨_,BodyExpr.receiver plain name bound⟩
+    exact ready.2
+
 /-- The remaining flat obligation is a body at the selected row, with
 the field lets already installed. -/
 def PayloadBodies (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)

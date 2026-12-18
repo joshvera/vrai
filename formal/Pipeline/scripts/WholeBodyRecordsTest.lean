@@ -2828,6 +2828,29 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   have space := source.matchSpace selected
   exact ⟨space.unused _,space.deeper.deeper.scope⟩
 
+-- The payload local does not hide the state receiver.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ k v u cs pts env ctor p rest ts q depth τ}
+    {c : Cx} {a : BodyLimits.ScanCx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (path : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs =
+      .ok ([(0,"x")],.mk .selfValue q))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts)
+    (passed : BodyLimits.Failure.expected depth a k (.mk .selfValue q) = .ok ())
+    (plain : c.wantAtRec c.unit q = none) :
+    let pair := fieldLets (Φ := Φ) c ts (generated "p") [(0,"x")]
+    ArmAt Φ τ (BodyStmt.letEnv pair.1 (env.extend (generated "p") p))
+      pair.2 k (.mk .selfValue q) := by
+  obtain ⟨_,_,m,hint,row,_,frame,_,state⟩ := path.payloadFrame (Φ := Φ)
+    (mark := c.met) selected here rfl fits expr table flat hit fields slot
+  exact (here.armTrace row).receiver frame state passed plain
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4493,6 +4516,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValuePath.matchSpace,
     ``ValueChain.payloadFrame,
     ``Visit.armTrace,
+    ``ArmTrace.receiver,
     ``Visit.payloadChildren,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,

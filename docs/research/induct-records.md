@@ -3082,6 +3082,12 @@ reverse visibility. Statement replay checks the reached leaf, then
 successful test fixes the actual lets and context. The marked retry
 control now checks both scope directions at the recorded body.
 
+## Checkpoint 303
+
+`ArmTrace.receiver` closes an unconverted self read at the arm's
+expected budget. The frame supplies the receiver variable and its
+layout. The control derives that frame after installing a named field.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
