@@ -39,7 +39,7 @@ theorem ConversionPair.narrow {src dst w} (pair : ConversionPair src dst)
     split at need <;> first | contradiction | (cases dst <;> first | rfl | contradiction)
 
 def CoveredWant (ty want : Option Check.Ty) (clash : Bool) : Prop :=
-  want ≠ none → ∃ t, ty = some t ∧ (clash = false → ConversionSource t)
+  want ≠ none → ∃ t, ty = some t ∧ (clash = false → ∃ dst, want = some dst ∧ ConversionPair t dst)
 
 def ConversionSources (s : St) : Prop :=
   (∀ k, CoveredWant (s.tyAt.get? k) (s.wantAt.get? k)
@@ -68,11 +68,11 @@ theorem ConversionSources.crossed (valid : ConversionSources c.st)
     apply Classical.byContradiction
     intro present
     obtain ⟨src,typed,allow⟩ := valid.2 _ present
-    have srcOK := allow (BodyExpr.siteNoClash site)
+    obtain ⟨_,_,srcOK⟩ := allow (BodyExpr.siteNoClash site)
     dsimp only [k] at typed
     simp only [Cx.checkTy,Cx.tyAtRec,typed,Option.orElse,pure,Except.pure] at read
     cases read
-    exact no srcOK
+    exact no srcOK.source
   have ordinary : c.st.wantAt.get? k ≠ none := by
     rw [Cx.wantAtRec,empty] at hit
     exact hit
@@ -86,11 +86,11 @@ theorem ConversionSources.crossed (valid : ConversionSources c.st)
     simp only [BodyLayout.TypeConflict,Std.HashMap.contains_eq_isSome_getElem?,
       ← Std.HashMap.get?_eq_getElem?,miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte]
     exact clash
-  have srcOK := allow clean
+  obtain ⟨_,_,srcOK⟩ := allow clean
   dsimp only [k] at typed
   simp only [Cx.checkTy,Cx.tyAtRec,miss,Option.orElse,typed,pure,Except.pure] at read
   cases read
-  exact no srcOK
+  exact no srcOK.source
 
 theorem Visit.nominalOverlap {st : St} {rs : BodyLimits.RequestRoots st}
     {d e w raw mid result n Γ τ id}
@@ -218,8 +218,20 @@ theorem ConversionSources.typed (h : ConversionSources s) : BodyExpr.CoercionsTy
     obtain ⟨_,eq,_⟩ := h.2 k (by simpa using mem)
     exact Std.HashMap.mem_iff_isSome_getElem?.mpr (by rw [← Std.HashMap.get?_eq_getElem?,eq]; rfl)
 
-private theorem narrowPlain {log}
-    (h : ConversionSources s) : ConversionSources {s with
+private theorem narrowed {src w} {ty want : Option Check.Ty} {clash}
+    (prev : CoveredWant ty want clash) (hit : want ≠ none)
+    (read : clash = false → ty = some src) (lit : Check.narrowsToNat src w = true)
+    (clean : clash = false) : ∃ dst, want = some dst ∧ ConversionPair .nat dst := by
+  obtain ⟨_,typed,allow⟩ := prev hit
+  rw [read clean] at typed
+  cases typed
+  obtain ⟨dst,eq,pair⟩ := allow clean
+  cases pair.narrow lit
+  exact ⟨_,eq,.inl ⟨rfl,rfl⟩⟩
+
+private theorem narrowPlain {log w}
+    (h : ConversionSources s) (read : s.tyAt.get? (s.cur,sp.lo,sp.hi) = some t)
+    (lit : Check.narrowsToNat t w = true) : ConversionSources {s with
       typed := log, tyAt := s.tyAt.insert (s.cur,sp.lo,sp.hi) .nat,
       typeClash := s.afterType .expression none sp t} := by
   refine ⟨?_,h.2⟩
@@ -227,11 +239,16 @@ private theorem narrowPlain {log}
   dsimp only
   rw [Std.HashMap.get?_insert]
   split
-  · exact ⟨_,rfl,fun _ => .inl rfl⟩
+  · rename_i eq
+    cases eq_of_beq eq
+    exact ⟨_,rfl,narrowed (ordinaryClean h _) hit (fun _ => read) lit⟩
   exact ordinaryClean h _ hit
 
-private theorem narrowKeyed {key}
-    (h : ConversionSources s) : ConversionSources {s with
+private theorem narrowKeyed {key w}
+    (h : ConversionSources s)
+    (read : s.monoClash.contains (key,s.cur,sp.lo,sp.hi) = false →
+      s.monoTy.get? (key,s.cur,sp.lo,sp.hi) = some t)
+    (lit : Check.narrowsToNat t w = true) : ConversionSources {s with
       monoTy := s.monoTy.insert (key,s.cur,sp.lo,sp.hi) .nat,
       typeClash := s.afterType .expression (some key) sp t} := by
   refine ⟨ordinaryClean h,?_⟩
@@ -239,11 +256,13 @@ private theorem narrowKeyed {key}
   dsimp only
   rw [Std.HashMap.get?_insert]
   split
-  · exact ⟨_,rfl,fun _ => .inl rfl⟩
+  · rename_i eq
+    cases eq_of_beq eq
+    exact ⟨_,rfl,narrowed (h.2 _) hit read lit⟩
   exact h.2 k hit
 
 private theorem meetPlain {src} (h : ConversionSources s)
-    (needed : Check.needsCoerce src t = true)
+    (needed : Check.needsCoerce src t = true) (ok : Check.compatible src t = true)
     (read : s.tyAt.get? (s.cur,sp.lo,sp.hi) = some src) :
     ConversionSources {s with
       wantAt := s.wantAt.insert (s.cur,sp.lo,sp.hi) t,
@@ -251,15 +270,14 @@ private theorem meetPlain {src} (h : ConversionSources s)
   refine ⟨?_,h.2⟩
   intro k hit
   dsimp only at hit
-  rw [Std.HashMap.get?_insert] at hit
-  split at hit
-  · rename_i eq
-    cases eq_of_beq eq
-    exact ⟨_,read,fun _ => .inr ⟨_,needed⟩⟩
+  rw [Std.HashMap.get?_insert] at hit ⊢
+  split at hit <;> rename_i branch <;> simp only [branch,↓reduceIte]
+  · cases eq_of_beq branch
+    exact ⟨_,read,fun _ => ⟨_,rfl,.inr ⟨needed,ok⟩⟩⟩
   exact ordinaryClean h _ hit
 
 private theorem meetKeyed {key src} (h : ConversionSources s)
-    (needed : Check.needsCoerce src t = true)
+    (needed : Check.needsCoerce src t = true) (ok : Check.compatible src t = true)
     (present : s.monoTy.get? (key,s.cur,sp.lo,sp.hi) ≠ none)
     (read : s.monoClash.contains (key,s.cur,sp.lo,sp.hi) = false →
       s.monoTy.get? (key,s.cur,sp.lo,sp.hi) = some src) :
@@ -269,15 +287,14 @@ private theorem meetKeyed {key src} (h : ConversionSources s)
   refine ⟨ordinaryClean h,?_⟩
   intro k hit
   dsimp only at hit
-  rw [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at hit
-  split at hit
-  · rename_i written
-    cases eq_of_beq written.1
+  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at hit ⊢
+  split at hit <;> rename_i branch <;> simp only [branch,↓reduceIte]
+  · cases eq_of_beq branch.1
     obtain ⟨old,eq⟩ := Option.ne_none_iff_exists'.mp present
     refine ⟨_,eq,fun clean => ?_⟩
     rw [read clean] at eq
     cases eq
-    exact .inr ⟨_,needed⟩
+    exact ⟨_,rfl,.inr ⟨needed,ok⟩⟩
   exact h.2 k hit
 
 set_option maxHeartbeats 1500000 in
@@ -301,22 +318,28 @@ theorem ConversionSources.expected {e : SExpr} {x v : V} {w}
       clear run
       repeat' first | cases final | split at final
     all_goals try exact pre
-    all_goals try apply narrowPlain pre
-    all_goals try apply narrowKeyed pre
     all_goals
       have on : s.record = true := by
         have off : ¬(!s.record) = true := by assumption
         simpa using off
-      have need : Check.needsCoerce x.ty dst = true := by assumption
       specialize stored on
       first
       | have mode : (s.inMono || s.synthetic) = true := by assumption
         specialize active on
         rw [ite_eq_left mode] at active stored
-        exact meetKeyed (sp := e.sp) pre need (active _ (by assumption)) (stored _ (by assumption))
+        first
+        | exact meetKeyed (sp := e.sp) pre (by assumption) ok
+            (active _ (by assumption)) (stored _ (by assumption))
+        | exact narrowKeyed (sp := e.sp) (w := dst) pre (stored _ (by assumption))
+            (Bool.and_eq_true_iff.mp (show (Check.narrowsToNat x.ty dst &&
+              (x.lit.map fun n => decide (n ≥ 0)).getD false) = true by assumption)).1
       | have mode : ¬(s.inMono || s.synthetic) = true := by assumption
         rw [ite_eq_right mode] at stored
-        exact meetPlain (sp := e.sp) pre need stored
+        first
+        | exact meetPlain (sp := e.sp) pre (by assumption) ok stored
+        | exact narrowPlain (sp := e.sp) (w := dst) pre stored
+            (Bool.and_eq_true_iff.mp (show (Check.narrowsToNat x.ty dst &&
+              (x.lit.map fun n => decide (n ≥ 0)).getD false) = true by assumption)).1
 
 theorem ConversionSources.trace {d e w x v}
     (pre : ConversionSources s) (visit : BodyExpr.Trace d b e w x s v z) :

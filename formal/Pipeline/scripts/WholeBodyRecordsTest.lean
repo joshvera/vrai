@@ -1810,11 +1810,12 @@ example : ¬ CoveredWant (some (.def_ 3)) (some .nat) false := by
   intro h
   obtain ⟨_,eq,ok⟩ := h (by decide)
   cases eq
-  exact nominalSource (ok rfl)
+  obtain ⟨_,_,pair⟩ := ok rfl
+  exact nominalSource pair.source
 example : CoveredWant (some .int) (some .nat) false :=
-  fun _ => ⟨_,rfl,fun _ => .inr ⟨.nat,rfl⟩⟩
+  fun _ => ⟨_,rfl,fun _ => ⟨_,rfl,.inr ⟨rfl,rfl⟩⟩⟩
 example : CoveredWant (some .nat) (some .nat) false :=
-  fun _ => ⟨_,rfl,fun _ => .inl rfl⟩
+  fun _ => ⟨_,rfl,fun _ => ⟨_,rfl,.inl ⟨rfl,rfl⟩⟩⟩
 
 -- A flattened conditional cannot turn an existing ordinary
 -- conversion into a clean nominal conversion.
@@ -1829,7 +1830,8 @@ example {s : Check.St} {sp : Span} {id : Nat} (h : ConversionSources s)
   cases read
   cases clean : (s.afterType .expression none sp (.def_ id)).contains
       (.expression,none,s.cur,sp.lo,sp.hi)
-  · exact (nominalSource (allow clean)).elim
+  · obtain ⟨_,_,pair⟩ := allow clean
+    exact (nominalSource pair.source).elim
   · rfl
 
 -- Membership can stop after the inner probe, before any expected
@@ -1938,6 +1940,16 @@ example : ¬ ConversionPair (.seq .int) (.seq .nat) := by
   contradiction
 example {lo hi dst} (pair : ConversionPair (.range lo hi) dst) : dst = .nat :=
   pair.narrow (w := .nat) rfl
+
+-- The source alone cannot validate a recorded destination.
+example : ¬ CoveredWant (some .int) (some .bool) false := by
+  intro h
+  obtain ⟨_,typed,allow⟩ := h (by decide)
+  cases typed
+  obtain ⟨_,eq,pair⟩ := allow rfl
+  cases eq
+  have bad := pair.compatible
+  contradiction
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}

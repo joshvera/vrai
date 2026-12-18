@@ -2574,6 +2574,15 @@ old destination during a literal rewrite, including for symbolic
 range bounds. A sequence with incompatible element conversions
 illustrates why the coercion test alone is insufficient.
 
+## Checkpoint 232
+
+The checker traversal now carries the actual destination in
+`CoveredWant`. A clean keyed or ordinary lookup witnesses a
+`ConversionPair`. A literal rewrite uses the preceding intrinsic
+write to identify the old source, and proves that the earlier
+destination must have been Nat. The control rejects a mismatched
+Bool destination even when the source is an eligible integer.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
