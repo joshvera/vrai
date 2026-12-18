@@ -191,7 +191,7 @@ theorem ValueRefusal.spent {cs : Cases} {Δ : TyEnv} {rs : BodyLimits.RequestRoo
 open BodyLimits (probePattern ScanCx)
 open BodyLayout (ArmPlan)
 
-private theorem lastName (x : Option Ident) :
+theorem probeName (x : Option Ident) :
     (x.map (·.text) == some name) = x.any (·.text == name) := by
   cases x <;> rfl
 
@@ -202,7 +202,7 @@ theorem probeMiss : probePattern name fields k p = none ↔ patBinds name fields
   | zero => simp [probePattern,patBinds]
   | succ k ih =>
     obtain ⟨kind,s⟩ := p
-    cases kind <;> simp only [probePattern,patBinds,lastName,List.findSome?_eq_none_iff,ih]
+    cases kind <;> simp only [probePattern,patBinds,probeName,List.findSome?_eq_none_iff,ih]
     all_goals first | rfl | solve | simp | split <;> simp
 
 private theorem scannedPattern {loc : Span} :

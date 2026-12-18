@@ -14,6 +14,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueues
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeFuel
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeSelection
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -91,6 +92,29 @@ example (s : Span) (left right : SExpr) (name : String) (fields : List PatternFi
       [.mk (.mk (.or [.mk (.bool true) s, .mk .wild s]) s) left s,
        .mk (.mk .wild s) right s] =
       .error "translator: not yet a match on a literal or tuple pattern" := rfl
+
+-- A named payload can reorder two fields and use shorthand for one.
+-- A later wildcard is irrelevant to both searches.
+example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
+    let ctor : Check.Ctor := ⟨"K",[⟨"x",.bool⟩,⟨"y",.int⟩]⟩
+    let p := _root_.Surface.Pattern.mk (.named ⟨[⟨"K",s⟩],s⟩
+      [(⟨"y",s⟩,none),(⟨"x",s⟩,some (.mk (.path ⟨[⟨"z",s⟩],s⟩) s))] false) s
+    let xs : Arms := [.mk p left s,.mk (.mk .wild s) right s]
+    BodyLayout.ArmPlan.probe sc 1 xs ctor = some (.selected,left) := by
+  intro ctor p xs
+  exact probeSelected.mpr ⟨[(1,"y"),(0,"z")],rfl⟩
+
+-- Some(None) needs an ordered test even though a wildcard could
+-- supply a body. A completed flat refusal permits that retry.
+example (s : Span) (sc : BodyLimits.ScanCx) (left right : SExpr) :
+    let ctor : Check.Ctor := ⟨"Some",[⟨"0",.option .bool⟩]⟩
+    let p := _root_.Surface.Pattern.mk (.positional ⟨[⟨"Some",s⟩],s⟩
+      [.mk (.path ⟨[⟨"None",s⟩],s⟩) s]) s
+    let xs : Arms := [.mk p left s,.mk (.mk .wild s) right s]
+    ∃ msg, ctorArm ctor.name (ctor.fields.map sc.toCx.patternField) 1 xs = .error msg ∧
+      msg ≠ exhausted := by
+  intro ctor p xs
+  exact (probeRetry (sc := sc) (ctor := ctor)).mp (.inr ⟨left,rfl⟩)
 
 -- Inference visits the third arm first. Plainness still comes from
 -- index zero, even when two source arms produce equal values.
@@ -245,7 +269,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``selectedLeaf, ``valueSelected,
     ``ArmLeaf.origin, ``ArmLeaf.valueBranch, ``spentArm, ``SpentArm.leaf,
     ``FirstRefusal.spent, ``ValueRefusal.spent,
-    ``probeMiss, ``scannedExhaustion, ``probeExhausted,
+    ``probeName, ``probeMiss, ``scannedExhaustion, ``probeExhausted,
+    ``selectedPattern, ``probeSelected, ``probeRetry,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,
