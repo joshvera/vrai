@@ -82,7 +82,10 @@ theorem rhsChildren (selected : BodyLimits.roots st = .ok rs) (expr : Expression
     refine ⟨σ,layout,finish ?_,(frame.transport (BodyExpr.exprPreserves run)).scope⟩
     by_cases path : BodyExpr.ValuePath rs c d z e w (rhsFuel j w)
     · exact ((expr.cases here).atVisit selected here.scan path frame run layout).1
-    refine rhsValue selected here start run frame slot visit layout
+    have budget : rhsFuel j w ≤ (if step then j+2 else j+1) := by
+      unfold rhsFuel
+      split <;> split <;> omega
+    refine rhsValue selected here start run frame slot visit layout budget
       (other here start run frame slot visit layout ?_ path)
     cases step
     · by_cases annNone : ann = none

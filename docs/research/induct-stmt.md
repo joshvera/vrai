@@ -608,6 +608,14 @@ and its table suffix together. Its input type is valid at pattern
 entry, and the expected type from an earlier seed is valid after the
 pattern. Both facts use the allocation extent at that visit.
 
+`StmtPath.matchBounds` obtains the unit bound from the committed
+callable. The statement budget leaves enough checker depth for
+`Guard.orderedPrefixes` and `Prefixes.lookups` at every direct head.
+Only expanded alternatives still need `AlternativeReplay`. The
+scrutinee and arm terms remain recursive obligations. The flat path
+still quantifies over selected constructor bodies beyond a possible
+earlier refusal.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

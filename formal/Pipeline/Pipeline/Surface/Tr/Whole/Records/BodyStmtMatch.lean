@@ -28,6 +28,22 @@ theorem StmtPath.valid {rs : BodyLimits.RequestRoots st} {tail step xs} {g model
     have pre := BodyLayout.TailSlot.Prefix.next head .here
     exact (pre.indices (r := .bool) ih (by checker_index)).1
 
+theorem StmtPath.matchBounds {rs : BodyLimits.RequestRoots st} {tail step xs} {g model}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail step d b xs n Γ c) :
+    c.unit < c.st.units.size ∧ n + 4 ≤ d := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,atBlock,_,_,_,_,final,unit,_⟩ := RhsSlots.selectedEntry history selected entry
+    rw [final,unit]
+    exact ⟨Pass.unitAt atBlock,by cases step <;> decide⟩
+  | suffix _ _ move ih =>
+    have same := moveCaller move
+    refine ⟨?_,by omega⟩
+    change (caller _).unit < (caller _).st.units.size
+    rw [same]
+    exact ih.1
+
 def RhsIndices (b : St) (w : Option Check.Ty) :=
   Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w
 
@@ -188,12 +204,11 @@ def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
 
 /-- A direct head uses the recorded pattern check. An expanded head
 needs the same incoming scope and the exports of the original row. -/
-def Replay (q : ScanCx) (d : Nat) (u z : St) (original p : _root_.Surface.Pattern)
+def AlternativeReplay (q : ScanCx) (u z : St) (original p : _root_.Surface.Pattern)
     (t : Check.Ty) : Prop :=
-  (original = p → Guard.Lookups q.toCx d u p t) ∧
-  (original ≠ p → ∃ j start pat last, BodyExpr.Preserves u start ∧
+  original ≠ p → ∃ j start pat last, BodyExpr.Preserves u start ∧
     (Check.patternAt j p t none).run start = .ok (pat,last) ∧
-    Guard.Lookups q.toCx j start p t ∧ BodyExpr.Exports last z)
+    Guard.Lookups q.toCx j start p t ∧ BodyExpr.Exports last z
 
 /-- Only a reached, scanned head requests a replay or a child term.
 The body sees the pattern's actual bindings and checker input. -/
@@ -208,7 +223,7 @@ def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : T
       BodyLayout.ArmPlan.Alternative original p →
       BodyExpr.RowAt d arms t target a w original e u z hint →
       ArmIndices c.st t u z hint →
-      Replay q d u z original p t ∧
+      AlternativeReplay q u z original p t ∧
       ∀ {r : PRes .empty} {y m},
         matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r →
         BodyExpr.Frame c.st z (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
@@ -220,11 +235,13 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
     (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
     (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
     (later : Pass.Tables m c.st)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (depth : n ≤ d)
     (layout : lay c.st layDepth t = some σ)
     (work : OrderedChildren q Γ c t σ τ n arms d a w raw.ty) :
     Heads q Γ c t σ τ n arms := by
   intro p e k reached single scan expected
-  obtain ⟨_,original,site,mem,choice⟩ := reached.source
+  obtain ⟨smaller,original,site,mem,choice⟩ := reached.source
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
   obtain ⟨replay,child⟩ := work reached single scan expected mem choice row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
@@ -235,9 +252,14 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
     by_cases eq : original = p
     · subst original
       obtain ⟨pat,run⟩ := row.pattern
-      exact ⟨d,u,pat,z,⟨rfl,rfl,rfl,rfl,rfl⟩,run,replay.1 rfl,
+      have facts := Guard.orderedPrefixes (a := q.toCx) (by rw [same]; exact registry)
+        valid.state valid.input run (by rw [same]; exact start.unit)
+        (by rw [same]; exact valid.tables)
+      have look := facts.lookups (by rw [same]; exact unit) (by rw [same]; exact clear)
+        (Nat.lt_of_lt_of_le smaller depth) scan
+      exact ⟨d,u,pat,z,⟨rfl,rfl,rfl,rfl,rfl⟩,run,look,
         ⟨rfl,rfl,rfl,rfl,rfl,fun _ _ _ hit => ⟨_,hit⟩⟩⟩
-    exact replay.2 eq
+    exact replay eq
   obtain ⟨j,b,pat,last,preserve,test,look,exported⟩ := checked
   let v : Open .empty σ := fun _ => varAt (c.temp "ms") σ
   obtain ⟨r,hit,ok⟩ := Guard.checked q.toCx j test look (c := c.deeper) (v := v)
@@ -411,6 +433,7 @@ def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
         (OrderedChildren q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
 
 theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
+    (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
@@ -458,7 +481,8 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     have armsOk := dispatch (term := term) scanner tables.visible layout plan
       ⟨fun retry => orderedHeads scanner marked after schedule
         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
-        (tables.body run body).during.toTables layout (work.1 retry),work.2⟩
+        (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
+        (by omega) layout (work.1 retry),work.2⟩
     rw [show n-charge c s = n-charge c s-2+2 by omega]
     exact translate (c := { c with met := mark }) skip
       (BodyExpr.collectionRead (cx := c) result) checked child armsOk
