@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 330
+# F0019 expression induction, #440 checkpoint 331
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 331, follow the constant assignment edge
+
+`ScanTrace.pathValue` recovers the value scan even under an expected
+type. `constantAtPath` uses the path issues and edge from #440 to
+exclude cycles, missing declarations and unassigned values, then
+uses the destination scan for exactly the remaining fuel. The name
+comes from the path span and the type from the expression span.
+
+The ordinary path case now needs only the recursive destination
+translation. Its context clears locals and self, switches to the
+assignment unit, pushes the key and preserves the caller environment.
+All 1108 expression reports pass. **13** obligations remain.
 
 ### Checkpoint 330, constant resolution through a lazy type lookup
 

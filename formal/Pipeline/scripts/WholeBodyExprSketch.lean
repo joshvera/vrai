@@ -108,7 +108,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         exact lexicalRead reached.toFrame plain (resolved.read recorded write) visible
       | const home name declared write look =>
         have hit := reached.constantRead (scans c) write look
-        sorry -- [constReplay] replay the assigned value in its unit with the caller key and recorded destination
+        obtain ⟨_,seen⟩ := (scans c).pathValue .simple reached.path
+        refine ⟨target,rawLayout,?_⟩
+        rw [tr,plain]
+        apply constantAtPath (mark := c.met) seen (by simp [BodyLimits.Failure.charge,plain]) hit read
+        intro q j item x t same free found assigned slot layout pass
+        sorry -- [constReplay] translate the assigned value at its scanned destination in the caller environment
       | atom _ _ _ _ ctx _ =>
         rw [reached.path.noModelConst] at ctx
         contradiction

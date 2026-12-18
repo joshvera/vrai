@@ -887,18 +887,21 @@ def CleanName (c : Cx) (sp : Span) : Prop :=
   let owner := if c.st.monoRes.contains (c.key,c.unit,sp.lo,sp.hi) then some c.key else none
   c.st.resClash.contains (owner,c.unit,sp.lo,sp.hi) = false
 
+theorem pathValue {actual i b w kind p} (trace : ScanTrace rs c)
+    (form : PathForm p kind) (reach : VisitPath rs c actual i b (.mk kind s) w n) :
+    ∃ j, Scanned j c n (.value (.mk kind s)) := by
+  cases trace.visits reach with
+  | value ok => exact ⟨_,ok⟩
+  | expected ok _ =>
+    rcases typedVisit ok with value | ⟨_,lit,_⟩
+    · exact ⟨_,value⟩
+    change ScanLiteral kind at lit
+    cases form <;> cases lit
+
 theorem pathClean {actual i b w kind p} (trace : ScanTrace rs c)
     (form : PathForm p kind) (reach : VisitPath rs c actual i b (.mk kind s) w n) :
     CleanName c p.span := by
-  have scanned : ∃ j, Scanned j c n (.value (.mk kind s)) := by
-    cases trace.visits reach with
-    | value ok => exact ⟨_,ok⟩
-    | expected ok _ =>
-      rcases typedVisit ok with value | ⟨_,lit,_⟩
-      · exact ⟨_,value⟩
-      change ScanLiteral kind at lit
-      cases form <;> cases lit
-  obtain ⟨_|j,h⟩ := scanned
+  obtain ⟨_|j,h⟩ := trace.pathValue form reach
   · contradiction
   cases form <;>
     change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
