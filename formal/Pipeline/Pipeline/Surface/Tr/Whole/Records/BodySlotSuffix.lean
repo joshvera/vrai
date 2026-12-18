@@ -59,7 +59,7 @@ private theorem afterAnn {ann : BodyStmt.Ann} {want}
     cases ret
     exact (((Pass.step d).tyAt te).run (b := true) ty).record
 
-private theorem afterHead (ok : Good k stmt) (h : State k s)
+theorem afterHead (ok : Good k stmt) (h : State k s)
     (run : (if act then Check.stepStmtAt d stmt else binding d stmt).run s = .ok ((),t)) :
     State k t ∧ t.record = s.record := by
   cases act with
@@ -218,17 +218,12 @@ theorem ordinaryRoot (root : q.sig.action = true ∨ q.sig.result = .bool) :
   intro id pure nominal
   simp [pure,nominal] at root
 
-theorem fromOrdinarySlot (plain : q.start.structLets = false) (ordinary : OrdinaryLoop q)
-    (occurrence : SlotInBlock q e u) :
-    Cost e.sp (bodySites q.item) 1 ∧ Local q e u := by
-  obtain ⟨xs,tail,sp,b,_,_,_,body,entered,_,slot,_⟩ := occurrence
-  constructor
-  · rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
-    exact costSlot slot
-  intro mode k h active room z run
-  rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
-  have initial := (Safe.enter h entered).1
-  have flag : b.record = true := by cases entered; exact active
+theorem ordinarySuffixRun (plain : q.start.structLets = false) (ordinary : OrdinaryLoop q)
+    {xs tail sp b} (body : q.item.body = .mk xs tail sp)
+    (entered : Check.enter.run q.start = .ok ((),b))
+    (run : (checkBlock q.sig q.item).run q.start = .ok ((),z)) :
+    ∃ a v, Suffixes (checkDepth-1) q.sig.result tail a q.sig.action v b xs ∧
+      Check.leave.run a = .ok ((),z) := by
   have off : b.structLets = false := by cases entered; exact plain
   unfold checkBlock at run
   rw [body] at run
@@ -238,9 +233,9 @@ theorem fromOrdinarySlot (plain : q.start.structLets = false) (ordinary : Ordina
     obtain ⟨_,_,enter,loop,left⟩ := scopeRun run
     rw [entered] at enter
     cases enter
-    rw [action] at slot
-    obtain ⟨final,saved⟩ := atSuffix slot (actionSuffixes off loop) initial flag room
-    exact ⟨(Safe.leave final left).1,saved⟩
+    refine ⟨_,none,?_,left⟩
+    rw [action]
+    exact actionSuffixes off loop
   · rename_i value
     obtain ⟨_,_,block,last⟩ := bindRun run
     cases last
@@ -256,11 +251,40 @@ theorem fromOrdinarySlot (plain : q.start.structLets = false) (ordinary : Ordina
     obtain ⟨_,_,enter,run,left⟩ := scopeRun block
     rw [entered] at enter
     cases enter
-    obtain ⟨_,_,loop,last⟩ := bindRun run
+    obtain ⟨v,_,loop,last⟩ := bindRun run
     cases last
-    rw [Bool.eq_false_iff.mpr value] at slot
-    obtain ⟨final,saved⟩ := atSuffix slot (valueSuffixes off loop) initial flag room
-    exact ⟨(Safe.leave final left).1,saved⟩
+    refine ⟨_,some v,?_,left⟩
+    rw [Bool.eq_false_iff.mpr value]
+    exact valueSuffixes off loop
+
+/-- Lift a recording inside a checked suffix to the callable boundary.
+The local proof runs in the actual scope, before the final leave. -/
+theorem fromOrdinarySuffix (plain : q.start.structLets = false) (ordinary : OrdinaryLoop q)
+    {xs tail sp b} (body : q.item.body = .mk xs tail sp)
+    (entered : Check.enter.run q.start = .ok ((),b))
+    (cost : Cost e.sp (suffixSites (checkDepth-1) xs tail) 1)
+    (protect : ∀ mode, let k := focus mode e.sp
+      State k b → b.record = true → Room e.sp (suffixSites (checkDepth-1) xs tail) 1 →
+      ∀ {a v}, Suffixes (checkDepth-1) q.sig.result tail a q.sig.action v b xs →
+        State (save k u) a ∧ Recorded k e u) :
+    Cost e.sp (bodySites q.item) 1 ∧ Local q e u := by
+  constructor
+  · rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
+    exact cost
+  intro mode k h active room z run
+  rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+  have initial := (Safe.enter h entered).1
+  have flag : b.record = true := by cases entered; exact active
+  obtain ⟨_,_,loop,left⟩ := ordinarySuffixRun plain ordinary body entered run
+  obtain ⟨final,saved⟩ := protect mode initial flag room loop
+  exact ⟨(Safe.leave final left).1,saved⟩
+
+theorem fromOrdinarySlot (plain : q.start.structLets = false) (ordinary : OrdinaryLoop q)
+    (occurrence : SlotInBlock q e u) :
+    Cost e.sp (bodySites q.item) 1 ∧ Local q e u := by
+  obtain ⟨xs,tail,sp,b,_,_,_,body,entered,_,slot,_⟩ := occurrence
+  exact fromOrdinarySuffix plain ordinary body entered (costSlot slot)
+    (fun _ h active room {_ _} run => atSuffix slot run h active room)
 
 theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = true ∨ q.sig.result = .bool)
     (occurrence : SlotInBlock q e u) :
