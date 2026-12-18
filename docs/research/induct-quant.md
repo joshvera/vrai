@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 209, translate listed tuples from counted fields
+
+`Counted.next` splits successful sizing and endpoint visits for
+each field. `Listed.rows` checks the exact translator product
+against the saturated scan, including a zero column after an
+oversized prefix. `ListedValues.tuple` then builds the record terms
+at the checked layout. `listedTupleDomain` translates a nested
+Boolean tuple directly from the scan. The corresponding selected
+predicate translated even though its separate enumeration probe
+refused the listed type. The integration audit verified 118 reports.
+
 ## Checkpoint 208, translate computed arithmetic trees at scan fuel
 
 `ArithmeticTree.value` translates arbitrary nesting of addition,

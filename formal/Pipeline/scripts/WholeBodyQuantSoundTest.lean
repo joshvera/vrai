@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantListed
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantDomainWant
 
@@ -51,6 +52,8 @@ private def sample (bs : List Binder) : Graph :=
   let opt := TypeExpr.mk (.path (path "Option" 400) [ty "Bool" 407]) ⟨400,412⟩
   let typed (te : TypeExpr) : Binder :=
     .mk (.mk (.path (path "x" 396)) ⟨396,397⟩) (.type te) ⟨396,te.sp.hi⟩
+  let inner := TypeExpr.mk (.tuple [ty "Bool" 408,ty "Bool" 413]) ⟨407,418⟩
+  let tuple := TypeExpr.mk (.tuple [ty "Bool" 401,inner]) ⟨400,419⟩
   let mul := Expr.mk (.binary .mul (.mk (.int 2) ⟨408,409⟩) (.mk (.int 3) ⟨412,413⟩)) ⟨408,413⟩
   let hi := Expr.mk (.binary .add (.mk (.int 1) ⟨404,405⟩) mul) ⟨404,413⟩
   let interval := TypeExpr.mk (.range (.mk (.int 1) ⟨400,401⟩) hi true) ⟨400,413⟩
@@ -60,6 +63,7 @@ private def sample (bs : List Binder) : Graph :=
     ("typed Bool",[typed (ty "Bool" 400),binder 426],some .bool),
     ("typed map",[typed maps,binder 426],some (.map .bool (.set .bool))),
     ("listed option",[typed opt,binder 426],some (.option .bool)),
+    ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
     ("computed range",[typed interval,binder 426],none)]
   for (label,bs,expected) in cases do
     let st ← IO.ofExcept ((Check.checkModel (sample bs) "demo" true).mapError (·.msg))
@@ -95,6 +99,8 @@ private def sample (bs : List Binder) : Graph :=
       | .map .., .ok xs =>
         -- For each Boolean key, omit it or choose one of four sets.
         unless xs.length == 25 do throw <| IO.userError s!"expected 25 maps, got {xs.length}"
+      | .tuple .., .error msg =>
+        if msg == exhausted then throw <| IO.userError "listed tuple probe exhausted"
       | .option .., .error msg =>
         if msg == exhausted then throw <| IO.userError "listed option probe exhausted"
       | _, _ => throw <| IO.userError s!"unexpected probe branch ({label})"
@@ -642,6 +648,25 @@ private theorem refusedUnionProbe {st : St} {rs : RequestRoots st}
   rintro rfl
   exact outerProbe _ _ ((closedBudget closed).2 (paid (by simp) closed)) refused
 
+/-- Both record layers and all three columns are paid for by the
+one outer scan, including the intermediate product checks. -/
+private theorem listedTupleDomain {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {d n count : Nat} {s : Span}
+    (size : BodyLimits.sizeOfDomain (domainWalk d) a s n .typeDom
+      (.tuple [.bool,.tuple [.bool,.bool]]) = .ok count) :
+    ∃ u, typeDom n Φ Γ a (.tuple [.bool,.tuple [.bool,.bool]]) =
+      .ok ⟨.set (.pair .bool (.pair .bool .bool)),u⟩ := by
+  apply scannedTypeDomain size rfl rfl rfl
+  apply listedInputs (.inl ⟨_,rfl⟩) rfl
+  intro b _
+  apply ListedValues.tuple
+  simp only [List.mem_cons,List.not_mem_nil,or_false]
+  rintro _ (rfl | rfl)
+  · exact ListedValues.bool
+  apply ListedValues.tuple
+  simp only [List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
+  exact ListedValues.bool
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -680,6 +705,8 @@ private theorem refusedUnionProbe {st : St} {rs : RequestRoots st}
     ``namedProjectionInputs, ``shadowingUnionChildren,
     ``UnionScan.probeAt, ``refusedUnionProbe,
     ``BinderScan.recorded, ``BooleanCollection.inputs, ``mixedUnionChildren,
+    ``Counted.next, ``ListedValues.bool, ``Listed.capProduct, ``Listed.rows,
+    ``Listed.records, ``ListedValues.tuple, ``listedInputs, ``listedTupleDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
