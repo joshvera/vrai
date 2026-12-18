@@ -891,6 +891,33 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   · intro a t i u cs m _ _ start ctor
     exact False.elim (noCtor start ctor)
 
+-- With only local overrides and a variable spread, the only
+-- recursive translation needed is the checked base after the row.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel id : Nat} {raw result : Check.V} {p args s w gs fs spread}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (finish : RowFinish d id fs gs m (some spread) mid)
+    (names : (fs.map (·.name)).Nodup) (short : ∀ x e, (x,some e) ∉ gs)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (child : ∀ {v}, (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
+      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) spread →
+      ∃ term name, trAt (n-2+1) Φ Γ c τ spread = .ok term ∧ term.e = .var name) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
+  refine scannedLocalUpdate here selected plain fits scan smaller ty start decl rows finish
+    names locals child ?_
+  intro f g x e σ site
+  exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
+
 -- The general struct case can never send an update to a variant
 -- obligation. With an empty row only the smaller base term remains.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1573,6 +1600,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.firstEntry, ``closeFirstEntry,
     ``closeWritten,
     ``RecordScan.checkedRow, ``scannedLocalRow,
+    ``scannedLocalUpdate,
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,

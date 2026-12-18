@@ -1205,6 +1205,16 @@ the record branch without any expression child. Updates with
 shorthands and construction with nonlocal abbreviations are still
 open. The existing 289-result audit includes `scannedStruct`.
 
+## Checkpoint 56
+
+`scannedLocalUpdate` combines local overrides and explicit
+values at arbitrary written positions when the checked spread
+translates to a variable. The base obligation is tied to the
+post-row state and the expected-type scan. Inherited slots use
+that same base. With only local overrides, the control needs
+the base translation alone. Computed spreads still need a proof
+in the extended environment. The gate audits 290 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
