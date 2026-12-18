@@ -10,7 +10,7 @@ open BodyLimits.Failure (visit)
 open BodyLayout (ArmPlan)
 open BodyStmt (scanCx StmtReached)
 
-variable {c : Cx} {sc : ScanCx} {k depth : Nat} {xs : Arms}
+variable {c : Cx} {sc : ScanCx} {k depth pathFuel : Nat} {xs : Arms}
   {e : SExpr} {s : Span} {t : Check.Ty}
 
 private theorem openScan {job : BodyLimits.Job}
@@ -151,7 +151,7 @@ Only the child inductions consume the smaller scans. -/
 theorem scannedValueDispatch {st b z after : St} {rs : BodyLimits.RequestRoots st}
     {d : Nat} {want : Option Check.Ty} {raw result : V} {Γ : TyEnv} {Φ : FnTyEnv}
     {τ σ : Ty} {ctors : List Constructor}
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (k+2) Γ c τ)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)))
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)

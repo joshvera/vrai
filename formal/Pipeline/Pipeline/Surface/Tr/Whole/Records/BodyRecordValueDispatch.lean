@@ -146,7 +146,7 @@ theorem valuePayloads {ctors : List Constructor} {σ : Ty}
   obtain ⟨ts,mapped,slot,layouts⟩ := slots ctor i (List.mk_mem_zipIdx_iff_getElem?.mpr left)
   exact ⟨ts,mapped,Option.some.inj (right.symm.trans slot),layouts⟩
 
-variable {st b z after : St} {rs : BodyLimits.RequestRoots st} {d : Nat}
+variable {st b z after : St} {rs : BodyLimits.RequestRoots st} {d pathFuel : Nat}
   {e : SExpr} {s : Span} {want : Option CTy} {raw result : V} {σ : Ty}
 
 /-- Only the first two cases retry without a pattern probe.
@@ -177,7 +177,7 @@ def PayloadChildren (Φ : FnTyEnv) (st : St) (d : Nat) (b : St) (e : SExpr) (xs 
 /-- A successful probe runs the branch in the context returned by
 fieldLets. A refusal never visits a later constructor. -/
 theorem valueChainResult (a : Tm Φ Γ (sum cs))
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (k+2) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (slots : ∀ ctor p, (ctor,p) ∈ cs → ∃ ts,
       ctor.2.mapM (c.lay ·.ty) = .ok ts ∧ p = Front.payloadTy ts ∧
@@ -243,7 +243,7 @@ structure OrderedInput (Φ : FnTyEnv) (st : St) (d : Nat) (b : St) (e : SExpr) (
       ∃ a, trAt k Φ (letEnv r.lets env) r.cx τ body = .ok a
 
 theorem OrderedInput.ordered
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (k+1) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (input : OrderedInput Φ st d b e xs want t τ σ c k Γ) :
     ∃ a, Ordered c.deeper t (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
@@ -259,7 +259,7 @@ theorem OrderedInput.ordered
     exact child
 
 theorem sequentialValue {a : Tm Φ Γ σ}
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (k+1) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
     (read : c.checkTy e.sp = .ok t) (child : tr k Φ Γ c e = .ok ⟨σ,a⟩)
@@ -273,7 +273,7 @@ theorem sequentialValue {a : Tm Φ Γ σ}
 uses one less unit of fuel for every payload. Only a completed refusal
 can restart the original queue at the larger budget. -/
 theorem flatValueDispatch {ctors : List Constructor}
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (k+2) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
     (read : c.checkTy e.sp = .ok t) (layout : Front.lay c.st Front.layDepth t = some σ)

@@ -13,7 +13,7 @@ open Front (CTy lay layDepth)
 set_option maxHeartbeats 1200000
 set_option maxRecDepth 4096
 
-variable {st b z after : St} {rs : BodyLimits.RequestRoots st} {d n k : Nat}
+variable {st b z after : St} {rs : BodyLimits.RequestRoots st} {d n k pathFuel : Nat}
   {xs queue : Arms} {e : SExpr} {s : Span} {want : Option CTy} {raw result : V}
   {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {σ τ : Ty} {t : CTy} {input : Open Φ σ}
 
@@ -105,8 +105,10 @@ private theorem boundValue {ls : List (PLet Φ)} {body : Open Φ τ}
     obtain ⟨a,rest⟩ := ih later child
     exact ⟨_,.bind read rest⟩
 
+-- Branch provenance depends on the recorded visit. The queue can
+-- start with less fuel when a let pays for an annotated destination.
 theorem QueueAt.branches {cx : Cx}
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (path : QueueAt cx t input n xs k queue) :
     ∀ arm ∈ queue, ValueBranch st d b e xs want t τ arm := by
@@ -125,7 +127,7 @@ theorem QueueAt.branches {cx : Cx}
 the exact lets and context returned for the current alternative.
 No obligation arises after an unconditional pattern. -/
 theorem orderedValues {Δ : TyEnv} {cx : Cx}
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (room : ∀ {k queue}, QueueAt cx t input n xs k queue → 0 < k)
     (plan : ∀ {k p body pos rest},

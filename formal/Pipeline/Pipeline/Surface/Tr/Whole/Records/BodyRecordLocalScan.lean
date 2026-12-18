@@ -41,6 +41,19 @@ private theorem expectedChild {a : ScanCx}
     rw [BodyLimits.Failure.expectedSucc,regular] at passed
     exact ⟨k,rfl,passed⟩
 
+/-- Ordered arms receive an expected-type scan. Outside immediate
+literals, the body must pay for both the wrapper and the value. -/
+theorem expectedValueStart {a : ScanCx} (passed : expected d a n e = .ok ())
+    (regular : immediate a e = false) :
+    ∃ j k, d = j+1 ∧ n = k+2 ∧ visit (j+1) a (k+1) (.value e) = .ok () := by
+  obtain ⟨m,eq,scan⟩ := expectedChild (n := n+1) (by simpa using passed) regular
+  cases d with
+  | zero => contradiction
+  | succ j =>
+    have room := (BodyLimits.Failure.valueSite scan).2
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : m ≠ 0)
+    exact ⟨j,k,rfl,by omega,scan⟩
+
 private theorem destinationValue {a : ScanCx} {t : Check.Ty}
     (scan : BodyLimits.Failure.destination d a n t e = .ok ())
     (regular : immediate a e = false) :

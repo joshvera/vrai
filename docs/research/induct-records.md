@@ -511,8 +511,7 @@ handle the literal immediately and the action probe has no bound key.
 Both conditions hold by construction for a match. A let annotation
 mentioning `Nat` spends two units on the destination and expected type.
 `ValuePath.matchScan` keeps this difference between the checked path
-and scan, including at the scrutinee. Applying the general translation
-induction with a smaller scan budget remains open.
+and scan, including at the scrutinee.
 
 The gate audits 160 results in 25 modules. The Boolean wildcard proof
 now obtains its enclosing scan from the selected path. In a tuple with
@@ -520,6 +519,21 @@ the match second, the scanner needs seven units without a destination
 and nine with a `Nat` first component. One unit less in each case fails
 at the wildcard body. The destination translator also succeeds at nine
 and exhausts its fuel at eight.
+
+## Value translation after a destination charge
+
+`scannedValueMatch` now accepts the value budget recovered by
+`ValuePath.matchScan` even when a destination has spent two units.
+The checked visit still fixes the source branch and the pattern run.
+The inequality between the two budgets gives `QueueAt.lookups` enough
+checker depth for each alternative. The smaller translation and scan
+budgets agree in both the constructor and ordered proofs.
+
+The gate applies this induction to the Boolean wildcard at arbitrary
+path fuel. It derives the body budget from `expectedValueStart` and
+checks that translation succeeds at the recovered scan budget. The
+audit covers 161 results. The general proof still needs the recorded
+type and table facts at each visit and the child translations.
 
 ## Enumeration from the checker
 

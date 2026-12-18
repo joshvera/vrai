@@ -13,7 +13,7 @@ open BodyHistory.Index (extent Good)
 open BodyStmt (Ready letEnv)
 open Front (CTy)
 
-variable {Φ : FnTyEnv} {Γ : TyEnv} {c cx : Cx} {σ τ : Ty}
+variable {pathFuel : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c cx : Cx} {σ τ : Ty}
   {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {st b u z : St} {rs : BodyLimits.RequestRoots st}
   {d n k : Nat} {xs queue : Arms} {e : SExpr} {s : Span}
@@ -245,7 +245,8 @@ theorem flatStepMatch {v : V} {a : Tm Φ Γ σ} {cs : List Constructor}
 temporary. The checker and the scan still use the enclosing context. -/
 theorem valueQueue {want : Option CTy} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
     (post : Pass.Tables z c.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
@@ -268,14 +269,14 @@ theorem valueQueue {want : Option CTy} {raw result : V} {after : St}
       ∃ j a, ArmScan c j a p t (k+1) := by
     intro k p body pos rest path
     obtain ⟨j,a,_,_,_,room,_,_,check,site⟩ :=
-      path.lookups selected visit valid expected post recorded (.head _)
+      path.lookups selected visit fits valid expected post recorded (.head _)
     exact ⟨j,a,site.scan check room⟩
   rcases queueChecks (s := e.sp) known with ⟨room,scanned⟩ | limit
   · refine .inl ⟨room,?_⟩
     intro k p body pos rest path le single source _
     have scan := scanned path single
     obtain ⟨r,hit,ready,test⟩ :=
-      queuePlan selected visit valid expected post recorded layout path scan
+      queuePlan selected visit fits valid expected post recorded layout path scan
     exact ⟨r,hit,ready,test,child path le single source scan hit ready⟩
   exact .inr limit
 

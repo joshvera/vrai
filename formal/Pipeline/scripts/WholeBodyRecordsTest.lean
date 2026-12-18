@@ -270,60 +270,54 @@ private def boolWildcard : SExpr :=
 -- Apply the shared induction to this visit without supplying a constructor
 -- table. The literal fixes the type and the ordered plan fixes the only body.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
-    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d : Nat} {raw result : Check.V}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d n : Nat} {raw result : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+3+1) b boolWildcard none raw mid result after 4 Γ c .bool)
+    (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool)
     (valid : BodyHistory.Index.State (BodyHistory.Index.extent b) b)
     (post : BodyHistory.Pass.Tables mid c.st)
     (plain : c.wantAtRec c.unit ⟨0,25⟩ = none) (target : c.tyAt ⟨0,25⟩ = .ok .bool)
     (read : c.checkTy ⟨6,10⟩ = .ok .bool) (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
     (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
-    ∃ y, tr 4 Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
+    ∃ j m, (n = m ∨ n = m+2) ∧
+      BodyLimits.Scanned j (BodyStmt.scanCx c) m (.value boolWildcard) ∧
+      ∃ y, tr m Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
   have typed : ∀ {v u}, (Check.exprAt (d+3) (.mk (.bool true) ⟨6,10⟩) none).run b =
       .ok (v,u) → v.ty = .bool := by
     intro v u expr
     obtain ⟨_,_,_,run,_,meet⟩ := BodyExpr.expectedRun (d := d+1) expr
     cases meet
     exact (BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := 2) run px).2.1
-  have localScan : ∃ depth, BodyLimits.Scanned depth (BodyStmt.scanCx c) 4 (.value boolWildcard) := by
-    unfold boolWildcard at here ⊢
-    obtain ⟨j,k,cost,scan,_⟩ := here.path.matchScan selected plain
-    rcases cost with direct | charged
-    · exact ⟨j+1,direct.symm ▸ scan⟩
-    · have zero : k = 0 := by omega
-      subst k
-      obtain ⟨a,_,_,plan⟩ := valueMatchScan scan plain read
-      have edge : BodyLayout.ArmPlan.Reaches
-          (BodyLayout.ArmPlan.plan a ⟨6,10⟩ false .bool 1
-            [.mk (.mk .wild ⟨13,14⟩) (.mk (.bool false) ⟨18,23⟩) ⟨13,23⟩])
-          0 (.mk (.bool false) ⟨18,23⟩) := .test .here
-      have spent := edge.passes plan
-      contradiction
-  obtain ⟨depth,scan⟩ := localScan
-  unfold boolWildcard at here scan ⊢
-  refine scannedValueMatch selected here scan valid (by intro _ h; cases h)
+  unfold boolWildcard at here ⊢
+  obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
+  refine ⟨j+1,m+2,cost,scan,?_⟩
+  refine scannedValueMatch selected here (by omega) scan valid (by intro _ h; cases h)
     post plain target ?_ ?_ ?_
   · intro _ v u expr _ _
     rw [typed expr]
-    exact ⟨read,.bool,rfl,_,BodyExpr.boolValue (k := 2) true px⟩
+    exact ⟨read,.bool,rfl,_,BodyExpr.boolValue (k := m) true px⟩
   · intro _ v u expr a same cs pts names
     rw [typed expr] at names
     contradiction
-  · intro v u σ expr layout a same k p body pos rest r path _ single _ _ _ hit _
+  · intro v u σ expr layout a same k p body pos rest r path _ single passed _ _ hit _
     have edge := path.reaches (s := ⟨6,10⟩) same single
     change BodyLayout.ArmPlan.Reaches
-      (.test 2 (.mk .wild ⟨13,14⟩) (.arm 2 (.mk (.bool false) ⟨18,23⟩) .done)) k body at edge
+      (.test m (.mk .wild ⟨13,14⟩) (.arm m (.mk (.bool false) ⟨18,23⟩) .done)) k body at edge
     cases edge with
     | test more =>
       cases more with
       | arm impossible => cases impossible
       | here =>
-        have kept := (BodyStmt.patternCaller Φ 2).1 _ _ _ _ _ _ hit
+        have kept := (BodyStmt.patternCaller Φ m).1 _ _ _ _ _ _ hit
         have unconverted : r.cx.wantAtRec r.cx.unit ⟨18,23⟩ = none := by
           change (BodyStmt.caller r.cx).wantAtRec (BodyStmt.caller r.cx).unit _ = none
           rw [kept]
           exact py
-        exact ⟨_,BodyExpr.boolAt (BodyExpr.boolValue (k := 0) false unconverted)⟩
+        have slow : BodyLimits.Failure.immediate a (.mk (.bool false) ⟨18,23⟩) = false := by
+          simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
+          split <;> first | contradiction | rfl
+        obtain ⟨_,i,_,room,_⟩ := expectedValueStart passed slow
+        subst m
+        exact ⟨_,BodyExpr.boolAt (BodyExpr.boolValue (k := i) false unconverted)⟩
 
 -- Even an empty arm list must pay for its scrutinee before
 -- dispatch. One unit cannot suffice for the enclosing expression.
@@ -545,6 +539,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedStepMatch,
     ``scannedValueMatch,
     ``ValuePath.scanned, ``ValuePath.matchScan,
+    ``expectedValueStart,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

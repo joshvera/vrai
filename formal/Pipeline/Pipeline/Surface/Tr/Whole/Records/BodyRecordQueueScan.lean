@@ -10,7 +10,7 @@ open BodyLayout (ArmPlan PatternIssue PatternFields)
 open BodyLimits (ScanCx)
 open BodyStmt (scanCx)
 
-variable {Φ : FnTyEnv} {σ : Ty} {input : Open Φ σ} {sc : ScanCx} {c cx : Cx}
+variable {pathFuel : Nat} {Φ : FnTyEnv} {σ : Ty} {input : Open Φ σ} {sc : ScanCx} {c cx : Cx}
   {t : Check.Ty} {s pos : Span} {k n : Nat} {xs queue rest : Arms} {p : Pattern} {body : SExpr}
 
 private theorem conditionalCtor {path : Path} {r : PRes Φ}
@@ -126,7 +126,8 @@ retry from a flat constructor. The child starts from the actual test's
 bindings and the expected-type scan at the remaining budget. -/
 theorem scannedValueQueue {want : Option Check.Ty} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
     (post : Pass.Tables z c.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
@@ -144,7 +145,7 @@ theorem scannedValueQueue {want : Option Check.Ty} {raw result : V} {after : St}
       Ready r.lets (Γ.extend (c.temp "ms") σ) →
       ∃ a, trAt k Φ (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx τ body = .ok a) :
     OrderedInput Φ st d b e xs want t τ σ c n Γ := by
-  rcases valueQueue (Φ := Φ) selected here valid expected post recorded layout
+  rcases valueQueue (Φ := Φ) selected here fits valid expected post recorded layout
       (fun path le single => child path le single ((path.reaches same single).passes plan))
       with inputs | ⟨_,_,why⟩
   · exact inputs
@@ -277,16 +278,18 @@ theorem scannedStepMatch {v : V}
 
 /-- The scrutinee induction follows the checker call before inference
 reorders any arms. Its recorded type and layout determine the payload
-table or the direct ordered strategy. Both use the same checked visit. -/
+table or the direct ordered strategy. Both use the same checked visit.
+The scanner and translator may have paid for a destination at a let. -/
 theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after n Γ c τ)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (fits : n ≤ pathFuel)
     (scan : BodyLimits.Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)))
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
     (post : Pass.Tables z c.st)
     (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
     (child : n-1 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
-      ValuePath rs Γ c d b e none (n-1) →
+      ValuePath rs Γ c d b e none (pathFuel-1) →
       BodyLimits.Scanned (depth-1) (scanCx c) (n-1) (.value e) →
       c.checkTy e.sp = .ok v.ty ∧ ∃ σ, Front.lay c.st Front.layDepth v.ty = some σ ∧
         ∃ x : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,x⟩)
@@ -320,7 +323,8 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     ∃ y, tr n Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,y⟩ := by
   obtain ⟨j,k,rfl,rfl,test⟩ := valueMatchStart scan plain
   obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
-  have path : ValuePath rs Γ c d b e none (k+1) := .scrutinee here.path plain
+  have path : ValuePath rs Γ c d b e none (pathFuel-1) :=
+    .scrutinee (by rw [show pathFuel - 1 + 1 = pathFuel by omega]; exact here.path) plain
   obtain ⟨read,σ,layout,x,term⟩ := child (by omega) expr path test
   have recorded : ∀ {w y}, (Check.exprAt d e none).run b = .ok (w,y) → w.ty = v.ty := by
     intro w y other
@@ -330,7 +334,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
   have queue : ∀ a : ScanCx, a.toCx = scanCx c →
       (ArmPlan.ordered a e.sp v.ty (k+1) xs).run j a false v.ty = .ok () →
       OrderedInput Φ st d b e xs want v.ty τ σ c (k+1) Γ :=
-    fun _ same plan => scannedValueQueue selected here valid expected post recorded layout same
+    fun _ same plan => scannedValueQueue selected here fits valid expected post recorded layout same
       plan (ordered expr layout same)
   cases names : c.ctorInfo v.ty with
   | error _ =>

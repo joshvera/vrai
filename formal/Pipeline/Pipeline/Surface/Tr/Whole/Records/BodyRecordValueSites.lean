@@ -12,7 +12,7 @@ open Front (CTy)
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 
-variable {st b q a m z : St} {rs : BodyLimits.RequestRoots st}
+variable {pathFuel : Nat} {st b q a m z : St} {rs : BodyLimits.RequestRoots st}
   {Γ : TyEnv} {c : Cx} {d n k i : Nat} {xs : Arms} {order : List Nat}
   {rows : ArmRows} {t : CTy} {want w : Option CTy}
   {e body : SExpr} {p : Pattern} {s sp : Span} {pat : IPat}
@@ -234,7 +234,8 @@ theorem valueArmPlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
 theorem QueueAt.lookups {Φ : FnTyEnv} {σ τ : Ty} {raw result : V} {after : St}
     {cx : Cx} {input : Open Φ σ} {queue : Arms}
     (selected : BodyLimits.roots st = .ok rs)
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
     (post : Pass.Tables z c.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
@@ -257,7 +258,8 @@ reached, including a later alternative with an export constraint. -/
 theorem queuePlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
     {rest : Arms}
     (selected : BodyLimits.roots st = .ok rs)
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after (n+1) Γ c τ)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+    (fits : n+1 ≤ pathFuel)
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
     (post : Pass.Tables z c.st)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
@@ -268,7 +270,7 @@ theorem queuePlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
     Matched (Γ.extend (c.temp "ms") σ) c.deeper k p t
       (fun _ => varAt (Φ := Φ) (c.temp "ms") σ) := by
   obtain ⟨j,a,pat,m,bd,room,_,_,run,ctx⟩ :=
-    path.lookups selected visit valid expected post recorded (.head _)
+    path.lookups selected visit fits valid expected post recorded (.head _)
   have lookups := (ctx.scan run room).lookups (Nat.le_succ k) scan
   obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c j (replayPattern run) lookups
     (Φ := Φ) (c := c.deeper) rfl rfl layout (protectedScrutinee c) BodyStmt.Guard.variableRead scan
