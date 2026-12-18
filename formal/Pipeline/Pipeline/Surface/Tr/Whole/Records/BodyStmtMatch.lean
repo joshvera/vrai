@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatProbe
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
 /-! F0019, #440. A match initializer checks its scrutinee before

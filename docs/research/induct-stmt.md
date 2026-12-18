@@ -559,6 +559,15 @@ reject each fixture one unit below its minimum.
 the ordered pattern and scoped body results at scanned sites, and flat
 coverage or a completed refusal with a scanned ordered retry.
 
+[`Probe.arm`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatProbe.lean)
+compares the scanner's first matching constructor probe to `ctorArm`.
+It preserves the chosen body, distinguishes exhaustion from a finished
+refusal, and follows nested alternatives. Field lookup and indexed
+binding choose the same first occurrence even with duplicate names.
+The gate checks positional indices, duplicate fields, nested shorthand
+constructors, wrong arity, missing fields, and a nested alternative
+that exhausts at one fuel and selects at two.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

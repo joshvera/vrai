@@ -1173,6 +1173,39 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .ok () := sites init | throw <| IO.userError "alternative sites overlap"
     checkTyped init none (.bool true) fuel
   IO.println "Checked ordered initializer fuel for wildcards and nested alternatives"
+  let q : BodyLimits.ScanCx := ⟨BodyStmt.scanCx (Cx.forCall seed 0 "test" "test"),
+    Thunk.mk fun _ => some seed⟩
+  let ctor : Check.Ctor := ⟨"C",[⟨"x",.bool⟩,⟨"x",.option .bool⟩,⟨"None",.option .bool⟩]⟩
+  let ctorPath := name "C" ⟨1800,1801⟩
+  let skip := _root_.Surface.Pattern.mk (.path (name "D" ⟨1792,1793⟩)) ⟨1792,1793⟩
+  let named := fun key => _root_.Surface.Pattern.mk
+    (.named ctorPath [(⟨key,1803,1807⟩,none)] true) ⟨1800,1809⟩
+  let args := fun ps => _root_.Surface.Pattern.mk (.positional ctorPath ps) ⟨1800,1820⟩
+  let choose := fun (p : _root_.Surface.Pattern) fuel =>
+    let rows := [_root_.Surface.Arm.mk skip flag ⟨1792,1799⟩,.mk p yes ⟨1800,1826⟩]
+    (BodyLayout.ArmPlan.probe q fuel rows ctor,
+      ctorArm ctor.name (ctor.fields.map q.toCx.patternField) fuel rows)
+  let .some (.selected,found) := (choose (named "x") 1).1
+    | throw <| IO.userError "named shorthand failed to select its arm"
+  let .ok ([(0,"x")],bound) := (choose (named "x") 1).2
+    | throw <| IO.userError "named shorthand missed the first duplicate field"
+  unless found.sp == yes.sp && bound.sp == yes.sp do
+    throw <| IO.userError "a skipped constructor supplied the match body"
+  let localPat := _root_.Surface.Pattern.mk (.path (name "v" ⟨1810,1811⟩)) ⟨1810,1811⟩
+  let (.some (.selected,_),.ok ([(1,"v")],_)) := choose (args [wild,localPat,wild]) 1
+    | throw <| IO.userError "positional binding changed its field index"
+  for refused in [named "None",named "missing",args [wild]] do
+    let (.some (.retry,_),.error msg) := choose refused 1
+      | throw <| IO.userError "a nested constructor or malformed payload skipped the retry"
+    if msg == exhausted then throw <| IO.userError "a retry exhausted the flat matcher"
+  let nested := _root_.Surface.Pattern.mk (.or [skip,named "x"]) ⟨1791,1810⟩
+  let (.some (.exhausted pos,_),.error msg) := choose nested 1
+    | throw <| IO.userError "an exhausted alternative retried or selected a later arm"
+  unless msg == exhausted && pos == skip.sp do
+    throw <| IO.userError "nested alternative lost the exhaustion site"
+  let (.some (.selected,_),.ok ([(0,"x")],_)) := choose nested 2
+    | throw <| IO.userError "a paid alternative did not reach the named pattern"
+  IO.println "Checked flat match field order, skipped constructors, retries and exhaustion"
   let genericDef : _root_.Surface.TypeItem :=
     ⟨⟨"Maybe",1580,1585⟩,[⟨"T",1586,1587⟩],.variant [
       ⟨⟨"Absent",1590,1596⟩,.none,⟨1590,1596⟩⟩,
@@ -1367,6 +1400,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.read, ``BodyStmt.Paths.scan, ``BodyStmt.Paths.generic, ``BodyStmt.Paths.plain,
   ``BodyStmt.StmtReached.rhsIndices, ``BodyStmt.MatchRhs.visits, ``BodyStmt.MatchRhs.translate, ``BodyStmt.MatchRhs.rhsMatch,
   ``BodyStmt.MatchRhs.orderedArms, ``BodyStmt.MatchRhs.dispatch,
+  ``BodyStmt.MatchRhs.Probe.pattern, ``BodyStmt.MatchRhs.Probe.arm,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
