@@ -2093,6 +2093,19 @@ private def checkMatchSubjects (seed : Check.St)
         | throw <| IO.userError "local match failed to evaluate"
       unless result == (if flag then .set [.bool true] else .set []) do
         throw <| IO.userError "arm binding changed the local subject"
+  -- Returning the outer item here would produce {false}. Keep the
+  -- same-name subject above as a separate resolution control.
+  let pick : SExpr := .mk (.path (name "pick" innerPos)) ⟨1707,1713⟩
+  let distinct : SExpr := .mk (.match_ pick branches) ⟨1700,1747⟩
+  let captureBlock := _root_.Surface.Block.mk
+    [.let_ (pat "item" ⟨1648,1652⟩) none (.mk (.bool false) ⟨1655,1660⟩) ⟨1644,1661⟩,
+     .let_ (pat "pick" ⟨1670,1674⟩) none (.mk (.bool true) ⟨1677,1681⟩) ⟨1666,1683⟩,
+     .let_ (pat "result" ⟨1689,1695⟩) none distinct ⟨1685,1748⟩]
+    (read "result" ⟨1750,1756⟩) ⟨1643,1757⟩
+  let capture : SExpr := .mk (.block captureBlock) ⟨1643,1757⟩
+  let .ok () := sites capture | throw <| IO.userError "arm capture sites overlap"
+  for mono in [false,true] do
+    checkTyped capture none (.set [.bool true]) (start := { seed with inMono := mono })
   IO.println "Checked local scrutinee resolution before an inferred arm shadows its name"
 
 #eval show IO Unit from do

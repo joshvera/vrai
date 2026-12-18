@@ -1483,7 +1483,8 @@ order through scope entry, pattern, value, exit and exhaustiveness.
 `subjectLocal` uses the path's inner resolution and the expression's
 outer type and conversion. The control binds `item` outside the match.
 The second arm shadows it and supplies the type of the first arm's
-empty set. Both Boolean inputs evaluate in both recording modes.
+empty set. A second control matches `pick = true` with outer `item = false`.
+The arm must return `{true}` in both recording modes.
 
 Plain paths with no recorded constant and generic members are also
 in `SubjectLeaf`. `subjectPath` splits the name step from the outer
