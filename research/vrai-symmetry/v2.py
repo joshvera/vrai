@@ -12,7 +12,7 @@ from fixtures import FIXTURES, FOUR
 from matrix import matrix
 from schedules import EXPECTED, OBLIGATIONS, PANELS, POSITIONS, Json, measure, require
 from v1 import DRIVER, M0, OUT, digest, save
-from verify import delivery_order, equal, matched_answer, verify
+from verify import equal, matched_answer, verify
 
 BINARY = OUT / "clean"
 
@@ -26,10 +26,9 @@ def exercise(panel: str, requested: str, folder: Path, seed: int | None = None) 
     save(folder / "binding.json", binding)
     data = drive(DRIVER, BINARY, fixture, panel, requested, folder, seed)
     save(folder / "evidence.json", data)
-    order = delivery_order(data)
+    order = verify(data, panel, DRIVER, fixture)
     binding.update(order=order, drain=data["drain"])
     save(folder / "binding.json", binding)
-    verify(data, panel, DRIVER, fixture)
     save(folder / "evidence.json", data)
     answer = matched_answer(data)
     equal(sorted(order), sorted(requested), "slot inventory")

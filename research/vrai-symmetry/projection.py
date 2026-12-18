@@ -70,13 +70,24 @@ class Projection:
     def prior(self, snapshot: Json, initial: list) -> list[Json]:
         parents = self.array(self.read(snapshot, "parents"), "parents", 0 if self.roots else 2)
         rows = []
+        claimed = []
         for i, parent in enumerate(parents):
             field = f"parents[{i}]"
             state = self.state(self.read(parent, "state", field + "."), field + ".state", True)
             # Kinds 0 and 1 are real context parents, never protocol rows.
-            held = self.one([ok for _, s, ok in initial if s == state], "prior.initial", state)
+            matches = [j for j, (_, s, _) in enumerate(initial) if s == state]
+            index = self.one(matches, "prior.initial", state)
+            claimed.append(index)
             if state[0] in (2, 3):
-                rows.append({"item": self.item(parent, field, True), "violated": not held})
+                rows.append({"item": self.item(parent, field, True), "violated": not initial[index][2]})
+        # Check the reverse join too, including context parents. Prefer the
+        # orphaned check when a duplicate parent displaced a distinct row.
+        for j, check in enumerate(initial):
+            if j not in claimed:
+                raise Unmodelled(self.step, "prior.orphan", check, "initial check has no parent")
+        for j in claimed:
+            if claimed.count(j) > 1:
+                raise Unmodelled(self.step, "prior.reused", initial[j], "multiple parents share a check")
         return rows
 
     def delivery(self, data: Json) -> tuple[Json, list[Json]]:

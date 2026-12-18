@@ -10,7 +10,7 @@ import unittest
 from adapter import drive
 from projection import Projection, Unmodelled
 from v1 import DRIVER, OUT, save
-from verify import delivery_order, verify
+from verify import delivery_order, projected_differences, verify
 
 
 # Source, step, raw path, substitute value, expected field
@@ -34,7 +34,8 @@ CASES = [
     ("BothBad", 4, "problem.trace", [], "witness.trace"),
     ("BothBad", 4, "problem.trace.0.state", [1, 1], "witness.parent"),
     ("BothBad", 4, "problem.trace.1.state", [2, 1], "witness.row"),
-    ("BothBad", 4, "barrier.parents.1.state", [0, 0], "witness.parent"),
+    ("BothBad", 4, "barrier.parents.1.state", [0, 0], "prior.orphan"),
+    ("Seen", 4, "barrier.parents.1.state", [0, 0], "prior.orphan"),
     ("BothBad", 4, "barrier.rows.0.id", None, "rows[0].id"),
     ("BothBad", 4, "barrier.violations", [False], "violations[0]"),
     ("BothBad", 4, "problem.trace.0.state", [9, 0], "witness.parent.state.kind"),
@@ -72,7 +73,8 @@ print("test result: ok. 1 passed;")
     engine.chmod(0o700)
     order = (path / "order").read_text()
     fixture = OUT / f"{panel}.spock"
-    data = drive(DRIVER, engine, fixture, panel, order[::-1] if panel == "Seen" else order, path)
+    requested = (path / "requested").read_text()
+    data = drive(DRIVER, engine, fixture, panel, requested, path)
     verify(data, panel, DRIVER, fixture)
     save(path / "evidence.json", data)
 
@@ -87,6 +89,13 @@ class EvidenceTests(unittest.TestCase):
         error = failure.exception
         self.assertEqual((error.step, error.field, error.raw),
                          (4, "prior.orphan", ["State::valid", [2, 1], True]))
+
+    def test_missing_check_cannot_be_reused(self) -> None:
+        start = json.loads((OUT / "Seen-39/evidence.json").read_text())["engine"][0]
+        start["parents"][1]["state"] = [0, 0]
+        with self.assertRaises(Unmodelled) as failure:
+            Projection(1, False).prior(start, start["initial"][:1])
+        self.assertEqual(failure.exception.field, "prior.reused")
 
     def test_step_one_rejects_contradictory_session(self) -> None:
         panel = "BothGood"
@@ -107,6 +116,20 @@ class EvidenceTests(unittest.TestCase):
                                    "trace": json.dumps(bundle["events"][0])}
                 with self.assertRaisesRegex(ValueError, failure):
                     verify(bundle, panel, DRIVER, OUT / f"{panel}.spock")
+
+    def test_requests_must_match_the_trace(self) -> None:
+        for path, value, reason in [
+            ("requests.1.args", ["Seen"], "request prefix"),
+            ("requests.2.action", "State::finish_level", "request prefix"),
+            ("requests.4.action", "State::inspect", "request prefix"),
+            ("events.2.args", ["Nine"], "event differs from request"),
+            ("drain", ["inspect"], "canonical drain"),
+        ]:
+            with self.subTest(path=path):
+                data = json.loads((OUT / "BothGood-39/evidence.json").read_text())
+                substitute(data, path, value)
+                with self.assertRaisesRegex(ValueError, reason):
+                    verify(data, "BothGood", DRIVER, OUT / "BothGood.spock")
 
 
 class ProjectionTests(unittest.TestCase):
@@ -140,9 +163,7 @@ class ProjectionTests(unittest.TestCase):
                                          text=True, capture_output=True, check=True, timeout=30)
                     report = json.loads(run.stdout.splitlines()[-1])["drive"]
                     self.assertEqual((report["status"], report["step"]), ("rejected", step))
-                    bundle.update(drive=report, events=events)
-                    verify(bundle, panel, DRIVER, OUT / f"{panel}.spock")
-                    diff = bundle["projected_differences"]
+                    diff = projected_differences(panel, "93", events, report)
                     self.assertEqual(len(diff), 1)
                     path = "".join(f"[{k}]" if k.isdecimal() else "." + k for k in field.split("."))
                     self.assertTrue(diff[0].startswith(f"step[{step}]{path}:"), diff)
@@ -163,12 +184,15 @@ class ProjectionTests(unittest.TestCase):
                     path = OUT / f"projection-{number}-{attempt}"
                     path.mkdir()
                     (path / "order").write_text(order)
+                    # At begin the entire batch drains in canonical order,
+                    # independently of the order originally offered.
+                    (path / "requested").write_text(order[::-1] if step == 1 else order)
                     save(path / "raw.json", raw)
                     subprocess.run([sys.executable, "-B", __file__, path, panel],
                                    check=True, timeout=30)
                     data = json.loads((path / "evidence.json").read_text())
                     self.assertEqual(data["engine"], raw)
-                    self.assertEqual(delivery_order(data), order)
+                    self.assertEqual(delivery_order(data, panel), order)
                     self.assertIn("hand", data)
                     self.assertEqual(len(data["events"]), step)
                     self.assertEqual(len(data["drain"]), len(raw) - step)

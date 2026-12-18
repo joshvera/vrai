@@ -137,18 +137,54 @@ def verify_pair_raw(bundle: Json, panel: str, order: str, driver: Path, fixture:
                                           "fail", step["action"], step["args"])
 
 
-def delivery_order(bundle: Json) -> str:
-    slots = [r["args"][0] for r in bundle["requests"] if r.get("action") == "State::discover"]
-    slots.extend(command for command in bundle["drain"] if command in SLOT_IDS)
-    return "".join(SLOT_IDS[slot] for slot in slots)
+def delivery_order(bundle: Json, panel: str) -> str:
+    """Bind the oracle's last request to its step. Only the engine may drain."""
+    report = bundle["drive"]
+    requests = bundle["requests"]
+    pending = [SLOTS[k] for k in sorted(PANELS[panel].columns)]
+    finish = len(pending) + 2
+    last = finish + 1
+    if report["status"] == "match":
+        step = report.get("steps")
+        require(type(step) is int and step == last, "match must reach inspect")
+    else:
+        require(report["status"] in ("rejected", "unmodelled"), "missing semantic verdict")
+        step = report.get("step")
+        require(type(step) is int and 1 <= step <= last, "invalid rejection step")
+
+    require(isinstance(requests, list) and len(requests) == step + 1, "request prefix length")
+    require(requests[0] == {"init": True} and requests[0]["init"] is True and
+            requests[1] == {"action": "State::begin_level", "args": [panel]},
+            "request prefix must initialize and begin the panel")
+    delivered = []
+    for request in requests[2:finish]:
+        choices = [s for s in pending if request == {"action": "State::discover", "args": [s]}]
+        require(len(choices) == 1, "request prefix must discover a pending slot")
+        delivered.append(choices[0])
+        pending.remove(choices[0])
+    terminal = [{"action": "State::finish_level", "args": []},
+                {"action": "State::inspect", "args": []}]
+    ending = requests[finish:]
+    require(ending == terminal[:len(ending)], "request prefix ending")
+    drain = pending + ["finish", "inspect"][len(ending):]
+    require(bundle.get("drain") == drain, "expected canonical drain after last request")
+    require(len(bundle["engine"]) == last, "incomplete raw session")
+
+    # Init has no action. An unmodelled request has no projected event.
+    events = bundle["events"]
+    require(len(events) == len(requests) - int(report["status"] == "unmodelled"),
+            "projected request prefix length")
+    for i, event in enumerate(events):
+        action = {k: v for k, v in event.items() if k != "state"}
+        require(action == (requests[i] if i else {}), f"event differs from request at step {i}")
+    return "".join(SLOT_IDS[slot] for slot in delivered + pending)
 
 
-def verify(bundle: Json, panel: str, driver: Path, fixture: Path) -> None:
+def verify(bundle: Json, panel: str, driver: Path, fixture: Path) -> str:
     """Check the complete raw session first, independently of the oracle prefix."""
     from four import verify_four_raw
 
-    order = delivery_order(bundle)
-    equal(sorted(order), sorted(map(str, PANELS[panel].columns)), "slot inventory")
+    order = delivery_order(bundle, panel)
     raw_check = verify_four_raw if len(order) == 4 else verify_pair_raw
     try:
         raw_check(bundle, panel, order, driver, fixture)
@@ -161,20 +197,26 @@ def verify(bundle: Json, panel: str, driver: Path, fixture: Path) -> None:
     else:
         bundle["hand"] = {"status": "match"}
 
+    bundle["projected_differences"] = projected_differences(
+        panel, order, bundle["events"], bundle["drive"])
+    return order
+
+
+def projected_differences(panel: str, order: str, events: list[Json], report: Json) -> list[str]:
+    """Compare just the projected prefix. This makes no claim about a raw session."""
     expected = expected_states(panel, tuple(map(int, order)))
-    actual = copy.deepcopy([event["state"] for event in bundle["events"]])
+    actual = copy.deepcopy([event["state"] for event in events])
     for state in actual:
         state["provisional"].sort(key=lambda row: tuple(row["item"]["pos"][k]
                                                        for k in ("outer", "inner")))
-    report = bundle["drive"]
     if report["status"] == "match":
         equal(len(actual), len(expected), "complete projected trace")
     else:
         require(report["status"] in ("rejected", "unmodelled"), "missing semantic verdict")
         equal([json.loads(line) for line in report["trace"].splitlines()],
-              bundle["events"], "oracle prefix")
+              events, "oracle prefix")
         equal(len(actual), report["step"] + int(report["status"] == "rejected"), "prefix length")
-    bundle["projected_differences"] = [
+    return [
         diff for i, state in enumerate(actual)
         for diff in differences(expected[i], state, f"step[{i}]")
     ]
