@@ -39,11 +39,13 @@ private theorem inactiveTables (s : St) (off : ∀ u, ¬ (k.home u).live) : Tabl
     cases e <;> first | exact True.intro | exact expr _
   have useItem {u} (i : UseItem) : Good (k.home u) i := by
     intro g _
-    cases g <;> first | exact ty _ | exact expr _
+    cases g with
+    | type => exact ty _
+    | const => exact True.intro
   constructor
   · intro _ a _
     cases a <;> first | exact True.intro | exact ty _
-  · exact fun _ _ _ => ⟨ty _,fun _ _ => expr _⟩
+  · exact fun _ _ _ => ty _
   · exact fun _ _ _ => record _
   · exact fun _ _ _ => decl _
   · exact fun _ _ _ _ _ => impl _
@@ -58,7 +60,7 @@ private theorem inactiveTables (s : St) (off : ∀ u, ¬ (k.home u).live) : Tabl
   cases i <;> first
     | exact True.intro
     | exact useItem _
-    | exact ⟨ty _,fun _ _ => expr _⟩
+    | exact ty _
     | exact decl _
     | exact record _
     | exact impl _
