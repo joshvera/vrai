@@ -200,6 +200,152 @@ variable {st : St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv} {Γ : TyEnv}
 
 open BodyLimits (Scanned AtTypeScan)
 
+/-- A nonnegative literal can narrow to Nat by changing the type slot
+alone. A computed value meeting Nat takes the other branch. -/
+def NoDestination (r : V) (w : Option Check.Ty) : Prop :=
+  ∀ t, w = some t → Check.needsCoerce r.ty t = false ∨
+    (Check.narrowsToNat r.ty t && (r.lit.map fun n => decide (n ≥ 0)).getD false) = true
+
+set_option maxHeartbeats 1000000 in
+private theorem innerWants {x : SExpr}
+    (body : (Check.exprBodyAt d x w).run before = .ok (raw,after))
+    (inner : (Check.exprInnerAt (d+1) x w).run before = .ok (raw,z)) :
+    z.wantAt = after.wantAt ∧ z.monoWant = after.monoWant := by
+  rw [Check.exprInnerAt,StateT.run_bind,body,BodyHistory.okBind] at inner
+  cases active : after.record <;> cases mono : after.inMono <;> cases syn : after.synthetic
+  all_goals
+    repeat' first
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+          pure_bind,Check.unit,mono,syn,active,Bool.not_false,Bool.not_true,
+          Bool.true_or,Bool.false_or,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte] at inner
+      | split at inner
+      | cases inner
+    all_goals exact ⟨rfl,rfl⟩
+
+set_option maxHeartbeats 1000000 in
+/-- The body can itself write coercions. Only the two steps between
+its post-state and the end of this visit are neutral here. -/
+theorem destinationTables {x : SExpr} (visit : BodyExpr.Trace d before x w raw after v z)
+    (neutral : NoDestination raw w) :
+    z.wantAt = after.wantAt ∧ z.monoWant = after.monoWant := by
+  obtain ⟨m,inner,meet,_⟩ := visit.continuation
+  have keep := innerWants visit.body inner
+  cases w with
+  | none => cases meet; exact keep
+  | some t =>
+    have ok := visit.accepts t rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at meet
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at meet
+    split at meet <;> split at meet <;> (try split at meet)
+    all_goals try solve | cases meet
+    all_goals
+      obtain ⟨_,_,get,final⟩ := bindRun meet
+      cases get
+      clear meet
+      have h := neutral t rfl
+      repeat' first | cases final | split at final
+    all_goals try exact keep
+    all_goals
+      rcases h with no | lit
+      · have yes : Check.needsCoerce raw.ty t = true := by assumption
+        rw [no] at yes
+        contradiction
+      · contradiction
+
+/-- Read both the instance table and its ordinary fallback at the
+actual unit. No claim about a sibling's writes follows from a type
+recording at this span. -/
+theorem noCoercion {x : SExpr} (visit : BodyExpr.Trace d before x w raw after v z)
+    (neutral : NoDestination raw w)
+    (early : ({ cx with st := after } : Cx).wantAtRec cx.unit x.sp = none) :
+    ({ cx with st := z } : Cx).wantAtRec cx.unit x.sp = none := by
+  obtain ⟨ordinary,instanceEq⟩ := destinationTables visit neutral
+  simpa only [Cx.wantAtRec,ordinary,instanceEq] using early
+
+/-- These leaves check without visiting another expression. -/
+inductive Atomic : SExpr → Prop where
+  | boolean {q pos} : Atomic (.mk (.bool q) pos)
+  | integer {i pos} : Atomic (.mk (.int i) pos)
+
+private theorem intNeutral {i : Int} {m : St}
+    (trace : BodyExpr.Trace (d+1) before (.mk (.int i) sp) w raw m v after) :
+    m = before ∧ NoDestination raw w := by
+  have body := trace.body
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  obtain ⟨opt,a,hit,rest⟩ := bindRun body
+  unfold Check.bvWant at hit
+  split at hit
+  · split at hit
+    · cases hit
+      cases rest
+      refine ⟨rfl,?_⟩
+      intro t eq
+      cases eq
+      left
+      rw [Check.needsCoerce.eq_def]
+      simp
+    · obtain ⟨_,_,_,bad⟩ := bindRun hit
+      obtain ⟨_,_,failed,_⟩ := bindRun bad
+      contradiction
+  · cases hit
+    cases rest
+    refine ⟨rfl,?_⟩
+    intro t eq
+    by_cases nat : t = .nat
+    · subst t w
+      right
+      have positive : 0 ≤ i := by
+        by_cases lt : i < 0
+        · obtain ⟨_,_,meet,_⟩ := trace.continuation
+          simp only [Check.expectedV,Check.V.negative,lt,↓reduceIte,_root_.Surface.Expr.k] at meet
+          contradiction
+        · omega
+      simp [Check.narrowsToNat,positive]
+    · left
+      cases t <;> first | rfl | contradiction
+
+/-- At an integer or Boolean leaf the entire visit preserves both
+coercion tables, including literal narrowing and fixed-width checks. -/
+theorem atomicTables {x : SExpr} (leaf : Atomic x)
+    (run : (Check.exprAt d x w).run before = .ok (v,after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  cases j with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ j =>
+    cases leaf with
+    | boolean =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [_root_.Surface.Expr.k] at body
+      cases body
+      apply destinationTables trace
+      intro t _
+      left
+      cases t <;> rfl
+    | integer =>
+      obtain ⟨rfl,neutral⟩ := intNeutral trace
+      exact destinationTables trace neutral
+
+/-- The exact map prefix may infer different expectations at each
+index. No expectation at an atomic key or value changes either
+coercion table, even if two entries share their spelling. -/
+theorem pairTables {a r : PairHistory}
+    (atoms : ∀ p ∈ pairs, Atomic p.1 ∧ Atomic p.2)
+    (run : (pairLoop d pairs a).run before = .ok (r,after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  induction pairs generalizing a before with
+  | nil => cases run; exact ⟨rfl,rfl⟩
+  | cons p pairs ih =>
+    obtain ⟨x,y⟩ := p
+    obtain ⟨k,m,v,u,key,value,rest⟩ := pairCons.mp run
+    obtain ⟨left,right⟩ := atoms (x,y) (by simp)
+    obtain ⟨k1,k2⟩ := atomicTables left key
+    obtain ⟨v1,v2⟩ := atomicTables right value
+    obtain ⟨r1,r2⟩ := ih (fun p h => atoms p (List.mem_cons_of_mem _ h)) rest
+    exact ⟨r1.trans (v1.trans k1),r2.trans (v2.trans k2)⟩
+
 /-- A recursive operand is checked at this exact position, including
 the state that will be read for its type. A direct integer at bit
 width needs no recursive visit. -/

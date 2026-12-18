@@ -72,6 +72,19 @@ theorem pendingCollectionWrites (state : Check.Ty) :
     PendingWrite (checkDepth-4) none ∧ PendingWrite (checkDepth-2) (some state) :=
   ⟨.inl (by decide),.inr ⟨rfl,by simp⟩⟩
 
+/-- A context-free map of scalar literals starts with no destination
+at the map span. Neither the entries nor the outer check add one. -/
+theorem mapWithoutDestination {c : Cx} {d : Nat} {sp : Span} {before mid z : Check.St}
+    {raw v : Check.V} {pairs : List (SExpr × SExpr)}
+    (trace : BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) none raw mid v z)
+    (atoms : ∀ p ∈ pairs, Atomic p.1 ∧ Atomic p.2)
+    (fresh : ({ c with st := before } : Cx).wantAtRec c.unit sp = none) :
+    ({ c with st := z } : Cx).wantAtRec c.unit sp = none := by
+  obtain ⟨_,_,_,_,loop⟩ := mapPairsRun trace.body
+  obtain ⟨ordinary,instanceEq⟩ := pairTables atoms loop
+  apply noCoercion trace (by intro _ h; contradiction)
+  simpa only [Cx.wantAtRec,ordinary,instanceEq,_root_.Surface.Expr.sp] using fresh
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1033,6 +1046,36 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified literal recording positions"
 
 #eval show IO Unit from do
+  let pos : Span := ⟨75,76⟩
+  let x : SExpr := .mk (.int 7) pos
+  let b := { ctx.st with units := #[default], record := true, cur := 0 }
+  let c := { ctx with unit := 0, key := "instance" }
+  let want := fun (s : Check.St) => ({ c with st := s } : Cx).wantAtRec c.unit pos
+  let .ok (_,narrow) := (Check.exprAt 8 x (some .nat)).run b
+    | throw (IO.userError "a nonnegative literal must check against Nat")
+  unless narrow.tyAt.get? (0,75,76) == some .nat && want narrow == none do
+    throw (IO.userError "literal narrowing changes the type without creating a coercion")
+  let ordinary := { b with wantAt := b.wantAt.insert (0,75,76) .nat }
+  let instanceCheck := { ordinary with inMono := true, within := some c.key }
+  let .ok (_,seen) := (Check.exprAt 8 x (some .int)).run instanceCheck
+    | throw (IO.userError "instance integer literal rejected")
+  unless seen.monoTy.get? (c.key,0,75,76) == some .int &&
+      seen.monoWant.get? (c.key,0,75,76) == none && want seen == some .nat do
+    throw (IO.userError "an instance type write must leave the ordinary coercion visible")
+  let earlier := { b with synthetic := true, within := some c.key,
+                          monoWant := b.monoWant.insert (c.key,0,75,76) .nat }
+  let .ok (_,seen) := (Check.exprAt 8 x none).run earlier
+    | throw (IO.userError "synthetic integer literal rejected")
+  unless seen.wantAt.get? (0,75,76) == none && want seen == some .nat do
+    throw (IO.userError "an earlier instance coercion must remain visible")
+  let computed := { b with body := { b.body with hasSelf := true, selfTy := .int } }
+  let .ok (_,meet) := (Check.exprAt 8 (.mk .selfValue pos) (some .nat)).run computed
+    | throw (IO.userError "an Int receiver must be allowed to meet Nat")
+  unless want meet == some .nat do
+    throw (IO.userError "a computed narrowing must record its destination")
+  IO.println "Verified independent coercion recordings"
+
+#eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
   for q in [_root_.Surface.Quant.all, .exists_] do
     unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
@@ -1416,6 +1459,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``destinationTables, ``noCoercion, ``atomicTables, ``pairTables, ``mapWithoutDestination,
     ``bindingChildren, ``drawCheck, ``DrawCheck.layouts, ``DrawCheck.domainLayout,
     ``LiteralOperand.value, ``ElementCheck.operand, ``ProbeOrder.rightRecord,
     ``joinLayout, ``ElementCheck.layout, ``mapResultLayout, ``pairLayouts,

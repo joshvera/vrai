@@ -1,5 +1,26 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 34, coercion recording through checked visits
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves `destinationTables` from the actual intrinsic and expected
+checks. Under `NoDestination` neither check changes the ordinary
+or instance coercion table after the body returns. This includes
+a nonnegative literal meeting Nat. `atomicTables` covers the entire
+Boolean or integer visit, including the body. `pairTables` extends
+that result to any map prefix of such keys and values.
+
+The [map proof and checks](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive absence at the post-state of a context-free literal map
+from absence before the map. They distinguish literal narrowing
+from a computed Int meeting Nat and preserve an earlier ordinary
+coercion even after an instance type write. The audits cover
+255 local results and four integration results.
+
+Absence before a visit and preservation through the rest of the
+checker run remain separate. `wantAtRec` at the final state still
+requires both reads. The type slot alone cannot justify it.
+
 ## Checkpoint 33, collection type writes at statement positions
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
