@@ -1538,6 +1538,32 @@ private theorem nominalColumns {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEn
   unfold BodyLimits.cap maxTyVals at count
   omega
 
+/-- The record dispatch costs a step even if there are no fields.
+The one value of the unit record survives canonicalization. -/
+private theorem unitRecordDomain {a : BodyLimits.ScanCx} {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {id : Nat} {name} (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.struct []⟩) :
+    typeDom 1 Φ Γ c (.def_ id) = .error exhausted ∧
+    ∃ dom xs, typeDom 2 Φ Γ c (.def_ id) = .ok ⟨.set .bool,dom⟩ ∧
+      Listed.Enumerates dom xs ∧ xs.length = 1 := by
+  have lay : Front.lay c.st Front.layDepth (.def_ id) = some .bool := by
+    rw [(Listed.recordAsTuple (Φ := Φ) (Γ := Γ) (τ := .bool) (n := 1) same clear decl).1]
+    rfl
+  constructor
+  · have layout : c.lay (.def_ id) = .ok .bool := by rw [Cx.lay,lay]; rfl
+    rw [typeDom.eq_def]
+    simp only [decl,↓reduceIte,layout,Bind.bind,Except.bind]
+    rw [tyVals.eq_def]; rfl
+  have record : Listed.Domain 0 a Φ Γ c (.def_ id) :=
+    Listed.Values.domain (.record same decl) (Listed.Values.record same clear decl (by simp))
+  have size : BodyLayout.Sizing.ofType a 2 .typeDom (.def_ id) = BodyLayout.Sizing.count 1 := by
+    simp only [BodyLayout.Sizing.ofType,← same,decl,↓reduceIte]; rfl
+  obtain ⟨dom,xs,run,values,count⟩ := record (n := 2) (m := 1) lay
+    (by rw [size]; exact ⟨rfl,by simp [BodyLayout.Sizing.count]⟩)
+  refine ⟨dom,xs,run,values,?_⟩
+  unfold BodyLimits.cap maxTyVals at count
+  omega
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1617,6 +1643,7 @@ private theorem nominalColumns {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEn
     ``unitTupleTerms, ``singleFieldTerms,
     ``Listed.Values.structuralDomain, ``tupleSetChildren,
     ``Listed.recordAsTuple, ``Listed.Values.record, ``nominalColumns,
+    ``Listed.Values.domain, ``unitRecordDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

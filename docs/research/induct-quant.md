@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 247, turn the recorded declaration into a closed domain
+
+`Listed.Values.domain` uses the same one-step dispatch for tuples,
+options and checked nominal records or variants. Nominal dispatch
+requires the declaration observed by both the scan and translation.
+The empty record exhausts at one step and contributes one value at
+two. The integration audit verified 228 reports.
+
 ## Checkpoint 246, reuse the tuple column for a nominal record
 
 `Listed.recordAsTuple` establishes the shared layout, scan and

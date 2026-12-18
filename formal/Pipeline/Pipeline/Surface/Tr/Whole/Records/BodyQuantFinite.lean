@@ -945,9 +945,19 @@ theorem LiteralBound.input {base : Cx} (saved : LiteralBound st key upper)
   cases Option.some.inj (found.symm.trans hit)
   exact False.elim (other plain)
 
-/-- The listed dispatch spends one step before reading the column.
-Canonicalizing the successful terms does not lose any child values. -/
-theorem Values.structuralDomain (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t = .option u))
+/-- These domains spend one step before calling tyVals. A nominal
+domain also needs the same declaration at both dispatch sites. -/
+inductive ColumnRoute (a : ScanCx) (c : Cx) : Check.Ty → Prop where
+  | tuple {cs} : ColumnRoute a c (.tuple cs)
+  | option {u} : ColumnRoute a c (.option u)
+  | record {id name fs} (same : c.st = a.st)
+      (decl : c.st.types[id]? = some ⟨name,.struct fs⟩) : ColumnRoute a c (.def_ id)
+  | variant {id name ks} (same : c.st = a.st)
+      (decl : c.st.types[id]? = some ⟨name,.variant ks⟩) : ColumnRoute a c (.def_ id)
+
+/-- Canonicalizing the successful terms does not lose any child
+values, even when constructor and value order differ. -/
+theorem Values.domain (route : ColumnRoute a c t)
     (values : Values d a Φ Γ c t) : Domain d a Φ Γ c t := by
   intro n τ m lay scan
   cases n with
@@ -955,14 +965,25 @@ theorem Values.structuralDomain (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t =
   | succ k =>
     have layout : c.lay t = .ok τ := by rw [Cx.lay,lay]; rfl
     have dispatch : Sizing.ofType a (k+1) .typeDom t = Sizing.ofType a k .tyVals t := by
-      rcases shape with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> rfl
+      cases route with
+      | tuple | option => rfl
+      | record same decl | variant same decl =>
+        simp only [Sizing.ofType,← same,decl,↓reduceIte]
     rw [dispatch] at scan
     obtain ⟨ts,xs,run,col,count⟩ := values lay scan
     obtain ⟨dom,len⟩ := col.domain
     refine ⟨_,_,?_,dom,by rw [len,count]⟩
     rw [typeDom.eq_def]
-    rcases shape with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;>
-      simp only [↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
+    cases route with
+    | tuple | option => simp only [↓reduceIte,layout,Bind.bind,Except.bind,run]; rfl
+    | record _ decl | variant _ decl =>
+      simp only [decl,↓reduceIte,layout,Bind.bind,Except.bind,run]; rfl
+
+theorem Values.structuralDomain (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t = .option u))
+    (values : Values d a Φ Γ c t) : Domain d a Φ Γ c t := by
+  rcases shape with ⟨_,rfl⟩ | ⟨_,rfl⟩
+  · exact Values.domain .tuple values
+  · exact Values.domain .option values
 
 theorem Values.optionDomain (values : Values d a Φ Γ c (.option t)) :
     Domain d a Φ Γ c (.option t) :=
