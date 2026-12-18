@@ -25,7 +25,7 @@ theorem EndpointRegion.receiver {d} {α : Type} [Index.Bound α] {v : α} {next 
   obtain ⟨_,valid,typed⟩ := (Index.step d).exprAt _ _ Index.Good.none
     (Index.Extent.refl _) reg.valid first
   have trail := Index.Extent.trail ((later _ _ typed) (Index.Extent.refl _) valid rest).1
-  exact (reg.before trail ((pass _).run (b := true) rest).calls).full first Index.Good.none
+  exact (reg.before trail ((pass _).progress rest).during).full first Index.Good.none
 
 theorem EndpointValue.field (seen : EndpointValue c cut (.mk (.field x f) s)) :
     EndpointValue c cut x := by

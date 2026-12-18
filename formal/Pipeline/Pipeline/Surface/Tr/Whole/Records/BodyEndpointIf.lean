@@ -45,7 +45,7 @@ theorem EndpointRegion.part (reg : EndpointRegion c cut b z)
   obtain ⟨_,_,_,_,_,pre,run,dest,post⟩ := visits.select
   have mid := pre.indices reg.valid
   have before := reg.after pre.progress (PathVisit.inactiveOwner pre.inactive) mid
-  have inside := before.before (post.trail (Part.growth mid dest run).2) post.progress.toEffect.calls
+  have inside := before.before (post.trail (Part.growth mid dest run).2) post.progress.during
   cases p with
   | expr => exact inside.full run dest
   | block => exact inside.block dest run
@@ -64,7 +64,7 @@ theorem EndpointValue.conditional (seen : EndpointValue c cut (.mk (.if_ x q (so
     have start := reg.after frame.progress (PathVisit.inactiveOwner fun {_} _ h => frame.safe h) pre.valid
     have trail := closing.trail
     obtain ⟨_,_,_,_,close⟩ := closing
-    have calls := (Conditions.closePass.run (b := true) close).calls
+    have calls := (Conditions.closePass.progress close).during
     apply chain.coverage
     intro part hit
     cases part <;> exact (start.before trail calls).part visits (perm.mem_iff.mp hit)

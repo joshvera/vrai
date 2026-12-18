@@ -28,11 +28,15 @@ structure EndpointRegion (c : ScanCx) (cut : Check.St) (b z : St) : Prop where
   calls : Pass.CallFrame z cut
   input : BodyHistory.Stable b c.st
   published : Pass.Published b.ctors c.st.ctors
+  /-- The original endpoint exit can precede further declarations.
+  Nested argument visits can allocate rows before reaching that exit. -/
+  exit : ∃ key root depth start last result,
+    EndpointRun c key root depth start last result ∧ Pass.Tables z last
 
 theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v)
     (later : Pass.CallFrame z cut) :
     EndpointRegion c cut b z := by
-  refine ⟨run.valid,run.active,run.unit,?_,?_,run.constants,⟨run.slots,run.types,run.resolutions⟩,later,run.input,?_⟩
+  refine ⟨run.valid,run.active,run.unit,?_,?_,run.constants,⟨run.slots,run.types,run.resolutions⟩,later,run.input,?_,⟨_,_,_,_,_,_,run,.refl _⟩⟩
   · intro on
     have same := Prod.mk.inj (PathVisit.exprOwner run.checked)
     exact same.1.symm.trans (run.owned (same.2.trans on))
@@ -45,8 +49,10 @@ theorem EndpointRun.region {key} (run : EndpointRun c key x d b z v)
 namespace EndpointRegion
 
 theorem before (r : EndpointRegion c cut b z) (suffix : TypeTrail a z)
-    (calls : Pass.CallFrame a z) :
-    EndpointRegion c cut b a := {r with later := suffix.trans r.later, calls := calls.trans r.calls}
+    (step : Pass.During a z) : EndpointRegion c cut b a := by
+  obtain ⟨_,_,_,_,_,_,run,rows⟩ := r.exit
+  exact {r with later := suffix.trans r.later, calls := step.calls.trans r.calls,
+                exit := ⟨_,_,_,_,_,_,run,step.toTables.trans rows⟩}
 
 theorem after (r : EndpointRegion c cut b z) (pre : Pass.Progress true b a)
     (same : PathVisit.owner a = PathVisit.owner b) (valid : Index.State (extent a) a) :
@@ -55,11 +61,11 @@ theorem after (r : EndpointRegion c cut b z) (pre : Pass.Progress true b a)
   exact ⟨valid,pre.record.trans r.active,pre.cur.trans r.home,
     fun on => owner.trans (r.owner (mode.symm.trans on)),
     fun off => r.ordinary (mode.symm.trans off),by rw [pre.constants]; exact r.constants,r.later,r.calls,
-    Eq.trans r.input (Eq.symm pre.input),by rw [(pre.tables rfl).globals]; exact r.published⟩
+    Eq.trans r.input (Eq.symm pre.input),by rw [(pre.tables rfl).globals]; exact r.published,r.exit⟩
 
 theorem body (r : EndpointRegion c cut b z) (run : ValueRun d b x w z)
     (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) : EndpointRegion c cut b a :=
-  r.before (run.typeTrail raw) (run.afterBody raw).1.toEffect.calls
+  r.before (run.typeTrail raw) (run.afterBody raw).1.during
 
 /-- Isolate the intrinsic write even when the enclosing checker
 proceeds to an expected-value conversion. -/
@@ -71,7 +77,7 @@ theorem intrinsic (r : EndpointRegion c cut b z) (run : ValueRun d b x w z) :
     obtain ⟨_,_,inner,meet⟩ := bindRun full
     obtain ⟨_,body⟩ := BodyExpr.innerRun inner
     exact ⟨_,_,_,body,inner,r.before (.expected meet)
-      ((Pass.Safe.expectedV _ _ _).run (b := true) meet).calls⟩
+      ((Pass.Safe.expectedV _ _ _).progress meet).during⟩
   obtain ⟨_,body⟩ := BodyExpr.innerRun inner
   exact ⟨_,_,_,body,inner,r⟩
 
@@ -173,7 +179,7 @@ theorem EndpointRegion.siblings (region : EndpointRegion c cut b z)
   have mid := (first.growth region.valid left).2
   have rest := Index.Extent.trail (last.growth mid right).1
   obtain ⟨pre,mode⟩ := first.progressOwner
-  exact ⟨⟨_,_,_,_,first,left,region.before rest last.progressOwner.1.toEffect.calls⟩,
+  exact ⟨⟨_,_,_,_,first,left,region.before rest last.progressOwner.1.during⟩,
     ⟨_,_,_,_,last,right,region.after pre mode mid⟩⟩
 
 theorem EndpointRegion.pair {u : V} (region : EndpointRegion c cut b z)

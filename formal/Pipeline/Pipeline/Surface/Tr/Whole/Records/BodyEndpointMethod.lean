@@ -36,7 +36,7 @@ theorem EndpointRegion.argument {b a z loc name e} (reg : EndpointRegion c cut b
     EndpointValue c cut e := by
   obtain ⟨_,_,first,valid,order,last⟩ := trace
   have owner := PathVisit.inactiveOwner fun {_} _ h => first.types.safe h
-  have inside := (reg.after (pre.trans first.progress) (owner.trans same) valid).before last.trail last.progress.toEffect.calls
+  have inside := (reg.after (pre.trans first.progress) (owner.trans same) valid).before last.trail last.progress.during
   exact inside.element order (List.mem_map.mpr ⟨_,hit,rfl⟩)
 
 theorem EndpointValue.methodArgument {name e}

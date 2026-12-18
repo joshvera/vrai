@@ -1337,7 +1337,7 @@ open _root_.Surface in
   let hi := Expr.mk (.block (.mk [bind] (.mk (.int 2) ⟨53,54⟩) ⟨34,56⟩)) ⟨34,56⟩
   let range := TypeExpr.mk (.range (.mk (.int 0) ⟨30,31⟩) hi true) ⟨30,56⟩
   let object := _root_.Surface.Item.struct ⟨named "S" 23,[],[⟨named "x" 27,range,⟨27,56⟩⟩],[],⟨22,58⟩⟩
-  let define (items : List _root_.Surface.Item) := do
+  let define (items : List _root_.Surface.Item) : Except Check.Diag (Unit × Check.St) := do
     let st : Check.St :=
       { units := #[{ (default : Check.SrcUnit) with file := ⟨items⟩ }], model := default, record := true }
     let (_,declared) ← Check.declareTypes.run st
@@ -1349,12 +1349,34 @@ open _root_.Surface in
     | throw <| IO.userError "endpoint lost its earlier Pack resolution"
   let some [(0,0),(2,0)] := st.ctors.get? "Pack"
     | throw <| IO.userError "expected two owners of Pack after the endpoint"
-  let some ⟨"Left",.variant [⟨"Pack",[⟨"0",.int⟩]⟩]⟩ := st.types[0]?
+  let some (Check.TypeDef.mk "Left" (.variant [⟨"Pack",[⟨"0",.int⟩]⟩])) := st.types[0]?
     | throw <| IO.userError "later declaration changed the earlier payload"
   let .error err := define [first,last,object]
     | throw <| IO.userError "ambiguous Pack resolved without an expected type"
   unless err.span.lo == 44 && err.span.hi == 48 && err.msg == "Pack is a constructor of several types" do
     throw <| IO.userError s!"wrong ambiguous constructor diagnostic {err.msg}"
+  -- The local Pack index is selected through the expected Box<Int>.
+  -- A later Box<Bool> allocates its own row without publishing either.
+  let ty (n : String) (i : Nat) :=
+    TypeExpr.mk (.path ⟨[named n i],⟨i,i+n.length⟩⟩ []) ⟨i,i+n.length⟩
+  let box := _root_.Surface.Item.type ⟨named "Box" 0,[named "T" 4],.variant [
+    ⟨named "Pack" 7,.positional [ty "T" 12],⟨7,14⟩⟩],⟨0,15⟩⟩
+  let boxTy (n : String) (i : Nat) :=
+    TypeExpr.mk (.path ⟨[named "Box" i],⟨i,i+3⟩⟩ [ty n (i+4)]) ⟨i,i+5+n.length⟩
+  let typed := _root_.Surface.Stmt.let_ (.mk .wild ⟨32,33⟩) (some (boxTy "Int" 34)) call ⟨28,52⟩
+  let endpt := Expr.mk (.block (.mk [typed] (.mk (.int 2) ⟨53,54⟩) ⟨26,56⟩)) ⟨26,56⟩
+  let interval := TypeExpr.mk (.range (.mk (.int 0) ⟨22,23⟩) endpt true) ⟨22,56⟩
+  let holder := _root_.Surface.Item.struct ⟨named "S" 16,[],[⟨named "x" 19,interval,⟨19,56⟩⟩,
+    ⟨named "y" 59,boxTy "Bool" 62,⟨59,71⟩⟩],[],⟨16,72⟩⟩
+  let (_,localRows) ← IO.ofExcept ((define [box,holder]).mapError (·.msg))
+  let some (.ctor (.def_ 1) 0) := localRows.resAt.get? (0,44,48)
+    | throw <| IO.userError "endpoint lost its expected-type Pack index"
+  let some (Check.TypeDef.mk _ (.variant [⟨"Pack",[⟨"0",.int⟩]⟩])) := localRows.types[1]?
+    | throw <| IO.userError "later Box instance changed the endpoint payload"
+  let some (Check.TypeDef.mk _ (.variant [⟨"Pack",[⟨"0",.bool⟩]⟩])) := localRows.types[2]?
+    | throw <| IO.userError "missing distinct Box<Bool> specialization"
+  unless localRows.ctors.isEmpty do
+    throw <| IO.userError "expected only unpublished generic constructors"
   IO.println "Checked endpoint constructor registration before and after name ambiguity"
 
 open _root_.Surface in
@@ -1671,7 +1693,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Conditions.Visits.trail, ``EndpointRegion.part, ``EndpointValue.conditional,
     ``EndpointValue.branchPath, ``endpointScopedLets, ``endpointElseIf, ``endpointBranchPath,
     ``StatementSlot.cleanBeforeMissing, ``StatementSlot.scrutineeSite,
-    ``ValueArms.Steps.calls, ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
+    ``ValueArms.Steps.during, ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
     ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
     ``PatternKnown.ofReplay, ``ArmPlan.AlternativesKnown.ofReplay, ``ArmPlan.Issue.noMissing,
     ``Frontier.matchRecorded, ``EndpointValue.matchDescent, ``endpointPayloadDescent,
@@ -1727,7 +1749,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Index.Safe.declareDerived, ``DispatchTarget.functionAt, ``LocalWrite.commit,
     ``ValueRun.resolvedWrite, ``Specialized.localWrite, ``NamedDispatch.classifyAt,
     ``NamedDispatch.MethodName.classify, ``NamedDispatch.methodVacant, ``NamedDispatch.fieldVacant,
-    ``NamedDispatch.fieldName, ``EndpointRegion.nameRead, ``EndpointRegion.callGap,
+    ``NamedDispatch.fieldName, ``EndpointRegion.nameRead, ``EndpointRegion.localRow, ``EndpointRegion.callGap,
     ``EndpointValue.specializedGap, ``EndpointRegion.namedGap, ``EndpointRegion.methodGap,
     ``EndpointRegion.fieldGap, ``endpointSpecializedFunction, ``NamedDispatch.Implicit.inferredWith,
     ``ValueRun.methodName, ``NamedDispatch.boundVisit, ``NamedDispatch.Vacant.lower,

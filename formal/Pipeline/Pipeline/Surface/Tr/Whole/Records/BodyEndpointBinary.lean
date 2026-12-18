@@ -77,7 +77,7 @@ theorem beforeBinary {q : V} (reg : EndpointRegion c cut b z)
     EndpointRegion c cut b a :=
   reg.before (Index.Extent.trail (((Index.step d).binaryValuesAt _ _ _ _ left right
     (Index.Extent.refl _) valid post).1))
-    (((Pass.step d).binaryValuesAt _ _ _ _).run (b := true) post).calls
+    (((Pass.step d).binaryValuesAt _ _ _ _).progress post).during
 
 /-- A collection expectation can flow to both operands. Otherwise the
 context probes select an inference order independently of scan order. -/

@@ -33,7 +33,7 @@ theorem EndpointValue.binderPart (seen : EndpointValue c cut root)
   obtain ⟨_,_,_,_,_,body,good,reg⟩ := seen.body
   obtain ⟨_,_,_,_,_,window,run,dest,_,_,_,_,_,_,_,post,_⟩ := hit reg.valid good body
   have pre := reg.after window.pre (PathVisit.inactiveOwner window.inactive) window.valid
-  have inside := pre.before post.trail post.progress.toEffect.calls
+  have inside := pre.before post.trail post.progress.during
   cases p with
   | expr => exact inside.full run dest
   | block => exact inside.block dest run
