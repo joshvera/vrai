@@ -1,5 +1,23 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 129, membership readiness from the reached statement path
+
+[pathGuardReady](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses `StmtPath.actionOccurrence` and the successful checker history
+to locate the job and recover its entry and loop. The guard state
+fixes the unit and key. The gate's `guardFromSuffix` uses the
+statement witness carried by the guard branch of `VisitPath`.
+No caller-supplied schedule or registry premise remains. The
+focused audit covers 597 declarations.
+
+The expression scan is still an input. The statement scan uses
+`BodyStmt.scanCx`, which clears the local environment and receiver.
+The earlier standalone interval results still accept registry facts.
+Outside literal guards the open obligations include
+`ValueInputsAt.inner`, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations
+and composition into `checkedSound`.
+
 ## Checkpoint 128, destination lookups after earlier statements
 
 [membershipDestinationAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)

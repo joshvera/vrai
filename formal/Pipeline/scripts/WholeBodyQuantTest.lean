@@ -1384,6 +1384,22 @@ theorem guardWithFollowingStatement {g : Graph} {model : String} {c : Cx} {b mid
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
   exact scheduledGuardReady here scan p atPos hit unit key action body enter loop lhs rhs
 
+/-- The guard branch of VisitPath carries a reached suffix. Recover
+the entire schedule without an entry, owner or visit-index premise. -/
+theorem guardFromSuffix {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {d j n : Nat} {Φ : FnTyEnv} {Γ Δ : TyEnv} {raw v : Check.V}
+    {l tail : SExpr} {xs : List SExpr} {sp setPos stmt : Span} {rest : List SStmt}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
+    (site : BodyStmt.StmtReached rs true (d+5) b
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) tail (n+3) Δ c)
+    (scan : BodyLimits.Scanned (j+1) c (n+2)
+      (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)))
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool :=
+  pathGuardReady here site.path scan lhs rhs
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3666,7 +3682,8 @@ theorem tupleValueContexts :
     ``guardDestinationAfter, ``guardDestination, ``membershipDestinationAfter, ``membershipDestination,
     ``guardAfterLet,
     ``GuardSite.ofVisit, ``generatedOrdinaryEmpty, ``scheduledGuardPlain,
-    ``scheduledGuardReady, ``guardWithFollowingStatement,
+    ``scheduledGuardReadyAfter, ``scheduledGuardReady, ``guardWithFollowingStatement,
+    ``pathGuardReady, ``guardFromSuffix,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,
