@@ -3591,6 +3591,14 @@ The Boolean control needs just the outer intervals and a short path
 at the selected match. It derives the binding result at the checked
 input and does not assume a constructor lookup or a pattern run.
 
+## Checkpoint 368
+
+`orRoleInterval` consumes the exporting pattern's actual result and
+then the scoped tail. `AlternativeRuns.roleInterval` reuses bounded
+replay, supplying the accumulated interval to every child. The
+control checks two short paths at distinct spans against a separate
+watched role without assuming a state for the second alternative.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

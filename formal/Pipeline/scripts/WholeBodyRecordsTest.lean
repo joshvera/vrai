@@ -3597,6 +3597,22 @@ example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
   subst pat
   exact ⟨a,m,path,run⟩
 
+open BodyStmt.Guard.Observed in
+example {c : Cx} {b z : Check.St} {p q : _root_.Surface.Path} {sp l r pos : Span}
+    {d : Nat} {t : Check.Ty} {pat : Check.IPat}
+    (left : p.segments.length ≤ 1) (right : q.segments.length ≤ 1)
+    (hl : l ≠ sp) (hr : r ≠ sp)
+    (run : (Check.patternAt (d+3) (.mk (.or [.mk (.path p) l,.mk (.path q) r]) pos)
+      t none).run b = .ok (pat,z)) :
+    slot c sp z = slot c sp b := by
+  apply survives
+  apply orRoleInterval run
+  intro item mem a m result _ child
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · exact shortInterval left child (.apart (.inr hl))
+  · exact shortInterval right child (.apart (.inr hr))
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5253,6 +5269,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``BeforeRow.frame, ``InferenceOrder.patternFrame,
     ``shortRoleResult,
     ``Visit.shortRole,
+    ``AlternativeRuns.roleInterval, ``orRoleInterval,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

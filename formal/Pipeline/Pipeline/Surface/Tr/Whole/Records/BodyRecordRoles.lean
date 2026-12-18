@@ -205,4 +205,34 @@ theorem Visit.shortRole {st mid : St} {rs : BodyLimits.RequestRoots st} {e : SEx
   exact ⟨v,u,a,pat,m,target,r,y,expr,site,check,shortRoleResult short frame check
     (.seq before pre) (.seq (inside child) (.seq post after)) ok,child,layout⟩
 
+/-- Later alternatives run under the names exported by the first.
+The induction may rely on a role already preserved by the prefix.
+Replaying a successful bounded run keeps its exact result and state. -/
+theorem AlternativeRuns.roleInterval {names ps results}
+    (runs : AlternativeRuns d t names b ps results z)
+    (items : ∀ p ∈ ps, ∀ {a m pat}, Interval c sp b a →
+      (Check.patternAt d p t none).run a = .ok (pat,m) → Interval c sp a m) :
+    Interval c sp b z := by
+  induction runs with
+  | done => exact .empty
+  | cons enter check _ leave _ ih =>
+    have opened := unchanged (c := c) (sp := sp) enter (by cases enter; rfl)
+    have first := items _ (.head _) opened (replayPattern check)
+    have prefixRun := opened.seq (first.seq (unchanged leave (by cases leave; rfl)))
+    exact .seq prefixRun (ih (fun p mem {_ _ _} gap =>
+      items p (.tail _ mem) (.seq prefixRun gap)))
+
+/-- Treat the exporting pattern and the scoped alternatives uniformly
+for role survival. Their lexical effects remain distinct. -/
+theorem orRoleInterval {ps : List Pattern} {bound}
+    (run : (Check.patternAt (d+1) (.mk (.or (p::ps)) pos) t bound).run b = .ok (pat,z))
+    (items : ∀ q ∈ p::ps, ∀ {a m result}, Interval c sp b a →
+      (Check.patternAt d q t none).run a = .ok (result,m) → Interval c sp a m) :
+    Interval c sp b z := by
+  obtain ⟨_,_,_,_,head,_,tail⟩ := checkedAlternatives run
+  have first := items p (.head _) .empty (replayPattern head)
+  refine .seq first (tail.roleInterval ?_)
+  intro q mem a m result gap
+  exact items q (.tail _ mem) (.seq first gap)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
