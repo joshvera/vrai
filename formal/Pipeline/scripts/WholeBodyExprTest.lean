@@ -9,6 +9,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
+import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -545,6 +546,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments,
+    ``SavedAddress.noCrossedType, ``SavedAddress.conversion, ``VisitPath.receiverPlain,
+    ``BodyUse.conversion, ``BodyUse.meetInputs,
+    ``BodyUse.markedScan, ``BodyUse.markedLiteral,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

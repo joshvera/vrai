@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 244
+# F0019 expression induction, #440 checkpoint 247
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,42 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 247, marked value fuel and integers
+
+`BodyUse.markedScan` rules out the immediate bitvector shortcut
+using the conversion pair. Even an expected-type visit therefore
+supplies the actual value scan and positive remaining fuel after
+the conversion charge.
+
+`BodyUse.markedLiteral` uses that fuel and the scanner's bounds
+checks to translate integer literals and folded negatives with the
+marker set. The other marked translations remain in `effectiveMeet`.
+There are 15 open obligations.
+
+### Checkpoint 246, effective conversion inputs
+
+`BodyUse.conversion` follows both the full and inner checker paths to
+the committed address. `BodyUse.meetInputs` uses the resulting pair
+to prove the destination layout and supply a conversion witness. When
+a later write narrows the source to Nat, Int witnesses the existential
+without identifying the final read with the original writer.
+
+Only the marked translation at the remaining fuel is still requested
+by `effectiveMeet`. There are 15 open obligations.
+
+### Checkpoint 245, exclude a conversion on the receiver
+
+`SavedAddress.noCrossedType` separates the specialized type from
+an ordinary fallback address. It uses the ordinary recording frame
+for the queued formula case. `SavedAddress.conversion` then obtains
+the records family's checked source and destination pair.
+
+`VisitPath.receiverPlain` applies this to the actual receiver under
+the field. Its nominal type excludes every conversion source, so the
+direct proof covers self and visible local receivers without asking
+the caller to prove an empty conversion slot. This also supplies the
+absence fact for computed receivers. There are 15 open obligations.
 
 ### Checkpoint 244, direct getter receivers
 

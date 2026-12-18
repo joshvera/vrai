@@ -46,7 +46,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
     have inputs : MeetInputs n Φ Γ c (.mk kind s) target dst := by
-      sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
+      refine reached.meetInputs read want ?_
+      obtain ⟨j,seen,room⟩ := reached.markedScan (scans c) want
+      by_cases literal : ScanLiteral kind
+      · exact reached.markedLiteral budget read want room literal
+      sorry -- [effectiveMeet] marked value visits other than folded and positive integer literals
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
@@ -115,6 +119,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     · refine ⟨target,rawLayout,reached.getterTerm (scans c) plain stored ?_⟩
       intro id key ps ρ j q receiver layout method signature same seen call
       refine reached.getterArguments receiver layout seen ?_
+      intro unconverted
       sorry -- [derivedField] non-direct receivers and inlining the registered getter on the translated term
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
