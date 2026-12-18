@@ -160,5 +160,90 @@ theorem trace {st : Check.St} {rs : BodyLimits.RequestRoots st}
   visits := visits
   branches _ plain scan _ read := matchArms scan plain read
 
+
+section Context
+open BodyLimits BodyStmt
+variable {e : SExpr}
+
+/- The scanner starts before the translator binds its receiver or
+locals. Normalize those fields only. In particular, keep the caller's
+recording key, recursion stack and declaration source intact. -/
+set_option maxRecDepth 4096
+set_option maxHeartbeats 1600000
+theorem normalConvert (c : Cx) : conversion (scanCx c) s n = conversion c s n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext x y
+    rw [conversion.eq_def (c := scanCx c), conversion.eq_def (c := c)]
+    simp only [ih]
+
+private theorem normalExplain (c : Cx) : explainLayout (scanCx c) s n = explainLayout c s n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext seen x
+    rw [explainLayout.eq_def (c := scanCx c),explainLayout.eq_def (c := c)]
+    simp only [ih]
+    rfl
+
+theorem normalLayout (c : Cx) : layout (scanCx c) s = layout c s := by
+  funext x
+  unfold layout
+  rw [normalExplain]
+  rfl
+
+theorem normalSite (c : Cx) : site (scanCx c) s = site c s := by
+  unfold site
+  simp only [normalLayout,normalConvert]
+  rfl
+
+theorem normalPattern (c : Cx) (b : Bool) :
+    pattern (scanCx c) b n = pattern c b n := by
+  induction n using Nat.strongRecOn with
+  | ind i ih =>
+    cases i with
+    | zero => funext t p; rw [pattern,pattern]; rfl
+    | succ i =>
+      funext t p
+      cases p
+      rw [pattern.eq_def (c := scanCx c), pattern.eq_def (c := c)]
+      have less := fun x y => ih (i-x-y) (by omega)
+      simp only [less]
+      rfl
+
+private theorem normalHead (n : Nat) :
+    (fun c => Observation.head n (scanCx c)) = Observation.head n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext c e
+    simp only [Observation.head.eq_def (n+1)]
+    rw [← ih]
+    rfl
+
+private theorem normalObserve (n : Nat) :
+    (fun c => observe n (scanCx c)) = observe n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext c env self e
+    rw [observe_succ,observe_succ, ← ih]
+    unfold Observation.step Observation.member
+    rw [← normalHead n]
+    rfl
+
+theorem normalEnum (c : Cx) : enumeration (scanCx c) e = enumeration c e := by
+  rw [enumeration_eq,enumeration_eq,← normalObserve 1000]
+  rfl
+
+private theorem normalBound (c : Cx) : boundValue (scanCx c) = boundValue c := by
+  funext k
+  unfold boundValue
+  rw [← normalObserve 1000]
+  rfl
+
+end Context
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
