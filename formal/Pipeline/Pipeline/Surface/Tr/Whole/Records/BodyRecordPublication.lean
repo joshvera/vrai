@@ -27,49 +27,61 @@ theorem FieldPublication.names (publication : FieldPublication id fs) :
   | ordinary checked _ => exact (fieldNames checked).1
   | specialized checked _ => exact (genericFieldNames checked).1
 
+/-- A single invariant covers both kinds of field-bearing declarations.
+For variants, each constructor has its own field namespace. -/
+def PublishedKind (id : Nat) : Check.DefKind → Prop
+  | .struct fs => FieldPublication id fs
+  | .variant cs => DistinctPayloads cs
+  | _ => True
+
 def PublishedRows (rows : Array Check.TypeDef) : Prop :=
-  ∀ ⦃i : Nat⦄ ⦃name fields⦄, rows[i]? = some ⟨name,.struct fields⟩ →
-    FieldPublication i fields
+  ∀ ⦃i : Nat⦄ ⦃name kind⦄, rows[i]? = some ⟨name,kind⟩ → PublishedKind i kind
+
+theorem PublishedRows.record {rows name} (all : PublishedRows rows)
+    (slot : rows[id]? = some ⟨name,.struct fs⟩) : FieldPublication id fs := all slot
+
+theorem PublishedRows.variant {rows name cs} (all : PublishedRows rows)
+    (slot : rows[id]? = some ⟨name,.variant cs⟩) : DistinctPayloads cs := all slot
 
 theorem PublishedRows.distinct {rows} (all : PublishedRows rows) : DistinctRows rows :=
-  fun _ _ _ slot => (all slot).names
+  fun _ _ _ slot => (all.record slot).names
 
 variable {b m z : St} {α β : Type} {f : M α}
 
-/-- An allocation can append a variant or an empty struct. The
-reservation is already visible to recursive type checks. -/
+/-- A reservation or builtin result extends the table without changing
+any earlier declaration. -/
 theorem PublishedRows.push {rows name kind} (all : PublishedRows rows)
-    (initial : ∀ fs, kind = Check.DefKind.struct fs → fs = []) :
+    (initial : PublishedKind rows.size kind) :
     PublishedRows (rows.push ⟨name,kind⟩) := by
-  intro i key fields slot
+  intro i key entry slot
   rw [Array.getElem?_push] at slot
   split at slot
-  · cases slot; exact .reserved (initial _ rfl)
+  · rename_i eq
+    cases slot
+    exact eq.symm ▸ initial
   · exact all slot
 
 theorem PublishedRows.write {kind} (all : PublishedRows m.types)
     (run : (Check.setKind id kind).run m = .ok ((),z))
-    (source : ∀ fields, kind = .struct fields → FieldPublication id fields) :
-    PublishedRows z.types := by
+    (source : PublishedKind id kind) : PublishedRows z.types := by
   cases run
-  intro i name fields slot
+  intro i name entry slot
   simp only [Array.getElem?_modify] at slot
   split at slot
   · rename_i eq
     cases eq
     obtain ⟨_,_,hit⟩ := Option.map_eq_some_iff.mp slot
-    exact source _ (congrArg Check.TypeDef.kind hit)
+    have same : kind = entry := congrArg Check.TypeDef.kind hit
+    exact same ▸ source
   · exact all slot
 
 theorem PublishedRows.generic {unit sub d decls}
     (checked : (Check.inDeclaration unit sub (declaredAt d decls)).run b = .ok (fs,m))
     (all : PublishedRows m.types)
     (posted : (Check.setKind id (.struct fs)).run m = .ok ((),z)) :
-    PublishedRows z.types := by
-  refine all.write posted ?_
-  intro fields eq
-  cases eq
-  exact .specialized checked posted
+    PublishedRows z.types :=
+  all.write posted (FieldPublication.specialized checked posted)
+
 
 /-- A single property of the type table, independent of the active
 unit, the lexical environment and the order of cache lookups. -/
@@ -166,10 +178,7 @@ private theorem postOrdinary {decls} {rest : M α}
   intro b z a pre run
   obtain ⟨fields,m,checked,next⟩ := bindRun run
   obtain ⟨⟨⟩,t,posted,last⟩ := bindRun next
-  refine tail ((inside pre checked).write posted ?_) last
-  intro fs eq
-  cases eq
-  exact .ordinary checked posted
+  exact tail ((inside pre checked).write posted (FieldPublication.ordinary checked posted)) last
 
 private theorem postGeneric {unit sub d decls} {rest : M α}
     (inside : KeepsRows (declaredAt d decls)) (tail : KeepsRows rest) :
@@ -182,10 +191,41 @@ private theorem postGeneric {unit sub d decls} {rest : M α}
   obtain ⟨⟨⟩,t,posted,last⟩ := bindRun next
   exact tail (PublishedRows.generic checked (inDecl inside pre checked) posted) last
 
-private theorem postVariant {cs} :
-    KeepsRows (Check.setKind id (.variant cs)) := by
-  rintro b z ⟨⟩ pre run
-  exact PublishedRows.write pre run (by intro _ h; contradiction)
+private theorem emptyRecord : PublishedKind id (.struct []) := FieldPublication.reserved rfl
+
+private theorem emptyVariant : PublishedKind id (.variant []) := by
+  simp [PublishedKind,DistinctPayloads]
+
+private theorem resultVariant {ok err} :
+    PublishedKind id (.variant [⟨"Ok",[⟨"0",ok⟩]⟩,⟨"Err",[⟨"0",err⟩]⟩]) := by
+  simp [PublishedKind,DistinctPayloads]
+
+private theorem atoms {names} : PublishedKind id (.atoms names) := trivial
+
+private def BuildsPayloads (f : M (List Check.Ctor)) : Prop :=
+  ∀ ⦃b z cs⦄, f.run b = .ok (cs,z) → DistinctPayloads cs
+
+private theorem ordinaryPayloads {owner id} {xs : List (CtorDecl × Nat)} :
+    BuildsPayloads (forIn xs [] (ordinaryCtor owner id)) :=
+  fun _ _ _ run => ordinaryPayloadNames run
+
+private theorem genericPayloads {unit sub d owner ds} :
+    BuildsPayloads (Check.inDeclaration unit sub (specializedCtors d owner ds)) := by
+  intro b z cs run
+  obtain ⟨_,_,_,_,checked,_⟩ := declarationRun run
+  exact specializedNames checked
+
+private theorem postVariant {build : M (List Check.Ctor)} {rest : M α}
+    (valid : BuildsPayloads build) (inside : KeepsRows build) (tail : KeepsRows rest) :
+    KeepsRows (do
+      let ctors ← build
+      Check.setKind id (.variant ctors)
+      rest) := by
+  intro b z a pre run
+  obtain ⟨cs,m,checked,next⟩ := bindRun run
+  obtain ⟨⟨⟩,t,posted,last⟩ := bindRun next
+  exact tail ((inside pre checked).write posted (valid checked)) last
+
 
 private theorem discardResult (h : KeepsRows f) : KeepsRows (Functor.discard f) := by
   change KeepsRows ((fun _ => PUnit.unit) <$> f)
@@ -267,19 +307,27 @@ private partial def publish (g : MVarId) : TacticM Unit := g.withContext do
 
   if n == ``modify then
     if (e.find? (·.isConstOf ``Array.modify)).isSome then
-      let [] ← g.applyConst ``postVariant | throwError "expected variant write"
-      return
+      throwError "unpaired kind write {e}"
     let [m] ← g.applyConst ``sameRows | throwError "expected one row transition"
     let (_,m) ← m.introN 2
     if (← observing? m.assumption).isSome then return
     let [pre,empty] ← m.applyConst ``PublishedRows.push | throwError "unsupported type write"
     pre.assumption
-    let (_,empty) ← empty.intro1
-    let (eq,empty) ← empty.intro1
-    for sub in ← empty.cases eq do sub.mvarId.refl
-    return
+    for rule in [``emptyRecord,``emptyVariant,``resultVariant,``atoms] do
+      if let some [] ← observing? (empty.applyConst rule) then return
+    throwError "unhandled type allocation {← empty.getType}"
   if n == ``Bind.bind then
     let left := e.appFn!.appArg!.getAppFn
+    if (left.isConstOf ``ForIn.forIn || left.isConstOf ``Check.inDeclaration) &&
+        (e.appArg!.find? (·.isConstOf ``Check.DefKind.variant)).isSome then
+      let ty ← inferType e.appFn!.appArg!
+      if ty.isApp && ty.appArg!.isAppOf ``List && ty.appArg!.appArg!.isConstOf ``Check.Ctor then
+        let [valid,inside,tail] ← g.applyConst ``postVariant | throwError "expected variant publication"
+        let rule := if left.isConstOf ``ForIn.forIn then ``ordinaryPayloads else ``genericPayloads
+        let [] ← valid.applyConst rule | throwError "expected payload builder"
+        publish inside
+        publish tail
+        return
     for (head,rule) in [(``Check.fields,``postOrdinary),(``Check.inDeclaration,``postGeneric),
                         (``liftM,``bound)] do
       if left.isConstOf head then
@@ -301,7 +349,7 @@ private partial def publish (g : MVarId) : TacticM Unit := g.withContext do
     | ``dite => pure ``dependent
     | ``Check.inUnit => pure ``unitRows
     | ``Check.inDeclaration => pure ``inDecl
-    | ``Check.setKind => pure ``postVariant
+    | ``Check.setKind => throwError "unpaired kind write {e}"
     | ``ForIn.forIn => do
       let xs ← inferType e.appFn!.appFn!.appArg!
       pure <| if xs.isAppOf ``Array then ``arrayLoop

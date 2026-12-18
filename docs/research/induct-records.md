@@ -1718,6 +1718,18 @@ zip and a selected index after `inDeclaration`. These results concern
 the two loop bodies. Connecting both to the writes in the complete
 checker history remains open.
 
+## Checkpoint 111
+
+The same `PublishedRows` invariant now covers both struct and variant
+declarations. The recording pass pairs each variant write with its
+successful builder, including the generic substitution scope. The
+builder proofs split the payload match where the checker branches
+into its continuation. Reservations, atoms and the built-in Result
+allocation are handled separately. A cache hit reuses the invariant
+on the existing row. A control excludes a repeated label in any
+constructor selected by index from the final table. Labels may still
+repeat across different constructors.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

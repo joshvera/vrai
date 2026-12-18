@@ -276,7 +276,7 @@ example {g model st id name f fs}
     (history : BodyHistory.History g model st)
     (slot : st.types[id]? = some ⟨name,.struct (f :: fs)⟩) :
     FieldPublication id (f :: fs) ∧ f.name ∉ fs.map (·.name) := by
-  have source := checkedPublications history slot
+  have source := (checkedPublications history).record slot
   exact ⟨source,(List.nodup_cons.mp source.names).1⟩
 
 -- The final ordinary table cannot contain two fields with the same
@@ -298,7 +298,7 @@ example {b m z : Check.St} {i j name unit sub d decls fs gs}
     (inner : m.types[j]? = some ⟨name,.struct gs⟩) (other : i ≠ j) :
     FieldPublication j gs := by
   have written := PublishedRows.generic checked prior posted
-  apply written (name := name)
+  apply written.record (name := name)
   cases posted
   simp only [Array.getElem?_modify,ite_eq_right other,inner]
 
@@ -384,6 +384,15 @@ example {b z : Check.St} {owner id cs} {decls : List _root_.Surface.CtorDecl}
     (run : (forIn (decls.zip (List.range decls.length)) [] (ordinaryCtor owner id)).run b =
       .ok (cs,z)) : DistinctPayloads cs :=
   ordinaryPayloadNames run
+
+-- A duplicate label in any one published constructor contradicts
+-- the recorded checker run, even if the two field types differ.
+example {g model st owner tag label t u fs} {id i : Nat} {cs : List Check.Ctor}
+    (history : BodyHistory.History g model st)
+    (slot : st.types[id]? = some ⟨owner,.variant cs⟩)
+    (hit : cs[i]? = some (⟨tag,⟨label,t⟩ :: ⟨label,u⟩ :: fs⟩ : Check.Ctor)) : False := by
+  have names := (checkedPublications history).variant slot _ (List.mem_of_getElem? hit)
+  simp at names
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -1344,7 +1353,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       w raw mid result after fuel Γ c τ)
     (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
     FieldPublication id fs :=
-  here.publications row
+  here.publications.record row
 
 -- Interleaved local shorthands and overrides, including nested Nat,
 -- need no registration, cache evidence or restriction on the head.
@@ -2032,6 +2041,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
     ``declaredNames, ``fieldNames,
     ``payloadNames,
+    ``PublishedRows.record, ``PublishedRows.variant,
     ``ordinaryPayloadNames, ``specializedNames,
     ``declarationRun, ``genericFieldNames,
     ``freshStructNames,

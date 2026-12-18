@@ -366,7 +366,7 @@ theorem Visit.indexedFields
     IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base := by
   obtain ⟨_,_,eq,layout,_⟩ := here.structLayout selected plain ty decl rows finish
   obtain ⟨k,rfl,_⟩ := structBudget layout scan
-  have names := (here.publications layout.decl).names
+  have names := (here.publications.record layout.decl).names
   have ordinary : OtherFields d (depth-1) k Φ Γ c a m fs gs :=
     here.indexedOther (depth := depth-1) selected plain fits smaller ty
       (.record start decl finish) names
@@ -689,7 +689,7 @@ theorem scannedStruct
         exact closeComputed here plain (by omega : n-2+2 ≤ fuel) smaller rfl start decl rows
           check lay run nonvar (computed nonvar) site fieldLayout
     obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain rfl decl rows finish
-    have names := (here.publications layout.decl).names
+    have names := (here.publications.record layout.decl).names
     cases finish with
     | whole full =>
       exact scannedLocalRow here selected plain fits scan smaller rfl start decl rows

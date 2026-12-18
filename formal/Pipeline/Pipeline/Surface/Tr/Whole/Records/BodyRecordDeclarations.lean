@@ -131,7 +131,11 @@ def specializedCtors (d : Nat) (owner : Ident) (ds : List CtorDecl) : M (List Ch
   for item in ds do
     if cs.any (·.name == item.name.text) then
       Check.err item.name.span s!"{owner.text} has two constructors {item.name.text}"
-    let fs ← payloadFields d item.payload
+    let fs ← match item.payload with
+      | .none => pure []
+      | .named fs => declaredAt d fs
+      | .positional ts => (ts.zip (List.range ts.length)).mapM fun (te,j) => do
+          return (⟨toString j, ← Check.tyAt d te⟩ : Field)
     cs := cs ++ [⟨item.name.text,fs⟩]
   return cs
 
@@ -162,9 +166,12 @@ theorem specializedNames {owner ds cs}
   dsimp only at one
   split at one
   · contradiction
-  obtain ⟨_,_,fields,out⟩ := bindRun one
-  cases out
-  exact extendPayload prior fields
+  split at one <;> (
+    obtain ⟨_,_,fields,out⟩ := bindRun one
+    cases out)
+  · exact extendPayload (d := d) (p := .none) prior fields
+  · exact extendPayload (d := d) (p := .named _) prior fields
+  · exact extendPayload (d := d) (p := .positional _) prior fields
 
 /-- Ordinary constructors also register their owner and index. Keep
 the registry update in the run even though it leaves the row unchanged. -/
@@ -173,7 +180,11 @@ def ordinaryCtor (owner : Ident) (id : Nat) (pair : CtorDecl × Nat)
   let (item,i) := pair
   if cs.any (·.name == item.name.text) then
     Check.err item.name.span s!"{owner.text} has two constructors {item.name.text}"
-  let fs ← payloadFields checkDepth item.payload
+  let fs ← match item.payload with
+    | .none => pure []
+    | .named fs => declaredAt checkDepth fs
+    | .positional ts => (ts.zip (List.range ts.length)).mapM fun (te,j) => do
+        return (⟨toString j, ← Check.tyAt checkDepth te⟩ : Field)
   let key ← Check.q item.name.text
   modify fun st => {st with ctors := st.ctors.insert key (st.ctors.getD key [] ++ [(id,i)])}
   return .yield (cs ++ [⟨item.name.text,fs⟩])
@@ -187,11 +198,14 @@ theorem ordinaryPayloadNames {owner id cs} {xs : List (CtorDecl × Nat)}
   dsimp only at one
   split at one
   · contradiction
-  obtain ⟨_,_,fields,rest⟩ := bindRun one
-  obtain ⟨_,_,_,rest⟩ := bindRun rest
-  obtain ⟨_,_,_,out⟩ := bindRun rest
-  cases out
-  exact extendPayload prior fields
+  split at one <;> (
+    obtain ⟨_,_,fields,rest⟩ := bindRun one
+    obtain ⟨_,_,_,rest⟩ := bindRun rest
+    obtain ⟨_,_,_,out⟩ := bindRun rest
+    cases out)
+  · exact extendPayload (d := checkDepth) (p := .none) prior fields
+  · exact extendPayload (d := checkDepth) (p := .named _) prior fields
+  · exact extendPayload (d := checkDepth) (p := .positional _) prior fields
 
 private theorem shownList {ts : List Check.Ty} {out : List String}
     (each : ∀ t ∈ ts, ∀ {s u v}, (Check.showTy t).run s = .ok (v,u) → u = s)
