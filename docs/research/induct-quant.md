@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 69, direct callable visits
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses `BodyHistory.ordinaryFold` and `scheduledVisitTables` to prove
+`directVisitTables`. For direct visits satisfying `LiteralJob`, both
+coercion tables at the start of the first drain equal those at the end
+of declarations. This includes missing signatures.
+
+The [lookup control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+composes that result with the early drain for any instance key and
+span. It stops at the input to model lowering and puts no condition
+on the late queue. The audits cover 365 local and four integration
+results. Declarations, lowering, named owner resolution and visits
+outside `LiteralJob` remain open.
+
 ## Checkpoint 68, pending queues around model lowering
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

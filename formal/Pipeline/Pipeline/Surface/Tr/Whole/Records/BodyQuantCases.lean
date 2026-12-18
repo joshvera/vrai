@@ -554,6 +554,19 @@ theorem scheduledVisitTables (pos : history.visits[i]? = some v) (job : LiteralJ
     obtain ⟨ordinary,mono⟩ := literalVisitTables visit pos mode body enter literal
     exact ⟨ordinary.trans first,mono.trans second⟩
 
+/-- The direct pass visits callable headers in unit order. Its existing
+fold composes the two table equalities up to the first queue drain. -/
+theorem directVisitTables (p : Phases history) (jobs : ∀ u ∈ p.direct, LiteralJob u) :
+    p.beforeEarly.wantAt = p.declared.wantAt ∧ p.beforeEarly.monoWant = p.declared.monoWant := by
+  refine ordinaryFold (R := fun a b => b.wantAt = a.wantAt ∧ b.monoWant = a.monoWant)
+    (fun _ => ⟨rfl,rfl⟩) (fun f g => ⟨g.1.trans f.1,g.2.trans f.2⟩) p.calls ?_
+  intro u mem
+  have visited : u ∈ history.visits := by
+    rw [p.visits]
+    exact List.mem_append_left _ (List.mem_append_left _ mem)
+  obtain ⟨_,pos⟩ := List.getElem?_of_mem visited
+  exact scheduledVisitTables pos (jobs u mem)
+
 /-- Removing a pending job changes the queue only. Compose the exact
 input and output of each job in one successful drain. -/
 theorem literalQueueTables {jobs : List BodyHistory.Visit}

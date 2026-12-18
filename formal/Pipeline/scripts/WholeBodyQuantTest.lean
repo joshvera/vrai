@@ -932,6 +932,18 @@ theorem loweringDestination {g : Graph} {m : String} {st : Check.St}
   exact ⟨by simpa only [Cx.wantAtRec,first,second] using miss,
     by simpa only [Cx.wantAtRec,ordinary,mono] using hit⟩
 
+/-- For any instance key and span, the lookup just before lowering
+agrees with the lookup after declarations. No late job is constrained. -/
+theorem directAndEarlyLookup {g : Graph} {m : String} {st : Check.St}
+    {w : BodyHistory.History g m st} (p : BodyHistory.Phases w)
+    (jobs : ∀ v ∈ p.direct ++ p.early, LiteralJob v) (c : Cx) (pos : Span) :
+    ({ c with st := p.defined } : Cx).wantAtRec c.unit pos =
+      ({ c with st := p.declared } : Cx).wantAtRec c.unit pos := by
+  obtain ⟨direct,early⟩ := List.forall_mem_append.mp jobs
+  obtain ⟨first,second⟩ := directVisitTables p direct
+  obtain ⟨ordinary,mono⟩ := earlyQueueTables p early
+  simp only [Cx.wantAtRec,ordinary,mono,first,second]
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2410,6 +2422,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``directVisitTables, ``directAndEarlyLookup,
     ``literalQueueTables, ``earlyQueueTables, ``lateQueueTables, ``lateTreeReady, ``loweringDestination,
     ``skippedVisitTables, ``scheduledVisitTables, ``skippedMethodLookup,
     ``visitStartTables, ``instanceVisitLookup, ``freeVisitStart,
