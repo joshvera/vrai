@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantVisits
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantSites
 import Pipeline.Surface.Tr.Whole.Records.BodyResolutionMode
 
 /-! F0019, #440. Invert a value path into its checker resolution write.
@@ -113,7 +113,8 @@ theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s))
     ∃ a r u, a.cur = c.unit ∧ a.record = true ∧ (∀ key, r ≠ Res.fn key) ∧
       Present c.st r ∧ (Check.noteRes sp r).run a = .ok ((),u) ∧ Pass.During u c.st ∧
       ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧
-      ((a.inMono || a.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
+      ((a.inMono || a.synthetic) = false →
+        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none) := by
   obtain ⟨_,b,w,z,⟨_,run⟩,_,_,unit,later,keep⟩ := ok.visit
   have written : ∃ a r u, Progress true b a ∧ (∀ key, r ≠ Res.fn key) ∧ Present a r ∧
       (Check.noteRes sp r).run a = .ok ((),u) ∧ Progress true u z ∧ owner z = owner a := by
@@ -132,13 +133,15 @@ theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s))
   · intro mono
     have h := Prod.mk.inj mode
     exact h.1.symm.trans (stable.1 (h.2.trans mono)).1
-  · exact fun off => free ((Prod.mk.inj mode).2.trans off)
+  · exact atRecordedSite free write (wrote.record.symm.trans (post.record.symm.trans active))
+      post.during.resolutions (Prod.mk.inj mode).2 (pre.cur.trans unit)
 
 /-- The table selected for the write, before the scanner's fallback. -/
 theorem Form.committed (form : Form kind sp) (ok : ValueRecording c (.mk kind s)) :
     ∃ a r, (∀ key, r ≠ Res.fn key) ∧ Present c.st r ∧ ResFrame.Wrote a c.st
       (if a.inMono || a.synthetic then some c.key else none) (c.unit,sp.lo,sp.hi) r ∧
-      ((a.inMono || a.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
+      ((a.inMono || a.synthetic) = false →
+        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none) := by
   obtain ⟨a,r,u,unit,active,value,defined,write,later,within,free⟩ := form.recorded ok
   refine ⟨a,r,value,defined,?_,free⟩
   rw [← unit]
@@ -151,7 +154,8 @@ theorem Form.committed (form : Form kind sp) (ok : ValueRecording c (.mk kind s)
 theorem selected {a : Check.St} {r : Res}
     (w : ResFrame.Wrote a c.st (if a.inMono || a.synthetic then some c.key else none)
       (c.unit,sp.lo,sp.hi) r)
-    (free : (a.inMono || a.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (free : (a.inMono || a.synthetic) = false →
+        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none)
     (clean : BodyLimits.Failure.resolutionClash c sp = false) :
     BodyLimits.resolved c sp = some r := by
   unfold BodyLimits.resolved Cx.resAtRec
@@ -167,7 +171,7 @@ theorem selected {a : Check.St} {r : Res}
     rw [hit] at clean
     split at w
     · exact hit.symm.trans (w.2 (.inl clean))
-    · exact nomatch hit.symm.trans (free (Bool.eq_false_iff.mpr (by assumption)) _)
+    · exact nomatch hit.symm.trans (free (Bool.eq_false_iff.mpr (by assumption)))
 
 open BodyLimits.Failure (visit resolutionClash)
 

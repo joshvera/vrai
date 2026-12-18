@@ -155,7 +155,8 @@ theorem Origin.written (h : Origin c e) :
       have on := noteEff.record.symm.trans (after.record.symm.trans active)
       have checked := ((Pass.step d).actionCallAt _).progress (b := true) probe
       have home := noteEff.cur.symm.trans (checked.cur.trans unit)
-      refine PathVisit.selected (a := m) ?_ (fun off => free (ownerEq.2.trans off)) clean
+      refine PathVisit.selected (a := m) ?_
+        (atRecordedSite free note on after.during.resolutions ownerEq.2 home) clean
       rw [← home]
       split
       · rename_i special
