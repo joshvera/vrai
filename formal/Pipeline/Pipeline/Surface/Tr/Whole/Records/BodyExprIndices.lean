@@ -688,6 +688,50 @@ theorem BodyUse.bracePayload
   exact BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩) ctor ctors
     allocated (Index.Bound.more le expect) suffix registry
 
+/-- The final resolution at a named row is the write after its
+last field. A direct struct lookup cannot bypass the conflict check
+because the payload has already been located in the final table. -/
+theorem BodyUse.braceRead
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs none) sp) w raw mid result z n Φ Γ c τ)
+    (start : BodyRecords.RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : BodyRecords.RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid))
+    (ty : raw.ty = .def_ id) (history : TypeHistory rs c) (trace : ScanTrace rs c) :
+    c.checkTy sp = .ok (.def_ id) ∧
+    c.resAtRec c.unit p.span = some (.ctor (.def_ id) i) ∧
+    c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,(cs.getD [])[i]!.fields) := by
+  have payload := here.bracePayload start ctor ctors rows note
+  obtain ⟨_,inner⟩ := here.finish.inner
+  have read : c.tyAtRec c.unit sp = some (.def_ id) := by
+    rcases (history here.path inner).read (here.path.innerRecording here.selected inner)
+      here.site (innerSlot inner) with found | ⟨narrow,_⟩
+    · rw [← ty]; exact found
+    rw [ty] at narrow
+    contradiction
+  obtain ⟨j,scan⟩ := trace.composite here.path (by intro lit; cases lit)
+  obtain ⟨sc,same,job,_⟩ := BodyRecords.contextOf c
+  have ok := (job _ _ _).mpr scan
+  have typed : BodyLimits.typed sc sp = some (.def_ id) := by
+    rw [BodyLimits.typed,same]; exact read
+  have variant : BodyLayout.RecordVisit.direct sc (.def_ id) = none := by
+    simp only [BodyLayout.RecordVisit.direct,same]
+    cases slot : c.st.types[id]? with
+    | none => rfl
+    | some item =>
+      obtain ⟨name,kind⟩ := item
+      cases kind <;> try rfl
+      simp [Cx.literalCtor,Cx.ctorInfo,slot] at payload
+  have clean : BodyLimits.Failure.resolutionClash sc p.span = false := by
+    apply Bool.eq_false_iff.mpr
+    intro clash
+    exact BodyLayout.RecordVisit.Issue.rejects (.lookup typed (.conflict variant clash)) ok
+  rw [same] at clean
+  have pre := start.progress.trans ((((Pass.step d).resolveCtorAt _ _).progress ctor).trans rows.progress)
+  have hit := here.nameWrite pre note (.refl _) (BodyLayout.PathVisit.resOwner note) clean
+  exact ⟨by rw [Cx.checkTy,read]; rfl,hit,by rwa [hit]⟩
+
 end NamedRow
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

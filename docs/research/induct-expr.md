@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 518
+# F0019 expression induction, #440 checkpoint 519
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 519, recordFields, preserve the constructor write
+
+BodyUse.braceRead derives the exact constructor read after the
+initializer loop. The scan rejects a resolution clash, and the
+recorded nominal type excludes the direct struct route. The proof
+uses the original owner even when a field extended the checker
+tables. The gate checks 1,494 expression reports. Twelve obligations
+remain.
 
 ### Checkpoint 518, recordFields, named payload at the final declaration
 
