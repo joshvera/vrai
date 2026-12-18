@@ -493,16 +493,16 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     c.wantAtRec c.unit s = some dst → ¬ DirectReceiver b c x →
     ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .def_ id →
     c.wantAtRec c.unit x.sp = none → SmallerValues rs Φ Γ c d →
-    ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term
+    ∃ term, tr (n-2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,term⟩
   tupleBase : ∀ {Γ c d b x j pos s w r m v z f τ depth n dst y σ cs},
     Visit rs (d+1) b (.mk (.component x j pos) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)) →
     c.wantAtRec c.unit s = some dst → ¬ DirectReceiver b c x →
     ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .tuple cs → cs[j]? = some r.ty →
-    (∀ {target}, c.wantAtRec c.unit x.sp = some target → ConversionPair y.ty target ∧
-      Front.lay c.st Front.layDepth target = some σ ∧ PartsAt c 64 y.ty target σ) →
     SmallerValues rs Φ Γ c d →
-    ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ x = .ok term
+    let sp := if (c.wantAtRec c.unit x.sp).isSome then x.sp else s
+    ∃ term, tr (n-2 - BodyLimits.Failure.charge c x.sp) Φ Γ
+      {c with met := some (c.unit,sp.lo,sp.hi)} x = .ok ⟨σ,term⟩
   marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
@@ -543,8 +543,27 @@ theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
   intro v σ cs base ty item
   by_cases direct : DirectReceiver b c x
   · exact (here.directTuple (Φ := Φ) selected base direct).2
-  exact laws.tupleBase here fits scan hit direct base ty item
-    (fun h => here.tupleDestination selected base h) go
+  exact (here.tupleArgument (Φ := Φ) selected base ty item
+    (laws.tupleBase here fits scan hit direct base ty item go)).2
+
+/-- The stored branch needs only a smaller value call. A method
+still carries the actual derived checker run into dispatch. -/
+theorem ScanCases.field {x f dst} (laws : ScanCases rs Φ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d) :
+    DerivedRun d b x f raw mid ∨
+      ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x f) s) =
+        .ok ⟨τ,a⟩ := by
+  refine here.markedField selected scan hit ?_
+  intro v σ id base ty
+  by_cases direct : DirectReceiver b c x
+  · exact (here.directBase (Φ := Φ) selected base direct).2
+  have free := here.receiverPlain selected base ty
+  exact (base.ready (fun t => by rw [ty]; intro h; contradiction)
+    (laws.receiver here fits scan hit direct base ty free go)).2
 
 /-- Quantify the target environment inside the checker-depth induction.
 A computed spread can now use the same induction hypothesis at a
@@ -579,12 +598,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
         exact laws.component selected visit room test hit go
       by_cases field : ∃ x f, kind = .field x f
       · obtain ⟨x,f,rfl⟩ := field
-        refine (visit.markedField (Φ := Φ) selected test hit ?_).elim (fun call => ?_) id
-        · intro v τ id base ty
-          have free := visit.receiverPlain selected base ty
-          by_cases direct : DirectReceiver a c x
-          · exact (visit.directBase (Φ := Φ) selected base direct).2
-          exact laws.receiver visit room test hit direct base ty free go
+        refine (laws.field selected visit room test hit go).elim (fun call => ?_) id
         exact laws.marked visit room test hit form record component (by rintro _ _ eq; cases eq; exact call) go
       exact laws.marked visit room test hit form record component
         (fun x f eq => (field ⟨x,f,eq⟩).elim) go

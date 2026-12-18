@@ -2773,6 +2773,15 @@ and a nonempty set would have set type. This gives
 call, consuming the operand's own conversion step only when recorded.
 The controls check both marker choices and their budgets.
 
+## Checkpoint 255
+
+Both projection callbacks now ask for the smaller value call.
+`ScanCases.field` recovers the nominal argument, while
+`ScanCases.component` applies the tuple conversion proof at the
+operand address. Neither callback supplies an expected-layout
+translation or a conversion proof. General marked value translation
+and the derived-method continuation remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
