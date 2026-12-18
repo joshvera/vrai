@@ -1130,6 +1130,25 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     p.declared.callables.get? name = some (.formula f fair j) :=
   (formulaLogAtModel p roots).previous _ _ _ _ found
 
+-- A formula imported from any unit can be followed at its home,
+-- with no equality between the name span and the expression span.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span} {name f b j}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.direct) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution)
+    (keep : ∀ t, (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+      State (ordinaryAt v q (home v.job) sp) q.start →
+      State (ordinaryAt v q (home v.job) sp) t)
+    (found : p.defined.callables.get? name = some (.formula f b j)) :
+    Good ((ordinaryName (home v.job) sp).home j) (Check.blockTail f.body) := by
+  have full : v ∈ w.visits := by
+    rw [p.visits]
+    exact List.mem_append_left _ (List.mem_append_left _ mem)
+  have inputs := modelInputs p roots full hit cost (fun _ => keep)
+  exact Good.blockTail (inputs.formulas _ _ _ _ found)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2897,6 +2916,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``queuedUnlisted, ``queuedFormulas,
     ``queuedBeforeModel,
     ``FormulaLog.progress, ``formulaLogAtModel,
+    ``directFormulas, ``modelInputs,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

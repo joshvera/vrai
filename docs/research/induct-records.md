@@ -2240,6 +2240,24 @@ which excludes the formula variant. Outside the order the table read
 does not change. `formulaLogAtModel` carries this through the ordinary
 checks and each pop, tracing all formula reads to declaration setup.
 
+## Checkpoint 171
+
+Combine the queue argument with a direct check using the body's
+tail occurrence at declaration setup. A formula registration for the
+same body would have to supply a disjoint walk at some depth or a
+default body. The tail charges every successful walk, and a default
+body satisfies the name support rule directly. `modelInputs` returns
+the ordinary slot, the registration log and all registered formula
+bodies at model entry. Only a direct visit requires its own block's
+preservation proof.
+
+Induct-expr's `Ordinary.modelLowering` at `efb4bb4e` uses `Passive`
+from `BodyRecordingVisit`. That premise admits any modification
+preserving `tyAt`, `wantAt` and `monoWant`, including insertion into
+`resAt`. Thus it cannot by itself protect a name. The registry proofs
+are reused unchanged. The remaining step is to follow the model
+continuations with the resolution role and registered formula inputs.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

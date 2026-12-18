@@ -412,12 +412,15 @@ theorem resolutionOther (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     exact (Slots.Safe.checkBlock good initial run).1
   exact resolutionInactive checked h (.inl same)
 
-private theorem tailCost (f : FnItem) : ∃ pos : Span, Cost pos (bodySites f) 1 := by
+private theorem tailCostAt (f : FnItem) (d : Nat) :
+    Cost (Check.blockTail f.body).sp (BodyLimits.Occurrence.visit (d+1) (.block f.body)) 1 := by
   cases body : f.body with
   | mk ss tail s =>
-    refine ⟨tail.sp,?_⟩
-    rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
-    exact Cost.seq (i := 0) (growsList fun _ => growsStmt) (costRoot _ _)
+    rw [blockSites]
+    exact Cost.seq (i := 0) (growsList fun _ => growsStmt) (costRoot d tail)
+
+private theorem tailCost (f : FnItem) : ∃ pos : Span, Cost pos (bodySites f) 1 :=
+  ⟨_,tailCostAt f (checkDepth-1)⟩
 
 private theorem directOrdinary (p : Phases w) (mem : v ∈ p.direct) :
     Slots.generated v.job = false := by
@@ -673,5 +676,74 @@ theorem formulaLogAtModel (p : Phases w) (selected : BodyLimits.roots st = .ok r
   refine ⟨done ++ [mb.key],?_⟩
   rw [pop,List.map_cons] at eq
   simpa only [List.append_assoc,List.singleton_append] using eq
+
+private theorem directFormulaBody (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.direct) (hit : blockAt v = some q) {name b}
+    (found : p.defined.callables.get? name = some (.formula q.item b (home v.job))) :
+    q.item.body = default := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have line := directLine p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  let a : Address := ⟨home v.job,none,(Check.blockTail q.item.body).sp,none,none⟩
+  have spent : 1 ≤ weight a.span (sourceFns st a.unit) :=
+    (chosenFacts line hit (tailCostAt q.item (checkDepth-1))).2 (directOrdinary p mem)
+  have source : Rest a w.source := by
+    apply startAt (k := quiet a) w.input rfl
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact inj
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact fun _ => spent
+  have setup := BodyLayout.ConstantRows.setupSlots (a := quiet a) p inj (fun _ => spent) source
+  have old := (formulaLogAtModel p selected).previous _ _ _ _ found
+  have good := Good.formula (setup.calls name _ old)
+  rcases good with apart | same
+  · obtain ⟨d,x,y,run,eq⟩ := apart ⟨rfl,rfl⟩
+    have charge := tailCostAt q.item d x y run
+    change y.count (pin a.span) = x.count (pin a.span) at eq
+    change x.count (pin a.span) + 1 ≤ y.count (pin a.span) at charge
+    omega
+  exact same
+
+/-- The tail expression separates a direct job from formula bodies,
+even if its resolution name is at another span. -/
+theorem directFormulas (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.direct) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) {name b j}
+    (found : p.defined.callables.get? name = some (.formula f b j)) :
+    Good ((ordinaryName (home v.job) sp).home j) f.body := by
+  by_cases same : j = home v.job
+  · subst j
+    by_cases item : f = q.item
+    · subst f
+      exact .inr (directFormulaBody p selected mem hit found)
+    have line := directLine p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+    have listed := (firstDrain p (registered p)).1.2.2.2 name f b _ found
+    have src : q.item ∈ sourceFns st (home v.job) := (line.block _ hit).2.1.symm ▸ line.source
+    exact .inl fun _ => ⟨checkDepth-1,otherBody (BodyLimits.roots_spanInjective selected)
+      line.unit src cost ((fromFile st _).subset listed) (Ne.symm item)⟩
+  exact .inl fun live => (same live.1).elim
+
+/-- Inputs to model lowering for either kind of recorded visit.
+The direct-block premise is used only for an actual direct job. -/
+structure ModelInputs (u : Nat) (sp : Span) (s : St) : Prop where
+  initial : State (ordinaryName u sp) s
+  log : FormulaLog s s
+  formulas : ∀ name f b j, s.callables.get? name = some (.formula f b j) →
+    Good ((ordinaryName u sp).home j) f.body
+
+theorem modelInputs (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution)
+    (keep : v ∈ p.direct → ∀ t, (checkBlock q.sig q.item).run q.start = .ok ((),t) →
+      State (ordinaryAt v q (home v.job) sp) q.start →
+      State (ordinaryAt v q (home v.job) sp) t) :
+    ModelInputs (home v.job) sp p.defined := by
+  have h := formulaLogAtModel p selected
+  have log : FormulaLog p.defined p.defined := ⟨h.ledger,h.signatures,fun _ _ _ _ => id⟩
+  rw [p.visits,List.append_assoc] at mem
+  rcases List.mem_append.mp mem with direct | queued
+  · exact ⟨directExit p selected direct hit cost (keep direct),log,
+      fun _ _ _ _ found => directFormulas p selected direct hit cost found⟩
+  exact ⟨(queuedBeforeModel p selected queued hit cost).1,log,
+    fun _ _ _ _ found => queuedFormulas p selected queued hit cost found⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
