@@ -493,9 +493,28 @@ theorem GetterInline.bindingType.field {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
         rw [Tm.field] at run
         exact ih run (fun _ => rfl)
 
+/-- An ordinary conditional always builds an ite. Even when both
+branches return the same variable, the enclosing receiver is a let. -/
+theorem GetterInline.bindingType.conditional {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
+    {recv : Tm Φ Γ ρ} {test other : SExpr} {yes : SBlock}
+    (plain : c.wantAtRec c.unit s = none)
+    (run : tr n Φ Γ c (.mk (.if_ test yes (some other)) s) = .ok ⟨ρ,recv⟩) :
+    bindingType recv = ρ := by
+  cases n with
+  | zero => rw [tr] at run; contradiction
+  | succ n =>
+    cases yes
+    rw [tr,plain] at run
+    simp only [Bind.bind,Except.bind,Pure.pure,Except.pure] at run
+    repeat' first | contradiction | split at run
+    cases run
+    rfl
+
 /-- Empty blocks and singleton projections can retain a variable.
 Larger stored projections need no hypothesis about the base term. -/
 inductive BindingOperand (c : Cx) : St → SExpr → Prop where
+  | conditional {b : St} {test other : SExpr} {yes : SBlock} {s : Span} :
+      BindingOperand c b (.mk (.if_ test yes (some other)) s)
   | direct {b : St} {x : SExpr} (read : BodyRecords.DirectOperand b x) : BindingOperand c b x
   | block {b u : St} {x : SExpr} {p s : Span} (enter : Check.enter.run b = .ok ((),u))
       (tail : BindingOperand c u x) : BindingOperand c b (.mk (.block (.mk [] x p)) s)
@@ -515,7 +534,7 @@ theorem BindingOperand.fromExpected {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {recv 
     all_goals
       cases shape with
       | direct read => cases read <;> simp
-      | block | stored => simp
+      | block | stored | conditional => simp
   rw [eq] at ok
   cases run : tr n Φ Γ c x with
   | error => rw [run] at ok; contradiction
@@ -542,6 +561,9 @@ theorem BindingOperand.precise {g model j} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
     (scan : BodyLimits.Scanned j c n (.value x))
     (translated : tr n Φ Γ c x = .ok ⟨ρ,recv⟩) : GetterInline.bindingType recv = ρ := by
   induction shape generalizing d y a j n id ρ with
+  | conditional =>
+    exact GetterInline.bindingType.conditional
+      (edge.nominalPlain checked selected frame run ty scan) translated
   | @direct b x read =>
     have plain := edge.nominalPlain checked selected frame run ty scan
     cases read with

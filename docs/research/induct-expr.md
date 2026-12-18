@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 323
+# F0019 expression induction, #440 checkpoint 324
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 324, conditional receivers below stored projections
+
+The ordinary conditional constructs an `ite`, including when both
+branches read the same receiver. The nominal check excludes an
+outer conversion. `BindingOperand.conditional` therefore needs no
+binding premise on either branch of a successfully translated
+conditional. The gate exercises this case below a stored field,
+including the singleton path.
+
+The gate verifies 1,091 expression axiom reports. There are 14
+named obligations.
 
 ### Checkpoint 323, arbitrary bases for multi-field projections
 

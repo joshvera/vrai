@@ -67,6 +67,14 @@ theorem storedBindingOperand (c : Cx) (b : Check.St) (s p q r t : Span) (f g : I
       (.mk (.block (.mk [] (.mk (.field (.mk .selfValue s) f) p) q)) r) g) t) :=
   .stored (fun _ _ => .block rfl (.stored (fun _ _ => .direct .self) first)) second
 
+-- The same self on both sides still translates to a conditional.
+open Surface Pipeline.Surface.Tr in
+theorem conditionalBindingOperand (c : Cx) (b : Check.St) (s p q r t : Span) (test : SExpr) (f : Ident)
+    (stored : c.resAtRec c.unit f.span = none) :
+    BindingOperand c b (.mk (.field
+      (.mk (.if_ test (.mk [] (.mk .selfValue s) p) (some (.mk .selfValue q))) r) f) t) :=
+  .stored (fun _ _ => .conditional) stored
+
 -- No binding hypothesis on x, including when x is a call.
 open Surface Pipeline.Surface.Tr in
 theorem pairBindingOperand (c : Cx) (b : Check.St) (x : SExpr) (s : Span) (f : Ident)
@@ -679,6 +687,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BindingOperand.fromExpected,
     ``storedBindingOperand,
     ``pairBindingOperand,
+    ``GetterInline.bindingType.conditional,
+    ``conditionalBindingOperand,
     ``BindingOperand.precise,
     ``nestedBindingOperand,
     ``BodyUse.getterBinding,
