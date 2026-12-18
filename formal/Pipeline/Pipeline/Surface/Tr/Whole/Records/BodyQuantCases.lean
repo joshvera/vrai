@@ -1686,6 +1686,74 @@ theorem widthPending {i j : Nat} {u : St} {r v : Check.V}
     · exact children
   · exact children
 
+/-- The same operand obligations serve a full check and a coercing
+sibling join. Only the separate width probe can discard all collection
+projections before their children are visited. -/
+def PendingChildren (rs : RequestRoots st) (i n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (b u : St) (e : SExpr) (w : Option Check.Ty) (τ : Ty) : Prop :=
+  match e with
+  | .mk (.quant .all whole (.mk ss tail pos)) _ =>
+      ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
+        BooleanInputs rs j d k Φ Γ c b whole ss tail pos
+  | .mk (.quant .exists_ whole (.mk ss tail pos)) _ =>
+      ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
+        BooleanInputs rs j d k Φ Γ c b whole ss tail pos
+  | .mk (.setOf value whole filter) _ =>
+      ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
+        ProjectionInputs rs j d k Φ Γ c b u whole value filter w
+  | .mk (.quant .choose whole (.mk ss tail bsp)) _ =>
+      ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
+        whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+        ChooseChildren j d k Φ Γ c b u x path pos dom binder ss tail bsp τ
+  | .mk (.quant .sum whole (.mk ss tail bsp)) _ =>
+      ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
+        whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+        SumChildren j d k Φ Γ c b u x path pos dom binder ss tail bsp
+  | .mk (.mapOf key value whole) _ =>
+      ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
+        MapProjectionInputs rs j i n Φ Γ c b u whole key value w
+  | .mk (.method recv m args) _ =>
+      if m.text = "contains" ∨ m.text = "contains_key" then
+        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →
+          ContainsChildren st d j (n-1) Φ Γ c b u recv m args τ
+      else Ready (n+1) Φ Γ c e τ
+  | .mk (.call (.mk (.path ⟨[⟨"maps",_⟩],_⟩) _) args) _ =>
+      ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →
+        MapsChildren st d j (n-1) Φ Γ c b u args
+  | _ => Ready (n+1) Φ Γ c e τ
+
+theorem pendingAtUse {i : Nat} {u : St} {r v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (use : BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit e.sp = none)
+    (read : c.tyAt e.sp = .ok τ)
+    (children : PendingChildren rs i n Φ Γ c b u e w τ) :
+    Ready (n+1) Φ Γ c e τ := by
+  unfold PendingChildren at children
+  split at children
+  · obtain ⟨j,scan,inputs⟩ := children
+    exact scannedBoolean true (booleanReached use (booleanResult true use.finish.body))
+      plain scan inputs
+  · obtain ⟨j,scan,inputs⟩ := children
+    exact scannedBoolean false (booleanReached use (booleanResult false use.finish.body))
+      plain scan inputs
+  · obtain ⟨j,scan,parts⟩ := children
+    exact setAtUse use plain read scan parts
+  · obtain ⟨j,scan,inputs⟩ := children
+    exact chooseAtUse use plain scan inputs
+  · obtain ⟨j,scan,inputs⟩ := children
+    exact scannedSum (sumReached use) plain scan inputs
+  · obtain ⟨j,scan,parts⟩ := children
+    exact mapProjectionAtUse use plain read scan parts
+  · split at children
+    · rename_i name
+      obtain ⟨j,scan,operands⟩ := children
+      exact containsAtUse use plain name scan operands
+    · exact children
+  · obtain ⟨j,scan,operands⟩ := children
+    exact mapsAtUse use plain scan operands
+  · exact children
+
 /-- At the remaining expression cases, pass the induction hypothesis on
 exactly as the shared induction supplies it. The collection cases take
 scan and lookup evidence and the smaller operand obligations. -/
@@ -1713,40 +1781,11 @@ structure ValueInputsAt (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.
     ¬ BodyExpr.Trace (i+1) b e w r u v z → i+6 < checkDepth → InnerCause r.ty w →
     match w with
     | some .int => ∀ j, Scanned (j+1) c (n+1) (.value e) → WidthChildren st i j n Φ Γ c b u e τ
-    | _ => Ready (n+1) Φ Γ c e τ
+    | _ => PendingChildren rs i n Φ Γ c b u e w τ
   remaining : ∀ {i b e w r u v z n Φ Γ τ},
     ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
-    match e with
-    | .mk (.quant .all whole (.mk ss tail pos)) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
-          BooleanInputs rs j d k Φ Γ c b whole ss tail pos
-    | .mk (.quant .exists_ whole (.mk ss tail pos)) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
-          BooleanInputs rs j d k Φ Γ c b whole ss tail pos
-    | .mk (.setOf value whole filter) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
-          ProjectionInputs rs j d k Φ Γ c b u whole value filter w
-    | .mk (.quant .choose whole (.mk ss tail bsp)) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
-          whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
-          ChooseChildren j d k Φ Γ c b u x path pos dom binder ss tail bsp τ
-    | .mk (.quant .sum whole (.mk ss tail bsp)) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
-          whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
-          SumChildren j d k Φ Γ c b u x path pos dom binder ss tail bsp
-    | .mk (.mapOf key value whole) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          MapProjectionInputs rs j i n Φ Γ c b u whole key value w
-    | .mk (.method recv m args) _ =>
-        if m.text = "contains" ∨ m.text = "contains_key" then
-          ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →
-            ContainsChildren st d j (n-1) Φ Γ c b u recv m args τ
-        else Ready (n+1) Φ Γ c e τ
-    | .mk (.call (.mk (.path ⟨[⟨"maps",_⟩],_⟩) _) args) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →
-          MapsChildren st d j (n-1) Φ Γ c b u args
-    | _ => Ready (n+1) Φ Γ c e τ
+    PendingChildren rs i n Φ Γ c b u e w τ
 
 private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
     BodyExpr.Rules rs c where
@@ -1764,31 +1803,11 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
       split at children
       · obtain ⟨j,scan⟩ := pendingScan pending (inputs.scans.visits use.path)
         exact widthPending use plain (widthAtUse use trace rfl).1 scan (children j scan)
-      · exact children
+      · exact pendingAtUse use plain (layoutAtUse use inputs.sites go.budget) children
     have here : ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ :=
       ⟨trace,use.toFrame,use.selected,use.scan,use.path,use.functions,use.site,use.layout⟩
-    have children := inputs.remaining here go plain pending
-    split at children
-    · obtain ⟨j,scan,inputs⟩ := children
-      exact scannedBoolean true here plain scan inputs
-    · obtain ⟨j,scan,inputs⟩ := children
-      exact scannedBoolean false here plain scan inputs
-    · obtain ⟨j,scan,parts⟩ := children
-      exact setAtUse use plain (layoutAtUse use inputs.sites go.budget) scan parts
-    · obtain ⟨j,scan,inputs⟩ := children
-      exact scannedChoose here plain scan inputs
-    · obtain ⟨j,scan,inputs⟩ := children
-      exact scannedSum here plain scan inputs
-    · obtain ⟨j,scan,parts⟩ := children
-      exact mapProjectionAtUse use plain (layoutAtUse use inputs.sites go.budget) scan parts
-    · split at children
-      · rename_i name
-        obtain ⟨j,scan,operands⟩ := children
-        exact scannedContains here plain name scan operands
-      · exact children
-    · obtain ⟨j,scan,operands⟩ := children
-      exact scannedMaps here plain scan operands
-    · exact children
+    exact pendingAtUse use plain (layoutAtUse use inputs.sites go.budget)
+      (inputs.remaining here go plain pending)
 
 structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends ValueInputsAt rs c where
   nested : ∀ {cx}, NestedScopes rs c cx → cx ≠ c → ValueInputsAt rs cx

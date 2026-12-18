@@ -1544,6 +1544,56 @@ theorem widthChoice {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestR
   cases one
   exact children j scan
 
+/-- Optional elements make the sibling conversion observable. The
+checker accepts the pair, but its intrinsic right result cannot be the
+result of a full check under the widened expectation. -/
+theorem optionSetJoin (s : Check.St) (sp : Span) :
+    let l : Check.V := {ty := .set (.option .int)}
+    let r : Check.V := {ty := .set (.option .nat)}
+    (Check.pairCheckedV l r sp).run s = .ok ((l,l),s) ∧
+      InnerCause r.ty (some l.ty) ∧
+      ∀ d b e u z, ¬ BodyExpr.Trace d b e (some l.ty) r u r z := by
+  refine ⟨?_,?_,?_⟩
+  · have accepts : Check.compatible (.set (.option .nat)) (.set (.option .int)) = true := by decide
+    have need : Check.needsCoerce (.set (.option .nat)) (.set (.option .int)) = true := by decide
+    have done : Check.needsCoerce (.set (.option .int)) (.set (.option .int)) = false := by decide
+    simp only [Check.pairCheckedV,Check.expectTy,Check.siblingTy,Check.erase,accepts,
+      Check.coerce,Check.coerceTy,need,done,Check.narrowsToNat,Bool.true_or,
+      Bool.not_true,Bool.not_false,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+    rfl
+  · have same : Check.siblingTy (.set (.option .int)) = .set (.option .int) := by
+      simp [Check.siblingTy]
+    change InnerCause (.set (.option .nat)) (some (.set (.option .int)))
+    rw [← same]
+    apply InnerCause.join <;> rw [same] <;> decide
+  intro d b e u z trace
+  have ty := congrArg Check.V.ty trace.resultEq
+  change Check.Ty.set (.option .nat) = .set (.option .int) at ty
+  cases ty
+
+/-- At this pairing, use the scan and the choice children directly.
+The caller supplies neither the parent translation nor a full trace. -/
+theorem choiceAtJoin {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv}
+    {whole : List SBinder} {ss : List SStmt} {tail : SExpr} {bsp sp : Span}
+    (here : BodyExpr.BodyUse rs (d+2) b (.mk (.quant .choose whole (.mk ss tail bsp)) sp)
+      (some (.set (.option .int))) {ty := .set (.option .nat)} mid {ty := .set (.option .nat)}
+      out (n+2) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit sp = none)
+    (obs : BodyExpr.Observations rs c)
+    (children : ∀ j, BodyLimits.Scanned (j+1) c (n+2) (.value (.mk
+        (.quant .choose whole (.mk ss tail bsp)) sp)) →
+      ∀ x path pos dom binder, whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+        ChooseChildren j d n Φ Γ c b mid x path pos dom binder ss tail bsp τ) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ := by
+  obtain ⟨j,scan⟩ := pendingScan (t := .set (.option .nat)) (by trivial) (obs.scans.visits here.path)
+  apply pendingAtUse here plain (layoutAtUse here obs.sites obs.scans.budgetAt)
+  refine ⟨j,scan,?_⟩
+  intro i k x path pos dom binder depth fuel form
+  cases Nat.succ.inj depth
+  cases Nat.succ.inj fuel
+  exact children j scan x path pos dom binder form
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3927,6 +3977,7 @@ theorem tupleValueContexts :
     ``directCollectionCases, ``setLiteralAtVisit, ``mapLiteralAtVisit,
     ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
     ``widthAtUse, ``widthProbeDomain, ``pendingScan, ``widthPending, ``widthChoice,
+    ``pendingAtUse, ``optionSetJoin, ``choiceAtJoin,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``noSumInner, ``sumReached,
     ``widthProbeNoTrace,
     ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,

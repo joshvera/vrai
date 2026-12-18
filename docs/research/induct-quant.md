@@ -1,5 +1,28 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 155, share the pending translation across sibling joins
+
+`PendingChildren` carries the same scanned children for a full
+visit and a coercing sibling join. `pendingAtUse` translates both
+from the actual finish. Boolean quantifiers and sums recover a full
+trace. For all other family cases the intrinsic result suffices.
+The parent layout follows from the shared visit sites and budget.
+The separate Int width branch retains its smaller `WidthChildren`
+obligations. Other families' pending syntax stays explicit.
+
+`optionSetJoin` checks a real pair conversion from a set of optional
+Nat values to a set of optional Int values, and rules out a full
+trace that returns the unchanged right operand. `choiceAtJoin`
+uses just the existing observations and scanned choice children
+at that pairing. The focused gate verified 658 quantifier reports
+and 53 output checks.
+
+Still open are the child obligations in `PendingChildren` and
+`WidthChildren`, including domains, predicate and projection bodies,
+tuple-key and method recordings and declared calls. The other open
+work includes `DomainIH`, picks, nested recording and frame
+preservation, `NeedsChildren` and `checkedSound` assembly.
+
 ## Checkpoint 154, translate a maps call before a sibling join
 
 `mapsAtUse` obtains both set layouts from the intrinsic call
