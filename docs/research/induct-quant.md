@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 130, literal scans under the translation bindings
+
+[LiteralTree.scan and LiteralTree.expectedScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
+recover the value and expected-type scans in the actual context
+from scans in `BodyStmt.scanCx`. A site failure would contradict
+the original checked site. A collection failure either concerns the
+same empty-literal or fuel check, or identifies an indexed child
+that passed in the original loop. The gate's `nestedMapScan` uses
+both projections for a map with set keys and set values. The focused
+audit covers 604 declarations.
+
 ## Checkpoint 129, membership readiness from the reached statement path
 
 [pathGuardReady](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)

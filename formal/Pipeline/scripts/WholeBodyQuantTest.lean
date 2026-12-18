@@ -10,6 +10,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
@@ -1295,6 +1296,22 @@ theorem chargedActionLookups {g : Graph} {m : String} {st b z u : Check.St}
   exact ⟨wantFrame pre,wantFrame post⟩
 
 end ChargedAction
+
+/-- Scan a map whose keys and values both involve recursive literal
+checks. The translation context may have a receiver and local names. -/
+theorem nestedMapScan {g : Graph} {m : String} {c : Cx} {d n : Nat}
+    {k v : SExpr} {ks vs s : Span}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (key : LiteralTree (fun _ => True) k) (value : LiteralTree (fun _ => True) v)
+    (scan : BodyLimits.AtTypeScan d (BodyStmt.scanCx c) n
+      (.mk (.map [(.mk (.set [k]) ks,.mk (.set [v]) vs)]) s)) :
+    BodyLimits.AtTypeScan d c n (.mk (.map [(.mk (.set [k]) ks,.mk (.set [v]) vs)]) s) := by
+  apply LiteralTree.expectedScan (p := fun _ => True) hc _ scan
+  refine .map trivial ?_ ?_
+  · simp only [List.mem_singleton,forall_eq]
+    exact .set trivial (by simpa only [List.mem_singleton,forall_eq] using key)
+  · simp only [List.mem_singleton,forall_eq]
+    exact .set trivial (by simpa only [List.mem_singleton,forall_eq] using value)
 
 section GuardSchedule
 open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
@@ -3684,6 +3701,8 @@ theorem tupleValueContexts :
     ``GuardSite.ofVisit, ``generatedOrdinaryEmpty, ``scheduledGuardPlain,
     ``scheduledGuardReadyAfter, ``scheduledGuardReady, ``guardWithFollowingStatement,
     ``pathGuardReady, ``guardFromSuffix,
+    ``LiteralScan.restoreSite, ``LiteralScan.Restores.expectedAt, ``LiteralScan.restoreSet,
+    ``LiteralScan.tree, ``LiteralTree.scan, ``LiteralTree.expectedScan, ``nestedMapScan,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,
