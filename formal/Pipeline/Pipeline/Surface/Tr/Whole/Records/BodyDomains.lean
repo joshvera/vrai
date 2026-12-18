@@ -58,9 +58,9 @@ def pattern (c : Cx) (binding : Bool) : Nat → CTy → Pattern → Result
 
 /-- Only concrete products need cardinalities. Saturate above the cutoff
 to avoid constructing any powerset or map space in the scanner. -/
-private def cap (n : Nat) := min n (maxTyVals + 1)
+def cap (n : Nat) := min n (maxTyVals + 1)
 
-private def boundedPow (base exponent : Nat) : Nat :=
+def boundedPow (base exponent : Nat) : Nat :=
   if base < 2 then base ^ exponent else cap (base ^ min exponent 13)
 
 /-- The recording key can outlive a declaration boundary (constant
@@ -74,7 +74,7 @@ instance : Coe ScanCx Cx := ⟨ScanCx.toCx⟩
 abbrev ValueVisit := ScanCx → Nat → Expr → Result
 
 /-- trBound and trAt each spend one unit before the bound expression. -/
-private def rangeBounds (visit : ValueVisit) (c : ScanCx) (s : Span) (fuel : Nat)
+def rangeBounds (visit : ValueVisit) (c : ScanCx) (s : Span) (fuel : Nat)
     (lo hi : String) : Result := do
   for key in [lo,hi] do
     let some (e,u,_) := c.st.boundExprs.get? key | missing c s s!"range bound {key}"
@@ -82,13 +82,13 @@ private def rangeBounds (visit : ValueVisit) (c : ScanCx) (s : Span) (fuel : Nat
     visit { c with unit := u, key := c.st.boundOwner key, source := Thunk.mk fun _ => some scope }
       (fuel-2) e
 
-private inductive DomainStep where
+inductive DomainStep where
   | typeDom | tyDom | tyVals | variantVals
 
 /-- Spend one unit per domain call, including dispatches on the same
 type. Siblings share the remaining budget. Check bounds on this same
 path so a range under a product or collection inherits the exact fuel. -/
-private def sizeOfDomain (visit : ValueVisit) (c : ScanCx) (s : Span) :
+def sizeOfDomain (visit : ValueVisit) (c : ScanCx) (s : Span) :
     Nat → DomainStep → CTy → Except Problem Nat
   | 0, _, _ => stop c s .bodyFuel "type domain"
   | n+1, step, t => do
