@@ -100,4 +100,34 @@ theorem VisitPath.seqDigits {filter u}
   have site := (path.anchored.seqValue enter guard).scope (child := c) rfl
   exact lit.scanned (site.immediateLayout checked selected address.1 address.2 run layout) arg
 
+/-- The checker visits all seven slot forms, including an initializer
+whose value the translator can emit directly. -/
+theorem Slot.enclosed {i kind t m}
+    (pos : Slot c sp i b kind w n d a e t m)
+    (parent : ValuePath rs c i b (.mk kind sp) w (n+1))
+    (run : (Check.exprAt d e t).run a = .ok (v,z)) :
+    Enclosed rs c d a e t := by
+  cases pos with
+  | initializer body start term pre _ checked post =>
+    exact parent.anchored.initializer body start term pre checked post
+  | spread body start term => exact parent.anchored.spread body start term
+  | fallback first last pos =>
+    have site := parent.anchored.terminalElse first last.1 pos
+    rwa [last.2] at site
+  | entry pos => exact parent.anchored.mapElement pos
+  | seq pos => exact parent.anchored.seqElement pos run
+  | set pos _ => exact parent.anchored.setElement pos run
+  | member order _ pos => exact parent.anchored.memberElement order pos run
+
+theorem SlotPath.immediateLayout (slot : SlotPath rs c d a e w n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (run : (Check.exprAt d e w).run a = .ok (v,z))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    RecordedLayout c e.sp τ := by
+  obtain ⟨_,_,_,_,_,_,parent,_,pos⟩ := slot
+  obtain ⟨_,_,checked⟩ := parent.checkedModel
+  exact (pos.enclosed parent run).immediateLayout checked selected
+    (pos.progress.cur.trans (parent.facts selected).caller)
+    ((Prod.mk.inj pos.lexicalEq).2.trans parent.owner) run layout
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
