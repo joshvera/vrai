@@ -359,7 +359,20 @@ successful parent when that child must fail. In the two-argument control,
 five and six units fail at successive actuals in the caller. Seven units
 reach the callee tail and eight cover it.
 
-`OpenVisit` still carries recursive expressions and actions, and a
+[childFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecursive.lean)
+follows calls in both root tails and bound actions. A path through an
+argument accounts for destination conversion, the expected-type budget
+and immediate bitvector literals. A path through a callee enters its
+own recording scope and subtracts the actual statement prefix before
+descending into the tail. `ChildLimit.rejects` propagates a local limit
+up this path without assuming a failed scan. Two nested calls need six
+levels and ten fuel units in the control. One less of either reports
+the inner tail in its own scope.
+
+`OpenVisit` keeps the failed leaf of each such path with its original
+diagnostic. The remaining leaves are nonterminal values, non-call
+action forms and the first failing statement of a nested block.
+At the selected root there is also a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's
 resolution write despite the surviving action signature.

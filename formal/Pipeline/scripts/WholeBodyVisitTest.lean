@@ -229,6 +229,40 @@ positional constructor at the same child cannot pass the checker. -/
     | throw <| IO.userError "action tail should fit at eight units"
   IO.println "Checked indexed actuals and the transition to callee scope"
 
+/-- Two inlined actions spend four units apiece before the final
+tail. Its lack of fuel excludes a successful scan of the outer call. -/
+theorem nestedCallLimit {caller outer inner : BodyLimits.ScanCx}
+    {x y z : Expr} {s t : Span} {d : Nat}
+    (first : DispatchChild caller 7 x (.job outer 5 (.block true (.mk [] y s))))
+    (second : DispatchChild outer 3 y (.job inner 1 (.block true (.mk [] z t)))) :
+    ChildLimit (d+5) (.job caller 8 (.action x)) inner z.sp .bodyFuel ∧
+    visit (d+5) caller 8 (.action x) ≠ .ok () := by
+  have why : ChildLimit (d+5) (.job caller 8 (.action x)) inner z.sp .bodyFuel :=
+    ⟨_,_,.down (.call first) (.down .tail (.down (.call second) (.down .tail .here))),.action⟩
+  exact ⟨why,why.rejects⟩
+
+#eval show IO Unit from do
+  let call := fun name i =>
+    let path : _root_.Surface.Path := ⟨[⟨name,i,i+3⟩],⟨i,i+3⟩⟩
+    Expr.mk (.call (.mk (.path path) path.span) []) ⟨i,i+5⟩
+  let action := fun name i tail => FnItem.mk false .action ⟨name,i,i+3⟩ none []
+    (.mk (.path ⟨[⟨"Bool",i+4,i+8⟩],⟨i+4,i+8⟩⟩ []) ⟨i+4,i+8⟩)
+    (.mk [] tail ⟨i+9,i+16⟩) ⟨i,i+16⟩ []
+  let outer := action "mid" 20 (call "end" 30)
+  let inner := action "end" 40 (.mk (.bool true) ⟨50,54⟩)
+  let start := emptyContext.st
+  let st := { start with
+    fnDefs := (start.fnDefs.insert "mid" (outer,0)).insert "end" (inner,0)
+    callables := (start.callables.insert "mid" (.action [] .bool)).insert "end" (.action [] .bool)
+    resAt := (start.resAt.insert (0,1,4) (.fn "mid")).insert (0,30,33) (.fn "end") }
+  let run := fun d n => visit d { emptyContext with st, key := "caller" } n (.action (call "mid" 1))
+  for (depth,fuel) in [(5,10),(6,8),(6,9)] do
+    let .error ⟨.limit .bodyFuel,0,"end",⟨50,54⟩,_⟩ := run depth fuel
+      | throw <| IO.userError s!"nested failure lost its owner or span at depth {depth}, fuel {fuel}"
+  let .ok () := run 6 10
+    | throw <| IO.userError "two inlined calls should fit at depth six and fuel ten"
+  IO.println "Checked nested action owners at the depth and fuel boundaries"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -262,6 +296,9 @@ end Bindings
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
     ``InlineRest.child, ``InlineChild.passes, ``DispatchRest.child, ``DispatchChild.passes, ``DispatchChild.state,
+    ``depthZero, ``blockZero, ``blockSucc, ``ChildEdge.passes, ``ChildEdge.state,
+    ``ChildFault.rejects, ``ChildPath.passes, ``ChildLimit.rejects, ``childFailure,
+    ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
