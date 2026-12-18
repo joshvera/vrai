@@ -1,5 +1,48 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 70, committed interval pilot
+
+[BodyRecordingFrame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingFrame.lean)
+parameterizes the observation and call conditions. The descent through
+tuples, ranges and receivers uses the states of successful checker calls.
+A failed attempt contributes no writes. Each value suffix starts after
+the intrinsic body and includes its type stamp and expected call.
+`ordinaryFrame` observes the ordinary type at the body's recording unit.
+Its caller still supplies the proof for calls treated as a whole.
+
+`SignatureSupport` covers impl type arguments and method signatures.
+`RegisteredBodySupport` inspects formula entries in the callable table.
+An omitted method can have formula return syntax without registering
+its body. The pilot uses local expression occurrences and does not
+require whole-file support or a lexical restoration premise.
+
+[BodyQuantWant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+instantiates the traversal with `wantFrame`. A complete literal check
+can use the existing table equality proof. At a value suffix,
+`writesHere` uses the actual recording bit, unit, mode, owner and span.
+Only a matching write needs `NoDestination`. The proof handles the
+ordinary insertion and the first instance insertion separately.
+
+For a literal membership guard and a direct return, `guardChildren`
+discharges the `ProbeChildren` case of `ValueInputs.remaining` at
+statement depth. `framedGuardReady` obtains the parent and both operand
+lookups without assuming final absence or either operand translation.
+`GuardSite` still requires source separation and the prefix and suffix
+intervals outside this action at the instance key and ordinary fallback.
+The general schedule, including declarations, owner resolution, other
+jobs and model lowering, remains open. This pilot does not discharge
+`PendingWrite` for deeper checks or the other child and domain inputs
+of `soundOfChildren`.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derive the child obligations for a receiver returned as Nat and exclude
+overlapping source spans. In ordinary, instance and synthetic modes,
+the checker records the Int receiver's Nat destination at a distinct
+span, including inside a tuple. Reusing the probe span makes the
+destination visible there. The type lookup uses the same tuple descent.
+A separate control distinguishes an omitted method signature from its
+unsupported body. The audits cover 383 local and four integration results.
+
 ## Checkpoint 69, direct callable visits
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

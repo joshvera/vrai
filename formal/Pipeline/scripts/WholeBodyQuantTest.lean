@@ -1003,6 +1003,23 @@ theorem overlappingGuardRejected {p : Span} : ¬ Apart p (.mk .selfValue p) := b
 
 end GuardFrame
 
+open BodyHistory.RecordingFrame BodyHistory.Slots in
+/-- Formula-shaped return syntax alone cannot force coverage of an
+omitted method's body. Only registered formulas need body support. -/
+theorem omittedMethodSupport {s : Check.St} {k : Focus} {imp : _root_.Surface.ImplItem}
+    {f : _root_.Surface.FnItem} (args : Good k imp.tyArgs) (params : Good k f.params)
+    (ret : Good k f.ret) (form : BodyHistory.Pass.formulaClass f ≠ none)
+    (overlap : ¬ Good k f.body) (registry : Good k s.callables) :
+    SignatureSupport k {imp with items := [f]} ∧ RegisteredBodySupport k s ∧
+      ¬ Good k {imp with items := [f]} := by
+  refine ⟨⟨args,?_⟩,registeredBodies registry,?_⟩
+  · intro g mem
+    cases List.mem_singleton.mp mem
+    exact ⟨params,ret⟩
+  · intro all
+    have whole : Good k f := all.2 f List.mem_cons_self
+    exact overlap (whole.2.2 form)
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2509,6 +2526,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``omittedMethodSupport,
     ``expectedWant, ``wantFrame, ``directWant, ``guardInterval, ``guardPlain,
     ``guardChildren, ``framedGuardReady, ``narrowingGuardChildren, ``overlappingGuardRejected,
     ``BodyHistory.RecordingFrame.registeredBodies,
