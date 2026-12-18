@@ -285,4 +285,49 @@ theorem sequenceOperands {items pos w}
   · apply Walks.bind (sameTypeOperands (k := k) ih values src.ofExpr.takeExprKind_seq)
     rintro ⟨_,_⟩; exact Walks.pure _
 
+/-- Qualified constructors can check a type alias in another unit.
+The enclosing path or call pays for both lookup steps. -/
+theorem Below.constructorAt (ih : Below pol k.key n) (ok : Passive pol)
+    (values : ValueRules pol k.key) (d : Nat) (le : d ≤ n) (p w) :
+    Walks pol k (Check.resolveCtorAt d p w) := by
+  cases d with
+  | zero => rw [Check.resolveCtorAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    apply Walks.resolveCtorAt
+    intro key name
+    cases d with
+    | zero => rw [Check.typeNamedAt.eq_def]; exact Walks.failure _
+    | succ i =>
+      exact typeNamed ok fun u => ih.type ok values i (by omega) (quiet k.key u).mode
+
+/-- Only the constant and constructor paths can run type checks.
+Local and atom hits record resolution in the original mode. -/
+theorem pathReference {p pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.path p) pos) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  cases n with
+  | zero => rw [Check.pathExprAt.eq_def]; exact Walks.failure _
+  | succ n =>
+    apply Walks.fromEmpty
+    intro start
+    have note : ∀ span res, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+        (Check.noteRes span res) := fun _ _ => (nameRecord ok _ _).extend
+    have ctor : ∀ path t, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+        (Check.resolveCtorAt n path t) :=
+      fun _ _ => (Below.constructorAt (k := k) ih ok values n (by omega) _ _).extend
+    have constant : ∀ key sp, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+        (Check.constTyAt n key sp) := by
+      intro key sp
+      apply Walks.extend
+      cases n with
+      | zero => rw [Check.constTyAt.eq_def]; exact Walks.failure _
+      | succ i =>
+        exact constType ok fun u => ih.type ok values i (by omega) (quiet k.key u).mode
+    rw [Check.pathExprAt.eq_def]
+    dsimp only
+    unfold Check.scopedPath Check.usedCtor Check.lookup
+    recording_pattern
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary
