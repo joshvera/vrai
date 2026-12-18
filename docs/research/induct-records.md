@@ -298,15 +298,35 @@ use `Guard.orderedFacts` for the original source pattern. On success,
 On failure, `ArmScan.failure` gives a named limit and the site of
 the failing subpattern. A missing constructor recording is excluded.
 
-The enclosing value visit still needs the index and table bounds,
-the recorded scrutinee type and the frame before each arm. The
-remaining ordered cases need scan and fuel evidence for the visited
-prefix, including expanded alternatives, and the child induction
-under the resulting bindings. Flat value dispatch and the other
-open checkpoint 2 cases remain.
+[Value dispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordValueDispatch.lean)
+zips the constructor and payload tables after proving their lengths
+agree. Each successful probe gives the checked source arm through
+`selectedLeaf` and `valueSelected`. The next constructor inherits
+only the temporary for the remaining sum. `valueChainResult` stops
+at the first refusal, so the child induction covers only visited
+branches. `flatValueDispatch` distinguishes a whole-value binder,
+an empty constructor list and a failed probe. Retry requires the
+probe to have finished. `sequentialValue` handles a nonvariant
+scrutinee directly.
 
-`experimental-whole-batch` includes fourteen records modules and
-checks the axiom reports for 90 public results.
+[Payload projections](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordPayloads.lean)
+use indices from the positional zip or the named field search.
+`payloadReady` proves that earlier field lets preserve the generated
+payload variable. `actionPayload` covers the action case, which
+omits that variable when there are no bindings. The gate checks
+a shorthand followed by a renamed field in reverse declaration
+order and a second constructor that runs out of fuel after the
+first succeeds.
+
+The enclosing value visit still needs the index and table bounds,
+the recorded scrutinee type and the frame before each arm. Both
+dispatch strategies need scan and fuel evidence for the visited
+prefix, including expanded alternatives, and the child induction
+under the resulting bindings. The other open checkpoint 2 cases
+remain.
+
+`experimental-whole-batch` includes sixteen records modules and
+checks the axiom reports for 102 public results.
 
 ## Enumeration from the checker
 
