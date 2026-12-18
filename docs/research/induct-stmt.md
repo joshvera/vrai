@@ -546,8 +546,15 @@ the checked binder prefix and the remaining Boolean block. `checkedDomains`
 selects the scanner entry at the exact prefix length. `BinderScan.domain`
 uses that entry for the checked layout and domain, including Boolean
 type domains. `quantNameBinding` and `tupleBinding` then install the
-locals. The remaining inputs are the pattern history, recursive domain
-terms, tuple slot freshness and the scoped Boolean block. The one-binder fixture needs eight fuel.
+locals. For a Boolean type domain or an unmarked literal set tree,
+`DirectDomain` eliminates the operand hypothesis. `BinderPath.Path.along`
+identifies the value visit after its checked prefix. `RhsSlots` protects
+its nested recordings, which `BodyQuant.DomainIH.literalSet` uses for
+the actual translation environment. The gate checks an integer set of
+sets after a Boolean binder in ordinary and instance modes, and rejects
+an integer element reusing the first binder's Boolean element span.
+The remaining inputs are pattern history, other domain terms, tuple
+slot freshness and the scoped Boolean block. The one-binder fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean

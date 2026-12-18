@@ -863,6 +863,28 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
 #eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
+  let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let first : SBinder := .mk (named "x" ⟨4,5⟩)
+    (.in_ (.mk (.set [.mk (.bool true) ⟨10,14⟩]) ⟨9,15⟩)) ⟨4,15⟩
+  let second := fun pos => _root_.Surface.Binder.mk (named "ys" ⟨17,19⟩)
+    (.in_ (.mk (.set [.mk (.set [.mk (.int 1) pos]) ⟨24,27⟩,
+      .mk (.set [.mk (.int 2) ⟨30,31⟩]) ⟨29,32⟩]) ⟨23,33⟩)) ⟨17,33⟩
+  let member : SExpr := .mk (.binary .in_ (.mk (.int 1) ⟨36,37⟩)
+    (.mk (.path ⟨[⟨"ys",41,43⟩],⟨41,43⟩⟩) ⟨41,43⟩)) ⟨36,43⟩
+  for all in [true,false] do
+    let make := fun pos => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) [first,second pos] (.mk [] member ⟨35,44⟩)) ⟨0,44⟩
+    for mono in [true,false] do
+      checkTyped (make ⟨25,26⟩) none (.bool (!all)) (start := { seed with inMono := mono })
+    let .error err := (Check.exprAt 32 (make ⟨10,14⟩) none).run seed
+      | throw <| IO.userError "nested set element replaced a Boolean at the same span"
+    unless err.msg == "check: two expressions at this span have different types" do
+      throw <| IO.userError s!"unexpected binder domain diagnostic {err.msg}"
+  IO.println "Checked nested literal domains after a Boolean binder and conflicting element slots"
+
+#eval show IO Unit from do
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
   let name := fun (s : Span) => _root_.Surface.Path.mk [⟨"Box",s⟩] s
   let box := { seed with
     types := #[⟨"Box",.struct [⟨"n",.int⟩,⟨"flag",.bool⟩]⟩]

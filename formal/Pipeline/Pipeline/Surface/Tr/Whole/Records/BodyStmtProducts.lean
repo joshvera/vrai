@@ -135,12 +135,12 @@ theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c) (support : Quantified.
     change k = .quant .all bs block at h
     subst k
     cases block
-    exact Quantified.rhsBoolean true support fresh skip run frame indices seen layout work
+    exact Quantified.rhsBoolean true support fresh skip run frame indices slots seen layout work
   · rename_i bs block h
     change k = .quant .exists_ bs block at h
     subst k
     cases block
-    exact Quantified.rhsBoolean false support fresh skip run frame indices seen layout work
+    exact Quantified.rhsBoolean false support fresh skip run frame indices slots seen layout work
   · rename_i blk h
     change k = .block blk at h
     subst k

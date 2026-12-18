@@ -323,14 +323,14 @@ theorem fieldTerm {k τ} (space : EntrySpace c) (ms : MatchSpace c)
     cases block
     apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
     exact fromParts fresh frame run slot seen work
-      (fun skip children => Quantified.rhsBoolean true support fresh skip run frame indices seen layout children)
+      (fun skip children => Quantified.rhsBoolean true support fresh skip run frame indices slots seen layout children)
   · rename_i bs block eq
     change kind = .quant .exists_ bs block at eq
     subst kind
     cases block
     apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
     exact fromParts fresh frame run slot seen work
-      (fun skip children => Quantified.rhsBoolean false support fresh skip run frame indices seen layout children)
+      (fun skip children => Quantified.rhsBoolean false support fresh skip run frame indices slots seen layout children)
   · rename_i x arms eq
     change kind = .match_ x arms at eq
     subst kind
