@@ -56,10 +56,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       by_cases boolean : ∃ val, kind = .bool val
       · obtain ⟨val,rfl⟩ := boolean
         exact reached.markedBool want room
-      by_cases localPath : ∃ p, kind = .path p ∧ BodyRecords.LocalPath b p
-      · obtain ⟨p,rfl,visible⟩ := localPath
-        exact reached.markedLocal (scans c) want seen visible
-      sorry -- [effectiveMeet] marked nonlocal paths and remaining expression forms
+      refine reached.markedPaths (scans c) want seen ?_
+      intro remaining
+      sorry -- [effectiveMeet] constant replay and remaining non-path forms under the marker
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
