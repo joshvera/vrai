@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 119, scheduled membership through arbitrary returns
+
+[BodyQuantWant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses `protectedGuard` in `membershipDestination` to supply the
+local guard interval for a literal membership test. This also
+works at a nested site with its own `InsideValue` witness.
+`scheduledGuardPlain` now proves the root lookup for arbitrary
+remaining statements and return, without `DirectResult`.
+The focused gate covers 576 declarations.
+
+Remaining recording work includes the rest of the shared `Intrinsic`
+dispatch in induct-expr, generated `FallbackInputs` and nested
+`InsideValue` witnesses. The direct-return variant `framedGuardReady`
+still needs a parallel derivation for operand trees with arbitrary
+suffixes. Translation retains `ValueInputsAt.inner`, nested
+`TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, picks, frame
+preservation, general child translations and the final `checkedSound`
+composition.
+
 ## Checkpoint 118, both guard lookups
 
 `guardDestination` reads the keyed and ordinary destinations from

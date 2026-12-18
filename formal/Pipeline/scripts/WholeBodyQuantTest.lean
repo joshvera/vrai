@@ -1286,22 +1286,22 @@ end ChargedAction
 section GuardSchedule
 open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
 
-/-- The checked membership guard pays for its own site. Even a
-generated guard supplies neither outside interval, nor an assumption
-that the unrelated return is free of coercions. -/
+/-- A checked literal membership guard protects its root through
+any remaining statements and return. The suffix can record genuine
+coercions at other sites. -/
 theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
     {rs : BodyLimits.RequestRoots c.st} {w : BodyHistory.History g m c.st}
     {i : Nat} {job : Visit} {q : BodyHistory.Block} {sp stmt pos : Span} {l r tail : SExpr}
+    {xs : List SStmt}
     (p : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
     (atPos : w.visits[i]? = some job) (hit : blockAt job = some q)
     (unit : c.unit = home job.job) (key : c.key = q.key)
     (action : q.sig.action = true)
-    (body : q.item.body = .mk [.require (.mk (.binary .in_ l r) sp) stmt] tail pos)
+    (body : q.item.body = .mk (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail pos)
     (enter : Check.enter.run q.start = .ok ((),b))
     (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
-      [.require (.mk (.binary .in_ l r) sp) stmt] tail).run b = .ok ((),z))
+      (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail).run b = .ok ((),z))
     (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
-    (shape : DirectResult tail)
     (bodies : ∀ owner, owner = some q.key ∨ owner = none →
       let a : Address := ⟨home job.job,owner,sp,none,none⟩
       BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
@@ -1309,10 +1309,8 @@ theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
     c.wantAtRec c.unit sp = none := by
   obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
   obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
-  exact guardPlain (d := checkDepth-6) lhs rhs shape loop
-    (GuardSite.ofVisit p selected atPos hit unit key action body enter loop run
-      (.here run) (fun owner own =>
-        Rules.ofIntrinsic (wantPassive _) (wantValues _) (bodies owner own)) fallback)
+  exact membershipDestination p selected atPos hit action body enter loop run
+    (.here run) unit key lhs rhs bodies fallback
 
 end GuardSchedule
 
@@ -3590,7 +3588,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
     ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
     ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,
-    ``guardResume, ``guardSuffix, ``guardDestination, ``GuardSite.ofVisit, ``scheduledGuardPlain,
+    ``guardResume, ``guardSuffix, ``guardDestination, ``membershipDestination,
+    ``GuardSite.ofVisit, ``scheduledGuardPlain,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,

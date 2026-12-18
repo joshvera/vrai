@@ -404,6 +404,34 @@ theorem guardDestination {xs : List SStmt}
   simp only [wantAddress,unit,read _ (.inl rfl),read _ (.inr rfl)]
   rfl
 
+/-- A literal membership test accounts for its own destination and
+those of any reached operand, including nested elements. The suffix
+can check arbitrary statements and a quantified return. -/
+theorem membershipDestination {xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      (.require (.mk (.binary .in_ l r) sp) stmt :: xs) tail).run b = .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) (.mk (.binary .in_ l r) sp) (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out (.mk (.binary .in_ l r) sp) e u)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
+    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
+      let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
+    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+    c.wantAtRec c.unit e.sp = none := by
+  apply guardDestination p selected atPos hit action body enter loop run child
+    unit key _ bodies fallback
+  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  rw [run] at test
+  cases test
+  exact protectedGuard (d := checkDepth-6) lhs rhs first
+
 /-- Both sides of the guard come from the committed schedule. The
 return is disjoint because this occurrence already spends the block's
 single source charge. -/

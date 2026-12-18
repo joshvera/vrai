@@ -248,7 +248,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified direct and wrapped fairness entry depths' "$log"
     grep -Fxq 'Verified quantified fairness action capture' "$log"
     grep -Fxq 'Verified temporal quantifier scope exit' "$log"
-    grep -Fxq 'Verified 575 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 576 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
     grep -Fxq 'Verified 4 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
