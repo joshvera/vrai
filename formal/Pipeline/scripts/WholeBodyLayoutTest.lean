@@ -2520,6 +2520,46 @@ theorem onlyDeclaredBounds {p : Input} {rs : BodyLimits.RequestRoots p.st} {fram
     obtain ⟨_,_,_,_,_,source,inside,side⟩ := declared _ _ _ _ stored
     exact (write.notDeclaration selected source inside side cost).elim
 
+open BodyHistory BodyHistory.Slots in
+/-- A late specialization can first introduce a key in a local
+annotation. Its enclosing source body is disjoint from the model write. -/
+theorem lateBoundBody {g m st err key e adj} {hist : History g m st}
+    (p : Phases hist) (outside : OutsideDispatch hist err)
+    (empty : p.lowered.boundExprs.get? key = none)
+    (stored : st.boundExprs.get? key = some (e,err.unit,adj)) :
+    ∃ (q : BodyHistory.Block) (d : _root_.Surface.Check.St),
+      Good ((ordinaryName err.unit err.span).home q.start.cur) q.item.body ∧
+      (checkBlock q.sig q.item).run q.start = .ok ((),d) ∧
+      BoundOrigin.Inserted key (e,err.unit,adj) q.start d := by
+  obtain ⟨v,mem,q,d,pos,run,hit⟩ := BoundOrigin.late p ⟨empty,stored⟩
+  refine ⟨q,d,?_,run,hit⟩
+  rw [(BodyExpr.Registry.blockMode pos).1]
+  exact outside.body (by rw [p.visits]; exact List.mem_append_right _ mem) pos
+
+open BodyHistory in
+/-- Reusing an earlier key during model lowering cannot make the
+model its writer, even if the payload happens to be identical. -/
+theorem sharedBoundBeforeModel {g m st key value other} {hist : History g m st}
+    (p : Phases hist) (stored : p.declared.boundExprs.get? key = some value) :
+    ¬ BoundOrigin.Inserted key other p.defined p.lowered := by
+  intro hit
+  have keep := (NamedDispatch.HeaderName.Lookup.schedule p).1.bounds key value stored
+  exact nomatch hit.absent.symm.trans keep.1
+
+open BodyHistory BodyHistory.Slots in
+/-- An assignment may come from an imported given. Disjointness
+uses the value unit of the first writer, including when it is zero. -/
+theorem boundInAssignment {g m st err key value a b} {hist : History g m st}
+    (p : Phases hist) (outside : OutsideDispatch hist err)
+    (start : ConstantRows.headers.run (BodyEntry.recordingStart st) = .ok ((),a))
+    (types : ConstantRows.Visits ConstantRows.checkType a a.constOrder b)
+    (write : BoundOrigin.ConstantAt ConstantRows.checkValue b p.declared a.constOrder key value) :
+    ∃ k row x, ∃ v : ConstantRows.Visit st p.declared k row x,
+      Good ((ordinaryName err.unit err.span).home row.valueUnit) x ∧
+      BoundOrigin.Inserted key value (ConstantRows.entering v.before row) v.after := by
+  obtain ⟨k,row,x,found,val,_,_,v,hit⟩ := BoundOrigin.assignment p start types write
+  exact ⟨k,row,x,v,outside.assignment found val,hit⟩
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -2832,6 +2872,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``UnsignedRead.modelWrite, ``RemainingSite.modelWrite, ``RemainingSite.boundDispatch,
     ``ModelWrite.notDeclaration, ``requestBoundCases, ``withoutStoredBounds,
     ``onlyDeclaredBounds,
+    ``BoundOrigin.Inserted.cut, ``BoundOrigin.constantAt, ``BoundOrigin.job,
+    ``BoundOrigin.afterSetup, ``BoundOrigin.stored, ``BoundOrigin.assignment,
+    ``BoundOrigin.late, ``BoundDispatch.source, ``lateBoundBody,
+    ``sharedBoundBeforeModel, ``boundInAssignment,
     ``BodyHistory.Index.PatternSlots.refl, ``BodyHistory.Index.PatternSlots.trans,
     ``NamedDispatch.BinderPath.Present.resolve, ``NamedDispatch.BinderPath.Present.patternOnly,
     ``earlierPattern, ``EndpointValue.patternEntry, ``checkedEndpointBinders,
