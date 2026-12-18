@@ -30,7 +30,7 @@ theorem Domain.root (run : (Check.exprAt d e w).run b = .ok (a,u)) :
     intro n mode h active room
     have atNode := atExpression h ⟨rfl,rfl⟩ rfl rfl room
       (fun r => (BodyExpr.expectedResult r).1) run
-    exact ⟨atNode,atNode,d,w,b,a,active,run⟩
+    exact ⟨atNode,atNode,d,w,b,a,active,.inl run⟩
 
 private theorem afterCall {raw : V} (trace : BodyExpr.Trace d b e w raw z a u)
     (clear : k.clear e.sp) (h : State k z) : State k u := by
@@ -100,15 +100,15 @@ theorem Domain.operands {i p m q raw} (shape : Maps e keys vals)
   constructor
   · refine ⟨first.cur,first.owner,fun _ => callCost first.cost (fun _ => growsVisit),?_⟩
     intro n mode h active room
-    obtain ⟨clear,_,kl,vr⟩ := callRoom first.cost (fun _ => growsVisit) room
+    obtain ⟨clear,depth,kl,vr⟩ := callRoom first.cost (fun _ => growsVisit) room
     obtain ⟨saved,recorded⟩ := first.capture h active kl
-    have after := ((step i).exprAt _ _ (child.expr fun _ => vr.none growsVisit) saved right).1
+    have after := ((step i).exprAt _ _ (by exact child.expr (d := depth) fun _ => vr.none growsVisit) saved right).1
     exact ⟨afterCall trace (fun _ => clear) after,recorded⟩
   · refine ⟨last.cur.trans first.cur,last.owner.trans first.owner,
       fun _ => callCost (fun _ => growsVisit) last.cost,?_⟩
     intro n mode h active room
-    obtain ⟨clear,_,kl,vr⟩ := callRoom (fun _ => growsVisit) last.cost room
-    have before := ((step i).exprAt _ _ (child.expr fun _ => kl.none growsVisit) h left).1
+    obtain ⟨clear,depth,kl,vr⟩ := callRoom (fun _ => growsVisit) last.cost room
+    have before := ((step i).exprAt _ _ (by exact child.expr (d := depth) fun _ => kl.none growsVisit) h left).1
     obtain ⟨saved,recorded⟩ := last.capture before (flag.trans active) vr
     exact ⟨afterCall trace (fun _ => clear) saved,recorded⟩
 
@@ -142,7 +142,7 @@ private theorem Capture.before (path : Before d start ss b xs)
       obtain ⟨_,first,more⟩ := stepsCons run
       rw [head] at first
       cases first
-      have ok := (step d).stepStmtAt _ (child.stmt fun _ => prior.none growsStmt) h head
+      have ok := (step d).stepStmtAt _ (by exact child.stmt (d := n) fun _ => prior.none growsStmt) h head
       exact cap.run ok.1 ((((Pass.step d).stepStmtAt _).run (b := true) head).record.trans active)
         rest more
 

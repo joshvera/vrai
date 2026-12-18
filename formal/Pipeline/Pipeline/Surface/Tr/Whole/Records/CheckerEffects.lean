@@ -125,6 +125,10 @@ theorem BoundFrame.trans (x : BoundFrame s t) (y : BoundFrame t u) : BoundFrame 
   obtain ⟨last,owner⟩ := y k v mid
   exact ⟨last,owner.trans old⟩
 
+/-- Constant lookup and the list traversed by defineConsts are installed
+together. Subsequent declarations must preserve both. -/
+def constantPlan (s : St) := (s.consts,s.constOrder)
+
 /-- Keep the original effect projection available to callers which only
 need the callable log. Its fields alone do not imply table stability. -/
 structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t where
@@ -134,14 +138,17 @@ structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t w
   tables : locked = true → Tables s t
   bounds : BoundFrame s t
   resolutions : ResFrame s t
-  constants : t.consts = s.consts
+  plan : constantPlan t = constantPlan s
+
+theorem Progress.constants (h : Progress b s t) : t.consts = s.consts :=
+  congrArg Prod.fst h.plan
 
 theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
   ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
     y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds,
-    x.resolutions.trans y.resolutions,y.constants.trans x.constants⟩
+    x.resolutions.trans y.resolutions,y.plan.trans x.plan⟩
 
 /-- Keeping an arbitrary earlier state allows a recording write to use
 a snapshot obtained from get, including inside a conditional. -/
@@ -277,7 +284,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.constants⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))

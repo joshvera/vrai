@@ -238,7 +238,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
   · rename_i x h
     change k = .unary .neg x at h
     subst k
-    exact rhsMinus fresh skip run frame read seen layout work
+    exact rhsMinus fresh skip run frame slots read seen layout work
   · rename_i lo hi inclusive h
     change k = .range lo hi inclusive at h
     subst k

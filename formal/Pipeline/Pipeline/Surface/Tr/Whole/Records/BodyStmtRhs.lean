@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtInputs
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNat
-import Pipeline.Surface.Tr.Whole.Records.BodyExpr
+import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
 
 /-! F0019, #440. The RHS of a checked let needs a value visit.
 A Nat destination spends two further units on trDest and trAt.
@@ -135,13 +136,13 @@ theorem natLayout {st : St} {n : Nat} (nat : mentionsNat t = true)
         exact ⟨nofun,nofun⟩
 
 theorem natReady (nat : mentionsNat t = true) (layout : lay c.st layDepth t = some σ)
-    (value : ∃ a, tr j Φ Γ c e = .ok ⟨σ,a⟩) : BodyExpr.Ready j Φ Γ c e σ := by
-  refine ⟨value,?_⟩
+    (value : ∃ a, tr j Φ Γ c e = .ok ⟨σ,a⟩) :
+    ∃ a, trAt (j+1) Φ Γ c σ e = .ok a := by
   obtain ⟨a,run⟩ := value
   simp only [trAt.eq_def]
   split
-  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
-  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · exact False.elim ((natLayout nat layout _ _).1 rfl)
+  · exact False.elim ((natLayout nat layout _ _).1 rfl)
   · exact False.elim ((natLayout nat layout _ _).2 rfl)
   · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
@@ -151,9 +152,9 @@ theorem finish (nat : mentionsNat t = true)
     (layout : lay c.st layDepth t = some σ) (read : c.tyAtRec c.unit e.sp = some raw)
     (conversion : natNested t = true → c.wantAtRec c.unit e.sp = none →
       BodyLimits.conversion (scanCx c) e.sp 64 raw t = .ok ())
-    (ready : BodyExpr.Ready j Φ Γ c e σ) : RhsTerm Φ Γ c (j+2) e σ (some t) := by
+    (ready : ∃ a, trAt (j+1) Φ Γ c σ e = .ok a) : RhsTerm Φ Γ c (j+2) e σ (some t) := by
   rw [RhsTerm]
-  obtain ⟨a,term⟩ := ready.2
+  obtain ⟨a,term⟩ := ready
   by_cases nested : natNested t = true
   · rw [ite_eq_left nested]
     refine ⟨by rw [Cx.lay,layout]; rfl,?_⟩

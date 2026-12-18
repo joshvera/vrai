@@ -24,7 +24,9 @@ theorem expectedSite {q : ScanCx} {i : Nat} (ok : expected i q n x = .ok ()) :
   | succ n =>
     rw [BodyLimits.Failure.expectedSucc] at ok
     split at ok
-    · exact ok
+    · unfold BodyLimits.immediateCheck at ok
+      obtain ⟨⟨⟩,site,_⟩ := BodyLimits.splitRun ok
+      exact site
     · cases i with
       | zero => contradiction
       | succ => exact (valueSite ok).1
@@ -118,6 +120,7 @@ theorem rhsIndex {key : SExpr} (fresh : c.met = none)
       (rest := fun n => BodyLimits.Occurrence.visit n (.expr key)) run body
       (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl)
       (fun _ => BodyHistory.Slots.growsVisit)
+      (((BodyHistory.Pass.step i).exprAt _ _).progress (b := true) check).during
       (fun apart h => ((BodyHistory.Slots.step i).exprAt _ _
         (BodyHistory.Slots.child.expr fun _ => apart) h check).1) (.here child))
     obtain ⟨_,read,_,eq⟩ := TypeWrite.agreement child frame.recording slot

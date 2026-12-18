@@ -119,7 +119,7 @@ theorem Schedule.select (schedule : Schedule c root xs) (hit : n ∈ xs) (use : 
     perm.trans (List.perm_middle.append_right extra)
   have cut := fun m => focusItem (f := walk m) reorder (fun _ => growsVisit) (use.cost site)
   apply reg.keep
-  · constructor
+  · refine ⟨site.later.trans post.progress.during,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ bad; contradiction
@@ -132,7 +132,7 @@ theorem Schedule.select (schedule : Schedule c root xs) (hit : n ∈ xs) (use : 
       obtain ⟨here,away⟩ := (cut m).2 (room.split growsAdd (cut m).1).2
       obtain ⟨j,part⟩ := use.room site here
       have other := fun x (i : x ∈ ls ++ rs) => away x (List.mem_append_left _ i)
-      have prior := pre.safe (m := m) (fun x i _ => other x (List.mem_append_left _ i)) h
+      have prior := pre.safe (k := k) (m := m) (fun x i _ => other x (List.mem_append_left _ i)) h
       obtain ⟨held,snap⟩ := site.protect prior (pre.progress.record.trans active) part
       exact ⟨post.safe (m := m) (fun x i _ => other x (List.mem_append_right _ i)) held,snap⟩
   · intro _ m room same

@@ -55,7 +55,7 @@ theorem LocalRules.probe (rules : LocalRules k) (good : Good k e.k)
   cases kind <;> try exact False.elim (plain trivial)
   case method recv name args =>
     have parts := Good.takeExprKind_method good
-    exact childCalls rules (Calls.negativeMethod test) (receiver parts.1) parts.2
+    exact childCalls rules (Calls.negativeMethod test) (receiver parts.1) parts.2.2
   case call fn args =>
     cases d with
     | zero => contradiction
@@ -76,8 +76,8 @@ theorem LocalRules.probe (rules : LocalRules k) (good : Good k e.k)
             (Good.ofMk (Good.takeExprKind_call good).1)
           rcases Calls.negativeGeneric test with rfl | ⟨_,_,_,inst,rfl | ⟨_,_,ensure⟩⟩
           · exact Carries.refl _
-          · exact rules.inst types inst
-          · exact (rules.inst types inst).trans (rules.ensure ensure)
+          · exact rules.inst types.2 inst
+          · exact (rules.inst types.2 inst).trans (rules.ensure ensure)
       all_goals
         rw [Check.actionCallAt.eq_def] at test
         cases test
@@ -114,13 +114,13 @@ theorem LocalRules.action {call} (rules : LocalRules k) (good : Good k e)
     exact childCalls rules visits empty (Good.takeExprKind_call clear).2
   | method =>
     have pair := Good.takeExprKind_method clear
-    exact (childCalls rules setup.methodCalls (receiver pair.1) pair.2).trans
-      (childCalls rules visits empty pair.2)
+    exact (childCalls rules setup.methodCalls (receiver pair.1) pair.2.2).trans
+      (childCalls rules visits empty pair.2.2)
   | generic =>
     have pair := Good.takeExprKind_call clear
     have types := Good.takeExprKind_genericPath (Good.ofMk pair.1)
     obtain ⟨_,_,_,inst,ensure⟩ := setup.genericCalls
-    exact (rules.inst types inst).trans ((rules.ensure ensure).trans
+    exact (rules.inst types.2 inst).trans ((rules.ensure ensure).trans
       (childCalls rules visits empty pair.2))
 
 /-- Binding writes change only the lexical scopes, including the

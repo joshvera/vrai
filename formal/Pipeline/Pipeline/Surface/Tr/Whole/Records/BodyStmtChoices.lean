@@ -62,7 +62,7 @@ inductive Visit (rs : RequestRoots st) (c : Cx) :
 
 def Expressions (rs : RequestRoots st) (Φ : FnTyEnv) : Prop :=
   ∀ {c Γ d b e w v u n τ}, Visit rs c Γ d b e w n → Operand c Γ d b e w v u n τ →
-    BodyExpr.Ready n Φ Γ c e (.set τ)
+    (∃ a, tr n Φ Γ c e = .ok ⟨.set τ,a⟩) ∧ ∃ a, trAt (n+1) Φ Γ c (.set τ) e = .ok a
 
 /-- Expression semantics at the checked key occurrence. A free
 variable and an empty literal are handled without this hypothesis. -/
@@ -89,7 +89,7 @@ structure KeyChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
     DrawRun rs Γ c n (d+4) z e w → Maps e (.mk (.range l h incl) s) vals →
     PicksScan (scanCx c) n (.mk (.range l h incl) s) vals →
     Operand c Γ d z (.mk (.range l h incl) s) none p m (n-1) κ →
-    c.wantAtRec c.unit s = none → Bounds Φ Γ c (n-1-1) l h incl
+    c.wantAtRec c.unit s = none → Bounds Φ Γ c (n-1-1) l h
   literal : ∀ {Γ c n d z e w es s vals p m κ},
     DrawRun rs Γ c n (d+4) z e w → Maps e (.mk (.set es) s) vals →
     PicksScan (scanCx c) n (.mk (.set es) s) vals →

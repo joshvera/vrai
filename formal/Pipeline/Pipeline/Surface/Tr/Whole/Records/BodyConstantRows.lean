@@ -41,47 +41,115 @@ private theorem mapRows {xs : List α} {ys : List β} {f : α → M β}
     obtain ⟨same,good⟩ := row _ _ _ _ one
     exact ⟨same.trans (ih more).1,List.forall_mem_cons.mpr ⟨good,(ih more).2⟩⟩
 
-private def Filled (defs : Array (String × ConstDef)) := ∀ p ∈ defs, p.2.value.isSome = true
+/-- Record the three sources and the exact installed key of a checked assignment. A given belongs
+to the importing unit, independently of which file declares the name. -/
+inductive Origin (s : BodyLimits.Cache.Source) : Nat → Expr → String → Prop where
+  | inline {u : Nat} {item : ConstItem} {x : Expr}
+      (valid : u < s.units.size) (decl : item ∈ Check.constItems s.units[u]!.file)
+      (value : item.value = some x) : Origin s u x (s.units[u]!.pre ++ item.name.text)
+  | model {n : Ident} {x : Expr} {sp} (setting : ModelEntry.const n x sp ∈ s.model.entries) :
+      Origin s 0 x (s.units[0]!.pre ++ n.text)
+  | imported {u i : Nat} {imp : UseItem} {n : Ident} {x : Expr} {sp}
+      (valid : u < s.units.size) (link : s.units[u]!.used = some (imp,i))
+      (binding : Given.const n x sp ∈ imp.givens) : Origin s i x (s.units[u]!.pre ++ n.text)
 
-private theorem givenSame {name x} (h : (Check.givenConst name).run s = .ok (x,t)) : t = s := by
+private theorem givenOrigin {name x u} (valid : u < s.units.size)
+    (h : (Check.givenConst name).run {s with cur := u} = .ok (x,t)) :
+    t = {s with cur := u} ∧ Origin (BodyLimits.Cache.source s) x.2 x.1 (s.units[u]!.pre ++ name.text) := by
   unfold Check.givenConst at h
   simp only [Check.unit,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at h
   split at h
   · obtain ⟨y,b,run,last⟩ := bindRun h
-    have eq : b = s := by
-      refine loop run (fun _ u => u = s) rfl ?_
-      intro _ _ _ a _ _ _ one
-      subst a
-      repeat' first | split at one | solve | cases one; rfl
-    subst b
-    repeat' first | split at last | contradiction | solve | cases last; rfl
+    rename_i imp parent used
+    have saved : b = {s with cur := u} ∧
+        ∀ r, y.1 = some r → Origin (BodyLimits.Cache.source s) r.2 r.1 (s.units[u]!.pre ++ name.text) := by
+      refine loop run (fun z a => a = {s with cur := u} ∧
+          ∀ r, z.1 = some r → Origin (BodyLimits.Cache.source s) r.2 r.1 (s.units[u]!.pre ++ name.text))
+        ⟨rfl,by simp⟩ ?_
+      intro g mem _ a prev _ _ one
+      cases prev.1
+      cases g with
+      | type => cases one; exact ⟨rfl,by simp⟩
+      | const n v sp =>
+        dsimp only at one
+        split at one
+        · cases one
+          refine ⟨rfl,?_⟩
+          intro r eq
+          cases eq
+          rw [← eq_of_beq (show (n.text == name.text) = true from by assumption)]
+          exact .imported valid used mem
+        · cases one; exact ⟨rfl,by simp⟩
+    split at last
+    · cases last; exact ⟨saved.1,saved.2 _ (by assumption)⟩
+    · contradiction
   · contradiction
 
+private theorem lookupOrigin {src : BodyLimits.Cache.Source} {names : List (String × Expr)}
+    {k : String} {x : Expr}
+    (all : ∀ p ∈ names, Origin src 0 p.2 (src.units[0]!.pre ++ p.1))
+    (found : names.lookup k = some x) : Origin src 0 x (src.units[0]!.pre ++ k) := by
+  induction names with
+  | nil => contradiction
+  | cons a as ih =>
+    rw [List.lookup_cons] at found
+    split at found
+    · rename_i eq
+      cases found
+      have hit := all _ (.head _)
+      simpa [eq_of_beq eq] using hit
+    · exact ih (fun p m => all _ (.tail _ m)) found
+
+def Sourced (s : St) (key : String) (d : ConstDef) :=
+  ∃ x, d.value = some x ∧ Origin (BodyLimits.Cache.source s) d.valueUnit x key
+
+def Sources (s a : St) := ∀ k d, a.consts.get? k = some d → Sourced s k d
+
+private def Filled (s : St) (defs : Array (String × ConstDef)) := ∀ p ∈ defs, Sourced s p.1 p.2
+
 def Assigned (s : St) := ∀ k d, s.consts.get? k = some d → d.value.isSome = true
+
+/-- Every value reachable through a constant lookup has a scheduled check. -/
+def Scheduled (s : St) := ∀ k d, s.consts.get? k = some d → k ∈ s.constOrder
 
 set_option maxHeartbeats 1800000 in
 /-- The assignment and dependency loops never change the table. The
 final loop inserts only indices drawn from the collected definitions. -/
-theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
+theorem scheduleWithOrigins (h : (Check.declareConsts false).run s = .ok ((),t)) :
     t = {s with consts := t.consts, constOrder := t.constOrder} ∧
-      (Assigned s → Assigned t) := by
+      (Assigned s → Assigned t) ∧ (Scheduled s → Scheduled t) ∧ (Sources s s → Sources s t) := by
   unfold Check.declareConsts at h
   rw [StateT.run_bind,StateT.run_get,pure_bind] at h
   obtain ⟨given,a,inputs,h⟩ := bindRun h
   obtain ⟨defs,b,rows,h⟩ := bindRun h
   obtain ⟨deps,c,links,h⟩ := bindRun h
   obtain ⟨result,d,order,h⟩ := bindRun h
-  have init : a = s := by
-    refine loop inputs (fun _ u => u = s) rfl ?_
-    intro _ _ _ a _ _ _ one
-    subst a
+  have init : a = s ∧ ∀ p ∈ given, Origin (BodyLimits.Cache.source s) 0 p.2 (s.units[0]!.pre ++ p.1) := by
+    refine loop inputs (fun xs u => u = s ∧ ∀ p ∈ xs, Origin (BodyLimits.Cache.source s) 0 p.2 (s.units[0]!.pre ++ p.1)) ⟨rfl,by simp⟩ ?_
+    intro e mem _ a old _ _ one
+    cases old.1
     dsimp only at one
-    repeat' first | split at one | contradiction | solve | cases one; rfl
+    split at one
+    · split at one <;> try contradiction
+      split at one <;> try contradiction
+      split at one <;> try contradiction
+      cases one
+      refine ⟨rfl,?_⟩
+      intro p added
+      rcases List.mem_append.mp added with h | h
+      · exact old.2 p h
+      · cases List.mem_singleton.mp h
+        exact .model mem
+    · cases one; exact old
+  obtain ⟨same,model⟩ := init
   subst a
   -- Each unit contributes only initialized rows. Failed imports abort.
-  have collected : Filled defs ∧ b = s := by
-    refine loop rows (fun ds t => Filled ds ∧ t = s) ⟨by simp [Filled],rfl⟩ ?_
-    intro uidx _ xs q old y u run
+  have collected : Filled s defs ∧ b = s := by
+    refine loop rows (fun ds t => Filled s ds ∧ t = s) ⟨by simp [Filled],rfl⟩ ?_
+    intro uidx range xs q old y u run
+    have valid := List.mem_range.mp range
+    have eq := old.2
+    subst q
     obtain ⟨ds,f,localRun,last⟩ := bindRun run
     obtain ⟨z,items,rfl⟩ := Pass.inUnitEffect localRun
     cases last
@@ -89,9 +157,11 @@ theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
     cases unit
     obtain ⟨pairs,endUnit,push,done⟩ := bindRun items
     cases done
-    have added : z = {q with cur := uidx} ∧ Filled pairs.1 := by
-      refine loop push (fun p v => v = {q with cur := uidx} ∧ Filled p.1) ⟨rfl,by simp [Filled]⟩ ?_
-      intro item _ pair a good val v one
+    have added : z = {s with cur := uidx} ∧ Filled s pairs.1 := by
+      refine loop push (fun p v => v = {s with cur := uidx} ∧ Filled s p.1) ⟨rfl,by simp [Filled]⟩ ?_
+      intro item decl pair a good val v one
+      have eq := good.1
+      subst a
       dsimp only at one
       split at one
       · contradiction
@@ -100,11 +170,12 @@ theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
         split at one
         case' isTrue =>
           obtain ⟨_,inner,imported,rest⟩ := bindRun one
-          have same := givenSame imported
+          obtain ⟨same,parent⟩ := givenOrigin valid imported
           subst inner
           clear one
           have one := rest
         case' isFalse =>
+          have zero : uidx = 0 := by simpa using (show ¬(uidx != 0) = true from by assumption)
           split at one
           case h_2 =>
             obtain ⟨_,_,_,rest⟩ := bindRun one
@@ -116,7 +187,11 @@ theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
         intro p mem
         rcases Array.mem_push.mp mem with prev | rfl
         · exact good.2 _ prev
-        · rfl
+        · refine ⟨_,rfl,?_⟩
+          first
+          | exact Origin.inline valid decl (by assumption)
+          | exact parent
+          | dsimp only; rw [zero]; exact lookupOrigin model (by assumption)
     obtain ⟨rfl,filled⟩ := added
     refine ⟨?_,old.2⟩
     intro p mem
@@ -188,22 +263,51 @@ theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
   rw [← Array.forIn_toList] at inserted
   refine loop inserted (fun _ state =>
     state = {s with consts := state.consts, constOrder := state.constOrder} ∧
-      (Assigned s → Assigned state)) ?_ ?_
-  · rw [collected.2]; exact ⟨rfl,id⟩
+      (Assigned s → Assigned state) ∧ (Scheduled s → Scheduled state) ∧
+      (Sources s s → Sources s state)) ?_ ?_
+  · rw [collected.2]; exact ⟨rfl,id,id,id⟩
   intro i mem _ a prev y u save
   have lt := indices i (by simpa using mem)
   dsimp only at save
   rw [getElem!_pos defs i lt] at save
   cases save
-  refine ⟨?_,?_⟩
+  refine ⟨?_,?_,?_,?_⟩
   · exact congrArg (fun r : St =>
       {r with consts := a.consts.insert defs[i].1 defs[i].2,
               constOrder := a.constOrder ++ [defs[i].1]}) prev.1
-  intro valid k row hit
-  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
-  split at hit
-  · cases hit; exact collected.1 _ (Array.getElem_mem lt)
-  · exact prev.2 valid k row hit
+  · intro valid k row hit
+    simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
+    split at hit
+    · cases hit
+      obtain ⟨x,val,_⟩ := collected.1 _ (Array.getElem_mem lt)
+      rw [val]; rfl
+    · exact prev.2.1 valid k row hit
+  · intro valid k row hit
+    simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
+    apply List.mem_append.mpr
+    split at hit
+    · rename_i eq
+      exact .inr (List.mem_singleton.mpr (eq_of_beq eq).symm)
+    · exact .inl (prev.2.2.1 valid k row hit)
+  · intro valid k row hit
+    simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
+    split at hit
+    · rename_i eq
+      cases hit
+      rw [← eq_of_beq eq]
+      exact collected.1 _ (Array.getElem_mem lt)
+    · exact prev.2.2.2 valid k row hit
+
+theorem schedule (h : (Check.declareConsts false).run s = .ok ((),t)) :
+    t = {s with consts := t.consts, constOrder := t.constOrder} ∧
+      (Assigned s → Assigned t) ∧ (Scheduled s → Scheduled t) := by
+  obtain ⟨frame,assigned,listed,_⟩ := scheduleWithOrigins h
+  exact ⟨frame,assigned,listed⟩
+
+theorem install (h : (Check.declareConsts false).run s = .ok ((),t)) :
+    t = {s with consts := t.consts, constOrder := t.constOrder} ∧
+      (Assigned s → Assigned t) :=
+  ⟨(schedule h).1,(schedule h).2.1⟩
 
 theorem declared (prior : Assigned s) (h : (Check.declareConsts false).run s = .ok ((),t)) :
     Assigned t := (install h).2 prior

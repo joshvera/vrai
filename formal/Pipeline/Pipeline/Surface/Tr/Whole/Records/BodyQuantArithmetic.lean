@@ -25,7 +25,7 @@ private theorem operandValue (ordinary : bvAt a x.sp = none)
         unfold Failure.immediate typed at immediate
         split at immediate <;> first | contradiction | exact ⟨_,_,by assumption⟩
       obtain ⟨_,_,hit⟩ := bits
-      obtain ⟨_,layout⟩ := BodyExpr.siteLayout scan hit
+      obtain ⟨_,layout⟩ := BodyExpr.siteLayout (BodyLimits.splitRun scan).choose_spec.1 hit
       obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout layout rfl
       simp only [bvAt,hit,Bind.bind,Option.bind,layout] at ordinary
       contradiction
@@ -242,7 +242,7 @@ private theorem OperandInput.term (input : OperandInput d n Φ Γ a c x z)
 including when the checker visits a nonliteral right side first. -/
 def PairInputs (i d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
     (b : St) (x y : SExpr) : Prop :=
-  ∀ {s e want v z}, PairPosition i b x y s e want →
+  ∀ {side s e want v z}, PairPosition i b x y side s e want →
     (Check.exprAt i e want).run s = .ok (v,z) → scalar v.ty = some .int →
     OperandInput d n Φ Γ a c e z
 

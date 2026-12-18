@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Expr.Scalar
 import Pipeline.Surface.Tr.Whole.Records.BodySites
 
 /-! F0019, #440. Evaluate source observations needed for enumerations.
@@ -133,11 +134,9 @@ def finish (c : Cx) (s : Span) (v : Fact) : Eval := do
   if (typed c s).any Check.isBv then return .unquotable
   return v
 
-/-- Only the outer term matters to rangeExcl and inlineFn. Follow
-transparent source forms without evaluating an operand a second time.
-A strict term forces the observed failure even at an exclusive end. -/
+/-- Follow transparent source forms to distinguish variable substitution
+from a strict receiver binding without evaluating the operand twice. -/
 inductive Head where
-  | literal (i : Int)
   | var
   | strict
   | uncertain
@@ -161,8 +160,7 @@ def head : Nat → Cx → Expr → Head
   | n+1, c, e =>
     if variableAt c e then .var else
     match e.k with
-    | .int i => .literal i
-    | .unary .neg (.mk (.int i) _) => .literal (-i)
+    | .int _ => .strict
     | .block (.mk [] tail _) => head n c tail
     | .path p | .genericPath p _ _ =>
       match resolved c p.span with
@@ -195,17 +193,15 @@ def member (sub : Cx → Env → Option Fact → Expr → Eval) (n : Nat)
       | _ => .error (.failed msg)
     | _ => .error (.failed msg)
 
-/-- rangeExcl replaces just an integer literal with its checked
-predecessor. Recover the original exclusive end for counting only. -/
-def upper (n : Nat) (c : Cx) (e : Expr) (inclusive : Bool) (result : Eval) : Eval :=
-  match inclusive, result with
-  | false, .error (.failed _) =>
-    match head n c e with
-    | .literal i =>
-      if !TypedTLA.inI64b i && TypedTLA.inI64b (i-1) then .ok (.int i) else result
-    | .var | .strict => result
-    | .uncertain => .error .unknown
-  | _, _ => result
+/-- The operand of an unsuffixed literal is an Int. Its negation is
+checked at the result width, so negating MIN can produce a valid u64.
+A fixed-width result cannot serve as a quoted Int key. -/
+def negate (c : Cx) (s : Span) (i : Int) : Eval :=
+  match bvAt c s with
+  | none => checked (-i)
+  | some (sg,w) =>
+    if TypedTLA.inBvBounds sg w (-i) then .ok .unquotable
+    else .error (.failed "negation outside fixed-width range")
 
 /-- Unfold one constructor with `rw [observe_mk, Observation.step]`. All recursive calls use the same predecessor depth. -/
 def step (n : Nat) (sub : Cx → Env → Option Fact → Expr → Eval)
@@ -225,10 +221,12 @@ def step (n : Nat) (sub : Cx → Env → Option Fact → Expr → Eval)
       | .bool true => block sub c env receiver yes
       | .bool false => go no
       | _ => throw .unknown
-    | .unary .neg (.mk (.int i) _) => checked (-i)
+    | .unary .neg (.mk (.int i) _) => do
+      discard (checked i)
+      negate c s i
     | .unary op a =>
       match op, ← go a with
-      | .neg, .int i => checked (-i)
+      | .neg, .int i => negate c s i
       | .not, .bool b => pure (.bool !b)
       | _, _ => throw .unknown
     | .binary op a b =>
@@ -239,7 +237,7 @@ def step (n : Nat) (sub : Cx → Env → Option Fact → Expr → Eval)
       | _, _ => combine op x (← go b)
     | .range l h incl =>
       let lower ← go l
-      match lower, ← upper n c h incl (go h) with
+      match lower, ← go h with
       | .int lo, .int hi => pure (.count (hi-lo+(if incl then 1 else 0)).toNat)
       | _, _ => throw .unknown
     | .set xs =>

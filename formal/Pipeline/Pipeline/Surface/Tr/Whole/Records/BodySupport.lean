@@ -4,6 +4,10 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open BodyLimits.Occurrence
 
+/-- Protect an entire specialized namespace or a single name in it.
+The latter lets other names in the same method be recorded normally. -/
+abbrev Reservation := Option (String × Option (Nat × Nat × Nat))
+
 /-- A write is relevant only at its declaration unit and recording
 owner. Ordinary records use none, even inside a named callable. -/
 structure Address where
@@ -11,7 +15,7 @@ structure Address where
   owner : Option String
   span : Span
   expected : Option Check.Ty
-  reserved : Option String := none
+  reserved : Reservation := none
 
 structure Mode where
   cur : Nat
@@ -23,20 +27,31 @@ def Mode.ofState (s : Check.St) : Mode := ⟨s.cur,s.within,s.inMono,s.synthetic
 
 def Mode.owner (m : Mode) := if m.instance_ || m.synthetic then m.within else none
 
-structure Focus where
+/-- Use the same checker induction for type slots and resolution sites.
+Only the syntactic role of the protected occurrence changes. -/
+structure FocusAt (names : Bool) where
   key : Address
   mode : Mode
 
-def Focus.home (k : Focus) (u : Nat) : Focus := ⟨k.key,u,none,false,false⟩
-def Focus.live (k : Focus) : Prop := k.mode.cur = k.key.unit ∧ k.mode.owner = k.key.owner
-def Focus.clear (k : Focus) (sp : Span) := k.live → sp ≠ k.key.span
+abbrev Focus := FocusAt false
+
+variable {names : Bool}
+
+def role (names : Bool) : Role := if names then .resolution else .expression
+
+def FocusAt.home (k : FocusAt names) (u : Nat) : FocusAt names := ⟨k.key,u,none,false,false⟩
+def FocusAt.live (k : FocusAt names) : Prop := k.mode.cur = k.key.unit ∧ k.mode.owner = k.key.owner
+def FocusAt.clear (k : FocusAt names) (sp : Span) : Prop :=
+  if names then True else k.live → sp ≠ k.key.span
+def FocusAt.named (k : FocusAt names) (sp : Span) : Prop :=
+  if names then k.live → sp ≠ k.key.span else True
 
 class Support (α : Type) where
-  holds : Focus → α → Prop
+  holds : {names : Bool} → FocusAt names → α → Prop
 
-abbrev Good {α} [Support α] (k : Focus) (a : α) := Support.holds k a
+abbrev Good {α} [Support α] {names : Bool} (k : FocusAt names) (a : α) := Support.holds k a
 
-variable {α β κ : Type} {k : Focus}
+variable {α β κ : Type} {k : FocusAt names}
 instance (priority := low) trivialSupport : Support α := ⟨fun _ _ => True⟩
 instance [Support α] [Support β] : Support (α × β) :=
   ⟨fun k p => Good k p.1 ∧ Good k p.2⟩
@@ -48,15 +63,15 @@ instance [Support α] : Support (ForInStep α) :=
 instance [BEq κ] [Hashable κ] [Support α] : Support (Std.HashMap κ α) :=
   ⟨fun k xs => ∀ j, Good k (xs.get? j)⟩
 
-def Disjoint (k : Focus) (node : Node) :=
-  k.live → ∃ d, Apart k.key.span (visit (d+1) node)
+def Disjoint (k : FocusAt names) (node : Node) :=
+  k.live → ∃ d, ByRole.Apart k.key.span (visit (d+1) node) (role names)
 
 instance : Support Expr := ⟨fun k e => e.k = .hole ∨ Disjoint k (.expr e)⟩
 /-- pureMethodAt assembles an impl head from its type arguments. -/
-inductive AllowedAt (live : Prop) (sp : Span) : TypeExpr → Prop where
-  | source {t} : (live → ∃ d, Apart sp (visit (d+1) (.ty t))) → AllowedAt live sp t
-  | head {p ts s} : (∀ t ∈ ts, AllowedAt live sp t) → AllowedAt live sp (.mk (.path p ts) s)
-abbrev AllowedType (k : Focus) := AllowedAt k.live k.key.span
+inductive AllowedAt (names : Bool) (live : Prop) (sp : Span) : TypeExpr → Prop where
+  | source {t} : (live → ∃ d, ByRole.Apart sp (visit (d+1) (.ty t)) (role names)) → AllowedAt names live sp t
+  | head {p ts s} : (∀ t ∈ ts, AllowedAt names live sp t) → AllowedAt names live sp (.mk (.path p ts) s)
+abbrev AllowedType (k : FocusAt names) := AllowedAt names k.live k.key.span
 instance : Support TypeExpr := ⟨AllowedType⟩
 instance : Support Block := ⟨fun k b => Disjoint k (.block b) ∨ b = default⟩
 instance : Support Arm := ⟨fun k a => match a with | .mk _ e _ => Good k e⟩
@@ -73,16 +88,22 @@ instance : Support AnyBody := ⟨fun k b => match b with
   | .arms es => Good k es
   | .block body => Good k body⟩
 
-def kindSupport (k : Focus) : ExprKind → Prop
-  | .genericPath _ ts _ => Good k ts
+/-- Only an omitted field value invokes pathExpr on the field name. -/
+instance : Support (Ident × Option Expr) := ⟨fun k p =>
+  (match p.2 with | none => k.named p.1.span | some _ => True) ∧ Good k p.2⟩
+
+def kindSupport (k : FocusAt names) : ExprKind → Prop
+  | .path p => k.named p.span
+  | .genericPath p ts _ => k.named p.span ∧ Good k ts
   | .tuple es | .set es | .seq es => Good k es
   | .setOf e bs g | .seqOf e bs g => Good k e ∧ Good k bs ∧ Good k g
   | .map pairs => Good k pairs
   | .mapOf a b bs => Good k a ∧ Good k b ∧ Good k bs
-  | .struct _ ts fields base => Good k ts ∧ Good k fields ∧ Good k base
+  | .struct p ts fields base => k.named p.span ∧ Good k ts ∧ Good k fields ∧ Good k base
   | .call f args => Good k f ∧ Good k args
-  | .method r _ args => Good k r ∧ Good k args
-  | .field r _ | .component r .. | .unary _ r | .try_ r => Good k r
+  | .method r m args => Good k r ∧ k.named m.span ∧ Good k args
+  | .field r f => Good k r ∧ k.named f.span
+  | .component r .. | .unary _ r | .try_ r => Good k r
   | .index l r | .binary _ l r | .range l r _ => Good k l ∧ Good k r
   | .if_ c yes no => Good k c ∧ Good k yes ∧ Good k no
   | .match_ s arms => Good k s ∧ Good k arms
@@ -96,15 +117,15 @@ def kindSupport (k : Focus) : ExprKind → Prop
   | _ => True
 instance : Support ExprKind := ⟨kindSupport⟩
 
-def child (k : Focus) (f : Collect) := k.live → Apart k.key.span f
+def child (k : FocusAt names) (f : Collect) := k.live → ByRole.Apart k.key.span f (role names)
 
 variable {a b : Collect} {d : Nat}
-theorem child.split (h : child k (a >>= fun _ => b)) (p : Grows k.key.span a)
-    (q : Grows k.key.span b) : child k a ∧ child k b :=
+theorem child.split (h : child k (a >>= fun _ => b)) (p : ByRole.Grows k.key.span a (role names))
+    (q : ByRole.Grows k.key.span b (role names)) : child k a ∧ child k b :=
   ⟨fun l => ((h l).seq p q).1, fun l => ((h l).seq p q).2⟩
 
 theorem child.each {xs : List α} {f : α → Collect} (h : child k (xs.forM f))
-    (p : ∀ x, Grows k.key.span (f x)) : ∀ x ∈ xs, child k (f x) :=
+    (p : ∀ x, ByRole.Grows k.key.span (f x) (role names)) : ∀ x ∈ xs, child k (f x) :=
   fun x i l => (h l).each p x i
 
 theorem child.opt {xs : Option α} {f : α → Collect} (h : child k (xs.forM f)) :
@@ -125,48 +146,53 @@ theorem Disjoint.childOf {node} (h : Disjoint k node) : ∃ d, child k (visit (d
   · obtain ⟨d,h⟩ := h live; exact ⟨d,fun _ => h⟩
   · exact ⟨0,fun on => False.elim (live on)⟩
 
+theorem child.name {s} (h : child k (add .resolution s)) : k.named s := by
+  cases names
+  · exact True.intro
+  · exact fun on => ByRole.Apart.add (role := .resolution) (h on)
+
 theorem child.binder {b : Binder} (h : child k (visit d (.binder b))) : Good k b := by
   obtain ⟨n,h⟩ := h.node.childOf
   obtain ⟨p,d,s⟩ := b
   cases d <;> rw [visit] at h
-  · exact (h.split growsVisit growsVisit).2.expr
-  · exact (h.split growsVisit growsVisit).2.ty
+  · exact (h.split ByRole.growsVisit ByRole.growsVisit).2.expr
+  · exact (h.split ByRole.growsVisit ByRole.growsVisit).2.ty
 
 theorem child.arm {a : Arm} (h : child k (visit d (.arm a))) : Good k a := by
   obtain ⟨n,h⟩ := h.node.childOf
   cases a
   rw [visit] at h
-  exact (h.split growsVisit growsVisit).2.expr
+  exact (h.split ByRole.growsVisit ByRole.growsVisit).2.expr
 
 theorem child.stmt {s} (h : child k (statements d s)) : Good k s := by
   cases s <;> rw [statements] at h
-  · have t := (h.split growsVisit
-      (Grows.seq (growsOpt fun _ => growsVisit) growsVisit)).2
-    have pair := t.split (growsOpt fun _ => growsVisit) growsVisit
+  · have t := (h.split ByRole.growsVisit
+      (ByRole.Grows.seq (ByRole.growsOpt fun _ => ByRole.growsVisit) ByRole.growsVisit)).2
+    have pair := t.split (ByRole.growsOpt fun _ => ByRole.growsVisit) ByRole.growsVisit
     exact ⟨fun x i => (pair.1.opt x i).ty, pair.2.expr⟩
   · exact h.expr
-  · exact (h.split growsVisit growsVisit).2.expr
+  · exact (h.split ByRole.growsVisit ByRole.growsVisit).2.expr
 
 theorem Good.unwrapBlock {ss e sp} (h : Good k (Block.mk ss e sp)) :
     Good k ss ∧ Good k e := by
   rcases h with good|eq
   · obtain ⟨_,h⟩ := good.childOf
     rw [blockSites] at h
-    obtain ⟨xs,r⟩ := h.split (growsList fun _ => growsStmt) growsVisit
-    exact ⟨fun _ i => (xs.each (fun _ => growsStmt) _ i).stmt,r.expr⟩
+    obtain ⟨xs,r⟩ := h.split (ByRole.growsList fun _ => ByRole.growsStmt) ByRole.growsVisit
+    exact ⟨fun _ i => (xs.each (fun _ => ByRole.growsStmt) _ i).stmt,r.expr⟩
   · cases eq; exact ⟨by intro a m; contradiction,.inl rfl⟩
 
 private theorem args {as : List Arg}
     (h : child k (as.forM fun (.mk _ e) => visit d (.expr e))) : Good k as := by
   rintro ⟨x,e⟩ i
-  exact (h.each (by rintro ⟨_,_⟩; exact growsVisit) _ i).expr
+  exact (h.each (by rintro ⟨_,_⟩; exact ByRole.growsVisit) _ i).expr
 
 private theorem closures {as : List Param}
     (h : child k (forIn as () fun (.mk _ t _) _ => do visit d (.ty t); pure (.yield ()))) :
     Good k as := by
   rw [loop (g := fun (.mk _ t _) => visit d (.ty t)) (by rintro ⟨_,_,_⟩; rfl)] at h
   rintro ⟨x,t,s⟩ i
-  exact (h.each (by rintro ⟨_,_,_⟩; exact growsVisit) _ i).ty
+  exact (h.each (by rintro ⟨_,_,_⟩; exact ByRole.growsVisit) _ i).ty
 
 private theorem mapItems {es : List (Expr × Expr)}
     (h : child k (forIn es () fun p _ => do visit d (.expr p.1); visit d (.expr p.2); pure (.yield ()))) :
@@ -174,7 +200,7 @@ private theorem mapItems {es : List (Expr × Expr)}
   rw [loop (g := fun p => do visit d (.expr p.1); visit d (.expr p.2))
     (by rintro ⟨_,_⟩; simp only [bind_assoc])] at h
   rintro ⟨x,y⟩ i
-  have pair := (h.each (fun _ => Grows.seq growsVisit growsVisit) _ i).split growsVisit growsVisit
+  have pair := (h.each (fun _ => ByRole.Grows.seq ByRole.growsVisit ByRole.growsVisit) _ i).split ByRole.growsVisit ByRole.growsVisit
   exact ⟨pair.1.expr,pair.2.expr⟩
 
 private def fieldSites (n : Nat) : Ident × Option Expr → Collect
@@ -190,39 +216,40 @@ private theorem fields {es : List (Ident × Option Expr)}
   rw [loop (g := fieldSites d)
     (by rintro ⟨i,_|e⟩ <;> simp only [fieldSites, bind_assoc])] at h
   rintro ⟨x,v⟩ i
-  refine ⟨trivial,?_⟩
-  rintro e rfl
-  exact (h.each (by rintro ⟨_,_|_⟩; exact Grows.seq growsAdd growsAdd; exact growsVisit) _ i).expr
+  have one := h.each (by rintro ⟨_,_|_⟩; exact ByRole.Grows.seq ByRole.growsAdd ByRole.growsAdd; exact ByRole.growsVisit) _ i
+  cases v with
+  | none => exact ⟨(one.split ByRole.growsAdd ByRole.growsAdd).1.name,by intro _ bad; contradiction⟩
+  | some e => exact ⟨trivial,by intro a eq; cases Option.some.inj eq; exact one.expr⟩
 
 private theorem many {es : List Expr} (h : child k (es.forM fun e => visit d (.expr e))) :
-    Good k es := fun _ i => (h.each (fun _ => growsVisit) _ i).expr
+    Good k es := fun _ i => (h.each (fun _ => ByRole.growsVisit) _ i).expr
 
 private theorem types {ts : List TypeExpr} (h : child k (ts.forM fun t => visit d (.ty t))) :
-    Good k ts := fun _ i => (h.each (fun _ => growsVisit) _ i).ty
+    Good k ts := fun _ i => (h.each (fun _ => ByRole.growsVisit) _ i).ty
 
 private theorem binds {bs : List Binder} (h : child k (bs.forM fun b => visit d (.binder b))) :
-    Good k bs := fun _ i => (h.each (fun _ => growsVisit) _ i).binder
+    Good k bs := fun _ i => (h.each (fun _ => ByRole.growsVisit) _ i).binder
 
 private theorem maybe {v : Option Expr} (h : child k (v.forM fun e => visit d (.expr e))) :
     Good k v := fun _ i => (h.opt _ i).expr
 
 private theorem arms {as : List Arm} (h : child k (as.forM fun a => visit d (.arm a))) :
-    Good k as := fun _ i => (h.each (fun _ => growsVisit) _ i).arm
+    Good k as := fun _ i => (h.each (fun _ => ByRole.growsVisit) _ i).arm
 
 macro "site_growth" : tactic => `(tactic|
-  repeat' first | exact growsVisit | exact growsPure | exact growsAdd | exact yieldPure
-                | apply Grows.seq | apply yieldSeq | apply growsList | apply growsOpt
-                | apply growsFor | split | intro x)
+  repeat' first | exact ByRole.growsVisit | exact ByRole.growsPure | exact ByRole.growsAdd | exact ByRole.yieldPure
+                | apply ByRole.Grows.seq | apply ByRole.yieldSeq | apply ByRole.growsList | apply ByRole.growsOpt
+                | apply ByRole.growsFor | split | intro x)
 
 /-- The selected node can spend one occurrence at its own key.
 All writes in its children must still be disjoint. -/
-def Inside (k : Focus) (e : Expr) (n : Nat) :=
+def Inside (k : FocusAt names) (e : Expr) (n : Nat) :=
   k.live → ∃ x y, (visit (n+1) (.expr e)).run x = some ((),y) ∧
-    y.count (pin k.key.span) ≤ (pin e.sp :: x).count (pin k.key.span)
+    y.count (ByRole.pin k.key.span (role names)) ≤ (pin e.sp :: x).count (ByRole.pin k.key.span (role names))
 
-private theorem insideRest {s} {body : Collect} (g : Grows k.key.span body)
+private theorem insideRest {s} {body : Collect} (g : ByRole.Grows k.key.span body (role names))
     (h : k.live → ∃ x y, ((add .expression s) >>= fun _ => body).run x = some ((),y) ∧
-      y.count (pin k.key.span) ≤ (pin s :: x).count (pin k.key.span)) : child k body := by
+      y.count (ByRole.pin k.key.span (role names)) ≤ (pin s :: x).count (ByRole.pin k.key.span (role names))) : child k body := by
   intro on
   obtain ⟨x,y,r,l⟩ := h on
   change body.run (pin s :: x) = some ((),y) at r
@@ -235,25 +262,36 @@ theorem Inside.kind {e : Expr} {n} (h : Inside k e n) : Good k e.k := by
   rw [visit.eq_def] at h
   dsimp only at h
   have hs := insideRest (k := k) (s := s) (by
-    have g : ∀ n node, Grows k.key.span (visit n node) := fun _ _ => growsVisit
+    have g : ∀ n node, ByRole.Grows k.key.span (visit n node) (role names) := fun _ _ => ByRole.growsVisit
     count_sites) h
   change kindSupport k kind
   clear h
   cases kind <;> simp only [kindSupport] <;> try trivial
+  case path => exact hs.name
+  case genericPath =>
+    have pair := hs.split ByRole.growsAdd (ByRole.growsList fun _ => ByRole.growsVisit)
+    exact ⟨pair.1.name,types pair.2⟩
+  case field =>
+    have pair := hs.split ByRole.growsVisit ByRole.growsAdd
+    exact ⟨pair.1.expr,pair.2.name⟩
+  case method =>
+    have pair := hs.split ByRole.growsVisit (by site_growth)
+    have rest := pair.2.split ByRole.growsAdd (by site_growth)
+    exact ⟨pair.1.expr,rest.1.name,args rest.2⟩
   case map =>
     dsimp only at hs
-    have y := hs.split (by site_growth) growsPure
+    have y := hs.split (by site_growth) ByRole.growsPure
     exact mapItems (d := n) y.1
   case guardedMatch =>
     dsimp only at hs
     have pair := hs.split (by site_growth) (by site_growth)
     refine ⟨pair.1.expr,?_⟩
-    have rest := (pair.2.split (by site_growth) growsPure).1
+    have rest := (pair.2.split (by site_growth) ByRole.growsPure).1
     rw [loop (g := fun p : Arm × Option Expr => do
       visit n (.arm p.1); p.2.forM fun e => visit n (.expr e))
       (by rintro ⟨_,_⟩; simp only [bind_assoc])] at rest
     rintro ⟨a,g⟩ i
-    have one := (rest.each (by site_growth) _ i).split growsVisit (by site_growth)
+    have one := (rest.each (by site_growth) _ i).split ByRole.growsVisit (by site_growth)
     exact ⟨one.1.arm,maybe one.2⟩
   case any bs t =>
     cases t <;> dsimp only at hs
@@ -285,7 +323,7 @@ theorem Inside.kind {e : Expr} {n} (h : Inside k e n) : Good k e.k := by
           | exact ⟨pair.1.expr,r.1.expr,binds r.2⟩
           | exact ⟨pair.1.expr,r.1.block,maybe r.2⟩
           | have last := r.2.split (by site_growth) (by site_growth)
-            exact ⟨types r.1,fields last.1,maybe last.2⟩
+            exact ⟨pair.1.name,types r.1,fields last.1,maybe last.2⟩
 
 set_option maxHeartbeats 750000 in
 theorem Good.decompose {e : Expr} (h : Good k e) : (e.k ≠ .hole → k.clear e.sp) ∧ Good k e.k := by
@@ -295,10 +333,14 @@ theorem Good.decompose {e : Expr} (h : Good k e) : (e.k ≠ .hole → k.clear e.
   obtain ⟨kind,s⟩ := e
   rw [visit.eq_def] at h
   dsimp only at h
-  have hs := h.split growsAdd (by
-    have g : ∀ n node, Grows k.key.span (visit n node) := fun _ _ => growsVisit
+  have hs := h.split ByRole.growsAdd (by
+    have g : ∀ n node, ByRole.Grows k.key.span (visit n node) (role names) := fun _ _ => ByRole.growsVisit
     count_sites)
-  refine ⟨fun _ live => (hs.1 live).add,?_⟩
+  refine ⟨?_,?_⟩
+  · intro _
+    cases names
+    · exact fun on => ByRole.Apart.add (role := .expression) (hs.1 on)
+    · exact True.intro
   apply Inside.kind (n := n)
   intro live
   obtain ⟨x,y,r,l⟩ := (show child k (visit (n+1) (.expr (.mk kind s))) from by
@@ -330,7 +372,7 @@ theorem Good.trange {l r b s} (h : Good k (TypeExpr.mk (.range l r b) s)) :
   rename_i h
   obtain ⟨d,run⟩ := Disjoint.childOf (k := k) h
   rw [visit] at run
-  have both := run.split growsVisit growsVisit
+  have both := run.split ByRole.growsVisit ByRole.growsVisit
   exact ⟨both.1.expr,both.2.expr⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

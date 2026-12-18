@@ -11,6 +11,36 @@ open _root_.Surface.Check (St)
 
 variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {Γ : TyEnv}
 
+/-- Direct equality, <= and collection literals must use the proved cases.
+The remaining-case hypothesis is unavailable even on empty lists. -/
+example (t : Check.Ty) (l r : SExpr) (xs : List SExpr) (rows : List (SExpr × SExpr)) :
+    ¬ BodyExpr.Pending c t (.binary .eq l r) ∧
+    ¬ BodyExpr.Pending c t (.binary .ne l r) ∧
+    ¬ BodyExpr.Pending c t (.binary .le l r) ∧
+    ¬ BodyExpr.Pending c t (.set xs) ∧ ¬ BodyExpr.Pending c t (.seq xs) ∧
+    ¬ BodyExpr.Pending c t (.map rows) := by
+  simp [BodyExpr.Pending]
+
+/-- A non-set layout discharges the only extra premise for <=
+without any hypothesis about translating under a fresh binding. -/
+example {n : Nat} {Φ : FnTyEnv} {l : SExpr}
+    (nonset : ∀ t, c.tyAt l.sp ≠ .ok (.set t)) : BodyExpr.SubsetLeft n Φ Γ c l := by
+  intro t left
+  exact False.elim (nonset t (BodyExpr.collectionRead left.1))
+
+/-- Value matches always use the checked scrutinee and the arm schedule. -/
+example (t : Check.Ty) (x : SExpr) (arms : List Arm) :
+    ¬ BodyExpr.Pending c t (.match_ x arms) := by
+  simp [BodyExpr.Pending]
+
+/-- Even with an arbitrary suffix, a Boolean wildcard needs only
+its own body under the match temporary. -/
+example {Φ : FnTyEnv} {k : Nat} {τ : Ty} {e : SExpr} {sp asp : Span}
+    {rest : List Arm} {s : Tm Φ Γ .bool} {a}
+    (body : trAt (k+1) Φ (Γ.extend (c.temp "ms") .bool) c.deeper τ e = .ok a) :
+    BodyExpr.ArmWork Φ Γ c .bool τ (k+1) (.mk (.mk .wild sp) e asp :: rest) s :=
+  BodyExpr.BoolArms.wild body
+
 /-- An explicit row of a declared struct cannot be delegated to a
 variant or shorthand obligation. This includes computed spreads. -/
 theorem explicitRow {id name fs} {gs : Families.Records.Entries}
@@ -36,7 +66,7 @@ theorem inheritAll {Φ : FnTyEnv} {sp id name fs ts n x a}
 theorem booleanGuard (x : Var) (p : Bool) (sp : Span) (n : Nat) :
     BodyRecords.Matched (Γ.extend x .bool) c (n+1) (.mk (.bool p) sp) .bool
       (fun _ => varAt (Φ := .empty) x .bool) :=
-  guardPattern x (fun h => False.elim h)
+  guardPattern x (by intros; contradiction) (fun h => False.elim h)
 
 /-- At any reached suffix, returning a struct uses the expression
 induction without assuming the action case for that return. -/

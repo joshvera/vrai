@@ -18,7 +18,7 @@ def ShortRun (name : Ident) (b a : St) :=
 
 theorem ShortRun.frame {name b a} (run : ShortRun name b a) : Frame b a := by
   obtain ⟨d,_,_,hit⟩ := run
-  exact Arguments.frame ((Pass.step d).pathExprAt _ _) (fun {_} => (Slots.step d).pathExprAt _ _) hit
+  exact Arguments.frame ((Pass.step d).pathExprAt _ _) (fun {k} => (Slots.step d).pathExprAt (k := k) _ _ trivial) hit
 
 inductive Visits : St → List Row → St → Prop where
   | nil {b} : Visits b [] b
@@ -28,7 +28,7 @@ inductive Visits : St → List Row → St → Prop where
       (rest : Visits a rows z) : Visits b ((name,some x) :: rows) z
 
 def Trace (ts : List TypeExpr) (rows : List Row) (base : Option Expr) (b z : St) :=
-  ∃ a u, Pass.Progress true b a ∧ (∀ {k}, Good k ts → State k b → State k a) ∧
+  ∃ a u, Pass.Progress true b a ∧ (∀ {k : Focus}, Good k ts → State k b → State k a) ∧
     Visits a (inputs rows base) u ∧ Frame u z
 
 variable {b a z : St} {x : Expr} {d : Nat} {w : Option Check.Ty}
@@ -107,7 +107,7 @@ private theorem spread {v : V} {ty : Check.Ty} (good : Index.Good n ty) :
   cases last
   exact ⟨_,.value expr valid (Index.Good.some (Index.Bound.more le good)) .nil,.refl _⟩
 
-private theorem done {f : M V} (eff : Pass.Safe f) (safe : ∀ {k}, Slots.Safe k f) :
+private theorem done {f : M V} (eff : Pass.Safe f) (safe : ∀ {k : Focus}, Slots.Safe k f) :
     Tail n none f := by
   intro b le valid _ z run
   exact ⟨_,.nil,frame eff (@safe) run⟩
@@ -124,7 +124,7 @@ private theorem fields {f : Row → List String → M (ForInStep (List String))}
 
 private theorem before {α} [Support α] [Index.Bound α] {p : M α} {g : α → M V}
     (index : Index.Safe n p) (eff : Pass.Safe p)
-    (safe : ∀ {k}, Good k ts → Slots.Safe k p)
+    (safe : ∀ {k : Focus}, Good k ts → Slots.Safe k p)
     (next : ∀ x m, n ≤ m → Index.Good m x → Covers m ts rows base (g x)) :
     Covers n ts rows base (p >>= g) := by
   intro b le valid v z run

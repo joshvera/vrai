@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySlotStep
+import Pipeline.Surface.Tr.Whole.Records.BodySlotVisit
 
 /-! F0019, #440. Project the checker mode out of slot preservation.
 An address outside the current unit, with a monomorphic owner, is
@@ -9,67 +9,7 @@ open _root_.Surface
 open _root_.Surface.Check (St)
 open BodyHistory.Slots
 
-private theorem tables {k : Focus} (off : ∀ u, ¬ (k.home u).live) (s : St) :
-    Tables k s := by
-  have ty (u) (t : TypeExpr) : Good (k.home u) t :=
-    .source fun live => (off u live).elim
-  have expr (u) (e : Expr) : Good (k.home u) e :=
-    .inr fun live => (off u live).elim
-  have value (u) (e : Option Expr) : Good (k.home u) e := fun _ _ => expr _ _
-  have fn (u) (f : FnItem) : Good (k.home u) f := by
-    refine ⟨?_,ty _ _,fun _ => .inl fun live => (off u live).elim⟩
-    rintro ⟨_,_,_⟩ _
-    exact ty _ _
-  have fields (u) (fs : List FieldDecl) : Good (k.home u) fs :=
-    fun _ _ => ty _ _
-  have struct (u) (a : StructItem) : Good (k.home u) a :=
-    ⟨fields u _,fun _ _ => fn _ _⟩
-  have impl (u) (a : ImplItem) : Good (k.home u) a :=
-    ⟨fun _ _ => ty _ _,fun _ _ => fn _ _⟩
-  have typeItem (u) (a : TypeItem) : Good (k.home u) a := by
-    change Good (k.home u) a.def_
-    cases a.def_ with
-    | alias t => exact ty _ _
-    | atoms => trivial
-    | variant cs =>
-      intro c _
-      change Good (k.home u) c.payload
-      cases c.payload with
-      | positional ts => exact fun _ _ => ty _ _
-      | named fs => exact fields _ _
-      | none => trivial
-  have entries (u) (es : List ModelEntry) : Good (k.home u) es := by
-    intro a _
-    cases a <;> first | exact expr _ _ | trivial
-  have useItem (u) (a : UseItem) : Good (k.home u) a := by
-    intro g _
-    cases g <;> first | exact ty _ _ | exact expr _ _
-  constructor
-  · intro _ a _
-    cases a <;> first | exact ty _ _ | trivial
-  · exact fun _ _ _ => ⟨ty _ _,value _ _⟩
-  · exact fun _ _ _ => struct _ _
-  · exact fun _ _ _ => typeItem _ _
-  · exact fun _ _ _ _ _ => impl _ _
-  · exact fun _ _ => impl _ _
-  · exact entries _ _
-  · exact fun _ _ _ => entries _ _
-  · intro _ a _
-    cases a <;> first | exact Or.inl fun live => (off _ live).elim | trivial
-  · intro u
-    refine ⟨?_,fun _ _ => useItem _ _⟩
-    intro a _
-    cases a <;> first
-      | exact useItem _ _
-      | exact And.intro (ty _ _) (value _ _)
-      | exact typeItem _ _
-      | exact struct _ _
-      | exact impl _ _
-      | exact fn _ _
-      | exact entries _ _
-      | trivial
-
-private theorem inactive (s : St) : ∃ k, State k s ∧ ¬ k.live := by
+private theorem inactive (s : St) : ∃ k : Focus, State k s ∧ ¬ k.live := by
   let units := s.cur :: s.monoClash.toList.map (·.2.1)
   let u := units.sum + 1
   have fresh : u ∉ units := by
@@ -85,7 +25,7 @@ private theorem inactive (s : St) : ∃ k, State k s ∧ ¬ k.live := by
     exact Nat.not_succ_le_self _ (bound units h)
   let a : Address := ⟨u,some "",⟨0,0⟩,s.monoTy.get? ("",u,0,0),none⟩
   let k : Focus := ⟨a,Mode.ofState s⟩
-  refine ⟨k,⟨tables (fun _ live => by cases live.2) _,rfl,⟨rfl,?_⟩,Outside.free,
+  refine ⟨k,⟨Tables.inactive _ (fun _ live => by cases live.2),rfl,⟨rfl,?_⟩,Outside.free,
     fun _ eq => by cases eq⟩,
     fun live => fresh (List.mem_cons.mpr (.inl live.1.symm))⟩
   apply Bool.eq_false_iff.mpr

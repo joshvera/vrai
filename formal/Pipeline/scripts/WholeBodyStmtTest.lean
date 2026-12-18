@@ -233,7 +233,7 @@ private def keyRange (i : Int) : SExpr :=
 private def limitCx := ctx { start with
   tyAt := (start.tyAt.insert (0,61,62) .int).insert (0,65,66) .int }
 
-example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808) false
+example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808)
     (Tm.intLit (Φ := noFns) (Γ := emptyΓ) 9223372036854775808) := by
   let s : Span := ⟨65,66⟩
   have raw : limitCx.wantAtRec limitCx.unit s = none := by
@@ -255,24 +255,22 @@ example : Picks.Endpoint limitCx (keyEndpoint 9223372036854775808) false
       | throw <| IO.userError "endpoint translation failed"
     let source := BodyLimits.enumeration (scanCx limitCx) keys
     let target := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .int dom.e
-    match incl, source, target with
-    | false, .ok (.closed 1), .ok [key] =>
-      unless key.e == .intLit 9223372036854775807 do
-        throw <| IO.userError "wrong sole key at the exclusive upper limit"
-    | true, .ok (.fallback _), .error _ => pure ()
-    | _, _, _ => throw <| IO.userError "inclusive and exclusive upper limits disagreed"
+    let .ok (.fallback _) := source | throw <| IO.userError "upper overflow escaped observation"
+    let .error _ := target | throw <| IO.userError "upper overflow disappeared during folding"
   let negative := fun (i : Int) (s : Span) =>
     (Expr.mk (.unary .neg (.mk (.int i) default)) s)
-  let keys : SExpr := .mk (.range (negative 9223372036854775808 ⟨61,62⟩)
-    (negative 9223372036854775807 ⟨65,66⟩) false) ⟨61,66⟩
-  let .ok (.closed 1) := BodyLimits.enumeration (scanCx limitCx) keys
-    | throw <| IO.userError "expected one key at the negated lower limit"
-  let .ok ⟨.set .int,dom⟩ := tr 12 noFns emptyΓ limitCx keys
-    | throw <| IO.userError "negated endpoint translation failed"
-  let .ok [key] := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .int dom.e
-    | throw <| IO.userError "negated range did not close with one key"
-  unless key.e == .intLit (-9223372036854775808) do
-    throw <| IO.userError "wrong sole key at the negated lower limit"
+  for (i,valid) in [((9223372036854775808 : Int),false),(9223372036854775807,true)] do
+    let keys : SExpr := .mk (.range (negative i ⟨61,62⟩)
+      (negative (i-1) ⟨65,66⟩) false) ⟨61,66⟩
+    let .ok ⟨.set .int,dom⟩ := tr 12 noFns emptyΓ limitCx keys
+      | throw <| IO.userError "negated endpoint translation failed"
+    let source := BodyLimits.enumeration (scanCx limitCx) keys
+    let target := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .int dom.e
+    match valid, source, target with
+    | true, .ok (.closed 1), .ok [key] =>
+      unless key.e == .intLit (-i) do throw <| IO.userError "wrong key for checked negation"
+    | false, .ok (.fallback _), .error _ => pure ()
+    | _, _, _ => throw <| IO.userError "negated endpoint overflow disagreed"
   IO.println "Checked exclusive and inclusive endpoints at 2^63 and a negated lower limit"
 
 /- The resolution belongs to the path inside the expression. Test

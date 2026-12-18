@@ -80,8 +80,9 @@ empty magnitude before the translator consumes the recorded width. -/
     let term := tr 1 .empty (fun _ => none) c e
     if valid then
       let .ok () := scan | throw <| IO.userError "scanner rejected signed digits"
-      let .ok ⟨.bv ..,_⟩ := term | throw <| IO.userError "signed digits failed to translate"
-      unless bvLitValue raw == some (-12) do throw <| IO.userError "signed magnitude changed"
+      let .ok ⟨.bv sign width,_⟩ := term | throw <| IO.userError "signed digits failed to translate"
+      let .ok i := bvLitValue sign width raw | throw <| IO.userError "signed digits failed to parse"
+      unless i == -12 do throw <| IO.userError "signed magnitude changed"
     else
       let .error ⟨.limit .bitDigits,_,_,_,_⟩ := scan
         | throw <| IO.userError "missing bitDigits rejection"

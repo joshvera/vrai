@@ -38,7 +38,7 @@ theorem receiver (ok : ValueRecording c (.mk (.field x f) s)) : ValueRecording c
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,later.trans reg.tables,?_⟩
   intro y u site _
   apply reg.keep
-  · constructor
+  · refine ⟨site.later.trans later,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ bad; contradiction

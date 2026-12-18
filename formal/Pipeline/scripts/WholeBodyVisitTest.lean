@@ -1,8 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
-import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
+import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -171,22 +170,80 @@ positional constructor at the same child cannot pass the checker. -/
   IO.println "Checked tuple RHS recording after a negative action probe"
 
 #eval show IO Unit from do
+  let path := fun name i => _root_.Surface.Path.mk [⟨name,i,i+1⟩] ⟨i,i+1⟩
+  let read := fun name i => Expr.mk (.path (path name i)) ⟨i,i+1⟩
+  let bind := fun name i => Pattern.mk (.path (path name i)) ⟨i,i+1⟩
+  let ty := TypeExpr.mk (.path ⟨[⟨"Bool",15,19⟩],⟨15,19⟩⟩ []) ⟨15,19⟩
+  let rhs := Expr.mk (.binary .and (read "x" 22) (read "x" 27)) ⟨22,28⟩
+  let body := Block.mk [
+    .let_ drawName none (.mk (.bool true) ⟨7,11⟩) ⟨0,12⟩,
+    .let_ (bind "y" 13) (some ty) rhs ⟨13,29⟩,
+    .let_ (bind "x" 31) none (.mk (.int 1) ⟨35,36⟩) ⟨30,37⟩]
+    (read "y" 38) ⟨0,40⟩
+  for action in [false,true] do
+    for (mono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let start := { emptyContext.st with within := some "run", inMono := mono, synthetic }
+      let check := if action then Check.stepBlockAt 32 body .bool else
+        (Check.blockAt 32 body (some .bool)) >>= fun _ => pure ()
+      let .ok ((),st) := check.run start
+        | throw <| IO.userError "annotated let between two bindings did not check"
+      let run := fun st => visit 32 { emptyContext with st, key := "run" } 64 (.block action body)
+      let .ok () := run st
+        | throw <| IO.userError "a later shadow displaced the earlier Bool input"
+      for i in [22,27] do
+        let cx : BodyLimits.ScanCx := { emptyContext with st, key := "run" }
+        let some .bool := BodyLimits.typed cx ⟨i,i+1⟩
+          | throw <| IO.userError "wrong type under an annotated let"
+        let erased := if mono || synthetic then
+            {st with monoRes := st.monoRes.erase ("run",0,i,i+1)}
+          else {st with resAt := st.resAt.erase (0,i,i+1)}
+        let .error ⟨.missingRecord,0,"run",pos,_⟩ := run erased
+          | throw <| IO.userError "erased nested let operand did not stop the scan"
+        unless pos == ⟨i,i+1⟩ do throw <| IO.userError "wrong nested let operand"
+  IO.println "Checked annotated let operands before a later shadow"
+
+#eval show IO Unit from do
   let pair := Check.Ty.tuple [.bool,.bool]
   let path : _root_.Surface.Path := ⟨[⟨"pair",12,16⟩],⟨12,16⟩⟩
   let rhs := Expr.mk (.call (.mk (.path path) path.span) []) ⟨12,18⟩
   let pat := Pattern.mk (.tuple [drawName,.mk .wild ⟨8,9⟩]) ⟨4,10⟩
-  for mono in [false,true] do
+  let read := Expr.mk (.path ⟨[⟨"x",27,28⟩],⟨27,28⟩⟩) ⟨27,28⟩
+  let body := Block.mk [.require (.mk (.bool true) ⟨0,4⟩) ⟨0,4⟩,
+    .let_ pat none rhs ⟨4,19⟩, .require read ⟨20,28⟩] (.mk (.bool true) ⟨29,33⟩) ⟨0,34⟩
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let ret := TypeExpr.mk (.tuple [boolTy 48,boolTy 53]) ⟨47,58⟩
+  let value := Expr.mk (.tuple [.mk (.bool true) ⟨61,65⟩,.mk (.bool false) ⟨66,71⟩]) ⟨60,72⟩
+  let fn : FnItem := ⟨false,.action,⟨"pair",40,44⟩,none,[],ret,.mk [] value ⟨59,73⟩,⟨35,73⟩,[]⟩
+  for (mono,synthetic) in [(false,false),(true,false),(false,true)] do
     let start := { emptyContext.st with
-      within := some "run", inMono := mono
+      within := some "run", inMono := mono, synthetic
+      fnDefs := emptyContext.st.fnDefs.insert "pair" (fn,0)
       callables := emptyContext.st.callables.insert "pair" (.action [] pair) }
-    let .ok ((),st) := (Check.stepStmtAt 20 (.let_ pat none rhs ⟨0,19⟩)).run start
-      | throw <| IO.userError "tuple action failed the step checker"
-    let cx := { emptyContext.toCx with st, key := "run" }
+    let .ok ((),st) := (Check.stepBlockAt 24 body .bool).run start
+      | throw <| IO.userError "tuple action between guards failed the step checker"
+    let cx : BodyLimits.ScanCx := { emptyContext with st, key := "run" }
+    let some (.local_ "x") := BodyLimits.resolved cx ⟨27,28⟩
+      | throw <| IO.userError "later guard lost the destructured action binding"
     let none := BodyLimits.typed cx rhs.sp
       | throw <| IO.userError "positive action probe unexpectedly checked a value"
     let some "pair" := boundKey cx rhs
       | throw <| IO.userError "lost action dispatch at the path span"
-    if mono then
+    let .ok () := visit 24 cx 64 (.block true body)
+      | throw <| IO.userError "checked tuple action did not scan across the later guard"
+    let .ok ((),clash) := (Check.noteRes path.span (.fn "other")).run st
+      | throw <| IO.userError "conflicting name write failed"
+    let .error ⟨.limit .siteConflict,0,"run",⟨12,16⟩,_⟩ :=
+        visit 24 {cx with st := clash} 64 (.block true body)
+      | throw <| IO.userError "conflicting dispatch should stop at the action name"
+    let erased := if mono || synthetic then
+        {st with monoRes := st.monoRes.erase ("run",0,12,16)}
+      else {st with resAt := st.resAt.erase (0,12,16)}
+    let none := boundKey {cx.toCx with st := erased} rhs
+      | throw <| IO.userError "deleting the name kept the action dispatch"
+    let .error ⟨.limit .unclassifiedIntrinsic,0,"run",⟨12,16⟩,"pair"⟩ :=
+        visit 24 {cx with st := erased} 64 (.block true body)
+      | throw <| IO.userError "an unresolved pair call should stop before destructuring"
+    if mono || synthetic then
       let none := boundKey { cx with key := "other" } rhs
         | throw <| IO.userError "another owner inherited the specialized action"
     let pureOnly := { st with callables := st.callables.insert "pair" (.fn [] pair) }
@@ -571,9 +628,16 @@ theorem bitLeftLimit {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr} {s : Span}
   let .ok () := run start 1 (.unary .neg (.mk (.int 3) ⟨1,2⟩))
     | throw <| IO.userError "negated integer is terminal"
   let neg := fun raw => ExprKind.unary .neg (.mk (.bitVec raw) ⟨1,5⟩)
-  let .error ⟨.limit .bitDigits,_,_,⟨1,5⟩,_⟩ := run start 2 (neg "-_u8")
-    | throw <| IO.userError "width suffix must not count as literal digits"
-  let .ok () := run start 2 (neg "-1u8")
+  let byte := { start with tyAt := start.tyAt.insert (0,1,5) (.bv false 8) }
+  let direct := fun i => expected 10 { emptyContext with st := byte } 1 (.mk (.int i) ⟨1,5⟩)
+  let .ok () := direct 255
+    | throw <| IO.userError "a direct u8 should fit at one unit"
+  let .error ⟨.limit .bitDigits,_,_,⟨1,5⟩,_⟩ := direct 256
+    | throw <| IO.userError "direct u8 bypassed the width check"
+  for raw in ["-_u8", "-1u8", "1i8", "256u8", "1__2u8"] do
+    let .error ⟨.limit .bitDigits,_,_,⟨1,5⟩,_⟩ := run byte 2 (neg raw)
+      | throw <| IO.userError s!"accepted invalid u8 literal {raw}"
+  let .ok () := run byte 2 (neg "1u8")
     | throw <| IO.userError "negated bitvector literal should fit in two units"
   IO.println "Checked unary and binary operands, components, indexes and range budgets"
 
@@ -614,6 +678,28 @@ theorem memberItemLimit {c : BodyLimits.ScanCx} {d : Nat} {x a b : Expr} {s pos 
     | throw <| IO.userError "membership must retain the upper endpoint refusal"
   IO.println "Checked membership endpoints, bitvector set items and empty set lookup"
 
+private def withRead (p : BodyHistory.Pass.NameSite) : BodyLimits.ScanCx :=
+  let st := { emptyContext.st with
+    monoRes := (∅ : Std.HashMap _ Check.Res).insert ("G<Int>::read",p) (.const "N") }
+  { emptyContext with st, key := "G<Int>::read" }
+
+/-- The caller table can contain a read at another address. Moving
+that read onto the initializer's ordinary name breaks the proof. -/
+theorem constantResolutionSites :
+    let u := { emptyContext.st with
+      resAt := (∅ : Std.HashMap _ Check.Res).insert (0,2,3) (.const "K") }
+    NoOverlap (withRead (0,72,73)) u ∧ ¬ NoOverlap (withRead (0,2,3)) u := by
+  dsimp only
+  constructor
+  · intro p present
+    by_cases eq : (0,2,3) = p
+    · subst p
+      simp [withRead]
+    · simp [eq] at present
+  · intro bad
+    have miss := bad (0,2,3) (by simp)
+    simp [withRead] at miss
+
 /-- A constant consumes the path and destination wrappers before
 checking its value in the unit that supplied the assignment. -/
 theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
@@ -629,26 +715,276 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   exact .constant hit found value read
 
 #eval show IO Unit from do
+  let k : Ident := ⟨"K",2,3⟩
+  let base : ModelItem := ⟨⟨"Base",18,22⟩,none,
+    [.const ⟨"K",28,29⟩ (.mk (.int 1) ⟨32,33⟩) ⟨23,34⟩],⟨12,35⟩⟩
+  let child : ModelItem := ⟨⟨"Child",44,49⟩,some ⟨"Base",50,54⟩,
+    [.const ⟨"K",62,63⟩ (.mk (.int 2) ⟨66,67⟩) ⟨56,68⟩],⟨38,69⟩⟩
+  for replaceValue in [false,true] do
+    let entry : File := ⟨[.const ⟨k,natName,none,⟨0,11⟩⟩,.model base,
+      .model {child with entries := if replaceValue then child.entries else []}]⟩
+    let .ok model := Check.resolveModel entry "Child"
+      | throw <| IO.userError "failed to resolve inherited assignments"
+    let unit := { (default : Check.SrcUnit) with file := entry }
+    let .ok (_,ready) := ConstantRows.headers.run
+        (BodyEntry.recordingStart {emptyContext.st with units := #[unit], model})
+      | throw <| IO.userError "failed to install inherited K"
+    let .ok ([],done) := Check.defineConsts.run ready
+      | throw <| IO.userError "failed to check inherited K"
+    let (selected,unused) := if replaceValue then (66,32) else (32,66)
+    unless done.tyAt.get? (0,selected,selected+1) == some .nat &&
+        (done.tyAt.get? (0,unused,unused+1)).isNone do
+      throw <| IO.userError "model resolution selected the wrong assignment occurrence"
+    -- The occurrence check sees every method body, even one with a formula header.
+    let withMethod := fun off =>
+      let ret := TypeExpr.mk (.path ⟨[⟨"Temporal",84,92⟩],⟨84,92⟩⟩ []) ⟨84,92⟩
+      let fn : FnItem := ⟨false,.fn,⟨"test",78,82⟩,none,[],ret,
+        .mk [] (.mk (.bool true) ⟨off,off+1⟩) ⟨94,101⟩,⟨75,101⟩,[]⟩
+      let impl : ImplItem := ⟨[⟨"T",70,71⟩],[],none,[],⟨"G",72,73⟩,[],[fn],⟨69,102⟩⟩
+      BodyLimits.Occurrence.check [⟨entry.items ++ [.impl impl]⟩] 0
+    let .ok () := withMethod 96 | throw <| IO.userError "distinct method and assignment refused"
+    let .error (.alias 0 (.expression,lo,hi)) := withMethod selected
+      | throw <| IO.userError "method reused a model assignment site"
+    unless lo == selected && hi == selected+1 do throw <| IO.userError "wrong assignment collision"
+  IO.println "Checked inherited and overridden assignments against method body slots"
+
+#eval show IO Unit from do
+  -- The entry, importer and declaring file must all be different.
+  let entry : File := ⟨[.use ⟨⟨[],⟨"middle",4,10⟩,⟨4,10⟩⟩,none,.path,[],⟨0,11⟩⟩]⟩
+  let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
+  let ref : Expr := .mk (.path ⟨[⟨"P",42,43⟩],⟨42,43⟩⟩) ⟨41,44⟩
+  let setup := fun (name : String) => do
+    let binding := Given.const ⟨name,36,37⟩ ref ⟨30,45⟩
+    let middle : File := ⟨[
+      .const ⟨⟨"P",2,3⟩,natName,some (.mk (.int 7) ⟨14,15⟩),⟨0,16⟩⟩,
+      .use ⟨⟨[],⟨"leaf",21,25⟩,⟨21,25⟩⟩,none,.path,[binding],⟨17,46⟩⟩]⟩
+    let g : Graph := ⟨"root.spock","",[],[],[⟨"root.spock",none,entry⟩,
+      ⟨"middle.spock",some "middle",middle⟩,⟨"leaf.spock",some "leaf",leaf⟩]⟩
+    let units ← Check.mkUnits entry g
+    ConstantRows.headers.run (BodyEntry.recordingStart {emptyContext.st with units})
+  let .ok (_,ready) := setup "K" | throw <| IO.userError "imported constant was not installed"
+  let some row := ready.consts.get? "middle::leaf::K" | throw <| IO.userError "missing imported K"
+  let .ok ([],done) := Check.defineConsts.run ready
+    | throw <| IO.userError "imported value could not read the importing file's P"
+  unless row.unit == 2 && row.valueUnit == 1 && !row.fromModel &&
+      done.resAt.get? (1,42,43) == some (.const "middle::P") &&
+      done.tyAt.get? (1,41,44) == some .nat &&
+      [0,2].all (fun u => (done.resAt.get? (u,42,43)).isNone && (done.tyAt.get? (u,41,44)).isNone) do
+    throw <| IO.userError "imported constant recorded outside its assignment unit"
+  -- Read middle::leaf::K from unit 0. Its value is P in unit 1,
+  -- even though the declaration of K belongs to unit 2.
+  let path : _root_.Surface.Path :=
+    ⟨[⟨"middle",60,66⟩,⟨"leaf",68,72⟩,⟨"K",74,75⟩],⟨60,75⟩⟩
+  let read := Expr.mk (.path path) ⟨59,76⟩
+  let .ok (_,checked) := (Check.exprAt checkDepth read none).run done
+    | throw <| IO.userError "qualified constant read did not check"
+  let follow := fun st n =>
+    let caller := {emptyContext with st, key := "State::test", source := Thunk.mk fun _ => some st}
+    visit 10 caller n (.value read)
+  let .ok () := follow checked 9
+    | throw <| IO.userError "two constant reads should reach P's literal at nine fuel"
+  let .error ⟨.limit .bodyFuel,1,"State::test",⟨14,15⟩,_⟩ := follow checked 8
+    | throw <| IO.userError "constant descent lost P's assignment site or the original caller"
+  let .error ⟨.missingRecord,1,"State::test",⟨41,44⟩,_⟩ :=
+      follow {checked with tyAt := checked.tyAt.erase (1,41,44)} 9
+    | throw <| IO.userError "missing intermediate type did not stop the chain before P"
+  let .error _ := setup "Other" | throw <| IO.userError "unrelated given supplied the missing K"
+  IO.println "Checked nested imports, two constant reads and a missing intermediate type"
+
+#eval show IO Unit from do
+  -- Each use assigns the same leaf declaration in a different instance.
+  -- Its interior literal must still have a unique slot in the parent.
+  let leaf : File := ⟨[.const ⟨⟨"K",2,3⟩,natName,none,⟨0,11⟩⟩]⟩
+  let useK := fun (aliasName : String) (n site : Nat) =>
+    let inner := Expr.mk (.int 7) ⟨site,site+1⟩
+    let value := Expr.mk (.block (.mk [] inner ⟨n+18,n+24⟩)) ⟨n+17,n+25⟩
+    let arg := Given.const ⟨"K",n+15,n+16⟩ value ⟨n+12,n+26⟩
+    Item.use ⟨⟨[],⟨"leaf",n+1,n+5⟩,⟨n+1,n+5⟩⟩,some ⟨aliasName,n+6,n+11⟩,.path,
+      [arg],⟨n,n+27⟩⟩
+  for clash in [false,true] do
+    let file : File := ⟨[useK "left" 0 20,useK "right" 30 (if clash then 20 else 50)]⟩
+    let g : Graph := ⟨"root.spock","",[],[],[⟨"root.spock",none,file⟩,
+      ⟨"leaf.spock",some "leaf",leaf⟩]⟩
+    let .ok units := Check.mkUnits file g | throw <| IO.userError "failed to link use aliases"
+    let .ok (_,ready) := ConstantRows.headers.run (BodyEntry.recordingStart {emptyContext.st with units})
+      | throw <| IO.userError "failed to install aliased assignments"
+    let some l := ready.consts.get? "left::K" | throw <| IO.userError "lost left::K"
+    let some r := ready.consts.get? "right::K" | throw <| IO.userError "lost right::K"
+    unless l.unit == 1 && r.unit == 2 && l.valueUnit == 0 && r.valueUnit == 0 &&
+        (ready.consts.get? "leaf::K").isNone && BodyLimits.Declaration.check ready do
+      throw <| IO.userError "wrong declaration or assignment key for aliased imports"
+    let sites := BodyLimits.Occurrence.check (units.toList.map (·.file)) 0
+    if clash then
+      let .error (.alias 0 (.expression,20,21)) := sites
+        | throw <| IO.userError "distinct keys hid an interior assignment collision"
+    else
+      let .ok () := sites | throw <| IO.userError "separate assignment spans rejected"
+      let .ok ([],done) := Check.defineConsts.run ready
+        | throw <| IO.userError "aliased assignments did not check"
+      let .ok ([],first) := Check.defineConsts.run {ready with constOrder := ["left::K"]}
+        | throw <| IO.userError "single imported assignment did not check"
+      let saved := fun st off => BodyHistory.RecordingFrame.ordinarySlot 0 ⟨off,off+1⟩ st
+      let reader := {emptyContext with st := done, key := "State::test"}
+      unless saved first 20 == some .nat && (saved first 50).isNone &&
+          BodyLimits.typed reader ⟨20,21⟩ == saved first 20 &&
+          BodyLimits.typed reader ⟨50,51⟩ == some .nat &&
+          (done.tyAt.get? (1,20,21)).isNone && (done.tyAt.get? (2,50,51)).isNone do
+        throw <| IO.userError "later assignments lost or misplaced a nested post-coercion slot"
+  IO.println "Checked two import aliases and a shared interior assignment span"
+
+#eval show IO Unit from do
+  -- Keep the resolution key distinct from the enclosing type slot.
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
   let x := Expr.mk (.int 7) ⟨40,41⟩
-  -- Force the declaration schedule to follow a forward dependency.
-  let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨2,3⟩),⟨0,4⟩⟩
+  -- The ordinary checker preserves declaration order even for a forward read.
+  let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨1,5⟩),⟨0,6⟩⟩
   let k : Ident := ⟨"K",10,11⟩
   let source := fun value => Item.const ⟨k,natName,value,⟨9,43⟩⟩
-  let declared := fun value entries =>
-    let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨[dep,source value]⟩ }
+  let declared := fun (forward : Bool) value entries =>
+    let items := if forward then [dep,source value] else [source value,dep]
+    let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨items⟩ }
     (Check.declareConsts false).run {start with units := #[unit], model := { start.model with entries }}
-  for fromModel in [false,true] do
-    let .ok (_,checked) := declared (if fromModel then none else some x)
+  for (fromModel,forward) in [(false,false),(false,true),(true,false),(true,true)] do
+    let order := if forward then ["N","K"] else ["K","N"]
+    let .ok (_,checked) := declared forward (if fromModel then none else some x)
         (if fromModel then [.const k x ⟨50,60⟩] else [])
-      | throw <| IO.userError "forward constant reference did not check"
+      | throw <| IO.userError "constant reference did not check in declaration order"
+    let .ok (_,ready) := ConstantRows.headers.run (BodyEntry.recordingStart checked)
+      | throw <| IO.userError "constant headers failed"
+    unless checked.constOrder == order && ready.constOrder == order do
+      throw <| IO.userError "header resolution reordered the constant checks"
+    unless BodyLimits.Declaration.check ready &&
+        !(BodyLimits.Declaration.check {ready with constOrder := ready.constOrder ++ ["K"]}) do
+      throw <| IO.userError "declaration selection failed to distinguish a repeated K visit"
+    let .ok ([],done) := Check.defineConsts.run ready
+      | throw <| IO.userError "constant definitions failed"
+    unless done.tyAt.get? (0,40,41) == some .nat && done.tyAt.get? (0,1,5) == some .nat &&
+        done.record && !done.inMono && !done.synthetic && done.within.isNone &&
+        done.monoTy.isEmpty && done.monoRes.isEmpty do
+      throw <| IO.userError "constant assignment lost its ordinary Nat recording"
+    let ordinary := {emptyContext with st := done, key := "State::test"}
+    unless BodyLimits.typed ordinary ⟨1,5⟩ == some .nat &&
+        BodyLimits.resolved ordinary path.span == some (.const "K") &&
+        (BodyLimits.typed ordinary path.span).isNone &&
+        (BodyLimits.resolved ordinary ⟨1,5⟩).isNone do
+      throw <| IO.userError "ordinary caller confused the constant name and expression slots"
+    -- A read of N in a specialization retains its caller key inside N's initializer.
+    -- The recorded path to K is ordinary even though that caller table is populated.
+    let owner := "G<Int>::read"
+    let useN : _root_.Surface.Path := ⟨[⟨"N",72,73⟩],⟨72,73⟩⟩
+    let reader : FnItem := ⟨false,.fn,⟨"read",62,66⟩,none,[],natName,
+      .mk [] (.mk (.path useN) ⟨71,74⟩) ⟨70,75⟩,⟨61,75⟩,[]⟩
+    let queued := {done with
+      types := #[⟨"G<Int>",.struct []⟩], typeUnits := #[0]
+      callables := done.callables.insert owner (.fn [] .nat)
+      callableOrder := [owner], pending := [⟨0,.def_ 0,owner,reader,[("T",.int)]⟩]}
+    let .ok ([],both) := Check.drainPending.run queued
+      | throw <| IO.userError "specialized read of N did not check"
+    let some rowN := both.consts.get? "N" | throw <| IO.userError "lost N"
+    let home := PathVisit.home {emptyContext with st := both, key := owner} "N" rowN
+    unless both.pending.isEmpty && !both.inMono && both.within.isNone &&
+        both.monoTy.get? (owner,0,71,74) == some .nat && (both.monoTy.get? (owner,0,1,5)).isNone &&
+        both.monoRes.get? (owner,0,72,73) == some (.const "N") &&
+        both.monoRes.get? (owner,0,2,3) == none && home.key == owner &&
+        BodyLimits.typed home ⟨1,5⟩ == some .nat &&
+        BodyLimits.resolved home path.span == some (.const "K") do
+      throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
+    -- Two pure returns followed by N and K must retain the innermost
+    -- recording owner, even when the missing slot belongs to an ordinary RHS.
+    let callSite : _root_.Surface.Path := ⟨[⟨"read",81,85⟩],⟨81,85⟩⟩
+    let call := Expr.mk (.call (.mk (.path callSite) callSite.span) []) ⟨81,87⟩
+    let outer := {reader with name := ⟨"outer",90,95⟩, body := .mk [] call ⟨80,88⟩}
+    let chain := {both with
+      fnDefs := (both.fnDefs.insert owner (reader,0)).insert "outer" (outer,0)
+      callables := both.callables.insert "outer" (.fn [] .nat)
+      resAt := both.resAt.insert (0,81,85) (.fn owner)}
+    let run := fun st => inlineCall 20 {emptyContext with st, key := "State::test"}
+      30 ⟨96,101⟩ "outer" none []
+    let .ok () := run chain
+      | throw <| IO.userError "pure return chain did not reach both constants"
+    let .error ⟨.missingRecord,0,who,⟨1,5⟩,_⟩ :=
+        run {chain with tyAt := chain.tyAt.erase (0,1,5)}
+      | throw <| IO.userError "return chain lost the missing type of N"
+    unless who == owner do
+      throw <| IO.userError "return chain retained the outer owner at the failed assignment"
+    -- Keep the two expression spans distinct. Only the method's name
+    -- span moves, first onto the type slot and then onto the name slot.
+    for (nested,clash) in [(false,false),(false,true),(true,false),(true,true)] do
+      let pos : Span := if clash then path.span else ⟨1,5⟩
+      let rhs := Expr.mk (.path {useN with span := pos}) ⟨71,74⟩
+      let tail := if nested then Expr.mk (.block (.mk [] rhs ⟨70,75⟩)) ⟨69,76⟩ else rhs
+      let method := {reader with body := .mk [] tail ⟨68,77⟩}
+      let impl : ImplItem := ⟨[⟨"T",56,57⟩],[],none,[],⟨"G",58,59⟩,[],[method],⟨55,76⟩⟩
+      let unit := done.units[0]!
+      let file : File := ⟨unit.file.items ++ [.impl impl]⟩
+      let start := {queued with
+        units := #[{unit with file}], pending := [⟨0,.def_ 0,owner,method,[("T",.int)]⟩]}
+      let .ok ([],visited) := Check.drainPending.run start
+        | throw <| IO.userError "specialized name-span control did not check"
+      let .ok ([job],_) := (BodyHistory.queue checkDepth).run start
+        | throw <| IO.userError "expected one committed specialized visit"
+      let some block := BodyHistory.blockAt job
+        | throw <| IO.userError "the specialized visit lost its block"
+      let .ok ((),post) := (BodyHistory.checkBlock block.sig block.item).run block.start
+        | throw <| IO.userError "the committed specialized body did not replay"
+      let .some ((),sites) := (BodyHistory.Slots.bodySites block.item).run []
+        | throw <| IO.userError "the committed source walk was truncated"
+      let addr := (owner,0,pos.lo,pos.hi)
+      unless block.key == owner && block.start.cur == 0 && block.start.inMono &&
+          block.start.monoRes.get? addr == none && post.monoRes.get? addr == some (.const "N") &&
+          job.after.monoRes.get? addr == visited.monoRes.get? addr &&
+          sites.count (.resolution,pos.lo,pos.hi) == 1 && sites.count (.resolution,71,74) == 0 &&
+          sites.count (.expression,69,76) == (if nested then 1 else 0) do
+        throw <| IO.userError "resolution did not originate at the committed method name"
+      let inside := {home with st := visited}
+      unless visited.monoRes.get? (owner,0,pos.lo,pos.hi) == some (.const "N") &&
+          visited.resAt.get? (0,2,3) == some (.const "K") &&
+          BodyLimits.typed inside ⟨1,5⟩ == some .nat do
+        throw <| IO.userError "control lost the two resolutions or the ordinary type"
+      if clash then
+        unless BodyLimits.resolved inside path.span == some (.const "N") do
+          throw <| IO.userError "aliased specialization did not shadow the assignment name"
+        let .error (.alias 0 (.resolution,2,3)) := BodyLimits.checkSpans visited
+          | throw <| IO.userError "shared name span passed occurrence selection"
+      else
+        let .ok () := BodyLimits.checkSpans visited
+          | throw <| IO.userError "distinct resolution and expression keys were rejected"
+        unless BodyLimits.resolved inside path.span == some (.const "K") do
+          throw <| IO.userError "a same-range type slot changed name resolution"
+    let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ready.constOrder.take 1}
+      | throw <| IO.userError "single constant control failed"
+    let .ok (_,intrinsic) := (Check.exprInnerAt checkDepth x (some .nat)).run ready
+      | throw <| IO.userError "failed to observe the intrinsic constant type"
+    let saved := fun st => BodyHistory.RecordingFrame.ordinarySlot 0 x.sp st
+    let first := if forward then (0,1,5) else (0,40,41)
+    let second := if forward then (0,40,41) else (0,1,5)
+    let initial := partialRun.tyAt.get? first
+    unless initial == some .nat && (partialRun.tyAt.get? second).isNone &&
+        done.tyAt.get? first == initial && both.tyAt.get? first == initial &&
+        saved intrinsic == some .int && saved done == some .nat && saved both == some .nat do
+      throw <| IO.userError "later checks lost the first assignment's post-expectedV slot"
+    let overlap := { reader with body := .mk [] (.mk (.bool true) x.sp) ⟨70,75⟩ }
+    let .ok ([],generated) := Check.drainPending.run {queued with
+        callables := done.callables.insert owner (.fn [] .bool)
+        pending := [⟨0,.def_ 0,owner,overlap,[("T",.int)]⟩]}
+      | throw <| IO.userError "generated same-span write did not check"
+    unless generated.monoTy.get? (owner,0,40,41) == some .bool &&
+        saved generated == some .nat do
+      throw <| IO.userError "generated Bool overwrote the ordinary Nat slot"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
+    let wrong := { row with value := some (.mk (.bool false) ⟨40,41⟩) }
+    let .ok ([_],recovered) := Check.defineConsts.run {ready with consts := ready.consts.insert "K" wrong}
+      | throw <| IO.userError "failed assignment did not collect one diagnostic"
+    unless (recovered.tyAt.get? (0,40,41)).isNone && (recovered.tyAt.get? (0,1,5)).isSome do
+      throw <| IO.userError "constant recovery kept a failed recording or lost a successful one"
+    unless done.constOrder == order do
+      throw <| IO.userError "constant definitions changed the declaration schedule"
     unless row.fromModel == fromModel && row.value.isSome &&
         ((checked.consts.get? "N").bind (·.value)).isSome do
       throw <| IO.userError "constant schedule lost a value or its owner"
-  let .error _ := declared none []
+  let .error _ := declared true none []
     | throw <| IO.userError "constant without a value passed declaration checking"
   let item := { (default : Check.ConstDef) with value := some x, valueUnit := 1 }
   let st := { start with
@@ -727,7 +1063,7 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     resAt := st.resAt.insert (1,2,3) (.const "K") }
   let .error ⟨.limit .constantCycle,1,_,⟨2,3⟩,_⟩ := run cycle 10 (.path path)
     | throw <| IO.userError "constant recursion must be detected inside its assignment"
-  IO.println "Checked constant lookup spans, assignment unit, conflict and recursion"
+  IO.println "Checked both constant orders, specialized resolution collisions, assignment unit and recursion"
 
 /-- A rejected spread base is enough to refute a successful record
 visit, even when earlier fields may fail first. -/
@@ -1727,6 +2063,23 @@ last two reads are below the block tail, beyond both bindings. -/
       | throw <| IO.userError "named call with two actuals did not check"
     unless recorded.resAt.get? (0,0,hi) == some (.fn key) do
       throw <| IO.userError "named call key missing after argument visits"
+    let pat := Pattern.mk (.path ⟨[⟨"x",21,22⟩],⟨21,22⟩⟩) ⟨21,22⟩
+    let body := Block.mk [.let_ pat none root ⟨0,22⟩] (read "x" 24) ⟨0,25⟩
+    let .ok (none,probed) := (Check.actionCallAt 46 root).run b
+      | throw <| IO.userError "pure named call should have a negative action probe"
+    for off in [15,18] do
+      unless (probed.resAt.get? (0,off,off+1)).isNone do
+        throw <| IO.userError "negative probe checked a value argument too early"
+    let .ok ((),done) := (Check.stepBlockAt 48 body .bool).run b
+      | throw <| IO.userError "ordinary named call in an action let failed"
+    let run := fun st => visit 32 {emptyContext with st, key := "caller"} 64 (.block true body)
+    let .ok () := run done
+      | throw <| IO.userError "negative action probe lost a named call argument"
+    for off in [15,18] do
+      let .error ⟨.missingRecord,0,"caller",pos,_⟩ :=
+          run {done with resAt := done.resAt.erase (0,off,off+1)}
+        | throw <| IO.userError "action let skipped a named argument"
+      unless pos == Span.mk off (off+1) do throw <| IO.userError "wrong action let argument"
     for stack in [[],["caller",key]] do
       let cx := { emptyContext with st := recorded, key := "caller", stack }
       let .ok () := visit 32 cx 64 (.value root)
@@ -2049,6 +2402,7 @@ last two reads are below the block tail, beyond both bindings. -/
   let casesToCheck : List (ExprKind × List Nat) := [
     (.setOf val [one,two] (some guard),[23,2,30]),
     (.seqOf (read "x" 2) [seq] (some guard),[2,30]),
+    (.seqOf val [seq,bind "y" 20 (.mk (.seq [read "x" 23]) ⟨22,25⟩)] (some guard),[23,2,30]),
     (.quant .all [one,two] body,[23,2]),
     (.quant .exists_ [one,two] body,[23,2]),
     (.quant .choose [one] (.mk [] guard ⟨29,32⟩),[30]),
@@ -2108,6 +2462,35 @@ end Bindings
     ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
+    ``RecordedSuffix.interval,
+    ``RecordedSuffix.statement,
+    ``StatementSlot.probesAt,
+    ``StatementSlot.negative,
+    ``StatementSlot.Checked.stepLet,
+    ``StatementSlot.Checked.stepPath,
+    ``Conditions.assignmentPath,
+    ``BodyHistory.Slots.afterWrites,
+    ``writesDuring,
+    ``DispatchGap.impossible,
+    ``StatementSlot.splitAt,
+    ``StatementSlot.during,
+    ``StatementSlot.Inside.costSuffix,
+    ``StatementSlot.Inside.keep,
+    ``StatementSlot.inputStart,
+    ``StatementSlot.inputCost,
+    ``StatementSlot.beforeInput,
+    ``StatementSlot.Checked.valueLet,
+    ``StatementSlot.Checked.guard,
+    ``StatementSlot.Checked.matching,
+    ``StatementSlot.Checked.descend,
+    ``ProbeAt.later,
+    ``beforeOwner,
+    ``annotationOwner,
+    ``probeOwner,
+    ``ProbeAt.ownerAt,
+    ``ProbeAt.resolved,
+    ``ProbeGap.impossible,
+    ``Requirements.CallTarget.noFrontier,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
     ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.sameVisit, ``BodyHistory.Slots.ordinaryExcludes,
     ``BodyHistory.Slots.ordinaryRoot, ``BodyHistory.Slots.fromOrdinarySlot,
@@ -2118,6 +2501,7 @@ end Bindings
     ``BodyHistory.Index.signatureAt, ``BodyHistory.callableTables,
     ``BodyHistory.Slots.ordinarySuffixRun, ``BodyHistory.Slots.fromOrdinarySuffix,
     ``TailSlot.prefixOf, ``TailSlot.Prefix.keep, ``TailSlot.Prefix.indices, ``RecordedSuffix.returned,
+    ``NoOverlap.earlier, ``NoOverlap.atWrite, ``atRecordedSite, ``constantResolutionSites,
     ``MatchSlot.cost, ``MatchSlot.actionSnapshot, ``MatchSlot.valueSnapshot,
     ``MatchSlot.insideAction, ``MatchSlot.insideValue, ``MatchSlot.read, ``expressionTables,
     ``RecordedSuffix.noMatchGap, ``MatchSlot.source, ``RootAt.matchDescent,
@@ -2131,10 +2515,52 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
-    ``ConstantRows.install, ``ConstantRows.declared, ``ConstantRows.checked, ``ConstantRows.value,
+    ``BodyHistory.Slots.modelEntry, ``BodyHistory.Slots.itemRoom, ``BodyHistory.Slots.bodyRoom,
+    ``ConstantRows.assignmentItem, ``ConstantRows.Assignment.room,
+    ``BodyHistory.RecordingFrame.ordinaryBody, ``BodyHistory.RecordingFrame.ordinaryFrame,
+    ``ConstantRows.separate, ``ConstantRows.Assignment.other, ``ConstantRows.Assignment.support,
+    ``ConstantRows.Visit.initial, ``ConstantRows.Visit.apart, ``ConstantRows.Visit.otherValues,
+    ``ConstantRows.Visit.throughJobs, ``ConstantRows.Visit.beforeValue, ``ConstantRows.Visit.afterValue,
+    ``BodyHistory.Pass.uniqueWithConstants, ``ConstantRows.Visit.orderEq,
+    ``ConstantRows.Visit.once, ``ConstantRows.Visit.sourceKey,
+    ``ConstantRows.Visit.ordinaryStable, ``ConstantRows.Visit.survives,
+    ``ConstantRows.Visit.finalTyped, ``ConstantRows.Visit.toDeclared,
+    ``ConstantRows.declaredNames,
+    ``ConstantRows.setupAway,
+    ``BodyHistory.Slots.noteSiteAt,
+    ``BodyHistory.Slots.ResolutionWrite.otherItem,
+    ``BodyHistory.Slots.ResolutionWrite.assignment,
+    ``BodyHistory.Slots.ResolutionWrite.throughAssignments,
+    ``BodyHistory.Slots.ResolutionWrite.headers,
+    ``BodyHistory.Slots.HeaderSites.Budget.prefix,
+    ``BodyHistory.Slots.HeaderSites.Budget.many,
+    ``BodyHistory.Slots.HeaderSites.Budget.item,
+    ``ConstantRows.Visit.recordingOfDeclared, ``ConstantRows.Visit.recording,
+    ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
+    ``ConstantRows.Visit.sourceRoomAt, ``ConstantRows.Assignment.roomAt, ``ConstantRows.separateAt,
+    ``ConstantRows.Visit.resolutionApart, ``PathVisit.Form.resolutionCost, ``ConstantRows.Visit.pathApart,
+    ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
+    ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
+    ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
+    ``ConstantRows.passes, ``ConstantRows.Visits.cut, ``ConstantRows.Visits.progress,
+    ``ConstantRows.expression, ``ConstantRows.committed,
+    ``ConstantRows.Visits.index, ``ConstantRows.Visit.prefixIndex,
+    ``ConstantRows.Visit.indices, ``ConstantRows.Visit.later,
+    ``ConstantRows.Visits.keepValues, ``ConstantRows.setupSlots,
+    ``ConstantRows.Visits.keep, ``ConstantRows.Visit.prefixMode, ``ConstantRows.Visit.active,
+    ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
+    ``ConstantRows.Visit.nonhole, ``ConstantRows.Visit.noDirectBody,
+    ``ConstantRows.Visit.noOrdinaryCharge, ``ConstantRows.Visit.directLookup,
+    ``ConstantRows.instanceLookup, ``ConstantRows.Visit.valueLookup, ``ConstantRows.Visit.finalLookup,
+    ``ConstantRows.Visit.pathWrite, ``ConstantRows.Visit.pathSelected,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
+    ``BodyHistory.Slots.noteSite, ``BodyHistory.Slots.transferOpen,
+    ``BodyHistory.Slots.resolutionOrigin, ``BodyHistory.Slots.resolutionAt,
+    ``BodyHistory.Slots.ResolutionWrite.source, ``ConstantRows.Visit.shadowOrigin,
+    ``BodyHistory.Slots.Protected.note, ``BodyHistory.Slots.ResolutionWrite.occurrence,
+    ``ConstantRows.Visit.resolutionAbsent,
     ``BodyHistory.Slots.Chain.vacant, ``BodyHistory.Slots.ordinaryVacant,
     ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
     ``PathVisit.innerOwner, ``PathVisit.expectedOwner, ``PathVisit.returns,
@@ -2216,7 +2642,12 @@ end Bindings
     ``BinderVisit.Uses.room, ``BinderVisit.Schedule.select, ``BinderVisit.Schedule.value, ``BinderVisit.Schedule.block,
     ``BinderVisit.Schedule.domains, ``BinderVisit.collection, ``BinderVisit.quantified,
     ``BinderVisit.mapOrder, ``BinderVisit.map,
+    ``Requirements.domainChildren, ``Requirements.domainRecorded,
+    ``Requirements.projectChildren, ``Requirements.mapChildren, ``Requirements.quantChildren,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
+    ``PathVisit.Edge.constantChild, ``ValueRecording.constantDescent,
+    ``Requirements.CallTarget.trace, ``Requirements.CallTarget.descend,
+    ``ValueRecording.throughReturns,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
     ``Operand.Region.intrinsic, ``Operand.probe, ``ValueRecording.literalMember,
@@ -2263,7 +2694,7 @@ end Bindings
     ``CollectionLiteral.Issue.rejects, ``CollectionLiteral.Entry.passes, ``CollectionLiteral.Entry.state,
     ``secondLiteralEntry,
     ``ValueOperands.Form.run, ``ValueOperands.Edge.passes, ``ValueOperands.Edge.state,
-    ``ValueOperands.Fault.rejects, ``ValueOperands.failure, ``bitLeftLimit,
+    ``ImmediateLimit.rejects, ``immediateFailure, ``ValueOperands.Fault.rejects, ``ValueOperands.failure, ``bitLeftLimit,
     ``CollectionLiteral.Issue.excludes, ``CollectionLiteral.Entry.checked,
     ``MemberVisit.valueRun, ``MemberVisit.Edge.state, ``MemberVisit.Edge.passes,
     ``MemberVisit.Fault.rejects, ``MemberVisit.failure, ``memberItemLimit,

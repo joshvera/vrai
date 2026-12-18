@@ -12,59 +12,6 @@ namespace PathVisit
 
 variable {k : Focus}
 
-private theorem inactiveTables (s : St) (off : ∀ u, ¬ (k.home u).live) : Tables k s := by
-  have ty {u} (t : TypeExpr) : Good (k.home u) t :=
-    AllowedAt.source (fun h => (off u h).elim)
-  have expr {u} (e : Expr) : Good (k.home u) e := Or.inr (fun h => (off u h).elim)
-  have block {u} (b : _root_.Surface.Block) : Good (k.home u) b := Or.inl (fun h => (off u h).elim)
-  have fn {u} (f : FnItem) : Good (k.home u) f :=
-    ⟨by rintro ⟨_,_,_⟩ _; exact ty _,ty _,fun _ => block _⟩
-  have decl {u} (t : TypeItem) : Good (k.home u) t := by
-    change Good (k.home u) t.def_
-    cases t.def_ with
-    | atoms => exact True.intro
-    | alias => exact ty _
-    | variant =>
-      intro c _
-      change Good (k.home u) c.payload
-      cases c.payload with
-      | positional => exact fun _ _ => ty _
-      | named => exact fun _ _ => ty _
-      | none => exact True.intro
-  have record {u} (t : StructItem) : Good (k.home u) t :=
-    ⟨fun _ _ => ty _,fun _ _ => fn _⟩
-  have impl {u} (i : ImplItem) : Good (k.home u) i :=
-    ⟨fun _ _ => ty _,fun _ _ => fn _⟩
-  have entry {u} (e : ModelEntry) : Good (k.home u) e := by
-    cases e <;> first | exact True.intro | exact expr _
-  have useItem {u} (i : UseItem) : Good (k.home u) i := by
-    intro g _
-    cases g <;> first | exact ty _ | exact expr _
-  constructor
-  · intro _ a _
-    cases a <;> first | exact True.intro | exact ty _
-  · exact fun _ _ _ => ⟨ty _,fun _ _ => expr _⟩
-  · exact fun _ _ _ => record _
-  · exact fun _ _ _ => decl _
-  · exact fun _ _ _ _ _ => impl _
-  · exact fun _ _ => impl _
-  · exact fun _ _ => entry _
-  · exact fun _ _ _ _ _ => entry _
-  · intro _ f _
-    cases f <;> first | exact True.intro | exact block _
-  intro u
-  refine ⟨?_,fun _ _ => useItem _⟩
-  intro i _
-  cases i <;> first
-    | exact True.intro
-    | exact useItem _
-    | exact ⟨ty _,fun _ _ => expr _⟩
-    | exact decl _
-    | exact record _
-    | exact impl _
-    | exact fn _
-    | exact fun _ _ => entry _
-
 /-- Use the slot theorem only for its mode projection. A specialized
 slot above every clashing unit and the caller's unit cannot be live
 in the caller or in a declaration's ordinary home scope. -/
@@ -78,7 +25,7 @@ private theorem inactive (s : St) : ∃ k : Focus, State k s ∧ ¬ k.live := by
     have mem := Std.HashSet.mem_toList.mpr (Std.HashSet.contains_iff_mem.mp hit)
     have within : u ∈ us := List.mem_cons_of_mem _ (List.mem_map_of_mem (f := (·.2.1)) mem)
     exact Nat.not_succ_le_self _ (List.le_max_of_mem within)
-  exact ⟨⟨key,Mode.ofState s⟩,⟨inactiveTables s (fun _ h => nomatch h.2),rfl,
+  exact ⟨⟨key,Mode.ofState s⟩,⟨Tables.inactive s (fun _ h => nomatch h.2),rfl,
     ⟨rfl,clear⟩,Outside.free,fun _ h => nomatch h⟩,by
     intro hit
     have le := List.le_max_of_mem (show s.cur ∈ us from List.mem_cons_self)
@@ -155,7 +102,8 @@ theorem Origin.written (h : Origin c e) :
       have on := noteEff.record.symm.trans (after.record.symm.trans active)
       have checked := ((Pass.step d).actionCallAt _).progress (b := true) probe
       have home := noteEff.cur.symm.trans (checked.cur.trans unit)
-      refine PathVisit.selected (a := m) ?_ (fun off => free (ownerEq.2.trans off)) clean
+      refine PathVisit.selected (a := m) ?_
+        (atRecordedSite free note on after.during.resolutions ownerEq.2 home) clean
       rw [← home]
       split
       · rename_i special

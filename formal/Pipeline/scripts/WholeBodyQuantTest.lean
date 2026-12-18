@@ -16,6 +16,17 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingBlocks
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingStatements
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingChoices
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -119,11 +130,11 @@ theorem booleanSetChildren {d l n : Nat} {st b z : Check.St} {Φ : FnTyEnv} {Γ 
     {c scanCx : Cx} {xs : List SExpr} {w : Option Check.Ty} {raw : Check.V}
     (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
     SetChildren st d l n Φ Γ c b z xs w raw True scanCx := by
-  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _ _
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _
   obtain ⟨⟨q,kind⟩,plain⟩ := items x (List.mem_of_getElem? hit)
   cases x
   cases kind
-  exact ⟨by intro _ lit; contradiction,fun recur => False.elim (recur .boolean plain)⟩
+  exact ⟨by intro _ lit; contradiction,fun _ recur => False.elim (recur .boolean plain)⟩
 
 /-- With the checker post-state as the recording source, both entry
 branches use absence from before the leaf. The integer write still
@@ -140,9 +151,8 @@ theorem atomicEntry {d l k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : 
   have plain : c.wantAtRec c.unit x.sp = none := by
     simpa only [Cx.wantAtRec,finalState,ordinary,instanceEq] using fresh
   apply op.entry
-  intro _
   unfold EntryInput
-  split <;> exact ⟨fun _ => keep,fun recur => False.elim (recur leaf plain)⟩
+  split <;> exact ⟨fun _ => keep,fun _ recur => False.elim (recur leaf plain)⟩
 
 open BodyHistory.Slots in
 /-- Even when the checker sees the same integer twice, a map key
@@ -204,11 +214,10 @@ theorem atomicReturnedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots 
   intro a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
   obtain ⟨kx,px,ky,py⟩ := items (x,y) (by simp [eq])
   constructor
-  · intro _
-    exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur kx px)⟩
-  · intro acc key _ _ _
+  · exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur kx px)⟩
+  · intro acc key _ _
     unfold EntryInput
-    split <;> exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur ky py)⟩
+    split <;> exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur ky py)⟩
 
 /-- A matching guard or initial predicate let can infer its map
 type. Extract the actual entry checks and both surviving writes
@@ -291,9 +300,9 @@ theorem atomicStatementSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   intro j eq _
   cases Nat.succ.inj eq
   apply setChildrenAtVisit here
-  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _ _
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _
   obtain ⟨leaf,fresh⟩ := items x (List.mem_of_getElem? hit)
-  exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur leaf fresh)⟩
+  exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur leaf fresh)⟩
 
 /-- An expected map, even with nested types, leaves all previously
 absent operand destinations absent through the whole visit. -/
@@ -333,12 +342,11 @@ theorem booleanSetEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
     (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
     EntryValue (n+2) c acc key (.mk (.set xs) sp) := by
   apply op.entry
-  intro _
   unfold EntryInput
   split
-  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+  · refine ⟨by intro _ lit; contradiction,fun _ _ _ => ?_⟩
     exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren items
-  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+  · refine ⟨by intro _ lit; contradiction,fun _ _ _ => ?_⟩
     exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren (c := c.deeper) items
 
 /-- A nested map of Boolean pairs needs no recursive translation
@@ -368,15 +376,13 @@ theorem booleanMapEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
     cases kx
     cases ky
     constructor
-    · intro _
-      exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean lhs)⟩
-    · intro prior key _ _ _
+    · exact ⟨by intro _ lit; contradiction, fun _ recur => False.elim (recur .boolean lhs)⟩
+    · intro prior key _ _
       unfold EntryInput
-      split <;> exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean rhs)⟩
+      split <;> exact ⟨by intro _ lit; contradiction, fun _ recur => False.elim (recur .boolean rhs)⟩
   apply op.entry
-  intro _
   unfold EntryInput
-  split <;> exact ⟨by intro _ lit; contradiction,fun _ _ => inner rfl⟩
+  split <;> exact ⟨by intro _ lit; contradiction,fun _ _ _ => inner rfl⟩
 
 /-- Select a set element inside the value of an arbitrary map entry.
 Its post-state comes from the actual element check, even for a reused
@@ -658,10 +664,14 @@ theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
   refine ⟨fun h => False.elim (shallow h),?_⟩
   split
   · exact ⟨fun h => False.elim (shallow h),probe _ _ _ _ _ _ _ _ order,
-      fun _ _ need => False.elim (complete need)⟩
+      fun _ need => False.elim (complete need)⟩
   · intro σ layout _
-    exact ⟨fun need lhs => probeArgument lhs (probe _ _ _ _ _ _ _ σ order layout need lhs),
-      fun need => False.elim (complete need)⟩
+    obtain ⟨keep,_⟩ := order.writes here.toTrace (membershipInsideAtVisit here shallow)
+    obtain ⟨_,read,equal⟩ := (order.probe here.recording).1 keep
+    have numeric : BodyExpr.NumericRead c l.sp σ := by
+      simp only [BodyExpr.NumericRead,read,Bind.bind,Option.bind,equal,layout]
+    exact ⟨fun need lhs => probeArgument lhs (fun _ => numeric)
+      (probe _ _ _ _ _ _ _ σ order layout need lhs),fun need => False.elim (complete need)⟩
 
 /-- A plain tree on each side needs neither operand translation
 as a hypothesis, even when the probe itself is a collection. -/
@@ -1160,7 +1170,7 @@ theorem ordinaryPass {st : Check.St} {g : Graph} {m : String}
     {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
     (rules : Rules (typePolicy u sp) ⟨u,none,sp,none,none⟩) :
     let k := quiet ⟨u,none,sp,none,none⟩
-    RecordingFrame.Entries k st →
+    BodyExpr.Registry.SignatureSupport k st →
     (∀ j f, f ∈ (Pass.items st j).map (·.2.2) → Good (k.home j) f.body) →
     (∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
       home v.job = k.key.unit → Slots.Apart k.key.span (bodySites q.item)) →
@@ -1247,6 +1257,411 @@ theorem keyedGuardExit {g : Graph} {m : String} {st b z : Check.St}
   rw [plain] at bad; contradiction
 
 end ScopeFrame
+
+section ChargedAction
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A direct action covers both possible owners. Even the active
+owner needs no assumption on the sources or mode at scope exit. -/
+theorem chargedActionLookups {g : Graph} {m : String} {st b z u : Check.St}
+    {rs : BodyLimits.RequestRoots st} {w : BodyHistory.History g m st} {i : Nat}
+    {v : Visit} {q : BodyHistory.Block} {pos : Span} {xs : List SStmt} {tail e : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (atPos : w.visits[i]? = some v) (hit : blockAt v = some q)
+    (cost : Cost e.sp (bodySites q.item) 1) (slot : Local q e u)
+    (direct : Slots.generated v.job = false)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z))
+    (name : Option String) (own : name = none ∨ name = some q.key) :
+    let r : Address := ⟨home v.job,name,e.sp,none,none⟩
+    Rules (wantPolicy r) r → wantSlot r b = wantSlot r w.source ∧ wantSlot r st = wantSlot r z := by
+  intro r rules
+  obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot own
+    (by intro gen; rw [direct] at gen; contradiction) action body enter loop
+  exact ⟨wantFrame pre,wantFrame post⟩
+
+end ChargedAction
+
+section GuardSchedule
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The checked membership guard pays for its own site. Even a
+generated guard supplies neither outside interval, nor an assumption
+that the unrelated return is free of coercions. -/
+theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
+    {rs : BodyLimits.RequestRoots c.st} {w : BodyHistory.History g m c.st}
+    {i : Nat} {job : Visit} {q : BodyHistory.Block} {sp stmt pos : Span} {l r tail : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : w.visits[i]? = some job) (hit : blockAt job = some q)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk [.require (.mk (.binary .in_ l r) sp) stmt] tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      [.require (.mk (.binary .in_ l r) sp) stmt] tail).run b = .ok ((),z))
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
+    (shape : DirectResult tail)
+    (rules : ∀ owner, owner = some q.key ∨ owner = none →
+      let a : Address := ⟨home job.job,owner,sp,none,none⟩
+      Rules (wantPolicy a) a)
+    (fallback : Slots.generated job.job = true → FallbackInputs w (home job.job) sp) :
+    c.wantAtRec c.unit sp = none := by
+  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  exact guardPlain (d := checkDepth-6) lhs rhs shape loop
+    (GuardSite.ofVisit p selected atPos hit unit key action body enter loop run
+      (.here run) rules fallback)
+
+end GuardSchedule
+
+section DeclarationEntry
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A declaration lookup in a generated caller uses its ordinary
+home while checking the body, then restores the caller's mode. -/
+theorem generatedDeclaration {u j : Nat} {sp : Span} {s t : Check.St} {sub}
+    {key : String} {α : Type} {f : Check.M α} {x : α}
+    (mode : Active ⟨⟨u,none,sp,none,none⟩,j,some key,true,false⟩ s)
+    (checked : Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) f)
+    (run : (Check.inDeclaration u sub f).run s = .ok (x,t)) :
+    t.within = some key ∧ t.inMono = true ∧ t.cur = j ∧
+      ordinarySlot u sp t = ordinarySlot u sp s := by
+  obtain ⟨out,interval⟩ := Walks.inDeclaration
+    (k := ⟨⟨u,none,sp,none,none⟩,j,some key,true,false⟩) (typePassive u sp) checked run mode
+  exact ⟨congrArg Mode.within out.mode,congrArg Mode.instance_ out.mode,
+    congrArg Mode.cur out.mode,ordinaryFrame interval (fun call allowed => allowed call)⟩
+
+end DeclarationEntry
+
+section GeneratedStamp
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A generated Boolean may share both unit and span with an ordinary
+type and fallback destination. Neither lookup observes its writes. -/
+theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
+    {d : Nat} {x : Bool} {w : Option Check.Ty} {y : Check.V}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,u,some key,true,false⟩ s)
+    (run : (Check.exprAt (d+3) (.mk (.bool x) sp) w).run s = .ok (y,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+      wantSlot ⟨u,none,sp,none,none⟩ t = wantSlot ⟨u,none,sp,none,none⟩ s := by
+  let r : Address := ⟨u,none,sp,none,none⟩
+  let k : Focus := ⟨r,u,some key,true,false⟩
+  have src : Good k (_root_.Surface.Expr.mk (.bool x) sp) := by
+    right
+    intro live
+    have collision : some key = none := live.2
+    contradiction
+  have raw (p : Policy) : Walks p k (Check.exprBodyAt (d+1) (.mk (.bool x) sp) w) := by
+    rw [Check.exprBodyAt.eq_def]
+    exact Walks.pure _
+  have ty := Walks.exprAt (typeValues (r := r) rfl) src (raw _) run start
+  have dest := Walks.exprAt (wantValues r) src (raw _) run start
+  exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
+
+end GeneratedStamp
+
+section AssignmentWrites
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- Even when the try wrapper has the protected span, the Result loop
+only visits its operand. No separation of the wrapper is needed. -/
+theorem propagatingOperand {k : Focus} {x : Ident} {path pat inner loc failure}
+    {s t : Check.St} (start : Active k s)
+    (child : Walks (wantPolicy k.key) k (Check.expr inner none))
+    (run : (Check.resultStmt failure
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) none (.mk (.try_ inner) k.key.span) loc)).run s =
+      .ok ((),t)) :
+    wantSlot k.key t = wantSlot k.key s :=
+  wantFrame (Walks.propagate (wantPassive k.key) child run start).2
+
+/-- The one_of wrapper is at the protected span. Only the actual
+set check can write after the annotation. In particular no expression
+or action-probe premise at the wrapper is available here. -/
+theorem drawWrapper {k : Focus} {x one : Ident} {path pat fn pos arg sp}
+    {d : Nat} {s t : Check.St} {ann : Option TypeExpr} (name : one.text = "one_of")
+    (start : Active k s) (source : Good k ann)
+    (ty : ∀ a, Good k a → Walks (wantPolicy k.key) k (Check.tyAt d a))
+    (value : ∀ w : Option Check.Ty, Walks (wantPolicy k.key) k (Check.exprAt d arg (w.map .set)))
+    (run : (Check.stepStmtAt (d+1) (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
+      (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) k.key.span) sp)).run s =
+      .ok ((),t)) :
+    wantSlot k.key t = wantSlot k.key s := by
+  obtain ⟨_,w,_,_,_,_,read,expr,_,write⟩ := BodyStmt.choiceRun name run
+  have pre := (Walks.annotation source ty read).trans (value w expr)
+  exact wantFrame ((pre.trans (Walks.bindName (wantPassive k.key) _ _ _ write)) start).2
+
+/-- Run both observations from the same recursive goals. There is
+no separate premise for local types, probes, registration or alias misses. -/
+theorem ordinaryFromBodies (st : Check.St)
+    (bounds : ∀ u sp d, d+3 < checkDepth → ∀ j e,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt d e (some .int)))
+    (assign : ∀ u sp j e ty,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt (checkDepth-2) e (some ty)))
+    (expr : ∀ u sp j key d, d ≤ checkDepth → ∀ e w,
+      let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w))
+    (temporal : ∀ u sp j e state,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.temporal e state 0 false none))
+    (fairness : ∀ u sp d, d = checkDepth-1 ∨ d = checkDepth → ∀ j e state,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.fairnessInAt d e state 0)) :
+    BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
+      BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
+  apply ordinaryFrames
+  intro u sp
+  have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
+  exact Rules.ofChecks BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
+    (expr u sp) (temporal u sp) (fairness u sp)
+
+/-- The constant value at the protected ordinary address itself must
+rule out the signature premise, even if its type is disjoint. -/
+theorem assignedSlotExcluded {st : Check.St} {g : Graph} {m key : String}
+    {w : BodyHistory.History g m st} (p : Phases w) {row : Check.ConstDef} {x : SExpr}
+    (found : st.consts.get? key = some row) (assigned : row.value = some x)
+    (real : x.k ≠ .hole) :
+    ¬ BodyExpr.Registry.SignatureSupport (quiet ⟨row.valueUnit,none,x.sp,none,none⟩) st := by
+  intro sig
+  rw [(Pass.intervals p).total.constants] at found
+  have good := AssignmentSources.ofRegistry p sig key row x found assigned
+  exact good.span real ⟨rfl,rfl⟩ rfl
+
+/-- At an instance key the assignment's ordinary recording is harmless.
+No method weight or source separation is required for this route. -/
+theorem keyedConstantPass {st s : Check.St} {g : Graph} {m key : String}
+    {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
+    (inj : BodyLimits.SpanInjective st)
+    (run : Check.defineConsts.run s = .ok ([],p.declared)) :
+    let r : Address := ⟨u,some key,sp,none,none⟩
+    (∀ j name pos, Walks (wantPolicy r) (quiet r j) (Check.constTy name pos)) →
+    (∀ j x ty, Good (quiet r j) x →
+      Walks (wantPolicy r) (quiet r j) (Check.expr x (some ty))) →
+    Active (quiet r) s → wantSlot r p.declared = wantSlot r s := by
+  intro r types expr start
+  have support : AssignmentSources r p.declared :=
+    .ofCharge p inj (fun bad => by contradiction)
+  exact wantFrame (definedConstants (wantPassive r) types expr support run start).2
+
+end AssignmentWrites
+
+section ChoiceWrites
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The domain receives no expectation. Only the outcome receives
+the state type. The draw itself occupies the protected source span. -/
+theorem randomBeforeWrite {k : Focus} {d : Nat} {x : Ident} {set : SExpr}
+    {outcome : _root_.Surface.Block} {ret : Check.Ty} {s t : Check.St}
+    (start : Active k s)
+    (domain : Walks (wantPolicy k.key) k (Check.exprAt d set none))
+    (value : Walks (wantPolicy k.key) k (Check.blockAt (d+1) outcome (some ret)))
+    (run : (Check.stepAt (d+2) (.mk (.random x set outcome) k.key.span) ret).run s =
+      .ok ((),t)) :
+    wantSlot k.key t = wantSlot k.key s := by
+  have input := Walks.valueDomainAt (want := none) (seq := false) domain
+  exact wantFrame (Walks.randomStepAt (wantPassive k.key) input value run start).2
+
+/-- The parent span pays exactly once. Only children of the chosen
+syntax are needed, including the arms that enter step blocks directly. -/
+theorem anyArmsBeforeWrite {u n d : Nat} {sp : Span} {bs : List SBinder}
+    {arms : List SExpr} {ret : Check.Ty} {s t : Check.St}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.any bs (.arms arms)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.stepAt (d+2) (.mk (.any bs (.arms arms)) sp) ret).run s = .ok ((),t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    (Good k bs → Walks (typePolicy u sp) k (Check.bindersAt (d+1) bs false)) →
+    (∀ e, Good k e → Walks (typePolicy u sp) k (Check.stepAt d e ret)) →
+    (∀ b, Good k b → Walks (typePolicy u sp) k (Check.stepBlockAt d b ret)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k binders step block
+  have src := BodyHistory.Slots.children (k := k) room rfl
+  have pair : Good k bs ∧ Good k arms := src
+  have branches : ∀ e ∈ arms, Walks (typePolicy u sp) k (Check.stepBranchAt (d+1) e ret) :=
+    fun e mem => Walks.stepBranchAt (pair.2 e mem) step block
+  have out := Walks.anyStepAt (body := .arms arms) (typePassive u sp)
+    (binders pair.1) branches run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
+/-- The generic binder loop discharges the complete binder premise,
+even when one domain can read a name installed by a previous one. -/
+theorem anyArmsFromDomains {u n d : Nat} {sp : Span} {bs : List SBinder}
+    {arms : List SExpr} {ret : Check.Ty} {s t : Check.St}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.any bs (.arms arms)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.stepAt (d+3) (.mk (.any bs (.arms arms)) sp) ret).run s = .ok ((),t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    let walk := fun {α : Type} (f : Check.M α) => Walks (typePolicy u sp) k f
+    (∀ e, Good k e → walk (Check.exprAt d e none)) →
+    (∀ a, Good k a → walk (Check.tyAt d a)) →
+    (∀ e, Good k e → walk (Check.stepAt (d+1) e ret)) →
+    (∀ b, Good k b → walk (Check.stepBlockAt (d+1) b ret)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k walk expr ty step block
+  exact anyArmsBeforeWrite room start run
+    (fun src => Walks.checkedDomains (typePassive u sp) src expr ty) step block
+
+/-- A pattern and a value may share their span in either recording
+mode. A note can set the clash flag without touching the value. -/
+theorem patternAtValue {u : Nat} {sp : Span} {s t : Check.St} {ty : Check.Ty}
+    {mode : Mode} {owner : Option String}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,mode⟩ s)
+    (run : (Check.notePat sp ty).run s = .ok ((),t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+    wantSlot ⟨u,owner,sp,none,none⟩ t = wantSlot ⟨u,owner,sp,none,none⟩ s := by
+  have read := Walks.notePat (typePassive u sp) sp ty run start
+  have want := Walks.notePat (wantPassive ⟨u,owner,sp,none,none⟩) sp ty run start
+  exact ⟨ordinaryFrame read.2 (fun call allowed => allowed call),wantFrame want.2⟩
+
+/-- A paid conditional can dispatch a final action branch without
+requiring the outer span to be separate from itself. -/
+theorem ifActionAtRoot {u n d : Nat} {sp : Span} {ret : Check.Ty}
+    {c : SExpr} {yes : _root_.Surface.Block} {other : SExpr} {s t : Check.St}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ c yes (some other)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.stepAt (d+1) (.mk (.if_ c yes (some other)) sp) ret).run s = .ok ((),t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    let walk := fun {α : Type} (f : Check.M α) => Walks (typePolicy u sp) k f
+    (∀ e, Good k e → walk (Check.exprAt d e (some .bool))) →
+    (∀ b, Good k b → walk (Check.stepBlockAt d b ret)) →
+    (∀ e, Good k e → walk (Check.stepBranchAt d e ret)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k walk expr block branch
+  have src := BodyHistory.Slots.children (k := k) room rfl
+  have out := Walks.ifStepAt src expr block branch run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
+end ChoiceWrites
+
+section ComprehensionWrites
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The choose predicate receives Bool even when the enclosing expression
+is expected to return Nat. Both value stamps are accounted for. -/
+theorem chooseInterval {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder}
+    {body : _root_.Surface.Block} {s t : Check.St} {v : Check.V}
+    (start : Active k s)
+    (src : Good k (_root_.Surface.Expr.mk (.quant .choose bs body) sp))
+    (expr : ∀ e, Good k e → Walks (wantPolicy k.key) k (Check.exprAt d e none))
+    (ty : ∀ a, Good k a → Walks (wantPolicy k.key) k (Check.tyAt d a))
+    (predicate : Good k body →
+      Walks (wantPolicy k.key) k (Check.blockAt (d+2) body (some .bool)))
+    (run : (Check.exprAt (d+5) (.mk (.quant .choose bs body) sp) (some .nat)).run s = .ok (v,t)) :
+    wantSlot k.key t = wantSlot k.key s := by
+  have parts : Good k bs ∧ Good k body := src.ofMk
+  have binders := Walks.checkedDomains (seq := false) (wantPassive k.key) parts.1 expr ty
+  have check := Walks.quantBody (q := .choose) (sp := sp) (want := some .nat)
+    (wantPassive k.key) binders (predicate parts.2)
+  exact wantFrame (Walks.exprAt (wantValues k.key) src check run start).2
+
+/-- The filter and projection may both record. Only the latter
+inherits an expected element type from the enclosing set. -/
+theorem filteredSetInterval {k : Focus} {d : Nat} {sp : Span} {bs : List SBinder}
+    {project guard : SExpr} {w : Option Check.Ty}
+    (binders : Walks (wantPolicy k.key) k (Check.bindersAt d bs false))
+    (test : Walks (wantPolicy k.key) k (Check.exprAt d guard (some .bool)))
+    (value : Walks (wantPolicy k.key) k (Check.exprAt d project (elementWant w))) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt (d+1)
+      (.mk (.setOf project bs (some guard)) sp) w) := by
+  apply Walks.comprehension false (wantPassive k.key) binders _ value
+  intro f eq
+  cases eq
+  exact test
+
+/-- Only descendants can write during the map body. The singleton
+route consumes the domain hint while the tuple key is checked unhinted. -/
+theorem mapBeforeWrite {u n d : Nat} {sp : Span} {bs : List SBinder}
+    {key value : SExpr} {w : Option Check.Ty} {s t : Check.St} {v : Check.V}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.mapOf key value bs) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.exprBodyAt (d+2) (.mk (.mapOf key value bs) sp) w).run s = .ok (v,t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    let walk := fun {α : Type} (f : Check.M α) => Walks (typePolicy u sp) k f
+    (∀ dom hint, Good k dom → walk (Check.domainWantAt d dom hint)) →
+    (∀ xs, Good k xs → walk (Check.bindersAt d xs false)) →
+    (∀ e hint, Good k e → walk (Check.exprAt d e hint)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k walk domain bindings expr
+  have src := BodyHistory.Slots.children (k := k) room rfl
+  rw [Check.exprBodyAt.eq_def] at run
+  have out := Walks.mapOfAt (sp := sp) (want := w) (typePassive u sp) src
+    domain bindings expr run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
+end ComprehensionWrites
+
+section ConditionalWrites
+open BodyHistory.RecordingFrame BodyHistory.Slots BodyLayout.Conditions
+
+/-- A generated chain may stamp the protected span itself. Its checks
+write to the instance table, preserving both ordinary lookups. -/
+theorem generatedConditional {u : Nat} {sp : Span} {s t : Check.St} {key : String}
+    {first vs last v}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,u,some key,true,false⟩ s)
+    (run : (close #[sp] first vs last).run s = .ok (v,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+      wantSlot ⟨u,none,sp,none,none⟩ t = wantSlot ⟨u,none,sp,none,none⟩ s := by
+  let r : Address := ⟨u,none,sp,none,none⟩
+  let k : Focus := ⟨r,u,some key,true,false⟩
+  have src : Good k #[sp] := by
+    intro _ _ live
+    have collision : some key = none := live.2
+    contradiction
+  have ty := Walks.conditionalClose (typeValues (r := r) rfl) src run start
+  have dest := Walks.conditionalClose (wantValues r) src run start
+  exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
+
+/-- The same nested span really is written in an ordinary Boolean chain.
+Dropping separation from the stamp rule would lose this distinction. -/
+theorem ordinaryConditionalCollision {sp : Span} {s t : Check.St} {v : Check.V}
+    (record : s.record = true) (mono : s.inMono = false) (syn : s.synthetic = false)
+    (run : (close #[sp] none #[some {ty := .bool}, some {ty := .bool}]
+      {ty := .bool}).run s = .ok (v,t)) :
+    ordinarySlot s.cur sp t = some .bool := by
+  unfold close at run
+  obtain ⟨ty,m,join,writes⟩ := BodyHistory.bindRun run
+  change Except.ok (Check.Ty.bool,s) = _ at join
+  cases join
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at writes
+  simp only [record,↓reduceIte] at writes
+  obtain ⟨_,_,stamp,done⟩ := BodyHistory.bindRun writes
+  rw [← Array.forIn_toList] at stamp
+  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,StateT.run_set,pure_bind,mono,syn,Bool.false_or,Bool.false_eq_true,↓reduceIte] at stamp
+  cases stamp
+  cases done
+  simp [ordinarySlot]
+
+/-- Target the outer conditional's own slot. There is room for that
+occurrence once, so only the nested stamps need disjointness. -/
+theorem conditionalBeforeStamp {u n d : Nat} {sp : Span} {w : Option Check.Ty}
+    {c : SExpr} {yes : _root_.Surface.Block} {other : SExpr} {s t : Check.St} {v : Check.V}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ c yes (some other)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (expr : ∀ e hint, Good (quiet ⟨u,none,sp,none,none⟩ u) e →
+      Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) (Check.exprAt d e hint))
+    (block : ∀ b hint, Good (quiet ⟨u,none,sp,none,none⟩ u) b →
+      Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) (Check.blockAt d b hint))
+    (run : (Check.exprBodyAt (d+2) (.mk (.if_ c yes (some other)) sp) w).run s = .ok (v,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  rw [Check.exprBodyAt.eq_def] at run
+  have src := BodyHistory.Slots.children (k := quiet ⟨u,none,sp,none,none⟩ u) room rfl
+  have rules := typeValues (r := ⟨u,none,sp,none,none⟩) rfl
+  have out := Walks.ifExprAt expr block rules src run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
+end ConditionalWrites
+
+open BodyHistory.RecordingFrame in
+/-- After the intrinsic probe, a fixed width skips the expected call.
+An Int check on the other branch needs no protected-site premise. -/
+theorem literalProbeInterval {p : Policy} {k : BodyHistory.Slots.Focus}
+    (e : SExpr) (v : Check.V) : Walks p k (literalType e v) := by
+  intro b x z run
+  rcases literalProbe run with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+  · exact .refl _
+  · exact Walks.expectedInt meet
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1370,7 +1785,7 @@ theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
         BodyStmt.TypeWrite.Survives (endpointCx c key u) b arg) :
     EndpointInput d n Φ Γ base c key := by
   apply w.arithmeticPair state .add (by intro h; contradiction) plain
-  intro b e want v out position run _
+  intro side b e want v out position run _
   cases position with
   | lhs order | sibling order _ => exact False.elim (productBeforeLiteral order)
   | rhs _ _ =>
@@ -1439,8 +1854,8 @@ theorem threeDifferences {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
     (one : PlainEndpoint (endpointCx c key u) x)
     (two : PlainEndpoint (endpointCx c key u) y)
     (three : PlainEndpoint (endpointCx c key u) z)
-    (writes : ∀ {s e want v a}, BodyExpr.PairPosition (w.depth-6)
-      { w.before with body := Check.freshBody (.const false) } x y s e want →
+    (writes : ∀ {side s e want v a}, BodyExpr.PairPosition (w.depth-6)
+      { w.before with body := Check.freshBody (.const false) } x y side s e want →
       (Check.exprAt (w.depth-6) e want).run s = .ok (v,a) →
       BodyStmt.TypeWrite.Survives (endpointCx c key u) a e.sp)
     (last : ∀ p m q t, DifferenceRun (w.depth-5)
@@ -2332,6 +2747,206 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified action draw shadowing and coercions"
 
 #eval show IO Unit from do
+  let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
+  let name : Ident := ⟨"x",4,5⟩
+  let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
+  let read := fun (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+  let domain := read ⟨6,7⟩
+  let arm := read ⟨9,10⟩
+  let block := _root_.Surface.Block.mk [] (read ⟨13,14⟩) ⟨12,15⟩
+  let binder : SBinder := .mk (.mk (.path ⟨[name],name.span⟩) name.span) (.in_ domain) ⟨4,7⟩
+  let site : Span := ⟨0,16⟩
+  let run := fun (kind : _root_.Surface.ExprKind) =>
+    IO.ofExcept (((Check.stepAt 24 (.mk kind site) .nat).run start).mapError (·.msg))
+  let (_,draw) ← run (.random name domain block)
+  let (_,arms) ← run (.any [binder] (.arms [arm,.mk (.block block) ⟨12,15⟩]))
+  let (_,single) ← run (.any [binder] (.block block))
+  for last in [draw,arms,single] do
+    unless last.tyAt.get? (0,6,7) == some (.set .int) &&
+        last.tyAt.get? (0,13,14) == some .int && last.wantAt.get? (0,13,14) == some .nat &&
+        last.tyAt.get? (0,0,16) == none && last.wantAt.get? (0,0,16) == none &&
+        (BodyBindings.visible last "x").map Prod.fst == some (.set .int) do
+      throw (IO.userError "the choice must narrow the bound x inside its scope and restore the outer set")
+  unless arms.wantAt.get? (0,9,10) == some .nat && single.wantAt.get? (0,9,10) == none do
+    throw (IO.userError "both any arms must retain their own coercions")
+  let (_,hit) ← run (.any [binder] (.arms [read site]))
+  unless hit.wantAt.get? (0,0,16) == some .nat do
+    throw (IO.userError "a same-span any arm must reach the protected destination")
+  IO.println "Verified any and random recording intervals"
+
+#eval show IO Unit from do
+  let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" .int).run base).mapError (·.msg))
+  let read := fun (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+  let test : SExpr := .mk (.bool true) ⟨1,2⟩
+  let first := _root_.Surface.Block.mk [] (read ⟨4,5⟩) ⟨3,6⟩
+  let second := _root_.Surface.Block.mk [] (read ⟨10,11⟩) ⟨9,12⟩
+  let on : _root_.Surface.Arm := .mk (.mk (.bool true) ⟨17,18⟩) (read ⟨19,20⟩) ⟨17,20⟩
+  let off : _root_.Surface.Arm := .mk (.mk (.bool false) ⟨21,22⟩) (read ⟨23,24⟩) ⟨21,24⟩
+  let tail := fun arms => _root_.Surface.Expr.mk (.match_ (.mk (.bool false) ⟨15,16⟩) arms) ⟨13,25⟩
+  let action := fun other => _root_.Surface.Expr.mk (.if_ test first
+    (some (.mk (.if_ (.mk (.bool false) ⟨7,8⟩) second other) ⟨6,26⟩))) ⟨0,27⟩
+  let run := fun other => (Check.stepAt 24 (action other) .nat).run start
+  let (_,last) ← IO.ofExcept ((run (some (tail [on,off]))).mapError (·.msg))
+  for i in [4,10,19,23] do
+    unless last.tyAt.get? (0,i,i+1) == some .int && last.wantAt.get? (0,i,i+1) == some .nat do
+      throw (IO.userError "every conditional and match arm must retain its own narrowing")
+  for span in [(0,0,27),(0,6,26),(0,13,25)] do
+    unless last.tyAt.get? span == none && last.wantAt.get? span == none do
+      throw (IO.userError "an action branch must not stamp its wrapper")
+  if (run none).isOk || (run (some (tail [on]))).isOk then
+    throw (IO.userError "incomplete action branches cannot form a committed interval")
+  IO.println "Verified conditional and match action recordings"
+
+#eval show IO Unit from do
+  let base := { ctx.st with
+    units := #[default], record := true, cur := 0, within := some "caller", stepped := ∅
+    callables := ctx.st.callables.insert "go" (.action [.nat] .bool) }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" .int).run base).mapError (·.msg))
+  let read : SExpr := .mk (.path ⟨[⟨"x",31,32⟩],⟨31,32⟩⟩) ⟨31,32⟩
+  let call : SExpr := .mk (.call (.mk (.path ⟨[⟨"go",1,3⟩],⟨1,3⟩⟩) ⟨1,3⟩)
+    [.mk none read]) ⟨1,33⟩
+  let table : SExpr := .mk (.map [(.mk (.int 2) ⟨2,3⟩,.mk (.bool true) ⟨8,12⟩)]) ⟨1,13⟩
+  let method : SExpr := .mk (.method table ⟨"contains_key",14,26⟩ [.mk none read]) ⟨1,33⟩
+  let run := fun e => IO.ofExcept (((Check.stepAt 32 e .bool).run start).mapError (·.msg))
+  let (_,hit) ← run call
+  unless hit.stepped.get? "caller" == some ["go"] && hit.tyAt.get? (0,1,33) == none &&
+      hit.wantAt.get? (0,31,32) == some .nat do
+    throw (IO.userError "an action call must narrow its argument without stamping the call")
+  let .ok (none,mid) := (Check.actionCallAt 31 method).run start
+    | throw (IO.userError "a builtin method should miss the action probe")
+  let (_,miss) ← run method
+  unless (mid.tyAt.get? (0,1,13)).isSome && mid.tyAt.get? (0,1,33) == none &&
+      miss.tyAt.get? (0,1,13) == mid.tyAt.get? (0,1,13) &&
+      miss.tyAt.get? (0,1,33) == some .bool && miss.stepped.get? "caller" == none do
+    throw (IO.userError "a missed probe must record the receiver before the value fallback")
+  IO.println "Verified action call and value fallback recordings"
+
+#eval show IO Unit from do
+  let key := "Box<Int>::put"
+  let base := { ctx.st with
+    units := #[default], cur := 0, record := true, within := some "caller"
+    genericStructs := .ofList [("Box",(⟨⟨"Box",60,63⟩,[⟨"T",64,65⟩],[],[],⟨60,68⟩⟩,0))] }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" .int).run base).mapError (·.msg))
+  let arg : SExpr := .mk (.path ⟨[⟨"x",17,18⟩],⟨17,18⟩⟩) ⟨17,18⟩
+  let int := TypeExpr.mk (.path ⟨[⟨"Int",5,8⟩],⟨5,8⟩⟩ []) ⟨5,8⟩
+  let callee : SExpr := .mk (.genericPath ⟨[⟨"Box",0,3⟩],⟨0,3⟩⟩ [int] (some ⟨"put",12,15⟩)) ⟨0,15⟩
+  let probe := Check.actionCallAt 24 (.mk (.call callee [.mk none arg]) ⟨0,19⟩)
+  let .ok (none,miss) := probe.run start
+    | throw (IO.userError "a missing generic action must return none")
+  unless miss.monoDone.contains start.types.size && miss.tyAt.get? (0,17,18) == none &&
+      miss.resAt.get? (0,0,3) == none do
+    throw (IO.userError "a missed action must retain the instance and skip arguments and resolution")
+  let .ok (some call,hit) := probe.run { miss with
+      callables := miss.callables.insert key (.action [.nat] .bool) }
+    | throw (IO.userError "expected a cached instance action")
+  unless call.key == key && hit.types.size == miss.types.size &&
+      hit.wantAt.get? (0,17,18) == some .nat && hit.resAt.get? (0,0,3) == some (.fn key) &&
+      hit.tyAt.get? (0,0,19) == none do
+    throw (IO.userError "a hit must narrow the argument and resolve the base path only")
+  IO.println "Verified generic action probe miss and cached hit"
+
+#eval show IO Unit from do
+  let pat := TypeExpr.mk (.path ⟨[⟨"T",7,8⟩],⟨7,8⟩⟩ []) ⟨7,8⟩
+  let imp : ImplItem := ⟨[⟨"T",0,1⟩],[],none,[],⟨"Box",3,6⟩,[pat],[],⟨0,11⟩⟩
+  let st := { ctx.st with
+    units := #[default,default], cur := 1, inMono := true, within := some "caller"
+    types := #[⟨"Box<Int>",.struct []⟩], typeUnits := #[0], monoDone := []
+    monoOrigin := .ofList [(0,("Box",[.int]))], genericImpls := .ofList [("Box",[(0,imp)])] }
+  if ((Check.ensureMonoAt 1 0).run st).isOk then
+    throw (IO.userError "depth one cannot match the type parameter")
+  let .ok ((),after) := (Check.ensureMonoAt 2 0).run st
+    | throw (IO.userError "an empty implementation can finish at depth two")
+  unless after.monoDone == [0] && after.cur == 1 && after.inMono &&
+      after.within == some "caller" && after.pending.isEmpty do
+    throw (IO.userError "an empty implementation must return to the generated caller without jobs")
+  IO.println "Verified shallow generic registration"
+
+#eval show IO Unit from do
+  let start := { ctx.st with
+    units := #[default], cur := 0, record := true
+    callables := ctx.st.callables.insert "go" (.action [.int] .int) }
+  let op : SExpr := .mk (.path ⟨[⟨"weakly_fair",0,11⟩],⟨0,11⟩⟩) ⟨0,11⟩
+  let action : SExpr := .mk (.path ⟨[⟨"go",12,14⟩],⟨12,14⟩⟩) ⟨12,14⟩
+  let e : SExpr := .mk (.call op [.mk none action]) ⟨0,15⟩
+  let .ok ((),direct) := (Check.fairnessInAt 1 e .int 0).run start
+    | throw (IO.userError "one level must suffice for a direct fairness entry")
+  if ((Check.fairAt 1 e .int 0).run start).isOk then
+    throw (IO.userError "the formula must consume a level before checking the entry")
+  let .ok (.fair,wrapped) := (Check.fairAt 2 e .int 0).run start
+    | throw (IO.userError "two levels must suffice for a fairness formula")
+  for out in [direct,wrapped] do
+    unless out.resAt.get? (0,12,14) == some (.fn "go") && out.tyAt.get? (0,0,15) == none &&
+        out.wantAt.get? (0,0,15) == none do
+      throw (IO.userError "fairness must resolve its action without a value stamp")
+  IO.println "Verified direct and wrapped fairness entry depths"
+
+#eval show IO Unit from do
+  let site : Span := ⟨1,9⟩
+  let base := { ctx.st with
+    units := #[default], record := true, cur := 0, patTy := ∅
+    tyAt := ctx.st.tyAt.insert (0,1,9) .int, wantAt := ctx.st.wantAt.insert (0,1,9) .nat }
+  let ty := Check.Ty.tuple [.option .int,.bool]
+  let (_,start) ← IO.ofExcept (((Check.bind "xs" (.set ty)).run base).mapError (·.msg))
+  let name : _root_.Surface.Pattern := .mk (.path ⟨[⟨"None",2,6⟩],⟨2,6⟩⟩) ⟨2,6⟩
+  let pair : _root_.Surface.Pattern := .mk (.tuple [name,.mk .wild ⟨7,8⟩]) site
+  let input : SExpr := .mk (.path ⟨[⟨"xs",13,15⟩],⟨13,15⟩⟩) ⟨13,15⟩
+  let binder : SBinder := .mk pair (.in_ input) ⟨1,15⟩
+  let (_,bound) ← IO.ofExcept (((Check.bindersAt 16 [binder] false).run start).mapError (·.msg))
+  let (_,tested) ← IO.ofExcept (((Check.patternAt 16 pair ty none).run start).mapError (·.msg))
+  unless (BodyBindings.visible bound "None").map Prod.fst == some (.option .int) &&
+      (BodyBindings.visible tested "None").isNone && bound.patTy.get? (0,1,9) == some ty &&
+      bound.tyAt.get? (0,1,9) == some .int && bound.wantAt.get? (0,1,9) == some .nat do
+    throw (IO.userError "the tuple binder must bind None, preserve the value, and differ from a guard")
+  IO.println "Verified tuple binder and constructor guard recordings"
+
+#eval show IO Unit from do
+  let boolTy := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"Bool",34,38⟩],⟨34,38⟩⟩ []) ⟨34,38⟩
+  let alias := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"Option",27,33⟩],⟨27,33⟩⟩ [boolTy]) ⟨27,39⟩
+  let base := { ctx.st with
+    units := #[default,default], record := true, cur := 0, within := some "job", inMono := true
+    names := ctx.st.names.insert "Opt" (.alias alias 1), aliasTys := ∅
+    wantAt := ctx.st.wantAt.insert (0,1,10) .nat }
+  let path : _root_.Surface.Path := ⟨[⟨"Opt",1,4⟩,⟨"None",6,10⟩],⟨1,10⟩⟩
+  let (_,last) ← IO.ofExcept (((Check.patternAt 32 (.mk (.path path) path.span)
+    (.option .bool) none).run base).mapError (·.msg))
+  unless last.aliasTys.get? "Opt" == some (.option .bool) && last.cur == 0 &&
+      last.within == some "job" && last.inMono && last.wantAt.get? (0,1,10) == some .nat &&
+      (BodyBindings.visible last "None").isNone do
+    throw (IO.userError "the qualified guard must resolve the alias and restore the caller")
+  IO.println "Verified qualified guard alias recordings"
+
+#eval show IO Unit from do
+  let base := { ctx.st with units := #[default], record := true, cur := 0, patTy := ∅, resAt := ∅ }
+  let (_,start) ← IO.ofExcept (((Check.bind "x" (.set .int)).run base).mapError (·.msg))
+  let read := fun (name : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨name,s⟩],s⟩) s
+  let binder := fun (name : String) (pos dom : Span) =>
+    _root_.Surface.Binder.mk (.mk (.path ⟨[⟨name,pos⟩],pos⟩) pos)
+      (.in_ (read "x" dom)) ⟨pos.lo,dom.hi⟩
+  let first := binder "i" ⟨16,17⟩ ⟨19,20⟩
+  let second := binder "j" ⟨22,23⟩ ⟨25,26⟩
+  let i := read "i" ⟨2,3⟩
+  let pair : SExpr := .mk (.tuple [i,read "j" ⟨4,5⟩]) ⟨1,6⟩
+  let value := read "i" ⟨9,10⟩
+  let run := fun (kind : _root_.Surface.ExprKind) (want : Check.Ty) =>
+    IO.ofExcept (((Check.exprAt 32 (.mk kind ⟨0,27⟩) (some want)).run start).mapError (·.msg))
+  let (_,single) ← run (.mapOf i value [first]) (.map .int .nat)
+  let (_,both) ← run (.mapOf pair value [first,second]) (.map (.tuple [.int,.int]) .nat)
+  let cond : SExpr := .mk (.bool true) ⟨24,26⟩
+  let (_,filtered) ← run (.setOf value [first] (some cond)) (.set .nat)
+  let (_,ordered) ← run (.seqOf value [first] (some cond)) (.seq .nat)
+  for last in [single,both,filtered,ordered] do
+    unless last.tyAt.get? (0,9,10) == some .int && last.wantAt.get? (0,9,10) == some .nat &&
+        last.tyAt.get? (0,19,20) == some (.set .int) &&
+        (BodyBindings.visible last "i").isNone && (BodyBindings.visible last "j").isNone do
+      throw (IO.userError "the scoped projection must narrow i and restore both names")
+  unless single.tyAt.get? (0,2,3) == none && both.tyAt.get? (0,2,3) == some .int &&
+      both.tyAt.get? (0,1,6) == some (.tuple [.int,.int]) &&
+      filtered.tyAt.get? (0,24,26) == some .bool && ordered.tyAt.get? (0,24,26) == some .bool do
+    throw (IO.userError "only tuple maps check the key, and both filters must be recorded")
+  IO.println "Verified scoped comprehension recordings"
+
+#eval show IO Unit from do
   let b := { ctx.st with units := #[default], cur := 0, record := true }
   let test := fun (n : Int) => _root_.Surface.Stmt.requireLet (.mk (.int n) ⟨1,4⟩)
     (.mk (.bitVec "255u8") ⟨6,11⟩) ⟨0,12⟩
@@ -2388,6 +3003,14 @@ guarded branch. The duplicate must take it. -/
     | throw (IO.userError "the fixed-width override must pay for the element")
   let .error _ := trAt 3 .empty Γ ctx (.set byte) (.mk (.set []) ⟨54,57⟩)
     | throw (IO.userError "the empty set still needs ordinary translation")
+  let c := { ctx with st.tyAt := ctx.st.tyAt.insert (0,55,56) (.bv true 8) }
+  for (i,expected) in [(127,true),(128,false),(-128,true),(-129,false)] do
+    let e : SExpr := if i < 0 then .mk (.unary .neg (.mk (.int (-i)) ⟨56,57⟩)) ⟨55,56⟩
+                     else .mk (.int i) ⟨55,56⟩
+    let set : SExpr := .mk (.set [e]) ⟨54,57⟩
+    unless (BodyLimits.immediateCheck c e).isOk == expected &&
+        (trAt 3 .empty Γ c (.set byte) set).isOk == expected do
+      throw (IO.userError s!"signed byte set lost its width check at {i}")
   IO.println "Verified literal argument allowances"
 
 #eval show IO Unit from do
@@ -2774,6 +3397,61 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.annotation, ``BodyHistory.RecordingFrame.Walks.binding,
+    ``BodyHistory.RecordingFrame.Walks.addStep, ``BodyHistory.RecordingFrame.Walks.stepStmtAt,
+    ``drawWrapper,
+    ``BodyHistory.RecordingFrame.Walks.valueDomainAt, ``BodyHistory.RecordingFrame.Walks.randomStepAt,
+    ``BodyHistory.RecordingFrame.Walks.stepBranchAt, ``BodyHistory.RecordingFrame.Walks.anyStepAt,
+    ``randomBeforeWrite, ``anyArmsBeforeWrite,
+    ``BodyHistory.RecordingFrame.Walks.notePat, ``BodyHistory.RecordingFrame.Walks.domainWantAt,
+    ``BodyHistory.RecordingFrame.Walks.bindersAt, ``BodyHistory.RecordingFrame.Walks.namesAt,
+    ``BodyHistory.RecordingFrame.Walks.binderDomains, ``anyArmsFromDomains, ``patternAtValue,
+    ``BodyHistory.RecordingFrame.Walks.query, ``BodyHistory.RecordingFrame.Walks.structFields,
+    ``BodyHistory.RecordingFrame.Walks.structPattern, ``BodyHistory.RecordingFrame.Walks.letPatternAt,
+    ``BodyHistory.RecordingFrame.Walks.checkedDomains,
+    ``BodyHistory.RecordingFrame.Walks.extend, ``BodyHistory.RecordingFrame.Walks.fromEmpty,
+    ``BodyHistory.RecordingFrame.Walks.resolveCtorAt, ``BodyHistory.RecordingFrame.Walks.patternAt,
+    ``BodyHistory.RecordingFrame.Walks.guardPattern, ``BodyHistory.RecordingFrame.Blocks.ofChildren,
+    ``BodyHistory.RecordingFrame.Walks.quantBody, ``BodyHistory.RecordingFrame.Walks.comprehension,
+    ``chooseInterval, ``filteredSetInterval,
+    ``BodyHistory.RecordingFrame.Walks.mapOfAt, ``mapBeforeWrite,
+    ``BodyHistory.RecordingFrame.Walks.ifStepAt, ``BodyHistory.RecordingFrame.Walks.matchStepAt,
+    ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
+    ``BodyHistory.RecordingFrame.Walks.expectTy, ``BodyHistory.RecordingFrame.Walks.actionReturn,
+    ``BodyHistory.RecordingFrame.Walks.stepAt,
+    ``BodyHistory.RecordingFrame.Walks.focusType, ``BodyHistory.RecordingFrame.BlockCalls.ofExpressions,
+    ``BodyHistory.RecordingFrame.Walks.ensureMonoAt, ``BodyHistory.RecordingFrame.BlockCalls.ofChildren,
+    ``BodyHistory.RecordingFrame.Walks.callArgsAt, ``BodyHistory.RecordingFrame.Walks.actionCallAt,
+    ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
+    ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
+    ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
+    ``BodyHistory.RecordingFrame.Blocks.ofStatements, ``propagatingOperand,
+    ``BodyHistory.RecordingFrame.BlockCalls.binding, ``BodyHistory.RecordingFrame.BlockCalls.value,
+    ``BodyHistory.RecordingFrame.BlockCalls.statement, ``BodyHistory.RecordingFrame.BlockCalls.domain,
+    ``BodyHistory.RecordingFrame.BlockCalls.binders, ``BodyHistory.RecordingFrame.Blocks.ofCalls,
+    ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
+    ``BodyHistory.RecordingFrame.Walks.rangeInput, ``BodyHistory.RecordingFrame.Walks.fairAt,
+    ``BodyHistory.RecordingFrame.Rules.ofChecks,
+    ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
+    ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
+    ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,
+    ``BodyHistory.RecordingFrame.definedConstants, ``wantPassive, ``assignedSlotExcluded,
+    ``keyedConstantPass,
+    ``BodyHistory.RecordingFrame.Walks.needsContext, ``BodyHistory.RecordingFrame.Walks.ifExprAt,
+    ``conditionalBeforeStamp,
+    ``BodyHistory.RecordingFrame.conditionalSources, ``BodyHistory.RecordingFrame.Walks.conditionalClose,
+    ``generatedConditional, ``ordinaryConditionalCollision,
+    ``BodyHistory.RecordingFrame.Walks.expectedInt, ``literalProbeInterval,
+    ``BodyHistory.RecordingFrame.typeValues, ``BodyHistory.RecordingFrame.Walks.exprInnerAt,
+    ``BodyHistory.RecordingFrame.Walks.exprAt, ``wantValues, ``generatedBool,
+    ``BodyHistory.RecordingFrame.Walks.attempt, ``BodyHistory.RecordingFrame.Walks.withBody,
+    ``BodyHistory.RecordingFrame.Walks.withSubst, ``BodyHistory.RecordingFrame.Walks.withSelfTy,
+    ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
+    ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
+    ``GuardSite.ofVisit, ``scheduledGuardPlain,
+    ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
+    ``chargedActionLookups,
+    ``scannedFits, ``LiteralOperand.atCaller,
     ``BodyHistory.RecordingFrame.Walks.inUnit, ``BodyHistory.RecordingFrame.Walks.enter,
     ``BodyHistory.RecordingFrame.Walks.leave, ``BodyHistory.RecordingFrame.Walks.scope,
     ``BodyHistory.RecordingFrame.Rules.action, ``keyedGuardExit,
@@ -2787,7 +3465,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.start, ``BodyHistory.RecordingFrame.selectedEntries,
     ``BodyHistory.RecordingFrame.Walks.bind, ``BodyHistory.RecordingFrame.Rules.gaps,
     ``BodyHistory.RecordingFrame.Rules.ordinary, ``BodyHistory.RecordingFrame.Rules.selected,
-    ``ordinaryPass, ``resolvedWithoutBodies,
+    ``ordinaryPass, ``resolvedWithoutBodies, ``BodyHistory.RecordingFrame.Entries.ofRegistry,
+    ``ordinaryTypeFrame, ``ordinaryWantFrame,
     ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
     ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
     ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,

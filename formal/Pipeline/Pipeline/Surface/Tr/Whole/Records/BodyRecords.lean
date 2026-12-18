@@ -218,15 +218,15 @@ theorem intPattern {input : Open Φ .int} {x : Tm Φ Γ .int}
     rfl
 
 theorem fixedPattern {s w} {input : Open Φ (.bv s w)} {x : Tm Φ Γ (.bv s w)}
-    (read : input Γ = .ok x) (i : Int) :
+    (read : input Γ = .ok x) (i : Int) (fits : inBvBounds s w i = true) :
     Matched Γ cx (k+1) (.mk (.int i) sp) t input := by
   let test : Open Φ .bool := fun Δ => do
-    return Tm.eq (← (← input Δ).at? (.bv s w) "a fixed-width integer") (Tm.bvLit s w i)
+    return Tm.eq (← (← input Δ).at? (.bv s w) "a fixed-width integer") (← checkedBvLit s w i)
   refine ⟨⟨test,false,[],cx⟩,?_,True.intro,Tm.eq x (Tm.bvLit s w i),?_⟩
   · rw [matchPat]; rfl
   · change test Γ = _
     unfold test
-    simp only [read,Bind.bind,Except.bind,Tm.at?,dite_eq_left rfl,pure,Except.pure] <;> rfl
+    simp only [read,checkedBvLit,fits,↓reduceIte,Bind.bind,Except.bind,Tm.at?,dite_eq_left rfl,pure,Except.pure] <;> rfl
 
 theorem noFields {ts : List Ty} {input : Open Φ (Front.tupTy ts)} (r : PRes Φ) :
     subPats .testing (k+1) cx ts input [] r = .ok r := by

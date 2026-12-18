@@ -30,7 +30,7 @@ theorem children {d} (room : Room e.sp (BodyLimits.Occurrence.visit d (.expr e))
   | zero => contradiction
   | succ n =>
     refine Inside.kind (n := n) (fun _ => ⟨_,_,h,?_⟩)
-    simpa [same,List.count_cons] using l
+    simpa [same,role,pin,ByRole.pin,List.count_cons] using l
 
 theorem probe {n : Nat} {a : Expr} (_a : Good k a.k) :
     Safe k (Check.actionCallAt n a) := by

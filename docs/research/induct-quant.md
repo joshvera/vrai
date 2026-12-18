@@ -1,5 +1,218 @@
 # Quantifiers and sets, #440
 
+## Checkpoints 105 to 109, action probes and model lowering
+
+[Probes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingProbes.lean)
+follows the receiver, path and generic action routes. A missed generic
+lookup can retain a new instance while skipping the value arguments.
+The controls check that a later hit narrows the argument and records
+the action at the base path. At depth two, registering an empty impl
+can succeed even though there is no fuel to declare a method.
+
+[Recording setup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSetup.lean)
+derives the local annotation and action-probe intervals from the
+job's expression checks. A written range stays in the caller's mode.
+An alias target or a specialized field uses its declaration unit.
+`Rules.ofChecks` uses `Ordinary.modelLowering` with the same bound
+checks as type registration. A direct fairness entry starts at
+`checkDepth`. A fairness formula spends a step before the same
+entry check. The [gate](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks that difference on a resolved action and exercises both frame
+projections without a premise for `lowerModel false`.
+
+The remaining inputs to `ordinaryFromBodies` are `bounds`, `assign`,
+`expr`, `temporal` and `fairness`. These are recursive checker
+obligations. The three registry premises of `OrdinaryFrame` are
+unchanged. `GuardSite.ofVisit` still needs the corresponding rules
+for the instance and fallback, `InsideValue` and generated
+`FallbackInputs`. Translation still needs `ValueInputsAt.inner`,
+nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, picks,
+frame preservation, general child translations and the final
+`checkedSound` composition. The focused audits cover 551 reports
+and four integration reports.
+
+## Checkpoints 99 to 104, action dispatch and nested snapshots
+
+[Steps](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSteps.lean)
+follows chained conditionals and scoped match arms. The step rule
+keeps the receiver check even on a missed action probe. The
+[block induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingActions.lean)
+reuses these intervals at each smaller action depth.
+[Let patterns](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPatterns.lean)
+bind tuple names directly. [Guard patterns](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingGuards.lean)
+can instead follow a qualified constructor through an alias at its
+declaration unit. Neither pattern check remains a parent premise.
+
+For the shared `InsideValue.later` field, map keys advance through
+the value check before the remaining pairs. A reused set pivot
+precedes the entire element loop. Membership follows checker order,
+including the width check after a literal and the domain-first path.
+`SuffixWrite.next` passes the actual focus and depth to the statement
+separation rule. The focused audits cover 542 reports and four
+integration reports against induct-expr at `56751369`.
+
+The remaining checker inputs to `ordinaryFromBodies` are `bound`,
+`assign`, `BlockCalls.expr`, `BlockCalls.ty`, `BlockCalls.probe` and
+`model` for `lowerModel false`. `GuardSite.ofVisit` still needs
+`Rules`, `InsideValue` and generated `FallbackInputs`. The translation
+obligations remain `ValueInputsAt.inner`, nested `TypeWrite.Survives`,
+`NeedsChildren`, `DomainIH`, picks, frame preservation, general
+child translations and the final `checkedSound` composition.
+
+## Checkpoints 92 to 98, action and comprehension intervals
+
+[Blocks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingBlocks.lean)
+and [Statements](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingStatements.lean)
+compose the statement loop with the actual tail check. The action
+probe can return no call after recording a receiver. Its interval
+precedes the ordinary binding check on that route.
+
+[Choices](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingChoices.lean)
+checks the random domain before introducing the name. Both forms of
+`any` use the [binder loop](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingDomains.lean)
+in the action scope. A pattern note can affect the clash flag without
+changing either observed expression table. The controls narrow an
+integer in two arms, read the outer set again after scope exit and
+show a conflicting write when an arm uses the protected span.
+
+[Comprehensions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingComprehensions.lean)
+tracks the Boolean predicate of `choose`, optional filters and the
+container-specific projection hint. A singleton map passes its key
+hint to the domain. A tuple map checks the key inside the binder
+scope, exits it and installs the projections for the value. The
+[gate controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+distinguish these recordings and check that the local names disappear.
+
+`Rules.ofBodies` now derives callable registration from the type
+traversal. Four inputs remain for the ordinary frame, namely `bound`,
+`assign`, `blocks` and `model`. The block proof still needs the
+recursive expression, pattern, action-call and step intervals.
+`GuardSite.ofVisit` still requires checker rules, `InsideValue` and
+generated `FallbackInputs`. Translation still needs `ValueInputsAt.inner`,
+nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, pick and frame
+obligations and the final `checkedSound` composition. The focused
+audits cover 518 reports and four integration reports.
+
+## Checkpoints 87 to 91, nested conditionals and declaration passes
+
+[BodyRecordingIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIf.lean)
+derives separation of the nested stamps from the children of one
+conditional. The outer stamp belongs to the enclosing value check.
+The proof follows the inference pass, row checks and peeled final
+branch, including the case where a generated stamp shares the
+protected ordinary address.
+
+[BodyRecordingPass](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPass.lean)
+uses the expression registry's assignment evidence for an ordinary
+address. Checking only the constant's declared type would miss a write
+at its initializer. The charged route gets the same fact from the
+occurrence budget. [BodyRecordingConstants](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingConstants.lean)
+consumes that evidence at the scheduled value check in the supplying
+unit. The controls exclude an ordinary assignment at its own address
+and allow the keyed observation at the same span.
+
+[Rules.ofBodies](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSetup.lean)
+uses the expression lane's traversal of types and generic instances.
+It accounts for initial declarations, derived fields, specs, constants
+and named owners. The paired observer yields both `OrdinaryFrame`
+projections using only signature, registered-body and direct-write
+support for the history. [ordinaryFromBodies](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exercises that result with five checker inputs still explicit. The
+focused audits cover 486 local and four integration reports.
+
+Open inputs are the bounded integer and assigned expression bodies,
+`register`, `blocks` and the body of `lowerModel false`. Thus
+`GuardSite.ofVisit` still needs checker rules, an `InsideValue`
+witness for its child and `FallbackInputs` on the generated route.
+Other remaining obligations include `ValueInputsAt.inner`, nested
+`TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, pick and frame
+obligations and final `checkedSound` composition.
+
+## Checkpoint 86, indexed pairs and expression uses
+
+With the expression rules at `74c10b29`, `PairInputs` and both arithmetic
+controls quantify the checked side of `PairPosition`. `ValueInputsAt.meet`
+passes the actual destination equality and produces `MeetInputs`.
+Conditional, match and row cases use the expression lane's rules.
+The scope extension takes inputs only for a visited `NestedScopes` path.
+
+A full trace still reaches the collection proofs. A sibling or probe
+can finish at the intrinsic stamp, without the expected-value check.
+`ValueInputsAt.inner` keeps translation explicit for pending syntax at
+those uses when there is no full trace. Both arithmetic controls and
+the integration audit pass on the merged sources.
+
+## Checkpoints 81 to 85, expression recordings and nested scopes
+
+[Walks.inDeclaration](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)
+checks a declaration in its home unit and restores the caller's
+recording mode. A failed branch contributes no writes to the interval.
+[BodyRecordingNodes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingNodes.lean)
+handles the intrinsic stamp alone and the stamp followed by an expected
+check. The latter uses the actual intermediate mode. A generated Boolean
+can occupy the same unit and span as an ordinary type and destination
+without changing either lookup. The separate Int probe in literal-set
+membership preserves the state outright.
+
+[visitScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+transports receiver separation, tuple aliases and fresh temporaries
+through increased temporary depth, named bindings, ordered patterns
+and flat payloads. Against the extended expression paths the old proof
+left eight cases open, including the held field of a computed spread.
+[visitPosition](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+retains the statement witness once for both the parent and its children.
+Flattened prefixes without a value check cannot use the statement rule.
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+cover 466 local results, with four further integration reports.
+
+The intrinsic body still needs the mutual checker induction. Open
+rules are `initial`, `register`, `derived`, `define`, `named`, `blocks` and
+`lower`. The ordinary frame and `GuardSite.ofVisit` depend on them.
+The generated fallback needs the registry inputs, and nested guard
+children need their own `InsideValue` witnesses. The remaining quantifier
+inputs include nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`,
+pick and frame obligations and the final `checkedSound` composition.
+
+## Checkpoints 79 and 80, guard intervals
+
+[BodyRecordingScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)
+recovers the active scope exit from the charged occurrence's local
+type write. The projection retains method signatures and registered
+formula bodies. `Rules.charged` covers both observations for an ordinary
+job and the instance observation for a queued job. `Rules.fallback`
+splits the actual queue around a generated action, using ordinary
+signature, registration and direct-write support. The generated body
+can share the protected span.
+
+[GuardSite.ofVisit](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+derives both outside intervals and return separation from an
+`InsideValue` witness in the single guard. The
+[scheduledGuardPlain control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the guard's own check as that witness and allows a coercing return.
+The audits cover 453 local and four integration results.
+
+The shared checker induction is open for `Rules.initial`, `register`,
+`derived`, `define`, `named`, `blocks` and `lower`. The ordinary type
+frame and guard proof still take these rules. The generated fallback
+takes the three registry inputs. Applying the result throughout a
+literal tree also requires the corresponding checked child occurrences.
+
+## Checkpoint 78, fixed-width arguments after ICR 12
+
+[scannedFits](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCalls.lean)
+combines the scan with the surviving type read. Both the immediate
+and value routes check the signed result at that width. A direct
+integer needs the read even though it needs no recursive translation.
+For `contains_key` this leaves a `TypeWrite.Survives` obligation
+at the actual key post-state. Committed set and map inputs recover
+their operand writes at statement depth. A bit-set probe uses the
+same checked elements even for a literal set. Plain negative endpoints
+retain the translator's `negIntLit` overflow behavior.
+
+The signed-byte set control covers both endpoints and the two
+adjacent out-of-range values. The audits cover 445 local and four
+integration results.
+
 ## Checkpoint 77, action scope boundaries
 
 [BodyRecordingScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)

@@ -284,13 +284,15 @@ open _root_.Surface in
 /-- One unit suffices for an immediate operand at a clean site. Sending
 it through the general value path would reject it at zero fuel. -/
 theorem immediateBoundary {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {i : Int}
-    (typed : BodyLimits.typed c s = some (.bv false 8)) (clean : BodyLimits.site c s = .ok ()) :
+    (typed : BodyLimits.typed c s = some (.bv false 8)) (clean : BodyLimits.site c s = .ok ())
+    (fits : BodyLimits.validLiteral c s (.int i) = true) :
     BodyLimits.Failure.expected (d+1) c 1 (.mk (.int i) s) = .ok () ∧
     BodyLimits.Failure.visit (d+1) c 0 (.value (.mk (.int i) s)) ≠ .ok () := by
   constructor
   · rw [BodyLimits.Failure.expectedSucc]
     simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.sp,_root_.Surface.Expr.k,
-      typed,↓reduceIte,clean]
+      typed,↓reduceIte,BodyLimits.immediateCheck,clean,BodyLimits.literalCheck,fits]
+    rfl
   exact ValueLimit.rejects (.spent (Nat.zero_le _))
 
 /-- Even when a suffix fails the scan, an absent guard observation

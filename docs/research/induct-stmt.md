@@ -744,9 +744,10 @@ needed only after the lower bound evaluates. For exclusive intervals,
 `Picks.exclusive` bounds the filtered set by removing the upper member,
 or uses the literal predecessor when translation folded it.
 `Picks.literalEnd` proves agreement for uncoerced Int literals, including
-a direct negation of an integer literal. The gate checks the single
-keys −2^63 and 2^63 − 1 at the two extremes and verifies that an
-inclusive upper endpoint of 2^63 falls back.
+a direct negation of an integer literal. Folding requires both the
+original endpoint and its predecessor to fit. The gate checks that
+both inclusivity choices at 2^63 and negation of a 2^63 operand
+preserve overflow, while negating 2^63 − 1 gives a single key.
 
 For a plain set literal, `Picks.literalTranslation` derives the count
 from the elements visited by `trListAt`. Each distinct target value

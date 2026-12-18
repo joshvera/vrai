@@ -19,7 +19,7 @@ variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
 open BodyExpr (CheckedPair PairPosition ScalarOutput)
 
 def PairChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
-  ∀ {u x w}, PairPosition d b l r u x w → NumberChild a Γ 999 n d u x w
+  ∀ {side u x w}, PairPosition d b l r side u x w → NumberChild a Γ 999 n d u x w
 
 private theorem pairTerms (pair : CheckedPair d b l r t)
     (frame : BodyExpr.Frame c.st b Γ c) (scanner : q.toCx = scanCx { c with met := none })

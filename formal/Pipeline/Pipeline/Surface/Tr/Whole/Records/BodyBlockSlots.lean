@@ -26,7 +26,7 @@ private theorem pastScope (reg : Region c b z (.block (.mk ss t s)))
   · exact (Pass.Safe.leave.progress (b := true) leave).during.trans reg.tables
   intro y i site
   apply reg.keep
-  refine ⟨site.cost,?_⟩
+  refine ⟨site.later.trans (Pass.Safe.leave.progress (b := true) leave).during,site.cost,?_⟩
   intro mode n k h active room
   have flag := (Pass.Safe.enter.progress (b := true) enter).record
   obtain ⟨held,hit⟩ := site.protect (Safe.enter h enter).1 (flag.trans active) room
@@ -47,7 +47,7 @@ private theorem nextRegion (reg : Region c b z (.block (.mk (x :: ss) t s)))
     simp only [Part.node,blockSites] at h
     exact h
   apply reg.keep
-  constructor
+  refine ⟨site.later,?_,?_⟩
   · intro n
     cases n with
     | zero => intro _ _ h; contradiction
@@ -66,7 +66,7 @@ private theorem nextRegion (reg : Region c b z (.block (.mk (x :: ss) t s)))
     rw [suffixCons] at room
     obtain ⟨first,rest⟩ := room.split growsStmt (cost n)
     obtain ⟨prior,flag⟩ := afterHead (act := false) (stmt := x) (d := d)
-      (child.stmt fun _ => first.none growsStmt) h head
+      (child.stmt (k := k) (d := n) fun _ => first.none growsStmt) h head
     apply site.protect (n := n+1) prior (flag.trans active)
     simp only [Part.node,blockSites]
     exact rest
@@ -76,7 +76,7 @@ private theorem finalRegion (reg : Region c b z (.block (.mk [] t s))) :
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,?_⟩
   intro y i site
   apply reg.keep
-  constructor
+  refine ⟨site.later,?_,?_⟩
   · intro n
     cases n with
     | zero => intro _ _ h; contradiction
@@ -136,7 +136,7 @@ private theorem inputRegion {before after : St} {r : V} {want}
   have grows (n : Nat) := growsOpt (sp := y.sp) (o := ann) (f := fun x => walk n (.ty x))
     fun _ => growsVisit
   apply reg.keep
-  constructor
+  refine ⟨site.later.trans (post.during.trans (later rest)),?_,?_⟩
   · intro n
     cases n with
     | zero => intro _ _ bad; contradiction
@@ -232,6 +232,17 @@ private theorem fromInput (path : ChildPath i (Requirements.input c n w rhs) j l
     exact ⟨_,path⟩
   exact ⟨_,path⟩
 
+theorem assignmentPath (need : (Requirements.assign c n p w rhs).needs child)
+    (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
+    ∃ m, ChildPath i (.job c m (.value rhs)) j leaf := by
+  rcases need with eq | ⟨_,_,bad⟩
+  · cases eq
+    exact fromInput path gap
+  split at bad
+  · unfold Requirements.observed at bad
+    split at bad <;> exact False.elim bad
+  exact False.elim bad
+
 theorem LetRecording.follow (ok : LetRecording c x)
     (plan : Requirements.StatementPlan c n false x req) (need : req.needs child)
     (path : ChildPath i child j leaf) (gap : Frontier err j leaf) :
@@ -242,14 +253,8 @@ theorem LetRecording.follow (ok : LetRecording c x)
     | rejected => exact False.elim need
     | let_ _ _ how =>
       cases how
-      rcases need with eq | ⟨_,_,bad⟩
-      · cases eq
-        obtain ⟨_,tail⟩ := fromInput path gap
-        exact ⟨_,_,input,tail⟩
-      split at bad
-      · unfold Requirements.observed at bad
-        split at bad <;> exact False.elim bad
-      exact False.elim bad
+      obtain ⟨_,tail⟩ := assignmentPath need path gap
+      exact ⟨_,_,input,tail⟩
 
 /-- Block descent removes a job edge even when an annotated let also
 uses an argument and an expected-type edge at the same depth. -/

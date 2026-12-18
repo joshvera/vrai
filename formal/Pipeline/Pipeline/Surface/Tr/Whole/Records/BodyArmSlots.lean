@@ -158,7 +158,7 @@ theorem recorded {site} (ok : ValueRecording c (.mk (.match_ x xs) s))
     intro y u inside _
     have cut := fun n => separate (n := n) (x := x) (s := s) perm inside.cost
     apply reg.keep
-    · refine ⟨fun n => (cut n).1,?_⟩
+    · refine ⟨inside.later.trans (later.trans final).during,fun n => (cut n).1,?_⟩
       intro mode n k h active room
       obtain ⟨_,⟨m,localRoom⟩,away⟩ := (cut n).2 room
       obtain ⟨good,left,_⟩ := away (k := k) rfl

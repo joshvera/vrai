@@ -15,6 +15,9 @@ local notation "walk" => BodyLimits.Occurrence.visit
 
 /-- Preserve one child slot across the exact checker interval [b,z]. -/
 structure InsideValue (b z : St) (e y : Expr) (u : St) : Prop where
+  /-- The nested snapshot precedes the actual exit. This carries every
+  resolution at that snapshot forward, including earlier siblings. -/
+  later : Pass.During u z
   cost : ∀ n, Cost y.sp (walk n (.expr e)) 1
   protect : ∀ {mode n}, let k := focus mode y.sp
     State k b → b.record = true → Room y.sp (walk n (.expr e)) 1 →
@@ -42,7 +45,7 @@ theorem body (run : ValueRun d b e want z) :
     obtain ⟨_,_,hit,rest⟩ := bindRun run
     exact ⟨_,_,hit,(Pass.Safe.progress (b := true) (by checker_effect) rest).during⟩
 
-theorem finish {k} (run : ValueRun d b e want z)
+theorem finish {k : Focus} (run : ValueRun d b e want z)
     (body : (Check.exprBodyAt d e want).run b = .ok (v,a))
     (h : State k a) (clear : k.clear e.sp) : State k z := by
   obtain ⟨_,run | run⟩ := run
@@ -55,7 +58,7 @@ end ValueRun
 
 theorem InsideValue.intrinsic (run : (Check.exprInnerAt d e want).run b = .ok (v,z)) :
     InsideValue b z e e z := by
-  refine ⟨fun n => costRoot n e,?_⟩
+  refine ⟨.refl _,fun n => costRoot n e,?_⟩
   intro mode n k h active room
   have node : State (save k z) z := atIntrinsic h ⟨rfl,rfl⟩ rfl rfl room run
   exact ⟨node,node,d,want,b,v,active,.inr run⟩
@@ -64,7 +67,7 @@ namespace InsideValue
 
 theorem here (run : (Check.exprAt d e want).run b = .ok (v,z)) :
     InsideValue b z e e z := by
-  refine ⟨fun n => costRoot n e,?_⟩
+  refine ⟨.refl _,fun n => costRoot n e,?_⟩
   intro mode n k h active room
   have node := snapshot h active room run
   exact ⟨node.atNode,node⟩
@@ -72,14 +75,15 @@ theorem here (run : (Check.exprAt d e want).run b = .ok (v,z)) :
 theorem scrutinee (run : ValueRun (d+1) b (.mk (.match_ x xs) s) want z)
     (first : (Check.exprAt d x none).run b = .ok (sv,a))
     (site : InsideValue b a x y u) : InsideValue b z (.mk (.match_ x xs) s) y u := by
-  refine ⟨fun _ => MatchSlot.costOf site.cost,?_⟩
+  obtain ⟨_,_,checked,post⟩ := run.body
+  refine ⟨site.later.trans ((MatchSlot.valueAfter checked first).trans post),
+    fun _ => MatchSlot.costOf site.cost,?_⟩
   intro mode n k h active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     obtain ⟨localRoom,arms,clear⟩ := MatchSlot.separate (k := save k u) rfl site.cost room
     obtain ⟨saved,node⟩ := site.protect h active localRoom
-    obtain ⟨_,_,checked,_⟩ := run.body
     exact ⟨run.finish checked (MatchSlot.value checked first saved arms) clear,node⟩
 
 theorem actionScrutinee {state}

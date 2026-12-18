@@ -91,7 +91,7 @@ private theorem resultLet
     intro mode h active room
     rw [suffixCons] at room
     obtain ⟨first,rest⟩ := room.split growsStmt letCost
-    have prior := (resultSafe (child.stmt fun _ => first.none growsStmt) h head).1
+    have prior := (resultSafe (child.stmt (k := focus mode e.sp) (d := n) fun _ => first.none growsStmt) h head).1
     exact keep mode prior ((resultEffect.run (b := true) head).record.trans active) rest
 
 private theorem resultShape

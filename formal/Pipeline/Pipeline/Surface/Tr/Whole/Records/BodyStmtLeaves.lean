@@ -31,28 +31,34 @@ def RhsLeaf (e : SExpr) : Prop :=
 theorem RhsLeaf.allowed {k : ExprKind}
     (leaf : RhsLeaf (.mk k s))
     (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
-    charge c s < n ∧ (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw ∧ ∃ m, bvLitValue raw = some m) := by
+    charge c s < n ∧ (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw) ∧
+      BodyLimits.validLiteral (scanCx c) s k = true := by
   have scan : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ visit (999+1) a n (.value (.mk k s)) = .ok () := by
     unfold Scanned at seen
     exact ⟨_,rfl,seen⟩
   obtain ⟨a,eq,ok⟩ := scan
   obtain ⟨clean,room⟩ := valueSite (d := 999) ok
   refine ⟨by rw [eq] at room; exact room,?_⟩
-  rcases leaf with ⟨tag,h⟩ | ⟨raw,eq⟩
+  rcases leaf with ⟨tag,h⟩ | ⟨raw,rfl⟩
   · cases tag with
-    | none => exact .inl h
+    | none =>
+      refine ⟨.inl h,?_⟩
+      have test := BodyLimits.Failure.leafRun (d := 999) (e := .mk k s) h clean room
+      change visit (999+1) a n (.value (.mk k s)) = BodyLimits.literalCheck a s k at test
+      rw [test,BodyLimits.literalCheck] at ok
+      cases bad : BodyLimits.validLiteral a s k with
+      | true => rw [← eq]; exact bad
+      | false => rw [bad] at ok; contradiction
     | some tag =>
       obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := 999) (e := .mk k s) h clean room
       rw [ok] at bad
       contradiction
-  · change k = .bitVec raw at eq
-    subst k
-    refine .inr ⟨raw,rfl,BodyExpr.parsedMagnitude ?_⟩
-    cases bad : BodyExpr.hasMagnitude raw with
-    | true => rfl
-    | false =>
-      exact False.elim (BodyLayout.ValueOperands.Fault.rejects (d := 999) (k := .bitVec raw)
-        .digits (.digits (raw := raw) bad) ok)
+  · refine ⟨.inr ⟨raw,rfl⟩,?_⟩
+    rw [← eq]
+    apply Classical.byContradiction
+    intro bad
+    exact BodyLayout.ValueOperands.Fault.rejects (d := 999) (k := .bitVec raw)
+      .digits (.literal (Bool.eq_false_iff.mpr bad)) ok
 
 theorem RhsLeaf.notSet (leaf : RhsLeaf e) : ¬ ∃ es, e.k = .set es := by
   rintro ⟨es,eq⟩
@@ -62,7 +68,8 @@ theorem RhsLeaf.notSet (leaf : RhsLeaf e) : ¬ ∃ es, e.k = .set es := by
 recursive call. A leaf reads the same receiver and numeric type there. -/
 private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
     (skip : c.wantAtRec c.unit s = none ∨ m = some (c.unit,s.lo,s.hi))
-    (valid : BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw ∧ ∃ i, bvLitValue raw = some i)
+    (valid : (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw) ∧
+      BodyLimits.validLiteral (scanCx c) s k = true)
     (run : (Check.exprAt d (.mk k s) w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u s)
     (layout : lay st layDepth v.ty = some σ) :
@@ -86,7 +93,9 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
   cases i with
   | zero => rw [Check.exprBodyAt] at checked; contradiction
   | succ i =>
-    rcases valid with h | ⟨text,rfl,j,digits⟩
+    obtain ⟨kind,checkedLiteral⟩ := valid
+    have scanRead : ((scanCx c).tyAtRec (scanCx c).unit s >>= lay (scanCx c).st layDepth) = some σ := read
+    rcases kind with h | ⟨text,rfl⟩
     · cases h with
       | integer =>
         have shape : σ = .int ∨ ∃ sign width, σ = .bv sign width := by
@@ -95,9 +104,15 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
             cases intrinsic
             exact .inl rfl
           · exact .inr (BodyExpr.bitsLayout intrinsic ty)
-        rcases shape with rfl | ⟨_,_,rfl⟩ <;>
+        rcases shape with rfl | ⟨_,_,rfl⟩
+        · rcases bypass with eq | ⟨_,eq,off⟩ <;>
+            simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+        · simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,scanRead,
+            Bool.and_eq_true,Bool.false_eq_true,↓reduceIte] at checkedLiteral
           rcases bypass with eq | ⟨_,eq,off⟩ <;>
-          simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+            simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;>
+            simp [bvLitAt,checkedBvLit,checkedLiteral.1,checkedLiteral.2,
+              Bind.bind,Except.bind,pure,Except.pure]
       | boolean =>
         rw [Check.exprBodyAt.eq_def] at checked
         simp only [_root_.Surface.Expr.k] at checked
@@ -120,11 +135,18 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
           simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
       | negative =>
         obtain ⟨shape,_⟩ := BodyExpr.negativeLayout (BodyExpr.negativeRun checked) intrinsic
-        rcases shape with rfl | ⟨_,_,rfl⟩ <;>
+        rcases shape with rfl | ⟨_,_,rfl⟩
+        · rcases bypass with eq | ⟨_,eq,off⟩ <;>
+            simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+        · simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,scanRead,
+            Bool.and_eq_true,↓reduceIte] at checkedLiteral
           rcases bypass with eq | ⟨_,eq,off⟩ <;>
-          simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+            simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;>
+            simp [bvLitAt,checkedBvLit,checkedLiteral.1,checkedLiteral.2,
+              Bind.bind,Except.bind,pure,Except.pure]
     · obtain ⟨_,_,ty⟩ := BodyExpr.bitRun checked
       obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout intrinsic ty
+      obtain ⟨_,digits⟩ := BodyExpr.parsedMagnitude (c := a) (by rw [bvAt,read]) checkedLiteral
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
         simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
 

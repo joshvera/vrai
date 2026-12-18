@@ -141,7 +141,8 @@ theorem traversal : MethodSites.Traversal step u [binding] choice writes marks.n
 open TypedTLA
 open Capture (stepCx)
 
-private theorem build {k : Int} (fit : i64 k = true) {s : Schema} {id st} (hits : Mixed.Reads id (stepCx st) writes)
+private theorem build {k : Int} (fit : i64 k = true) (neg : i64 (-k) = true)
+    {s : Schema} {id st} (hits : Mixed.Reads id (stepCx st) writes)
     (disp : MethodSites.DispatchIn step.extent st)
     (names : Mixed.Names (stepCx st) marks.names)
     (layout : Layout s id (stepCx st) "n") :
@@ -153,6 +154,9 @@ private theorem build {k : Int} (fit : i64 k = true) {s : Schema} {id st} (hits 
   obtain ⟨reads,first⟩ := List.forall_mem_append.mp hits
   have num : Number id (stepCx st) "n" Γ 16 997 (unary k)
       (Tm.add (Tm.add Capture.selfTerm (Tm.intLit 1)) (Tm.intLit (-k))) := by
+    have folded : negIntLit (Φ := .empty) (Γ := Γ) k = Tm.intLit (-k) := by
+      simp [negIntLit, show inI64b k = true from fit, show inI64b (-k) = true from neg]
+    rw [← folded]
     refine .op _ true (.op _ true (.field (Witness.ident "n" sites.field) rfl rfl
       (first (sites.base,.state) (by simp [start]))) (.lit 1 ?_) ?_ ?_)
       (.negative k fit ?_) ?_ ?_
@@ -172,7 +176,7 @@ theorem agreement_at (v : Valid (requestAt f k) f.exterior.selection.key src) :
   obtain ⟨t,next,c,label,model,⟨order,eq⟩,resolved⟩ := MethodSites.realize_threshold
     (k := 2) (o := f.owner) (p := f.methods) (d := f.exterior) (traversal_at k) v
     (cert := fun a => OrderedFrom (unary k) src.layout (returns.arms sites 1 2) elabCfg a.a ∧
-      MethodSites.thresholdModel 2 a = targetAt (-k)) (build (operand_bounds v).2.1)
+      MethodSites.thresholdModel 2 a = targetAt (-k)) (build (operand_bounds v).2.1 (operand_bounds v).2.2)
   obtain ⟨global,paths,safe⟩ := MethodSites.CorrespondsIn.safety_threshold c v model
   refine ⟨t,⟨resolved,c,?_,global,paths,safe,label,next,model⟩,model.trans eq⟩
   rw [model]

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantFrame
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyResolutionMode
 
 /-! F0019, #440. Invert a value path into its checker resolution write.
@@ -11,6 +11,22 @@ open BodyHistory BodyHistory.Pass
 namespace PathVisit
 variable {sp : Span} {α β : Type} {f : M α} {k : α → M β} {d : Nat}
   {p : _root_.Surface.Path} {want : Option Check.Ty}
+
+/-- Charge the name span, independently of the surrounding type slot. -/
+theorem Form.resolutionCost {kind s} (n : Nat) (form : Form kind sp) :
+    Slots.ByRole.Cost sp (BodyLimits.Occurrence.visit n (.expr (.mk kind s))) 1 .resolution := by
+  open BodyLimits.Occurrence Slots.ByRole in
+    have one (t : Span) : Cost t (add .resolution t) 1 .resolution := by
+      intro a b r
+      cases r
+      change a.count (pin t .resolution) + 1 ≤ (pin t .resolution :: a).count (pin t .resolution)
+      simp
+    cases n with
+    | zero => intro _ _ r; contradiction
+    | succ n =>
+      cases form with
+      | plain => exact Cost.seq (i := 0) growsAdd (one _)
+      | generic => exact Cost.seq (i := 0) growsAdd ((one _).seq (growsList fun _ => growsVisit))
 
 def Present (s : Check.St) (r : Res) : Prop :=
   ∀ key, r = .const key → s.consts.contains key = true
@@ -113,7 +129,8 @@ theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s))
     ∃ a r u, a.cur = c.unit ∧ a.record = true ∧ (∀ key, r ≠ Res.fn key) ∧
       Present c.st r ∧ (Check.noteRes sp r).run a = .ok ((),u) ∧ Pass.During u c.st ∧
       ((a.inMono || a.synthetic) = true → a.within = some c.key) ∧
-      ((a.inMono || a.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
+      ((a.inMono || a.synthetic) = false →
+        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none) := by
   obtain ⟨_,b,w,z,⟨_,run⟩,_,_,unit,later,keep⟩ := ok.visit
   have written : ∃ a r u, Progress true b a ∧ (∀ key, r ≠ Res.fn key) ∧ Present a r ∧
       (Check.noteRes sp r).run a = .ok ((),u) ∧ Progress true u z ∧ owner z = owner a := by
@@ -132,13 +149,15 @@ theorem Form.recorded (form : Form kind sp) (ok : ValueRecording c (.mk kind s))
   · intro mono
     have h := Prod.mk.inj mode
     exact h.1.symm.trans (stable.1 (h.2.trans mono)).1
-  · exact fun off => free ((Prod.mk.inj mode).2.trans off)
+  · exact atRecordedSite free write (wrote.record.symm.trans (post.record.symm.trans active))
+      post.during.resolutions (Prod.mk.inj mode).2 (pre.cur.trans unit)
 
 /-- The table selected for the write, before the scanner's fallback. -/
 theorem Form.committed (form : Form kind sp) (ok : ValueRecording c (.mk kind s)) :
     ∃ a r, (∀ key, r ≠ Res.fn key) ∧ Present c.st r ∧ ResFrame.Wrote a c.st
       (if a.inMono || a.synthetic then some c.key else none) (c.unit,sp.lo,sp.hi) r ∧
-      ((a.inMono || a.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) := by
+      ((a.inMono || a.synthetic) = false →
+        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none) := by
   obtain ⟨a,r,u,unit,active,value,defined,write,later,within,free⟩ := form.recorded ok
   refine ⟨a,r,value,defined,?_,free⟩
   rw [← unit]
@@ -151,7 +170,8 @@ theorem Form.committed (form : Form kind sp) (ok : ValueRecording c (.mk kind s)
 theorem selected {a : Check.St} {r : Res}
     (w : ResFrame.Wrote a c.st (if a.inMono || a.synthetic then some c.key else none)
       (c.unit,sp.lo,sp.hi) r)
-    (free : (a.inMono || a.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (free : (a.inMono || a.synthetic) = false →
+        c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none)
     (clean : BodyLimits.Failure.resolutionClash c sp = false) :
     BodyLimits.resolved c sp = some r := by
   unfold BodyLimits.resolved Cx.resAtRec
@@ -167,7 +187,7 @@ theorem selected {a : Check.St} {r : Res}
     rw [hit] at clean
     split at w
     · exact hit.symm.trans (w.2 (.inl clean))
-    · exact nomatch hit.symm.trans (free (Bool.eq_false_iff.mpr (by assumption)) _)
+    · exact nomatch hit.symm.trans (free (Bool.eq_false_iff.mpr (by assumption)))
 
 open BodyLimits.Failure (visit resolutionClash)
 
@@ -220,5 +240,66 @@ theorem Form.remaining {g m n i p z} (form : Form kind sp) (ok : ValueRecording 
 
 end PathVisit
 
+namespace ConstantRows
+variable {g : Graph} {m : String} {st : Check.St} {w : History g m st}
+  {p : Phases w} {k : String} {row : Check.ConstDef} {kind : ExprKind} {s sp : Span}
+
+/-- Exclude a competing method resolution at the constant's path.
+The method may share the byte range in a different observation table. -/
+theorem Visit.pathApart {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row (.mk kind s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some (.mk kind s))
+    (form : PathVisit.Form kind sp) (mem : j ∈ w.visits) (hit : blockAt j = some q)
+    (same : Slots.home j.job = row.valueUnit) :
+    ¬ Slots.ByRole.Cost sp (Slots.bodySites q.item) 1 .resolution := by
+  obtain ⟨a,b,run,eq⟩ := v.resolutionApart selected assigned (form.resolutionCost checkDepth) mem hit same
+  intro paid
+  have over := paid a b run
+  rw [eq] at over
+  exact Nat.not_succ_le_self _ over
+
+/-- A path used as a constant's value writes the ordinary table, even
+when a specialized caller later reads the constant. Carry that write
+through the remaining assignments, callable checks and model lowering. -/
+theorem Visit.pathWrite (v : Visit st p.declared k row (.mk kind s))
+    (inj : BodyLimits.SpanInjective st) (form : PathVisit.Form kind sp) :
+    ∃ a r, (∀ key, r ≠ Res.fn key) ∧ PathVisit.Present st r ∧
+      ResFrame.Wrote a st none (row.valueUnit,sp.lo,sp.hi) r := by
+  obtain ⟨a,r,u,pre,value,defined,write,post,mode⟩ := form.writes v.run
+  have wrote := (Pass.Safe.noteRes _ _).progress (b := true) write
+  have active := wrote.record.symm.trans (post.record.symm.trans v.active)
+  have h := v.ordinary inj k
+  have off : (a.inMono || a.synthetic) = false := by
+    rw [← (Prod.mk.inj mode).2,h.instance_,h.synthetic]; rfl
+  have unit : a.cur = row.valueUnit := pre.cur
+  refine ⟨a,r,value,?_,?_⟩
+  · unfold PathVisit.Present
+    rw [v.later.constants,post.constants,wrote.constants]
+    exact defined
+  · rw [← unit]
+    exact (ResFrame.ordinary write active off).later (post.during.trans v.later).resolutions
+
+/-- Recover the scanner's actual path lookup in a constant read from
+an ordinary block. The path span need not be the value's type span. -/
+theorem Visit.pathSelected {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row (.mk kind s))
+    (selected : BodyLimits.roots st = .ok rs) (form : PathVisit.Form kind sp)
+    (mem : j ∈ w.visits) (hit : blockAt j = some q)
+    (plain : (Slots.localMode j.job q.key).owner = none)
+    {c : BodyLimits.ScanCx} (state : c.st = st) (key : c.key = q.key)
+    (unit : c.unit = row.valueUnit) (clean : BodyLimits.Failure.resolutionClash c sp = false) :
+    ∃ r, (∀ key, r ≠ Res.fn key) ∧ PathVisit.Present st r ∧ BodyLimits.resolved c sp = some r := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  obtain ⟨a,r,value,defined,record⟩ := v.pathWrite inj form
+  have free := Slots.ordinaryVacant p inj uniq mem hit plain
+  refine ⟨r,value,defined,?_⟩
+  unfold BodyLimits.resolved Cx.resAtRec
+  unfold BodyLimits.Failure.resolutionClash at clean
+  rw [state,key,unit,Std.HashMap.contains_eq_isSome_getElem?,← Std.HashMap.get?_eq_getElem?,free] at clean
+  rw [state,key,unit,free]
+  exact record.2 (.inl clean)
+
+end ConstantRows
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

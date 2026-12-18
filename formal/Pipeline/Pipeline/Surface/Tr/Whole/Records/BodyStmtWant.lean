@@ -121,13 +121,13 @@ private theorem negative {i p}
     exact beforeExpected trace (by simp) hit
 
 theorem leaf {k : ExprKind}
-    (valid : BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw ∧ ∃ i, bvLitValue raw = some i)
+    (valid : BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw)
     (run : (Check.exprBodyAt d (.mk k sp) w).run b = .ok (v,m))
     (hit : atState c sp m = some dst) : atState c sp b = some dst := by
   cases d with
   | zero => rw [Check.exprBodyAt] at run; contradiction
   | succ d =>
-    rcases valid with h | ⟨text,rfl,_⟩
+    rcases valid with h | ⟨text,rfl⟩
     · cases h with
       | integer => rwa [integer run]
       | negative => exact negative run hit
@@ -170,6 +170,6 @@ theorem origin {n : Nat} (run : (Check.exprAt d x w).run b = .ok (y,z))
   have hit := beforeExpected trace different after
   refine .inr ⟨prior,?_,i,v,m,depth,trace,hit⟩
   intro terminal
-  exact prior (leaf (terminal.allowed scan).2 trace.body hit)
+  exact prior (leaf (terminal.allowed scan).2.1 trace.body hit)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

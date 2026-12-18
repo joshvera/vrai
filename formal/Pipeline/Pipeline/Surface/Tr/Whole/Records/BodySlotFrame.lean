@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.CheckerBook
+import Pipeline.Surface.Tr.Whole.Records.CheckerResolution
 import Pipeline.Surface.Tr.Whole.Records.BodySupport
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
@@ -19,32 +20,40 @@ instance : Support TypeDef := ⟨fun k t => match t with
   | .variant cs => Good k cs
   | .atoms => True⟩
 instance : Support TypeItem := ⟨fun k t => Good k t.def_⟩
+/-- Formula bodies are followed by the model pass for type slots.
+The name proof ends at declarations, before formula expansion. -/
+def FormulaSupport {ρ : Bool} (k : FocusAt ρ) (b : _root_.Surface.Block) : Prop :=
+  if ρ then True else Good k b
+
 instance : Support FnItem := ⟨fun k f => Good k f.params ∧ Good k f.ret ∧
-  (Pass.formulaClass f ≠ none → Good k f.body)⟩
+  (Pass.formulaClass f ≠ none → FormulaSupport k f.body)⟩
 instance : Support StructItem := ⟨fun k t => Good k t.fields ∧ Good k t.derived⟩
 instance : Support ImplItem := ⟨fun k i => Good k i.tyArgs ∧ Good k i.items⟩
+/-- A constant RHS is visited by the scheduled value pass only. Its
+support is checked at that visit, independently of the reusable type
+declarations. Retaining the RHS here would require a saved assignment
+slot to be disjoint from its own source forever. -/
 instance : Support ModelEntry := ⟨fun k e => match e with
-  | .set _ v _ | .const _ v _ => Good k v
+  | .set _ v _ => Good k v
   | _ => True⟩
 instance : Support SpecItem := ⟨fun k t => Good k t.entries⟩
 instance : Support Check.ResolvedModel := ⟨fun k m => Good (k.home 0) m.entries⟩
 instance : Support Check.Callable := ⟨fun k c => match c with
-  | .formula f _ u => Good (k.home u) f.body
+  | .formula f _ u => FormulaSupport (k.home u) f.body
   | _ => True⟩
 instance : Support Check.TypeName := ⟨fun k t => match t with
   | .alias term u => Good (k.home u) term
   | _ => True⟩
-instance : Support Check.ConstDef := ⟨fun k c => Good (k.home c.unit) c.item.ty ∧
-  Good (k.home c.valueUnit) c.value⟩
+instance : Support Check.ConstDef := ⟨fun k c => Good (k.home c.unit) c.item.ty⟩
 instance : Support (StructItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 instance : Support (TypeItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 instance : Support (Nat × ImplItem) := ⟨fun k i => Good (k.home i.1) i.2⟩
 instance : Support (SpecItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 
-instance : Support ConstItem := ⟨fun k c => Good k c.ty ∧ Good k c.value⟩
+instance : Support ConstItem := ⟨fun k c => Good k c.ty⟩
 instance : Support Given := ⟨fun k g => match g with
   | .type _ t _ => Good k t
-  | .const _ e _ => Good k e⟩
+  | .const .. => True⟩
 instance : Support UseItem := ⟨fun k u => Good k u.givens⟩
 instance : Support (UseItem × Nat) := ⟨fun k p => Good (k.home p.2) p.1⟩
 instance : Support ModelItem := ⟨fun k m => Good k m.entries⟩
@@ -62,10 +71,12 @@ instance : Support File := ⟨fun k f => Good k f.items⟩
 instance : Support Check.SrcUnit := ⟨fun k u =>
   Good (k.home k.mode.cur) u.file ∧ Good k u.used⟩
 
-def Files (k : Focus) (units : Array Check.SrcUnit) : Prop :=
+variable {ρ : Bool}
+
+def Files (k : FocusAt ρ) (units : Array Check.SrcUnit) : Prop :=
   ∀ u : Nat, Good (k.home u) units[u]!
 
-structure Tables (k : Focus) (s : St) : Prop where
+structure Tables (k : FocusAt ρ) (s : St) : Prop where
   names : Good k s.names
   consts : Good k s.consts
   structs : Good k s.genericStructs
@@ -86,13 +97,14 @@ def Address.stored (a : Address) (s : St) : Prop :=
 
 /-- When protecting an ordinary caller, the *entire* specialized
 namespace for its key must stay empty. Path and type spans can differ. -/
-def Outside (reserved : Option String) (m : Mode) :=
-  ∀ key, reserved = some key → m.owner ≠ some key
+def Outside (reserved : Reservation) (m : Mode) :=
+  ∀ key, reserved.map Prod.fst = some key → m.owner ≠ some key
 
-def Vacant (reserved : Option String) (s : St) :=
-  ∀ key, reserved = some key → ∀ p, s.monoRes.get? (key,p) = none
+def Vacant (reserved : Reservation) (s : St) :=
+  ∀ key, reserved.map Prod.fst = some key → ∀ p,
+    (∀ site, reserved.bind Prod.snd = some site → site = p) → s.monoRes.get? (key,p) = none
 
-variable {o : Option String} {m : Mode} {s t : St}
+variable {o : Reservation} {m : Mode} {s t : St}
 
 theorem Outside.plain (mode : m.owner = none) : Outside o m := by
   intro key _ hit
@@ -101,46 +113,70 @@ theorem Outside.plain (mode : m.owner = none) : Outside o m := by
 
 theorem Outside.free : Outside none m := by intro key eq; contradiction
 
+theorem Vacant.owner {key} (h : Vacant (some (key,none)) s) :
+    ∀ p, s.monoRes.get? (key,p) = none :=
+  fun p => h key rfl p (by intro _ bad; contradiction)
+
 theorem Vacant.same (h : Vacant o s) (eq : t.monoRes = s.monoRes) : Vacant o t := by
   unfold Vacant
   rw [eq]
   exact h
 
-theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
-    (mode : Mode.ofState s = m) (run : (Check.noteRes sp r).run s = .ok ((),t)) :
-    Vacant o t := by
-  subst m
+/-- A new specialized entry identifies the exact checker write.
+Ordinary recording, a missing owner and existing entries are excluded. -/
+theorem noteSite {sp r key site}
+    (run : (Check.noteRes sp r).run s = .ok ((),t))
+    (empty : s.monoRes.get? (key,site) = none)
+    (present : t.monoRes.get? (key,site) ≠ none) :
+    (Mode.ofState s).owner = some key ∧ site = (s.cur,sp.lo,sp.hi) ∧
+      t.monoRes.get? (key,site) = some r := by
   simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
   split at run
-  · cases run; exact h
+  · cases run; contradiction
   split at run
   · rename_i active
     split at run
     · rename_i name owner
       cases run
-      intro key eq p
-      have ne : name ≠ key := by
-        intro same
-        apply ok key eq
-        simp [Mode.owner,Mode.ofState,active,owner,same]
-      have diff : (name,s.cur,sp.lo,sp.hi) ≠ (key,p) :=
-        fun same => ne (Prod.mk.inj same).1
-      simpa [Std.HashMap.getElem?_insertIfNew,diff] using h key eq p
-    cases run; exact h
-  cases run
-  exact h
+      by_cases eq : (name,s.cur,sp.lo,sp.hi) = (key,site)
+      · obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+        refine ⟨by simp [Mode.owner,Mode.ofState,active,owner],rfl,?_⟩
+        have fresh : (name,s.cur,sp.lo,sp.hi) ∉ s.monoRes := by simpa using empty
+        simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,
+          fresh,not_false_eq_true,beq_self_eq_true,true_and,↓reduceIte]
+      exfalso
+      apply present
+      simpa [Std.HashMap.getElem?_insertIfNew,eq] using empty
+    cases run; contradiction
+  cases run; exact (present empty).elim
 
-structure State (k : Focus) (s : St) : Prop extends Tables k s where
+theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
+    (mode : Mode.ofState s = m) (run : (Check.noteRes sp r).run s = .ok ((),t)) :
+    Vacant o t := by
+  intro key eq p selected
+  apply Classical.byContradiction
+  intro present
+  exact ok key eq (mode ▸ (noteSite run (h key eq p selected) present).1)
+
+/-- A name observation is absent in the selected table. An ordinary
+assignment watches resAt, and a specialization watches only its own key. -/
+def Protected (ρ : Bool) (a : Address) (s : St) : Prop :=
+  if ρ then Pass.resolution s a.owner (a.unit,a.span.lo,a.span.hi) = none
+  else a.stored s
+
+structure State (k : FocusAt ρ) (s : St) : Prop extends Tables k s where
   mode : Mode.ofState s = k.mode
-  stored : k.key.stored s
+  protectedSite : Protected ρ k.key s
   outside : Outside k.key.reserved k.mode
   vacant : Vacant k.key.reserved s
 
 instance : Support St := ⟨State⟩
 
-variable {k : Focus} {s t : St} {m : Mode}
+variable {k : FocusAt ρ} {s t : St} {m : Mode}
 
-theorem Tables.change (h : Tables k s) : Tables ⟨k.key,m⟩ s :=
+theorem State.stored {k : Focus} (h : State k s) : k.key.stored s := h.protectedSite
+
+theorem Tables.change (h : Tables k s) : Tables (⟨k.key,m⟩ : FocusAt ρ) s :=
   ⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩
 
 theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names = s.names)
@@ -150,8 +186,8 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
     (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
     (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
-    (res : t.monoRes = s.monoRes) (allowed : Outside k.key.reserved m) :
-    State ⟨k.key,m⟩ t := by
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt) (allowed : Outside k.key.reserved m) :
+    State (⟨k.key,m⟩ : FocusAt ρ) t := by
   have ht := h.toTables.change (m := m)
   refine ⟨?_,eq,?_,allowed,h.vacant.same res⟩
   · constructor <;> first
@@ -165,9 +201,8 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
       | rw [specs]; exact ht.specs
       | rw [calls]; exact ht.calls
       | rw [units]; exact ht.files
-  · change k.key.stored t
-    unfold Address.stored
-    rw [ordinary,mono,clash]; exact h.stored
+  · unfold Protected Address.stored Pass.resolution
+    rw [ordinary,mono,clash,res,ordinaryRes]; exact h.protectedSite
 
 theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.consts = s.consts)
     (structs : t.genericStructs = s.genericStructs) (types : t.genericTypes = s.genericTypes)
@@ -175,9 +210,9 @@ theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.cons
     (model : t.model = s.model) (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (mode : Mode.ofState t = Mode.ofState s) (ordinary : t.tyAt = s.tyAt)
     (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
-    (res : t.monoRes = s.monoRes) :
+    (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt) :
     State k t :=
   h.restore (mode.trans h.mode) names consts structs types impls builtin model specs calls
-    ordinary mono clash units res h.outside
+    ordinary mono clash units res ordinaryRes h.outside
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

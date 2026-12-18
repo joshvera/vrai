@@ -23,21 +23,21 @@ theorem Region.reverse (reg : Region c b z e full) (pair : Pair l r e)
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
       fun n => Cost.seq (site.cost n) growsVisit
     obtain ⟨whole,proper⟩ := pair.enclose (x := x) cost
-    refine reg.keep ⟨whole,?_⟩ (fun _ => proper)
+    refine reg.keep ⟨site.later,whole,?_⟩ (fun _ => proper)
     intro mode m k h active room
     cases m with
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
     | succ m =>
       rw [pair.walks] at room
       obtain ⟨focus,away⟩ := (room.split growsAdd (cost m)).2.split (site.cost m) growsVisit
-      have pre := first.safe (child.expr (d := m) fun _ => away.none growsVisit) h
+      have pre := first.safe (child.expr (k := k) (d := m) fun _ => away.none growsVisit) h
       exact site.protect pre (first.progress.record.trans active) focus
   · refine ⟨reg.registry,reg.ready,reg.valid,reg.home,last.progress.during.trans reg.tables,?_⟩
     intro x u site _
     have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
       fun n => Cost.seq growsVisit (site.cost n)
     obtain ⟨whole,proper⟩ := pair.enclose (x := x) cost
-    refine reg.keep ⟨whole,?_⟩ (fun _ => proper)
+    refine reg.keep ⟨site.later.trans last.progress.during,whole,?_⟩ (fun _ => proper)
     intro mode m k h active room
     cases m with
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -53,17 +53,17 @@ theorem Region.afterContext {test} (reg : Region c b z e full)
   have valid := ((Index.Safe.needsContext x) (Index.Extent.refl _) reg.valid run).2.1
   refine ⟨reg.registry,reg.ready,valid,pre.cur.trans reg.home,reg.tables,?_⟩
   intro y u site proper
-  refine reg.keep ⟨site.cost,?_⟩ proper
+  refine reg.keep ⟨site.later,site.cost,?_⟩ proper
   intro mode n k h active room
   exact site.protect ((Slots.Safe.needsContext x h run).1) (pre.record.trans active) room
 
 theorem Region.before {α} [Support α] {f : Check.M α} {out} (reg : Region c b z e full)
     (run : f.run a = .ok (out,z)) (effects : Pass.Safe f)
-    (slots : ∀ k, Slots.Safe k f) : Region c b a e full := by
+    (slots : ∀ k : Focus, Slots.Safe k f) : Region c b a e full := by
   refine ⟨reg.registry,reg.ready,reg.valid,reg.home,
     (effects.progress (b := true) run).during.trans reg.tables,?_⟩
   intro y u site proper
-  refine reg.keep ⟨site.cost,?_⟩ proper
+  refine reg.keep ⟨site.later.trans (effects.progress (b := true) run).during,site.cost,?_⟩ proper
   intro mode n k h active room
   obtain ⟨held,snap⟩ := site.protect h active room
   exact ⟨(slots _ held run).1,snap⟩

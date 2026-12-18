@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySlotVisit
+import Pipeline.Surface.Tr.Whole.Records.BodySlotAssignments
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
@@ -72,7 +72,7 @@ theorem chainQueue {n} (run : (queue n).run s = .ok (xs,t)) : Chain s t xs := by
   intro b prev mb ms z _ pre _
   refine pre.append (.next ?_ (.stop (.refl _)))
   intro r h
-  exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
+  exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
 
 theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
   have model : Link p.defined p.lowered := fun r h => (Safe.model (quiet r) h p.model).1
@@ -81,14 +81,14 @@ theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
     rw [p.finished] at eq
     apply (show ∀ a : St, a = {p.drained with effects := st.effects} → Link p.drained a from ?_) st eq
     rintro a rfl r h
-    exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
+    exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h.outside
   rw [p.visits]
   exact ((chainDirect p.calls).append (chainQueue p.first)).append
     (.prepend model (by simpa using (chainQueue p.second).append (.stop last)))
 
 /-- Reserve a whole resolution owner. Its type address is inactive in
 every visit, so the unit and span are immaterial. -/
-def reserve (key : String) : Address := ⟨0,some key,⟨0,0⟩,none,some key⟩
+def reserve (key : String) : Address := ⟨0,some key,⟨0,0⟩,none,some (key,none)⟩
 
 theorem Chain.vacant {key : String} (h : Chain s t xs)
     (jobs : ∀ v ∈ xs, Completed v ∧ ∀ q, blockAt v = some q →
@@ -118,10 +118,10 @@ theorem ordinaryVacant (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq 
     · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
       exact inj
     · intro bad; contradiction
-  have first := ((Safe.declarations (quiet a)) source p.setup).1
+  have first := BodyLayout.ConstantRows.setupSlots (a := quiet a) p inj (by simp [a,reserve,quiet]) source
   have post := (sequence p).vacant (key := q.key)
     (fun j other => ⟨w.completed j other,fun _ body => ordinaryExcludes p uniq mem hit plain other body⟩) first
-  exact post.vacant _ rfl
+  exact post.vacant.owner
 
 variable {a : Target} {r : Address}
 
@@ -160,7 +160,7 @@ theorem through {before after : Address} {fact : Prop} (p : Phases w)
       exact inj
     · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
       exact spent
-  have beginPass := ((Safe.declarations (quiet before)) source p.setup).1
+  have beginPass := BodyLayout.ConstantRows.setupSlots (a := quiet before) p inj spent source
   obtain ⟨written,result⟩ := atSite (left.run pre leftJobs (by omega) beginPass)
   have endPass := right.run post (fun x i => rightJobs x (.tail _ i)) (by omega) written
   exact ⟨endPass.stored,result⟩

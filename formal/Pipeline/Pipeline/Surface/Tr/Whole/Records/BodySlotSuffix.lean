@@ -125,11 +125,11 @@ theorem letSnapshot {mode : Mode} {p sp want v} {ann : BodyStmt.Ann}
   obtain ⟨before,flag⟩ := afterAnn good h read
   exact ⟨snapshot before (flag.trans active) node rhs,rest⟩
 
-private theorem afterWrites (ws : List BodyBindings.Write) (h : State k s) :
+theorem afterWrites (ws : List BodyBindings.Write) (h : State k s) :
     State k (ws.foldl BodyBindings.push s) := by
   induction ws generalizing s with
   | nil => exact h
-  | cons _ _ ih => exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+  | cons _ _ ih => exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
 
 
 /-- Split the source traversal at the selected node. The slot is absent
@@ -144,7 +144,7 @@ theorem atSuffix {mode : Mode} (slot : SlotInSuffix e u ret tail act d s ss)
   | next head slot ih =>
     rw [suffixCons] at room
     obtain ⟨first,rest⟩ := room.split growsStmt (costSlot slot)
-    obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => first.none growsStmt) h head
+    obtain ⟨prior,flag⟩ := afterHead (child.stmt (k := focus mode e.sp) (d := n) fun _ => first.none growsStmt) h head
     cases trace with
     | cons run _ more =>
       rw [head] at run

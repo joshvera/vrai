@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 import Pipeline.Surface.Tr.Whole.Records.BodySlot
 
@@ -45,13 +46,11 @@ example (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨v,h⟩ := input
     exact boolPattern h value
   | int i =>
-    have shape : ty = .int ∨ ∃ sign width, ty = .bv sign width := by
-      sorry -- invert bvWant or isInt, including range types
-    rcases shape with rfl | ⟨sign,width,rfl⟩
+    rcases (BodyStmt.Guard.intRun source lay).2 with rfl | ⟨sign,width,rfl,fits⟩
     · obtain ⟨v,h⟩ := input
       exact intPattern h i
     · obtain ⟨v,h⟩ := input
-      exact fixedPattern h i
+      exact fixedPattern h i fits
   | bitVec lit =>
     rw [BodyLimits.pattern] at ok
     contradiction

@@ -228,10 +228,14 @@ open BodyLayout (InsideValue)
 open BodyLayout.Operand (Pair Proper)
 local notation "walk" => BodyLimits.Occurrence.visit
 
+private theorem afterExpr {e : SExpr} {w : Option Check.Ty}
+    (run : (Check.exprAt d e w).run before = .ok (x,m)) : Pass.During before m :=
+  (((Pass.step d).exprAt _ _).progress (b := true) run).during
+
 /-- Follow the left operand's actual interval. The domain may run
 before or after it, but the occurrence walk stays in source order. -/
 private theorem leftThrough {a z post : St} {e : SExpr}
-    (site : InsideValue a z l e post)
+    (site : InsideValue a z l e post) (suffix : Pass.During z after)
     (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
     (flag : before.record = true → a.record = true)
     (later : ∀ {q : Focus}, Good q r → State q z → State q after) :
@@ -241,7 +245,7 @@ private theorem leftThrough {a z post : St} {e : SExpr}
   have cost : ∀ n, Cost e.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
     fun n => Cost.seq (site.cost n) growsVisit
   obtain ⟨whole,proper⟩ := pair.enclose (x := e) cost
-  refine ⟨⟨whole,?_⟩,proper⟩
+  refine ⟨⟨site.later.trans suffix,whole,?_⟩,proper⟩
   intro mode n k h active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -259,17 +263,20 @@ private theorem ProbeOrder.leftInside
       Proper (.mk (.binary .in_ l r) sp) l := by
   cases order with
   | literal _ left width right =>
-    refine leftThrough (.intrinsic left) (fun _ => id) id ?_
+    refine leftThrough (.intrinsic left) (.trans ?_ (afterExpr right)) (fun _ => id) id ?_
+    · rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+      · exact .refl _
+      · exact ((Pass.Safe.expectedV _ _ _).progress (b := true) meet).during
     intro q good held
     refine ((Slots.step d).exprAt _ _ good ?_ right).1
     rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
     · exact held
     · exact (Slots.Safe.expectedInt _ _ held meet).1
   | infer _ test left right =>
-    exact leftThrough (.here left) (fun _ h => (Slots.Safe.needsContext _ h test).1)
+    exact leftThrough (.here left) (afterExpr right) (fun _ h => (Slots.Safe.needsContext _ h test).1)
       (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
   | known _ test right _ left =>
-    exact leftThrough (.here left) (fun good h => ((Slots.step d).exprAt _ _ good
+    exact leftThrough (.here left) (.refl _) (fun good h => ((Slots.step d).exprAt _ _ good
       (Slots.Safe.needsContext _ h test).1 right).1)
       (fun h => exprRecord right (contextRecord test h)) (fun _ => id)
 
@@ -284,7 +291,10 @@ private theorem ProbeOrder.rightInside {e : SExpr} {post : St}
   have cost : ∀ n, Cost e.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
     fun n => Cost.seq growsVisit (site.cost n)
   obtain ⟨whole,proper⟩ := pair.enclose (x := e) cost
-  refine ⟨⟨whole,?_⟩,proper⟩
+  refine ⟨⟨site.later.trans ?_,whole,?_⟩,proper⟩
+  · cases order with
+    | literal | infer => exact .refl _
+    | known _ _ _ _ left => exact afterExpr left
   intro mode n k h active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -374,21 +384,20 @@ theorem ProbeOrder.literalArgument {v : V} {z : St} {j : Nat}
     (layout : Front.lay cx.st Front.layDepth x.ty = some τ)
     (scan : BodyLimits.AtTypeScan j cx k l) :
     ∃ a, trAt k Φ Γ cx τ l = .ok a := by
-  apply probeArgument scan
-  intro child
   obtain ⟨_,_,_,run⟩ := visit.continuation
   have applyLeft {a out : St} {i target val}
       (left : (Check.exprAt i l target).run a = .ok (val,out))
       (ty : Front.lay cx.st Front.layDepth val.ty = some τ)
+      (suffix : Pass.During out after)
       (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
       (flag : before.record = true → a.record = true)
       (later : ∀ {q : Focus}, Good q r → State q out → State q after) :
       ∃ a, trAt k Φ Γ cx τ l = .ok a := by
     have op : LiteralOperand i j k cx a l target val out τ := ⟨left,flag active,ty,scan⟩
-    apply op.argument (.inl rfl) child
+    apply op.atCaller rfl
     apply tree.input op rfl
     intro e post site
-    obtain ⟨inside,proper⟩ := leftThrough (sp := sp) site pre flag later
+    obtain ⟨inside,proper⟩ := leftThrough (sp := sp) site suffix pre flag later
     exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body inside proper)
   cases order with
   | literal _ left width right =>
@@ -400,13 +409,13 @@ theorem ProbeOrder.literalArgument {v : V} {z : St} {j : Nat}
       exact meet
     obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr full
     have actual := (BodyExpr.compatibleLayout ((BodyExpr.expectedResult meet).1 _ rfl)).symm.trans layout
-    exact applyLeft full (trace.expectedLayout.trans actual) (fun _ => id) id
+    exact applyLeft full (trace.expectedLayout.trans actual) (afterExpr right) (fun _ => id) id
       (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
   | infer _ test left right =>
-    exact applyLeft left layout (fun _ h => (Slots.Safe.needsContext _ h test).1)
+    exact applyLeft left layout (afterExpr right) (fun _ h => (Slots.Safe.needsContext _ h test).1)
       (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
   | known _ test right _ left =>
-    exact applyLeft left layout (fun good h => ((Slots.step d).exprAt _ _ good
+    exact applyLeft left layout (.refl _) (fun good h => ((Slots.step d).exprAt _ _ good
       (Slots.Safe.needsContext _ h test).1 right).1)
       (fun h => exprRecord right (contextRecord test h)) (fun _ => id)
 
@@ -465,8 +474,8 @@ theorem bitSetLayout {j} {a : Check.Ty} (scan : BitSetScan j cx k r)
   · unfold BodyLimits.AtTypeScan at scan
     obtain ⟨_,_,visit⟩ := BodyLimits.splitRun scan
     split at visit
-    · exact BodyExpr.siteLayout visit read
-    · exact BodyExpr.siteLayout visit read
+    · exact BodyExpr.siteLayout (BodyLimits.splitRun visit).choose_spec.1 read
+    · exact BodyExpr.siteLayout (BodyLimits.splitRun visit).choose_spec.1 read
     · exact scannedLayout (j := j) (k := k-1) visit read
 
 /-- The domain scan supplies the set layout for every probe,
@@ -576,11 +585,11 @@ private theorem untypedBits {x : SExpr} {s w} (hit : Check.untypedLiteral x = tr
   · contradiction
 
 /-- A nonempty set under a bit-vector expectation bypasses the outer
-set translation. Only elements that need a recursive translation are
-premises. The caller never owes a term for an untyped integer. -/
+set translation. Each element still needs a checked term, including
+the width check for an unsuffixed integer. -/
 def BitChildren (j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (t : Ty) (r : SExpr) : Prop :=
   match r.k with
-  | .set (x::xs) => ∀ i e, (x::xs)[i]? = some e → Check.untypedLiteral e ≠ true →
+  | .set (x::xs) => ∀ i e, (x::xs)[i]? = some e →
       BodyLimits.AtTypeScan j cx (k-2-i) e → ∃ a, trAt (k-2-i) Φ Γ cx t e = .ok a
   | _ => BodyLimits.AtTypeScan j cx k r → ∃ a, trAt k Φ Γ cx (.set t) r = .ok a
 
@@ -601,17 +610,13 @@ theorem bitSetTerm {j s w}
         have enough : (x::xs).length < k := room
         have items : Elements k Φ Γ cx (.bv s w) (x::xs) := by
           intro i e hit
-          by_cases direct : Check.untypedLiteral e = true
-          · obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp hit
-            obtain ⟨m,eq⟩ := Nat.exists_eq_succ_of_ne_zero (show k-1-i ≠ 0 by omega)
-            rw [eq]
-            exact BodyExpr.BVLiteral.argument (untypedBits direct)
-          · exact children i e hit direct (each i e hit)
+          exact children i e hit (each i e hit)
         obtain ⟨ts,run,_⟩ := elements enough items
         simp [trAt.eq_def,run,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
 
-theorem literalChildren {j} (lit : Check.literalSet r = true) :
-    BitChildren j k Φ Γ cx τ r := by
+theorem literalChildren {j s w} (lit : Check.literalSet r = true)
+    (read : ∀ xs, r.k = .set xs → ∀ e ∈ xs, BodyExpr.NumericRead cx e.sp (.bv s w)) :
+    BitChildren j k Φ Γ cx (.bv s w) r := by
   rw [Check.literalSet.eq_def] at lit
   split at lit
   · rename_i xs pos
@@ -619,9 +624,10 @@ theorem literalChildren {j} (lit : Check.literalSet r = true) :
     | nil => contradiction
     | cons x xs =>
       have all : (x::xs).all Check.untypedLiteral = true := (Bool.and_eq_true _ _).mp lit |>.2
-      intro i e hit other
+      intro i e hit scan
       have mem := List.mem_of_getElem? hit
-      exact False.elim (other (List.all_eq_true.mp all e mem))
+      apply probeArgument scan (fun _ => read _ rfl e mem)
+      exact fun other => False.elim (other (untypedBits (List.all_eq_true.mp all e mem)))
   · contradiction
 
 /-- When the bit-set shortcut fires, descend at the right operand's
@@ -688,7 +694,7 @@ theorem checkedBitChildren {j : Nat}
           obtain ⟨_,_,each⟩ := scan
           have terms := setElementTerms active rfl run shape lay (n := k-1) each
             (children i raw z depth trace)
-          exact fun h e hit _ _ => terms h e hit
+          exact fun h e hit _ => terms h e hit
 
 /-- A range supplies the probe type. The two endpoint checks run inside
 the right operand, before its recording and the left operand check. -/
@@ -815,7 +821,7 @@ def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
           need l → BodyLimits.AtTypeScan j cx k l → ¬ BodyExpr.BVLiteral (.bv s w) l →
           ∃ a, trAt k Φ Γ cx (.bv s w) l = .ok a) ∧
         (Front.lay cx.st Front.layDepth y.ty = some (.set (.bv s w)) →
-          Check.literalSet r ≠ true → need r →
+          need r →
           BitInputs d j k Φ Γ cx (.bv s w) start expected r y u pending)
     | none => ∀ σ, Front.lay cx.st Front.layDepth x.ty = some σ →
         Front.lay cx.st Front.layDepth y.ty = some (.set σ) →
@@ -849,10 +855,12 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
         rw [hit] at terms right
         obtain ⟨probe,lhs,rhs⟩ := terms
         obtain ⟨lt,rt⟩ := order.bits record (domain trivial) (probe trivial) right hit
-        refine ⟨probeArgument left (lhs lt trivial left),bitSetTerm right ?_⟩
-        by_cases literal : Check.literalSet r = true
-        · exact literalChildren literal
-        · exact checkedBitChildren (order.rightRecord record) order.right rt right (rhs rt literal trivial)
+        obtain ⟨_,read,layout⟩ := (order.probe record).1 (probe trivial)
+        refine ⟨probeArgument left ?_ (lhs lt trivial left),bitSetTerm right
+          (checkedBitChildren (order.rightRecord record) order.right rt right (rhs rt trivial))⟩
+        intro _
+        unfold BodyExpr.NumericRead
+        simp only [read,Bind.bind,Option.bind,layout,lt]
       | none =>
         rw [hit] at terms right
         change BodyLimits.Scanned j cx k (.value r) at right

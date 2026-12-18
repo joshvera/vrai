@@ -101,21 +101,39 @@ private theorem minusScan {q : ScanCx}
 
 private theorem minusDigits {q : ScanCx} {p : Span} {raw : String}
     (ok : visit (999+1) q n (.value (.mk (.unary .neg (.mk (.bitVec raw) p)) s)) = .ok ()) :
-    ∃ m, bvLitValue raw = some m := by
+    BodyLimits.validLiteral q p (.bitVec raw) = true := by
   have seen : visit (998+1) q (valueBudget q n s) (.value (.mk (.bitVec raw) p)) = .ok () :=
     Edge.passes (d := 999) (child := .job q (valueBudget q n s) (.value (.mk (.bitVec raw) p)))
       .unary (.one (atType := false)) ok
-  apply BodyExpr.parsedMagnitude
-  cases bad : BodyExpr.hasMagnitude raw with
-  | true => rfl
-  | false =>
-    exact False.elim (Fault.rejects (d := 998) (k := .bitVec raw)
-      .digits (.digits (raw := raw) bad) seen)
+  apply Classical.byContradiction
+  intro bad
+  exact Fault.rejects (d := 998) (k := .bitVec raw) .digits (.literal (Bool.eq_false_iff.mpr bad)) seen
+
+private theorem minusSuffixRun {arg : V} {u : St} {p : Span} {text : String}
+    (body : (Check.exprBodyAt (d+1) (.mk (.unary .neg (.mk (.bitVec text) p)) s) w).run b =
+      .ok (v,z))
+    (child : (Check.exprAt d (.mk (.bitVec text) p) none).run b = .ok (arg,u)) : u = z := by
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k,show (UnaryOp.neg == .neg) = true from rfl,
+    Bool.true_and,↓reduceIte] at body
+  obtain ⟨_,_,argRun,last⟩ := BodyHistory.bindRun body
+  rw [child] at argRun
+  cases argRun
+  split at last
+  · cases last; rfl
+  obtain ⟨_,_,ok,done⟩ := BodyHistory.bindRun last
+  unfold Check.expectTy at ok
+  split at ok
+  · cases ok; cases done; rfl
+  · obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun ok
+    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest
+    contradiction
 
 theorem rhsMinus (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.unary .neg x) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
+    (slots : RhsSlots c b z (.mk (.unary .neg x) s))
     (read : BodyExpr.NumericRead c s σ)
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.unary .neg x) s)))
     (layout : lay st layDepth v.ty = some σ)
@@ -141,9 +159,20 @@ theorem rhsMinus (fresh : c.met = none)
     · obtain ⟨k,p⟩ := x
       obtain ⟨j,h⟩ := literal
       cases h
-      rcases shape with rfl | ⟨_,_,rfl⟩ <;>
-        rcases bypass with eq | ⟨_,eq,off⟩ <;>
-        simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+      rcases shape with rfl | ⟨_,_,rfl⟩
+      · rcases bypass with eq | ⟨_,eq,off⟩ <;>
+          simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+      have valid : BodyLimits.validLiteral q s (.unary .neg (.mk (.int j) p)) = true := by
+        apply Classical.byContradiction
+        intro bad
+        exact Fault.rejects (d := 999) .unary (.literal (Bool.eq_false_iff.mpr bad)) ok
+      rw [scanner] at valid
+      change BodyLimits.validLiteral a s (.unary .neg (.mk (.int j) p)) = true at valid
+      simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,read,
+        Bool.and_eq_true,↓reduceIte] at valid
+      rcases bypass with eq | ⟨_,eq,off⟩ <;>
+        simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;>
+        simp [bvLitAt,checkedBvLit,valid.1,valid.2,Bind.bind,Except.bind,pure,Except.pure]
     have ordinary := not_exists.mp literal
     obtain ⟨_,_,child,input⟩ := arg ordinary
     by_cases fixed : ∃ text, x.k = .bitVec text
@@ -152,9 +181,18 @@ theorem rhsMinus (fresh : c.met = none)
       cases h
       obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr child
       obtain ⟨_,_,rfl⟩ := trace.bitLayout input
-      obtain ⟨_,digits⟩ := minusDigits ok
+      have same := minusSuffixRun body child
+      cases same
+      have slot := slots.onlyChild trivial run body
+        (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)
+      have childRead := rhsNumericRead child frame slot input
+      have valid := minusDigits ok
+      rw [scanner] at valid
+      simp only [BodyExpr.NumericRead,_root_.Surface.Expr.sp] at childRead
+      obtain ⟨_,digits⟩ := BodyExpr.parsedMagnitude (c := c) (by rw [bvAt,childRead]) valid
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
-        simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+        simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;>
+        simp only [Bind.bind,Except.bind] <;> split <;> exact ⟨_,rfl⟩
     have unsuffixed := not_exists.mp fixed
     have checked := minusScan ok ordinary unsuffixed
     rw [budget] at checked

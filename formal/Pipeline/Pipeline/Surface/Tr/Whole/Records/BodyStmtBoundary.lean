@@ -17,7 +17,7 @@ variable {g : Graph} {m : String} {st u : St} {h : History g m st}
 /-- Only a generated visit needs separate support at the ordinary address.
 The selected body pays for a keyed occurrence, not an ordinary one. -/
 structure OrdinaryInput (h : History g m st) (r : Address) : Prop where
-  signatures : Entries (quiet r) st
+  signatures : BodyExpr.Registry.SignatureSupport (quiet r) st
   registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) → Good (quiet r j) f.body
   direct : ∀ a ∈ h.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
     home a.job = r.unit → Slots.Apart r.span (Slots.bodySites block.item)
@@ -56,8 +56,8 @@ theorem boundary (p : Phases h) (selected : BodyLimits.roots st = .ok rs)
     exact indexed fun on => (off on).elim
   have plain := owner.resolve_right (fun eq => indexed fun _ => eq)
   obtain ⟨sig,registered,direct⟩ := fallback gen plain
-  obtain ⟨setup,bodies⟩ := ordinarySources (k := quiet r) p plain sig registered direct
-  have gaps := rules.gaps p sig setup
+  obtain ⟨setup,bodies⟩ := ordinarySources (k := quiet r) p plain (.ofRegistry sig) registered direct
+  have gaps := rules.gaps p (.ofRegistry sig) (.ofRegistry p sig) setup
   obtain ⟨xs,ys,order⟩ := List.append_of_mem mem
   have other : ∀ a ∈ xs ++ ys, Carries (wantPolicy r) (Active (quiet r)) a.before a.after := by
     intro a ha

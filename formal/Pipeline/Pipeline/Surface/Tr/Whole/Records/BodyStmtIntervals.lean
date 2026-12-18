@@ -112,7 +112,7 @@ theorem DirectBody.interval {c : Cx} {owner d x w b m v}
         · exact .empty
         exact operand x sep hit
     | field x =>
-      have sep := Good.takeExprKind_field sep
+      have sep := (Good.takeExprKind_field sep).1
       obtain ⟨_,_,_,_,hit,_,_,kind⟩ := Fields.fieldRun run
       cases kind with
       | stored _ _ eq => subst m; exact operand x sep hit

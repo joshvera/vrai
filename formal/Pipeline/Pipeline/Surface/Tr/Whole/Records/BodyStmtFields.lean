@@ -220,11 +220,14 @@ theorem receiver {m mid raw owner fs} {y : SExpr} {post}
     (child : BodyLayout.InsideValue b m x y post) :
     BodyLayout.InsideValue b z (.mk (.field x f) s) y post := by
   refine RhsSlots.insideFirst (rest := fun _ => add .resolution f.span) run body
-    (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (fun _ => growsAdd) ?_ child
+    (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (fun _ => growsAdd) ?_ ?_ child
+  · cases kind with
+    | stored _ _ same => rw [same]; exact .refl _
+    | derived _ _ note => exact ((Pass.Safe.noteRes _ _).progress (b := true) note).during
   intro _ _ _ saved
   cases kind with
   | stored _ _ same => exact same.symm ▸ saved
-  | derived _ _ note => exact (Slots.Safe.noteRes _ _ saved note).1
+  | derived _ _ note => exact (Slots.Safe.noteRes _ _ (by trivial) saved note).1
 
 theorem rhsField (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))

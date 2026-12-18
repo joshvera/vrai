@@ -31,7 +31,7 @@ private theorem Capture.before {stmt}
     intro mode n ret finish out k h active room trace
     rw [suffixCons] at room
     obtain ⟨front,rest⟩ := room.split growsStmt (site.cost n)
-    obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => front.none growsStmt) h head
+    obtain ⟨prior,flag⟩ := afterHead (child.stmt (k := focus mode x.sp) (d := n) fun _ => front.none growsStmt) h head
     cases trace with
     | cons run _ more =>
       rw [head] at run
@@ -54,7 +54,7 @@ private theorem afterBinding {k : Focus} (ws : List BodyBindings.Write) (h : Slo
     Slots.State k (ws.foldl BodyBindings.push z) := by
   induction ws generalizing z with
   | nil => exact h
-  | cons _ _ ih => exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+  | cons _ _ ih => exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
 
 private theorem Capture.binding (plain : NonCall e)
     (start : BeforeRhs (p := p) act d b ann e w a)
@@ -197,9 +197,14 @@ theorem RhsSlots.insideFirst {m mid raw} {y : SExpr} {rest : Nat → Collect}
       (add .expression e.sp >>= fun _ =>
        BodyLimits.Occurrence.visit n (.expr x) >>= fun _ => rest n))
     (grows : ∀ n, Grows y.sp (rest n))
+    (effect : Pass.During m mid)
     (later : ∀ {n} {k : Focus}, Apart k.key.span (rest n) → Slots.State k m → Slots.State k mid)
     (child : InsideValue b m x y u) : InsideValue b z e y u := by
-  refine ⟨?_,?_⟩
+  have checked : BodyLayout.ValueRun d b e w z := ⟨v,.inl run⟩
+  obtain ⟨_,_,actual,post⟩ := checked.body
+  rw [body] at actual
+  cases actual
+  refine ⟨child.later.trans (effect.trans post),?_,?_⟩
   · intro n
     cases n with
     | zero => intro _ _ h; contradiction
@@ -214,7 +219,6 @@ theorem RhsSlots.insideFirst {m mid raw} {y : SExpr} {rest : Nat → Collect}
     obtain ⟨pin,pair⟩ := room.split growsAdd (Cost.seq (child.cost n) (grows n))
     obtain ⟨operand,tail⟩ := pair.split (child.cost n) (grows n)
     obtain ⟨held,recorded⟩ := child.protect h active operand
-    have checked : BodyLayout.ValueRun d b e w z := ⟨v,.inl run⟩
     exact ⟨checked.finish body (later (tail.none (grows n)) held) (fun _ => (pin.none growsAdd).add),
       recorded⟩
 
@@ -226,6 +230,6 @@ theorem RhsSlots.onlyChild {mid raw}
       (add .expression e.sp >>= fun _ => BodyLimits.Occurrence.visit n (.expr x)))
     (child : InsideValue b mid x x mid) : TypeWrite.Survives c mid x.sp :=
   slots plain (insideFirst (rest := fun _ => pure ()) run body
-    (fun n => by rw [walk,bind_pure]) (fun _ => growsPure) (fun _ => id) child)
+    (fun n => by rw [walk,bind_pure]) (fun _ => growsPure) (.refl _) (fun _ => id) child)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

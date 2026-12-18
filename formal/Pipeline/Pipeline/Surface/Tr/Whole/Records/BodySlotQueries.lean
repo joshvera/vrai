@@ -3,7 +3,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodySlotTactic
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open _root_.Surface.Check (St M)
-variable {k : Focus}
+variable {ρ : Bool}
+variable {k : FocusAt ρ}
 
 set_option maxHeartbeats 1500000
 
@@ -15,15 +16,55 @@ theorem Safe.unit : Safe k (Check.unit) := by
   rw [hs.cur] at h ⊢
   exact h
 
-theorem Safe.noteRes a b : Safe k (Check.noteRes a b) := by
+/-- Recover the unit and source span of a new name in either table. -/
+theorem noteSiteAt {s t : St} {sp r owner site}
+    (run : (Check.noteRes sp r).run s = .ok ((),t))
+    (empty : Pass.resolution s owner site = none)
+    (present : Pass.resolution t owner site ≠ none) :
+    (Mode.ofState s).owner = owner ∧ site = (s.cur,sp.lo,sp.hi) := by
+  cases owner with
+  | some key =>
+    obtain ⟨mode,loc,_⟩ := noteSite (key := key) (site := site) run empty present
+    exact ⟨mode,loc⟩
+  | none =>
+    simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · cases run; contradiction
+    split at run
+    · split at run <;> cases run <;> exact (present empty).elim
+    rename_i off
+    cases run
+    refine ⟨by simp [Mode.owner,Mode.ofState,off],?_⟩
+    apply Classical.byContradiction
+    intro diff
+    apply present
+    simpa [Pass.resolution,Ne.symm diff] using empty
+
+theorem Protected.note {a b s t} (h : State k s) (clear : k.named a)
+    (run : (Check.noteRes a b).run s = .ok ((),t)) : Protected ρ k.key t := by
+  cases ρ
+  · simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+    repeat' first | split at run | solve | cases run; exact h.protectedSite
+  · apply Classical.byContradiction
+    intro present
+    obtain ⟨owner,site⟩ := noteSiteAt (owner := k.key.owner)
+      (site := (k.key.unit,k.key.span.lo,k.key.span.hi)) run h.protectedSite present
+    obtain ⟨unit,lo,hi⟩ := (Prod.mk.inj site).imp_right Prod.mk.inj
+    rw [h.mode] at owner
+    have away : k.live → a ≠ k.key.span := clear
+    exact away ⟨h.cur.symm.trans unit.symm,owner⟩
+      (congr (congrArg Span.mk lo.symm) hi.symm)
+
+theorem Safe.noteRes a b (clear : k.named a) : Safe k (Check.noteRes a b) := by
   intro s h v t run
   cases v
+  have held := Protected.note h clear run
   have saved := h.vacant.note h.outside h.mode run
   simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
   repeat' first | split at run | solve |
     cases run
     exact ⟨⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
-      h.mode,h.stored,h.outside,saved⟩,trivial⟩
+      h.mode,held,h.outside,saved⟩,trivial⟩
 
 theorem Safe.notePat a b : Safe k (Check.notePat a b) := by
   unfold Check.notePat
@@ -108,7 +149,8 @@ theorem Safe.text (d : Nat) (e : Expr) : Safe k (Check.boundText.text d e) := by
 
 theorem Safe.boundText a b : Safe k (Check.boundText a b) := by
   unfold Check.boundText
-  checker_slots
+  repeat' split
+  all_goals checker_slots
 
 theorem Safe.scope {α} [Support α] {f : M α}
     (run : Safe k f) : Safe k (Check.scope f) := by
