@@ -714,6 +714,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantBool,
     ``Trace.scalarSource,
     ``constantDigits,
+    ``constantSuffix,
     ``BodyUse.constantAssignment,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

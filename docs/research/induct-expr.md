@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 343
+# F0019 expression induction, #440 checkpoint 344
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 344, suffixed bit-vector constant assignments
+
+`constantSuffix` recovers the signed width from the committed check
+and excludes a recorded conversion at that source. The successful
+value visit rules out a rejected suffix via `ValueOperands.Fault.rejects`.
+The existing `suffixTerm` then supplies the term. `constantAssignment`
+handles a direct `.bitVec` before invoking the remaining callback.
+A unary minus around a suffixed literal still needs its own operand
+visit. There are 13 named obligations, including `constReplay`.
 
 ### Checkpoint 343, ordinary integer constant assignments
 

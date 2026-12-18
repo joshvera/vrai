@@ -451,6 +451,57 @@ theorem constantDigits {q : BodyLimits.ScanCx} {key item mark j kind}
     · rfl
     cases dst <;> first | rfl | contradiction
 
+/-- A suffix gets its width from the checked literal and its parsed
+magnitude from the scanner in the assignment unit. -/
+theorem constantSuffix {q : BodyLimits.ScanCx} {key item mark j text}
+    (same : q.toCx = c)
+    (checked : (Check.exprAt d (.mk (.bitVec text) s) w).run a = .ok (v,z))
+    (source : ConstantSource (BodyLayout.PathVisit.home q key item) s v.ty)
+    (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) s τ)
+    (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
+      (.value (.mk (.bitVec text) s)) = .ok ()) :
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      (.mk (.bitVec text) s) τ := by
+  subst c
+  let home := BodyLayout.PathVisit.home q key item
+  obtain ⟨i,raw,_,_,trace⟩ := traceExpr checked
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨sign,width,bits⟩ := bitRun body
+    obtain ⟨src,read,ok,pair⟩ := source
+    have eq := trace.scalarSource ok
+    rw [bits] at eq
+    have ty : src = .bv sign width := by cases src <;> cases eq <;> rfl
+    subst src
+    have lay : Front.lay q.st Front.layDepth raw.ty = some τ := by
+      unfold RecordedLayout at layout
+      rw [read] at layout
+      rw [bits]
+      exact layout
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite scan
+      have plain : home.wantAtRec home.unit s = none := by
+        cases want : home.wantAtRec home.unit s with
+        | none => rfl
+        | some t =>
+          rcases (pair t site want).source with bad | ⟨dst,bad⟩
+          · contradiction
+          rw [Check.needsCoerce.eq_def] at bad
+          split at bad <;> first | contradiction | (cases dst <;> contradiction)
+      have valid : BodyLimits.validLiteral home s (.bitVec text) = true := by
+        apply Classical.byContradiction
+        intro bad
+        exact BodyLayout.ValueOperands.Fault.rejects (d := j) (k := .bitVec text)
+          .digits (.literal (Bool.eq_false_iff.mpr bad)) scan
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt
+        (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
+      apply readyOfValue (by simp [_root_.Surface.Expr.k])
+      exact suffixTerm body lay layout plain valid
+
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
 assignments have a smaller value visit at their own source unit. -/
@@ -472,6 +523,7 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
       RecordedLayout home value.sp τ →
       BodyLimits.Failure.immediate home value = false →
       (¬ ∃ flag sp, value = .mk (.bool flag) sp) → ¬ ScanLiteral value.k →
+      (¬ ∃ text sp, value = .mk (.bitVec text) sp) →
       ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
         Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
@@ -497,7 +549,11 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     · obtain ⟨kind,sp⟩ := value
       intro k _ seen
       exact constantDigits same digits visit.run source read imm seen
-    exact work (phase := phase) visit cached saved source read imm flag digits
+    by_cases suffix : ∃ text sp, value = .mk (.bitVec text) sp
+    · obtain ⟨text,sp,rfl⟩ := suffix
+      intro k _ seen
+      exact constantSuffix same visit.run source read seen
+    exact work (phase := phase) visit cached saved source read imm flag digits suffix
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/
