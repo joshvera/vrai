@@ -319,6 +319,49 @@ theorem NameVisit.indices {tail ss cx m} (pos : NameVisit d tail w c b ss n cx a
     obtain ⟨le,state,_⟩ := safe _ _ (Extent.refl _) valid.1 head
     exact ih ⟨state,Bound.more le valid.2⟩
 
+/-- Inference may check a later branch, or even the terminal else,
+before the first condition. Its type is available at the guard. -/
+theorem IfPrefix.indices {test yes other} (start : IfPrefix d b w test yes other a hint)
+    (valid : RhsIndices b w) : RhsIndices a hint := by
+  obtain ⟨_,_,_,_,seed⟩ := start
+  cases seed with
+  | direct => exact valid
+  | @search pick _ _ _ _ _ first =>
+    cases pick with
+    | some i =>
+      obtain ⟨_,_,block,rfl⟩ := first
+      obtain ⟨_,state,val⟩ := (Index.step d).blockAt _ _ Good.none (Extent.refl _) valid.1 block
+      exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+    | none =>
+      obtain ⟨flag,_,fallback⟩ := first
+      cases flag with
+      | true =>
+        obtain ⟨rfl,rfl⟩ := fallback
+        exact ⟨valid.1,Good.none⟩
+      | false =>
+        obtain ⟨_,run,rfl⟩ := fallback
+        obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid.1 run
+        exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+
+theorem IfFirst.indices {test yes other} (first : IfFirst d b w test yes other u hint y)
+    (valid : RhsIndices b w) : RhsIndices u hint := by
+  obtain ⟨_,_,_,start,guard,_⟩ := first
+  obtain ⟨state,dest⟩ := start.indices valid
+  obtain ⟨le,after,_⟩ := (Index.step d).exprAt _ (some .bool)
+    (Good.some (Index.Nominal.scalar trivial)) (Extent.refl _) state guard
+  exact ⟨after,Bound.more le dest⟩
+
+theorem ElsePosition.indices {test yes other t v}
+    (pos : ElsePosition d b w yes other u hint y a t v)
+    (first : IfFirst d b w test yes other u hint y) (valid : RhsIndices b w) :
+    RhsIndices a t := by
+  cases pos with
+  | early => exact ⟨valid.1,Good.none⟩
+  | later _ block _ =>
+    obtain ⟨state,dest⟩ := first.indices valid
+    obtain ⟨le,after,val⟩ := (Index.step d).blockAt _ _ dest (Extent.refl _) state block
+    exact ⟨after,inferredIndex (Bound.more le dest) val⟩
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with
