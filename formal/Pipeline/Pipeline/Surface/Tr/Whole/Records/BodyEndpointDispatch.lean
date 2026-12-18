@@ -131,20 +131,18 @@ theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
     (gap : Requirements.CallGap c site loc) : False :=
   reg.callGapThrough (.refl _) run body hc selected clean write gap
 
-namespace EndpointValue
-
 /-- A specialized call always writes its target, even when the
 generic type's source name coincides with a builtin. -/
-theorem specializedGap {ts mem}
-    (seen : EndpointValue c c.st (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+theorem EndpointRegion.specializedGapThrough {ts mem t}
+    (reg : EndpointRegion c c.st b t) (post : Pass.During z t)
+    (run : ValueRun d b (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s) w z)
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (bad : (Requirements.forValue c n s (.call (.mk (.genericPath p ts (some mem)) sp) args)).issue
       loc .missingRecord) : False := by
   obtain ⟨clean,_,gap⟩ := Requirements.callReady (p := p)
     (x := .mk (.genericPath p ts (some mem)) sp) (.inr ⟨_,_,_,rfl⟩) bad
-  obtain ⟨d,_,_,_,run,_,reg⟩ := seen
   obtain ⟨_,_,body,_⟩ := run.body
-  refine reg.callGap run body hc selected clean ?_ gap
+  refine reg.callGapThrough post run body hc selected clean ?_ gap
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
@@ -153,6 +151,16 @@ theorem specializedGap {ts mem}
     cases d with
     | zero => rw [Check.callExprAt] at body; contradiction
     | succ => exact Specialized.localWrite body reg.valid
+
+namespace EndpointValue
+
+theorem specializedGap {ts mem}
+    (seen : EndpointValue c c.st (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (bad : (Requirements.forValue c n s (.call (.mk (.genericPath p ts (some mem)) sp) args)).issue
+      loc .missingRecord) : False := by
+  obtain ⟨_,_,_,_,run,_,reg⟩ := seen
+  exact reg.specializedGapThrough (.refl _) run hc selected bad
 
 end EndpointValue
 
@@ -210,38 +218,54 @@ namespace EndpointRegion
 
 /-- Both direct and fallback self calls have a signature. A remaining
 lookup failure is confined to a method whose checker wrote no name. -/
-theorem methodGap (reg : EndpointRegion c c.st b z)
+theorem methodGapThrough {t} (reg : EndpointRegion c c.st b t) (post : Pass.During z t)
     (run : ValueRun d b (.mk (.method x f args) s) w z)
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (bad : (Requirements.forValue c n s (.method x f args)).issue loc .missingRecord) :
     Vacant (.mk (.method x f args) s) f.span b z := by
   obtain ⟨v,a,body,after⟩ := run.body
-  rcases run.methodName (c := c) (after.calls.trans reg.calls) selected body with ⟨_,_,note,target⟩ | safe
-  · have read := reg.nameRead run body hc (Requirements.methodReady bad).1 note
+  have calls := post.calls.trans reg.calls
+  rcases run.methodName (c := c) (after.calls.trans calls) selected body with ⟨_,_,note,target⟩ | safe
+  · have read := reg.nameReadThrough post run body hc (Requirements.methodReady bad).1 note
     exact (target.excludes read hc selected (Requirements.methodGap bad)).elim
   exact safe
 
+theorem methodGap (reg : EndpointRegion c c.st b z)
+    (run : ValueRun d b (.mk (.method x f args) s) w z)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (bad : (Requirements.forValue c n s (.method x f args)).issue loc .missingRecord) :
+    Vacant (.mk (.method x f args) s) f.span b z := by
+  exact reg.methodGapThrough (.refl _) run hc selected bad
+
 /-- A derived field resolves through a row installed by declareDerived.
 A failed field lookup can only be on the stored-field path. -/
-theorem fieldGap (reg : EndpointRegion c c.st b z)
+theorem fieldGapThrough {t} (reg : EndpointRegion c c.st b t) (post : Pass.During z t)
     (run : ValueRun d b (.mk (.field x f) s) w z)
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (bad : (Requirements.forValue c n s (.field x f)).issue loc .missingRecord) :
     Vacant (.mk (.field x f) s) f.span b z := by
   obtain ⟨v,a,body,after⟩ := run.body
+  have calls := post.calls.trans reg.calls
   rcases fieldName run body with hole | ⟨u,o,key,t,row,note⟩
   · exact hole
   obtain ⟨history⟩ := checkedHistory hc
   have unique := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
   have log := (Index.headerEnv history).log unique
   have pre := run.progressOwner.1
-  have known : Pass.Getters b := reg.valid.getters (log.earlier reg.input (pre.order.trans reg.calls.order))
-  have knowZ : Pass.Getters z := pre.getters.valid (reg.calls.order.sublist.nodup unique.order) known
+  have known : Pass.Getters b := reg.valid.getters (log.earlier reg.input (pre.order.trans calls.order))
+  have knowZ : Pass.Getters z := pre.getters.valid (calls.order.sublist.nodup unique.order) known
   have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
   obtain ⟨ps,sig⟩ := knowZ (after.getters.keep (wrote.getters.keep row))
-  have read := reg.nameRead run body hc (Requirements.fieldReady bad).1 note
-  have target := DispatchTarget.functionAt sig reg.calls selected
+  have read := reg.nameReadThrough post run body hc (Requirements.fieldReady bad).1 note
+  have target := DispatchTarget.functionAt sig calls selected
   exact (target.excludes read hc selected (Requirements.fieldGap bad)).elim
+
+theorem fieldGap (reg : EndpointRegion c c.st b z)
+    (run : ValueRun d b (.mk (.field x f) s) w z)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (bad : (Requirements.forValue c n s (.field x f)).issue loc .missingRecord) :
+    Vacant (.mk (.field x f) s) f.span b z := by
+  exact reg.fieldGapThrough (.refl _) run hc selected bad
 
 end EndpointRegion
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
