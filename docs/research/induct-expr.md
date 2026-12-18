@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 210
+# F0019 expression induction, #440 checkpoint 211
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 211, statement continuations for path reads
+
+`Boundary.followed` places the actual expression exit before the
+end of the selected recording. It uses `BodyRecords.rootEnd` for
+the committed visit, then cuts the statement suffix at the expression
+check. This includes the pattern check after a let, the refutability
+check after a matching guard, and the action probe before a returned
+value. Nested visits still need the interval to their enclosing
+boundary. There are 18 open obligations.
 
 ### Checkpoint 210, path writes and instance conflicts
 

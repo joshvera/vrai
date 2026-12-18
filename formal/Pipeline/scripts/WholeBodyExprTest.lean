@@ -486,6 +486,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitPath.anchorOfGaps, ``VisitPath.anchored, ``ResolutionAt.ofWrite,
     ``PathForm.bodyWrites, ``VisitPath.pathWrite, ``Anchored.noShadow,
     ``VisitPath.resolution,
+    ``boundarySuffix, ``Boundary.followed,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

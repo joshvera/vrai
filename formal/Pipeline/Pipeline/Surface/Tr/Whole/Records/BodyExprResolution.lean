@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyGenericCall
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
 
 /-! F0019, #440. Preserve the resolution written at the path span.
 The ordinary table replaces a previous entry. A specialized check keeps
@@ -119,5 +120,113 @@ theorem VisitPath.resolution (path : ValuePath rs c (d+2) b (.mk kind sp) w n)
   obtain ⟨_,_,write⟩ := path.pathWrite selected form body
   exact .ofWrite write later (fun plain => path.anchored.noShadow path selected body plain _)
     (scan.pathClean form path)
+
+
+open BodyHistory
+open BodyStmt (Suffixes)
+variable {g : Graph} {model : String}
+
+/-- Boundary positions retain a statement path even when no target
+environment has been constructed yet. Cut the recorded interval at
+that path using the same committed root as the records family. -/
+theorem boundarySuffix {act ss tail Γ}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail act d b ss n Γ c) :
+    ∃ z out, Suffixes d (if act then rs.state else .bool) tail z act out b ss ∧
+      Pass.During z st := by
+  induction path with
+  | root entry body =>
+    obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨_,_,q,atQ,_,item,_,same,_,_,entered⟩ :=
+      BodyRecords.committedVisit checked selected entry hit
+    rw [← item] at body
+    have signature : q.sig.action = act ∧
+        q.sig.result = (if act then rs.state else .bool) := by
+      rw [same]
+      have req := entry.requested
+      cases act with
+      | true =>
+        rcases req with ⟨_,init,_⟩ | ⟨_,next,_⟩
+        · rw [init] at hit; cases hit; exact ⟨rfl,rfl⟩
+        · rw [next] at hit; cases hit; exact ⟨rfl,rfl⟩
+      | false =>
+        obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
+        have call := test.property
+        unfold BodyLimits.BooleanAt at call
+        rw [call] at hit
+        cases hit
+        exact ⟨rfl,rfl⟩
+    rw [← signature.2,← signature.1]
+    apply BodyRecords.rootEnd atQ body entered
+    rw [signature.1,signature.2]
+    cases act <;> simp
+  | suffix _ head _ ih =>
+    obtain ⟨_,_,trace,post⟩ := ih
+    cases trace with
+    | cons first _ rest =>
+      rw [head] at first
+      cases first
+      exact ⟨_,_,rest,post⟩
+
+private theorem intervalOf {α : Type} {f : Check.M α} {x : α}
+    (run : f.run b = .ok (x,z)) (safe : Pass.Safe f) : Pass.During b z :=
+  (safe.progress (b := true) run).during
+
+private theorem suffixAfter {ret tail act out ss}
+    (trace : Suffixes d ret tail z act out b ss) : Pass.During b z := by
+  induction trace with
+  | value run => exact intervalOf run ((Pass.step d).exprAt _ _)
+  | action run => exact intervalOf run ((Pass.step d).stepAt _ _)
+  | @cons step _ _ _ stmt _ head _ _ ih =>
+    apply Pass.During.trans _ ih
+    refine intervalOf head ?_
+    have _ih := Pass.step d
+    split
+    · exact _ih.stepStmtAt _
+    cases stmt <;> unfold BodyStmt.binding <;> checker_effect
+
+def Followed (st : St) (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) : Prop :=
+  ∃ v z, (Check.exprAt d e w).run b = .ok (v,z) ∧ Pass.During z st
+
+theorem Boundary.followed (root : Boundary rs c d b e w)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) : Followed st d b e w := by
+  cases root with
+  | predicate path =>
+    obtain ⟨_,_,trace,post⟩ := boundarySuffix checked selected path
+    cases trace with
+    | value run => exact ⟨_,_,run,post⟩
+  | binding path =>
+    obtain ⟨_,_,trace,post⟩ := boundarySuffix checked selected path
+    cases trace with
+    | cons _ head rest =>
+      cases head with
+      | value ann run pat _ _ =>
+        cases ann
+        exact ⟨_,_,run,(intervalOf pat ((Pass.step d).letPatternAt _ _ _)).trans
+          ((suffixAfter rest).trans post)⟩
+  | matching path =>
+    obtain ⟨_,_,trace,post⟩ := boundarySuffix checked selected path
+    cases trace with
+    | cons _ head rest =>
+      cases head with
+      | matching run pat miss =>
+        exact ⟨_,_,run,(intervalOf pat ((Pass.step d).patternAt _ _ _)).trans
+          ((intervalOf miss (Pass.Safe.missing _ _)).trans ((suffixAfter rest).trans post))⟩
+  | action site =>
+    cases site with
+    | guard path =>
+      obtain ⟨_,_,trace,post⟩ := boundarySuffix checked selected path
+      cases trace with
+      | cons _ head rest =>
+        cases head with
+        | guard run => exact ⟨_,_,run,(suffixAfter rest).trans post⟩
+    | returned path ordinary miss =>
+      obtain ⟨_,_,trace,post⟩ := boundarySuffix checked selected path
+      cases trace with
+      | action run =>
+        obtain ⟨_,expr⟩ := returnedValue ordinary miss run
+        exact ⟨_,_,expr,post⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
