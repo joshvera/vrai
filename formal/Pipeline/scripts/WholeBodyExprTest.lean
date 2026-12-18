@@ -354,6 +354,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.modelInputs, ``Ordinary.formulaTail, ``Ordinary.inUnit,
     ``Ordinary.formula,
     ``Ordinary.fairnessPath, ``Ordinary.temporalPath,
+    ``Ordinary.overlapSources,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

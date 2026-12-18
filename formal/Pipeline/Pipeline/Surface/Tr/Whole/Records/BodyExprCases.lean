@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 
 /-! F0019, #440. Apply the expression and record cases at the checker
 depth of each occurrence. The remaining laws are proof obligations.
@@ -765,25 +765,6 @@ private theorem innerWrites {m : St}
     cases inner <;> refine ⟨by simp only [Mode.ofState, *],rfl,?_⟩
     all_goals first | exact .inl rfl | exact .inr ⟨by simp [*],rfl⟩
 
-set_option maxHeartbeats 1000000 in
-private theorem keyedExpected (run : (Check.expectedV e r w).run u = .ok (v,z))
-    (keyed : (u.inMono || u.synthetic) = true) :
-    z.tyAt = u.tyAt ∧ z.wantAt = u.wantAt := by
-  cases w with
-  | none => cases run; exact ⟨rfl,rfl⟩
-  | some t =>
-    have ok := (expectedResult run).1 t rfl
-    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
-    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at run
-    split at run <;> split at run <;> (try split at run)
-    all_goals try solve | cases run
-    all_goals
-      obtain ⟨_,_,get,final⟩ := bindRun run
-      cases get
-      simp only [keyed,↓reduceIte] at final
-      repeat' first | cases final | split at final
-      all_goals exact ⟨rfl,rfl⟩
-
 /-- The value suffix starts at the state returned by exprBodyAt.
 It preserves ordinary recordings even at the very same unit and span
 when the recording mode is keyed. -/
@@ -791,10 +772,8 @@ theorem Trace.keyedOrdinary (trace : Trace i b e w r u v z)
     (keyed : (u.inMono || u.synthetic) = true) :
     z.tyAt = u.tyAt ∧ z.wantAt = u.wantAt := by
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
-  obtain ⟨same,want,write⟩ := innerWrites trace.body inner
-  have mode := (congrArg (fun x : Mode => x.instance_ || x.synthetic) same).trans keyed
-  have ty := write.resolve_right (by rintro ⟨no,_⟩; rw [keyed] at no; contradiction)
-  obtain ⟨ty',want'⟩ := keyedExpected meet mode
+  obtain ⟨mode,ty,want⟩ := RecordingFrame.specializedStamp trace.body inner keyed
+  obtain ⟨ty',want'⟩ := RecordingFrame.specializedExpected meet mode
   exact ⟨ty'.trans ty,want'.trans want⟩
 
 private theorem ordinaryApart {a : Address}
@@ -903,15 +882,15 @@ variable {a : Address} {j : Nat} {sp : Span}
 /-- Delegate whole calls only with pointwise preservation at the
 actual start state. For value suffixes, allow keyed writes as well
 as writes whose coordinates differ. -/
-def policy (j : Nat) (sp : Span) : Policy where
-  checked f s := ∀ ⦃x t⦄, f.run s = .ok (x,t) → ordinaryPair j sp t = ordinaryPair j sp s
-  value s _ x _ _ := OrdinarySite j sp s x
+def policy (j : Nat) (sp : Span) : Policy :=
+  ordinaryPolicy j sp (fun f s => ∀ ⦃x t⦄,
+    f.run s = .ok (x,t) → ordinaryPair j sp t = ordinaryPair j sp s)
 
 theorem keep (interval : CommittedInterval (policy j sp) b z) :
     ordinaryPair j sp z = ordinaryPair j sp b := by
   refine frame (p := policy j sp) (slot := ordinaryPair j sp) ⟨fun run ok => ok run,?_⟩ interval
   intro _ _ _ _ _ _ _ _ _ visit _ _ site
-  exact visit.ordinaryPairEq site
+  exact visit.ordinaryPairEq (Or.symm site)
 
 /-- Close a value interval from its body interval and caller support.
 The entry mode is sufficient even when the body crosses declarations. -/
@@ -919,7 +898,7 @@ theorem finish (trace : Trace i b e w r u v z) (plain : a.owner = none)
     (supported : Good (⟨a,Mode.ofState b⟩ : Focus) e)
     (before : CommittedInterval (policy a.unit a.span) b u) :
     CommittedInterval (policy a.unit a.span) b z :=
-  complete trace before (fun _ _ => OrdinarySite.ofBody trace.body plain supported)
+  complete trace before (fun _ _ => Or.symm (OrdinarySite.ofBody trace.body plain supported))
 
 /-- Use the shared direct recursion once for both observations. -/
 theorem direct {leaf : SExpr → Prop} (shape : Direct leaf e)
@@ -928,7 +907,34 @@ theorem direct {leaf : SExpr → Prop} (shape : Direct leaf e)
     (source : Good (localFocus sp) e)
     (run : (Check.exprAt i e w).run b = .ok (v,z)) :
     ordinaryPair j sp z = ordinaryPair j sp b :=
-  keep (shape.keeps base (fun apart => OrdinarySite.other apart) source run)
+  keep (shape.keeps base (fun apart => Or.symm (OrdinarySite.other apart)) source run)
+
+/-- Exercise the shared registration and committed-block rules at
+an omitted method's ordinary address. Selection supplies injective
+spans and declaration uniqueness for the three registry facts. -/
+theorem overlapSources {g m key} {w : History g m st} (p : Phases w)
+    (overlap : Registry.FormulaOverlap st key j sp)
+    (selected : BodyLimits.roots st = .ok rs) :
+    let k := quiet ⟨j,none,sp,none,none⟩
+    AtRegistration k w.source st ∧
+    ∀ v ∈ w.visits, ∀ q, blockAt v = some q →
+      RecordingFrame.RegisteredBodySupport k q.start ∧
+      Good (⟨k.key,Slots.localMode v.job q.key⟩ : Focus) q.item.body := by
+  let k := quiet ⟨j,none,sp,none,none⟩
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have sig := overlap.signatureSupport (k := k) inj rfl rfl
+  have bodies := overlap.registeredBodySupport (k := k) inj rfl rfl
+  have apart := overlap.directWritesApart (k := k) p uniq rfl rfl
+  have entries : Entries k st := by
+    intro u item mem
+    have input := sig u item mem
+    cases item <;> exact input
+  obtain ⟨start,blocks⟩ := ordinarySources p (k := k) rfl entries bodies apart
+  refine ⟨start,?_⟩
+  intro v mem q hit
+  exact ⟨registeredBodies (bodies.table (Registry.blockIndex p mem hit).2.2.2),
+    blocks v mem q hit⟩
 
 /-- Supply the shared traversal at the actual start of any committed
 block. Impl entries expose signatures, and only formula registrations

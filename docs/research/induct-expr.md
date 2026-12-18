@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 105
+# F0019 expression induction, #440 checkpoint 106
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,23 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 106, registration and committed blocks
+
+`Ordinary.overlapSources` applies the shared `ordinarySources` rule
+to a selected `FormulaOverlap`. The three registry facts provide the
+actual registration cut and support for every committed block in its
+installed mode. The callable table at each block start separately
+supports the bodies of registered formulas.
+
+`Ordinary.policy` now uses the shared `ordinaryPolicy`. The paired
+type and coercion proof uses `specializedStamp` and
+`specializedExpected` even when a keyed write has the same coordinates
+as the protected slot. This replaces the local expected-value proof.
+
+There are 21 open obligations. The source inputs fit the shared frame.
+`SkippedWrites` still needs preservation through the checker intervals
+from resolution to the end of the second drain.
 
 ### Checkpoint 105, formula paths
 
