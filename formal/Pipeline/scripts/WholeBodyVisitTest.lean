@@ -1370,10 +1370,44 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
       unless site == span do
         throw <| IO.userError "scanner reported the wrong chain operand"
   check .int .sub none
+  for op in [BinaryOp.add,.mul,.div,.rem] do
+    check .int op none
+    check (.bv false 8) op none
   for (op,t) in [(.union,Check.Ty.set .bool),(.intersect,.set .bool),(.concat,.seq .bool)] do
     check t op none
     check t op (some t)
-  IO.println "Checked flattened typed chains and missing operand resolutions"
+  IO.println "Checked flattened typed and arithmetic chains and missing operand resolutions"
+
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let x := name "x" 0
+  let check := fun (t u : Check.Ty) (r : Expr) (sites : List Nat) => do
+    let .ok (_,a) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind the membership element"
+    let .ok (_,start) := (Check.bind "y" u).run a
+      | throw <| IO.userError "failed to bind the domain input"
+    let root := Expr.mk (.binary .in_ x r) ⟨0,r.sp.hi⟩
+    let .ok (_,st) := (Check.exprAt 48 root none).run start
+      | throw <| IO.userError "membership operands did not check"
+    let cx := { emptyContext with st }
+    unless BodyLimits.typed cx.toCx x.sp == some t &&
+        BodyLimits.typed cx.toCx r.sp == some (.set t) do
+      throw <| IO.userError "membership lost its element or domain type"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner rejected recorded membership"
+    for off in 0 :: sites do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 24 broken 32 (.value root)
+        | throw <| IO.userError "scanner missed a deleted membership resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "wrong missing membership site"
+  check .int (.set .int) (name "y" 5) [5]
+  check .int .int (.mk (.set []) ⟨5,7⟩) []
+  check .int .int (.mk (.range (name "y" 5) (name "y" 8) true) ⟨5,9⟩) [5,8]
+  check (.bv false 8) (.bv false 8) (.mk (.set [name "y" 6, name "y" 9]) ⟨5,11⟩) [6,9]
+  IO.println "Checked membership through context, domain, range and bitvector set visits"
 
 end Bindings
 
@@ -1427,13 +1461,15 @@ end Bindings
     ``Operand.interval, ``Operand.Pair.chain, ``Operand.Pair.left, ``Operand.Pair.right,
     ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
     ``Operand.clear, ``Operand.edgeOf, ``Operand.twoStep, ``Operand.expected, ``Operand.binaryStep, ``Operand.intervalSpine,
-    ``Operand.throughSpine, ``ValueRecording.logical,
+    ``Operand.logicalVisits, ``Operand.arithmeticVisits, ``Operand.throughSpine,
+    ``ValueRecording.logical, ``ValueRecording.arithmetic, ``ValueRecording.Paired.binary,
     ``Operand.Region.reverse, ``Operand.Region.afterContext, ``Operand.Region.before,
     ``Operand.Region.rightFirst, ``Operand.Region.sibling, ``Operand.Region.pair,
     ``Operand.Region.kept, ``Operand.Region.defaultPair, ``Operand.Region.direct,
     ``Operand.Chain.descend, ``Operand.Chain.throughChain,
     ``Operand.Direct.other, ``ValueRecording.binary,
     ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
+    ``ValueRecording.membership, ``MemberVisit.source, ``MemberVisit.edgeOf, ``ValueRecording.memberChild,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
