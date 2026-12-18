@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 
 /-! F0019, #440. Apply the expression and record cases at the checker
@@ -910,12 +911,6 @@ theorem direct {leaf : SExpr → Prop} (shape : Direct leaf e)
     ordinaryPair j sp z = ordinaryPair j sp b :=
   keep (shape.keeps base (fun apart => Or.symm (OrdinarySite.other apart)) source run)
 
-private theorem entriesOf {k : Focus} (sig : Registry.SignatureSupport k st) :
-    Entries k st := by
-  intro u item mem
-  have input := sig u item mem
-  cases item <;> first | exact input | exact input.1
-
 /-- Exercise the shared registration and committed-block rules at
 an omitted method's ordinary address. Selection supplies injective
 spans and declaration uniqueness for the three registry facts. -/
@@ -933,7 +928,7 @@ theorem overlapSources {g m key} {w : History g m st} (p : Phases w)
   have sig := overlap.signatureSupport (k := k) inj rfl rfl
   have bodies := overlap.registeredBodySupport (k := k) inj rfl rfl
   have apart := overlap.directWritesApart (k := k) p uniq rfl rfl
-  obtain ⟨start,blocks⟩ := ordinarySources p (k := k) rfl (entriesOf sig) bodies apart
+  obtain ⟨start,blocks⟩ := ordinarySources p (k := k) rfl (Entries.ofRegistry sig) bodies apart
   refine ⟨start,?_⟩
   intro v mem q hit
   exact ⟨registeredBodies (bodies.table (Registry.blockIndex p mem hit).2.2.2),
@@ -1129,7 +1124,7 @@ theorem scheduled {g m} {w : History g m st} (p : Phases w)
       ordinaryPair k.key.unit k.key.span w.source := by
   apply keep
   refine ordinarySchedule (p := p) (ready := Registry.Indexed st) plain
-    (entriesOf sig) bodies apart ?_ ?_
+    (Entries.ofRegistry sig) bodies apart ?_ ?_
   · intro atReg
     refine ⟨⟨Registry.registered p,setup atReg⟩,fun _ _ _ head => pop head,?_⟩
     intro idx
@@ -1323,7 +1318,7 @@ theorem shared {g m} {w : History g m st} (p : Phases w)
     (blocks : Blocks (policy a.unit a.span) a) :
     ordinaryPair a.unit a.span p.drained = ordinaryPair a.unit a.span w.source := by
   apply keep
-  exact ordinarySchedule (p := p) (k := quiet a) plain (entriesOf sig) bodies apart
+  exact ordinarySchedule (p := p) (k := quiet a) plain (Entries.ofRegistry sig) bodies apart
     (fun reg => ⟨setup reg,fun b _ ms _ => passive.pop b ms,model⟩)
     (RecordingFrame.visits passive owners blocks)
 
@@ -1617,59 +1612,115 @@ private theorem regStep {s t : St} {u o i f k formula r}
         exact ⟨rfl,final.toEffect.env.trans ⟨rfl,rfl,rfl⟩,final.cur,
           (final.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
 
-set_option maxHeartbeats 1600000 in
-private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
-    Registered b z (Pass.slots b (List.range b.units.size)) := by
+open Check (builtinHead monoImpl q) in
+private def prepareLoop (j : Nat) (xs : List Item) : M (Std.HashMap (String × String) TypeExpr) :=
+  forIn xs ({} : Std.HashMap (String × String) TypeExpr)
+    fun item declaredReturns => do
+      let mut declaredReturns := declaredReturns
+      if let .trait t := item then
+        if j == 0 && t.keyword == .trait && t.typeParams.isEmpty then
+          for method in t.items do
+            declaredReturns := declaredReturns.insert (t.name.text, method.name.text) method.ret
+      let .impl i := item | return .yield declaredReturns
+      if ← builtinHead i then
+        modify fun s => { s with builtinImpls := s.builtinImpls ++ [(j, i)] }
+      else if i.traitPath.isNone && (← monoImpl i) then
+        let key ← q i.ty.text
+        modify fun s => { s with genericImpls := s.genericImpls.insert key ((s.genericImpls.getD key []) ++ [(j, i)]) }
+      return .yield declaredReturns
+
+open Check (err callableKey Opaque) in
+private def headerLoop (j : Nat) (declaredReturns : Std.HashMap (String × String) TypeExpr)
+    (hs : List Header) : M PUnit :=
+  forIn hs PUnit.unit fun (owner, iface, f) _ => do
+    unless f.typeParams.isEmpty do err f.name.span "unsupported generic function"
+    let key ← callableKey owner f iface
+    if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+    if let some ⟨[i], _⟩ := iface then
+      if let some declared := declaredReturns.get? (i.text, f.name.text) then
+        let result := if f.kind == .fn then f.ret else declared
+        match Opaque.ofType result (.iface i.text) with
+        | .none => pure ()
+        | shape => modify fun s => { s with plainReturns := s.plainReturns.insert key shape }
+    commitHeader j owner f key (Pass.formulaClass f)
+
+private def registerUnit (j : Nat) (_ : PUnit) : M (ForInStep PUnit) := do
+  Check.inUnit j do
+    let returns ← prepareLoop j (← Check.unit).file.items
+    let _ ← headerLoop j returns (← Check.fnItems)
+    pure ()
+  return .yield ()
+
+/-- The two loops split at the checker's actual read of fnItems. -/
+private theorem registrationRun (run : Check.declareCallables.run b = .ok ((),z)) :
+    (forIn (List.range b.units.size) PUnit.unit registerUnit).run b = .ok (PUnit.unit,z) := by
   unfold Check.declareCallables at run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨⟨⟩,_,loop,last⟩ := bindRun run
   cases last
-  refine registrationLoop (fun s u => (Pass.items s u).map (u,·))
-    (fun env _ u => by rw [env.itemsEq]) loop ?_
-  intro u a t r ok
-  clear loop run
-  obtain ⟨⟨⟩,_,inside,done⟩ := bindRun ok
+  exact loop
+
+private theorem prepared {j xs returns} (run : (prepareLoop j xs).run b = .ok (returns,z)) :
+    Env b z ∧ z.cur = b.cur ∧ Tables b z := by
+  unfold prepareLoop at run
+  refine (show Lexical.Keeps (fun t => Env b t ∧ t.cur = b.cur ∧ Tables b t) _
+    from ?_) (s := b) ⟨.refl _,rfl,.refl _⟩ run
+  apply Lexical.loop
+  intro item acc
+  cases item <;> dsimp only <;> try exact Lexical.ret
+  case trait =>
+    split
+    · apply Lexical.seq
+      · apply Lexical.loop; intros; exact Lexical.ret
+      · intros; exact Lexical.ret
+    · exact Lexical.ret
+  case impl i =>
+    apply Lexical.seq (prepStep (Pass.Safe.builtinHead _) _)
+    intro builtin
+    split
+    · intro s pre v t run
+      cases run
+      exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+    · apply Lexical.seq (prepStep (Pass.Safe.monoImpl _) _)
+      intro mono
+      split
+      · intro s pre v t run
+        obtain ⟨_,_,read,put⟩ := bindRun run
+        cases read; cases put
+        exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
+      · exact Lexical.ret
+
+/-- Both the table history and the recording proof use these same
+intermediate states, including the unit restored at the end. -/
+private theorem unitRuns {s t : St} {r} (run : (registerUnit j PUnit.unit).run s = .ok (r,t)) :
+    ∃ returns, ∃ y c : St, r = .yield PUnit.unit ∧ t = {c with cur := s.cur} ∧
+      (prepareLoop j s.units[j]!.file.items).run {s with cur := j} = .ok (returns,y) ∧
+      (headerLoop j returns (Pass.items y y.cur)).run y = .ok (PUnit.unit,c) := by
+  unfold registerUnit at run
+  obtain ⟨⟨⟩,_,inside,done⟩ := bindRun run
   cases done
   obtain ⟨c,body,rfl⟩ := Pass.inUnitEffect inside
   obtain ⟨file,x,unit,rest⟩ := bindRun body
   obtain ⟨returns,y,prep,checking⟩ := bindRun rest
   cases unit
-  clear ok inside body rest
-  let start := {a with cur := u}
-  have before : Env start y ∧ y.cur = start.cur ∧ Tables start y := by
-    refine (show Lexical.Keeps (fun t => Env start t ∧ t.cur = start.cur ∧ Tables start t) _
-      from ?_) (s := start) ⟨.refl _,rfl,.refl _⟩ prep
-    apply Lexical.loop
-    intro item acc
-    cases item <;> dsimp only <;> try exact Lexical.ret
-    case trait =>
-      split
-      · apply Lexical.seq
-        · apply Lexical.loop; intros; exact Lexical.ret
-        · intros; exact Lexical.ret
-      · exact Lexical.ret
-    case impl i =>
-      apply Lexical.seq (prepStep (Pass.Safe.builtinHead _) _)
-      intro builtin
-      split
-      · intro s pre v t run
-        cases run
-        exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
-      · apply Lexical.seq (prepStep (Pass.Safe.monoImpl _) _)
-        intro mono
-        split
-        · intro s pre v t run
-          obtain ⟨_,_,read,put⟩ := bindRun run
-          cases read; cases put
-          exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.trans (.same rfl rfl rfl rfl rfl rfl rfl)⟩
-        · exact Lexical.ret
   rw [StateT.run_bind,Pass.itemsRun,okBind] at checking
   obtain ⟨⟨⟩,_,steps,last⟩ := bindRun checking
   cases last
+  exact ⟨returns,y,c,rfl,rfl,prep,steps⟩
+
+set_option maxHeartbeats 1600000 in
+private theorem registeredUnit {u : Nat} {a t : St} {r}
+    (ok : (registerUnit u PUnit.unit).run a = .ok (r,t)) :
+    r = .yield PUnit.unit ∧ Registered a t ((Pass.items a u).map (u,·)) := by
+  obtain ⟨returns,y,c,rfl,rfl,prep,steps⟩ := unitRuns ok
+  clear ok
+  let start := {a with cur := u}
+  have before : Env start y ∧ y.cur = start.cur ∧ Tables start y := prepared prep
+  unfold headerLoop at steps
   have stage : Registered y c ((Pass.items y y.cur).flatMap (fun h => [(y.cur,h)])) := by
     refine registrationLoop (fun s h => [(s.cur,h)]) (fun _ cur _ => by rw [cur]) steps ?_
     rintro ⟨o,i,f⟩ a b r each
-    clear checking prep steps
+    clear prep steps
     clear before start
     rcases pick each with ⟨_,chosen⟩ | ⟨_,bad⟩
     case inr => contradiction
@@ -1681,16 +1732,11 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
     rcases pick check with ⟨_,bad⟩ | ⟨_,record⟩
     · contradiction
     clear each rest chosen check
-    let form : Option Bool := match f.ret with
-      | .mk (.path p []) _ => match p.segments with
-        | [n] => if n.text == "Temporal" then some false else if n.text == "Fairness" then some true else none
-        | _ => none
-      | _ => none
     dsimp only at record
     split at record
     · split at record
       · split at record
-        · exact regStep (formula := form) rfl record
+        · exact regStep (formula := Pass.formulaClass f) rfl record
         · obtain ⟨⟨⟩,m,plain,work⟩ := bindRun record
           have env : Env a m := by cases plain; exact ⟨rfl,rfl,rfl⟩
           have keep : Tables a m := by cases plain; exact .same rfl rfl rfl rfl rfl rfl rfl
@@ -1699,9 +1745,9 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
           suffices r = .yield PUnit.unit ∧ Registered m b _ by
             exact ⟨this.1,env.trans this.2.env,this.2.cur.trans cur,
               keep.trans this.2.tables,this.2.prior⟩
-          exact regStep (formula := form) rfl work
-      · exact regStep (formula := form) rfl record
-    · exact regStep (formula := form) rfl record
+          exact regStep (formula := Pass.formulaClass f) rfl work
+      · exact regStep (formula := Pass.formulaClass f) rfl record
+    · exact regStep (formula := Pass.formulaClass f) rfl record
   have env := before.1.trans stage.env
   have tables := before.2.2.trans stage.tables
   refine ⟨rfl,⟨env.input,env.names,env.generic⟩,rfl,?_,?_⟩
@@ -1713,6 +1759,10 @@ private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
     rw [before.2.1] at he
     exact priorLater he (.same rfl rfl rfl rfl rfl rfl rfl)
 
+private theorem registered (run : Check.declareCallables.run b = .ok ((),z)) :
+    Registered b z (Pass.slots b (List.range b.units.size)) := by
+  exact registrationLoop (fun s u => (Pass.items s u).map (u,·))
+    (fun env _ u => by rw [env.itemsEq]) (registrationRun run) (fun _ _ _ _ => registeredUnit)
 
 variable {g : Graph} {model : String} {w : History g model st} {v : Visit}
 
@@ -2912,43 +2962,7 @@ theorem preliminaryConsts (ok : Passive pol) :
 end
 
 section
-open BodyLayout.ConstantRows (checkValue checkType valueSafe assignmentItem passes)
 variable {pol : Policy} {g : Graph} {m : String} {w : History g m st}
-
-/-- The actual row determines where its value is checked. In particular
-an imported assignment uses the importing file's prefix and unit. -/
-theorem valueVisits (p : Phases w) (ok : Passive pol)
-    (sig : Registry.SignatureSupport (quiet a) st)
-    (expr : ∀ j e ty, Good (quiet a j) e →
-      Walks pol (quiet a j) (Check.expr e (some ty)))
-    {ks} (visits : BodyLayout.ConstantRows.Visits checkValue b ks p.declared) :
-    Carries pol (Active (quiet a)) b p.declared := by
-  generalize stop : p.declared = t at visits ⊢
-  induction visits with
-  | nil => exact .refl _
-  | @cons s key u ks t one rest ih =>
-    refine Carries.trans ?_ (ih stop)
-    have same := ((valueSafe s key).progress (b := true) one).trans (rest.progress valueSafe)
-    have walk : Walks pol (quiet a) (checkValue s key) := by
-      unfold checkValue
-      rw [Std.HashMap.get!_eq_getElem!,Std.HashMap.getElem!_eq_get!_getElem?,
-        ← Std.HashMap.get?_eq_getElem?]
-      cases found : s.consts.get? key with
-      | none => exact Walks.pure _
-      | some row =>
-        dsimp only [Option.get!_some]
-        cases eq : row.value with
-        | none => exact Walks.pure _
-        | some x =>
-          have hit : st.consts.get? key = some row := by
-            rw [(Pass.intervals p).total.constants,stop,same.constants]
-            exact found
-          obtain ⟨_,item,mem,source⟩ := assignmentItem p hit eq
-          have good := (sig _ item mem).assignment source
-          apply Walks.inUnit ok
-          apply Walks.bind (Walks.withBody ok (expr _ _ _ good))
-          intro _; exact Walks.pure _
-    exact walk one
 
 theorem constType {key : String} {name : Span} {d : Nat} {k : Focus} (ok : Passive pol)
     (ty : ∀ u t, Good (quiet k.key u) t → Walks pol (quiet k.key u) (Check.tyAt d t)) :
@@ -2987,22 +3001,266 @@ theorem declarationVisits (p : Phases w) (ok : Passive pol)
       Walks pol (quiet a j) (Check.expr e (some ty)))
     (run : Check.defineConsts.run b = .ok ([],p.declared)) :
     Carries pol (Active (quiet a)) b p.declared := by
-  obtain ⟨mid,types,values⟩ := passes run
-  refine Carries.trans ?_ (valueVisits p ok sig expr values)
-  clear values run
-  generalize b.constOrder = keys at types
-  induction types with
-  | nil => exact .refl _
-  | @cons s key u ks t one rest ih =>
-    have walk : Walks pol (quiet a) (checkType s key) := by
-      unfold checkType Check.constTy
-      rw [show checkDepth = (checkDepth-1)+1 from rfl]
-      apply Walks.bind
-      · apply Walks.inUnit ok
-        exact constType ok ty
-      intro _; exact Walks.pure _
-    exact (walk one).trans ih
+  apply definedConstants ok _ expr (AssignmentSources.ofRegistry p sig) run
+  intro j key sp
+  exact constType (d := checkDepth-1) ok ty
 
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem install {name : String} {row : Check.Callable}
+    (ok : Passive pol) (src : Good (quiet k.key) row) :
+    Walks pol k (modify fun s : St => {s with callables := s.callables.insert name row} : M Unit) := by
+  apply Walks.edit ok
+  · exact fun _ => ⟨rfl,rfl,rfl⟩
+  intro s h
+  have known : Good (quiet k.key) s.callables := by
+    intro key value hit
+    cases value with
+    | formula => exact h.sources.calls _ _ _ _ hit
+    | _ => trivial
+  have hs := h.sources
+  exact ⟨⟨hs.names,hs.consts,hs.structs,hs.types,hs.impls,hs.builtin,hs.model,hs.specs,
+    registeredBodies (Good.insert known src),hs.files,hs.used⟩,h.mode⟩
+
+private theorem fieldRead (t : Check.Ty) : Walks pol k (Check.structFields t) := by
+  unfold Check.structFields
+  split
+  · unfold Check.defOf
+    intro s v z run
+    rw [StateT.run_bind,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,pure_bind] at run
+    split at run <;> cases run <;> exact .refl _
+  · exact Walks.pure _
+
+/-- Registration checks ordinary signatures under the owner's self
+type. Only a formula entry can make a body available by lookup. -/
+private theorem headerVisit {o : Option Ident} {f : FnItem} {key : String}
+    (ok : Passive pol) (src : Good (quiet a j) f)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t)) :
+    Walks pol (quiet a j) (commitHeader j o f key (Pass.formulaClass f)) := by
+  unfold commitHeader
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  cases form : Pass.formulaClass f with
+  | some fair =>
+    dsimp only
+    split
+    · intro _ _ _ bad; contradiction
+    apply Walks.read
+    intro s active
+    have cur : s.cur = j := congrArg Mode.cur active.mode
+    rw [cur]
+    apply Walks.bind (install ok (Good.putFormula (k := quiet a) (u := j) src form))
+    intro _; exact Walks.pure _
+  | none =>
+    dsimp only
+    apply Walks.bind
+    · cases o with
+      | none => exact Walks.pure _
+      | some id =>
+        rw [Option.mapM_some,← bind_pure_comp]
+        apply Walks.bind
+        · exact namedType (n := checkDepth-2) ok (fun u t h => ty u t h _ (Nat.sub_le _ _))
+        intro _; exact Walks.pure _
+    intro owner
+    cases self : f.selfParam <;> dsimp only
+    case' some sp =>
+      cases owner
+      case none => intro _ _ _ bad; contradiction
+    all_goals
+      apply Walks.bind
+      · apply Walks.loop
+        rintro ⟨x,t,s⟩ mem _
+        apply Walks.bind (Walks.withSelfTy ok (ty j t (src.1 _ mem) _ (Nat.le_refl _)))
+        intro _; exact Walks.pure _
+      intro _
+      apply Walks.bind (Walks.withSelfTy ok (ty j _ src.2.1 _ (Nat.le_refl _)))
+      intro ret
+      cases f.kind <;> dsimp only
+      case fn =>
+        apply Walks.bind (install ok Good.makeFn)
+        intro _; exact Walks.pure _
+      case action =>
+        apply Walks.read
+        intro _ _
+        apply Walks.bind (fieldRead _)
+        intro _
+        split
+        · intro _ _ _ bad; contradiction
+        apply Walks.bind (install ok Good.makeAction)
+        intro _; exact Walks.pure _
+
+theorem headerChecks {hs : List Header} {declaredReturns : Std.HashMap (String × String) TypeExpr}
+    (ok : Passive pol) (src : Good (quiet a j) hs)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t)) :
+    Walks pol (quiet a j) (headerLoop j declaredReturns hs) := by
+  unfold headerLoop
+  apply Walks.loop
+  rintro ⟨o,i,f⟩ mem ⟨⟩
+  have good : Good (quiet a j) f := (src _ mem).2.2
+  dsimp only
+  split
+  case isFalse => intro _ _ _ bad; contradiction
+  apply Walks.bind
+  · intro s v z run
+    rw [Pass.keyRun s (o,i,f)] at run
+    cases run; exact .refl _
+  intro key
+  apply Walks.read
+  intro _ _
+  split
+  · intro _ _ _ bad; contradiction
+  split
+  · split
+    · split
+      · exact headerVisit ok good ty
+      · apply Walks.bind
+        · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+            (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+        intro _; exact headerVisit ok good ty
+    · exact headerVisit ok good ty
+  · exact headerVisit ok good ty
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+private theorem builtinRead (i : ImplItem) : Walks pol k (Check.builtinHead i) := by
+  unfold Check.builtinHead
+  split
+  · exact Walks.pure _
+  split
+  · exact Walks.pure _
+  intro s x t run
+  unfold Check.q Check.unit at run
+  simp only [StateT.run_bind,StateT.run_pure,StateT.run_get,pure_bind] at run
+  split at run <;> cases run <;> exact .refl _
+
+private theorem monoRead (i : ImplItem) : Walks pol k (Check.monoImpl i) := by
+  unfold Check.monoImpl
+  apply Walks.bind (builtinRead i)
+  intro _ s v z run
+  cases run
+  exact .refl _
+
+/-- Trait return types are accumulated locally. For the impl tables,
+only the signatures from the current unit are needed. -/
+theorem prepareHeaders {xs : List Item} (ok : Passive pol)
+    (src : ∀ x ∈ xs, EntryInputs (quiet a j) x) :
+    Walks pol (quiet a j) (prepareLoop j xs) := by
+  unfold prepareLoop
+  apply Walks.loop
+  intro item mem acc
+  have source := src item mem
+  cases item <;> dsimp only <;> try exact Walks.pure _
+  case trait =>
+    split
+    · apply Walks.bind
+      · apply Walks.loop; intros; exact Walks.pure _
+      · intro _; exact Walks.pure _
+    · exact Walks.pure _
+  case impl i =>
+    have sig : SignatureSupport (quiet a j) i := source
+    apply Walks.bind (builtinRead i)
+    intro builtin
+    split
+    · apply Walks.bind
+      · apply Walks.edit ok
+        · exact fun _ => ⟨rfl,rfl,rfl⟩
+        intro s h
+        have hs := h.sources
+        refine ⟨⟨hs.names,hs.consts,hs.structs,hs.types,hs.impls,?_,hs.model,hs.specs,
+          hs.calls,hs.files,hs.used⟩,h.mode⟩
+        intro p pos
+        rcases List.mem_append.mp pos with old | added
+        · exact hs.builtin _ old
+        · cases List.mem_singleton.mp added; exact sig
+      intro _; exact Walks.pure _
+    · apply Walks.bind (monoRead i)
+      intro mono
+      split
+      · apply Walks.bind
+        · intro s v t run; cases run; exact .refl _
+        intro key
+        apply Walks.bind
+        · apply Walks.edit ok
+          · exact fun _ => ⟨rfl,rfl,rfl⟩
+          intro s h
+          have hs := h.sources
+          refine ⟨⟨hs.names,hs.consts,hs.structs,hs.types,?_,hs.builtin,hs.model,hs.specs,
+            hs.calls,hs.files,hs.used⟩,h.mode⟩
+          intro k rows hit p pos
+          simp only [Std.HashMap.get?_insert] at hit
+          split at hit
+          · cases hit
+            rcases List.mem_append.mp pos with old | added
+            · rw [Std.HashMap.getD_eq_getD_getElem?] at old
+              cases decl : s.genericImpls[key]? <;> rw [decl] at old
+              · contradiction
+              · exact hs.impls key _ decl _ old
+            · cases List.mem_singleton.mp added; exact sig
+          · exact hs.impls _ _ hit _ pos
+        intro _; exact Walks.pure _
+      · exact Walks.pure _
+end
+
+section
+variable {pol : Policy}
+
+private theorem unitInterval {s t : St} {r} (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t))
+    (headers : Headers (quiet a) s)
+    (run : (registerUnit j PUnit.unit).run s = .ok (r,t)) :
+    Carries pol (Active (quiet a)) s t := by
+  obtain ⟨returns,y,c,_,rfl,prep,steps⟩ := unitRuns run
+  intro h
+  let start := {s with cur := j}
+  have inputs : Active (quiet a j) start := by
+    refine ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩
+    change {Mode.ofState s with cur := j} = _
+    rw [h.mode]; rfl
+  have env : Pass.Env s start := ⟨rfl,rfl,rfl⟩
+  obtain ⟨kept,cur,_⟩ := prepared prep
+  have good : Good (quiet a j) (Pass.items y y.cur) := by
+    rw [cur]
+    exact headers.after (env.trans kept) j
+  obtain ⟨active,first⟩ := prepareHeaders (j := j) ok (h.sources.files j) prep inputs
+  obtain ⟨out,second⟩ := headerChecks ok good ty steps active
+  refine ⟨⟨out.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,
+    .seq (ok.change (fun b => {b with cur := j}) (fun _ => ⟨rfl,rfl,rfl⟩) s)
+      (.seq first (.seq second (ok.change (fun b => {b with cur := s.cur})
+        (fun _ => ⟨rfl,rfl,rfl⟩) c)))⟩
+  have home : s.cur = 0 := congrArg Mode.cur h.mode
+  change {Mode.ofState c with cur := s.cur} = _
+  rw [out.mode,home]; rfl
+
+/-- Replay the actual units in order. Earlier registration can extend
+the callable table, but preserves the environment used by fnItems. -/
+theorem callableInterval (ok : Passive pol)
+    (ty : ∀ u (t : TypeExpr), Good (quiet a u) t → ∀ n, n ≤ checkDepth →
+      Walks pol (quiet a u) (Check.tyAt n t))
+    (headers : Headers (quiet a) b)
+    (run : Check.declareCallables.run b = .ok ((),z)) :
+    Carries pol (Active (quiet a)) b z := by
+  have loop := registrationRun run
+  clear run
+  generalize List.range b.units.size = units at loop
+  induction units generalizing b with
+  | nil =>
+    rw [List.forIn_nil] at loop
+    cases loop; exact .refl _
+  | cons j js ih =>
+    rw [List.forIn_cons] at loop
+    obtain ⟨r,m,one,rest⟩ := bindRun loop
+    obtain ⟨rfl,stage⟩ := registeredUnit one
+    exact (unitInterval ok ty headers one).trans (ih (headers.after stage.env) rest)
 end
 
 /-- Replay the committed declaration stages at their actual inputs.
@@ -3012,24 +3270,23 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
     (plain : a.owner = none) (registration : AtRegistration (quiet a) w.source st)
     (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
       Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt d e (some .int)))
-    (calls : ∀ {s t}, Pass.Env s st → Headers (quiet a) s →
-      Check.declareCallables.run s = .ok ((),t) →
-      Carries (policy a.unit a.span) (Active (quiet a)) s t)
     (assign : ∀ j e ty, Good (quiet a j) e →
       Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt (checkDepth-2) e (some ty))) :
     Active (quiet a) p.declared ∧
       CommittedInterval (policy a.unit a.span) w.source p.declared := by
-  obtain ⟨r,h,pre,reg,env,headers⟩ := registration
+  obtain ⟨r,h,pre,reg,_,headers⟩ := registration
   obtain ⟨_,_,fields,spec,last⟩ := afterRegistration p pre reg
   have prefixRun := registrationPrefix (preliminaryTypes passive) (preliminaryConsts passive)
     (definitionBodies passive (pairValues plain) body) pre
   have ranges := boundChecks (pairValues plain) body
-  have finish := declarationVisits p passive sig (by
-    intro j t good
-    exact supportedType passive ranges (supportedGenerics passive ranges) (Nat.sub_le _ _) good) (by
+  have ty : ∀ j (t : TypeExpr), Good (quiet a j) t → ∀ n, n ≤ checkDepth →
+      Walks (policy a.unit a.span) (quiet a j) (Check.tyAt n t) :=
+    fun _ _ good _ le => supportedType passive ranges (supportedGenerics passive ranges) le good
+  have calls := callableInterval passive ty headers reg
+  have finish := declarationVisits p passive sig (fun j t good => ty j t good _ (Nat.sub_le _ _)) (by
     intro j e ty good
     exact Walks.exprAt (d := checkDepth-2) (pairValues plain) good (assign j e ty good)) last
-  apply prefixRun.trans ((calls env headers reg).trans ((derived passive fields).trans
+  apply prefixRun.trans (calls.trans ((derived passive fields).trans
     ((specs passive spec).trans finish)))
   rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
   obtain ⟨model,used⟩ := sig.resolved w
@@ -3038,7 +3295,7 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
   · intro key xs hit
     simp [BodyEntry.recordingStart,Std.HashMap.get?_eq_getElem?] at hit
   · intro item mem; cases mem
-  · exact entriesOf sig
+  · exact Entries.ofRegistry sig
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

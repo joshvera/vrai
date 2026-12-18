@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 122
+# F0019 expression induction, #440 checkpoint 126
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,57 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 126, callable registration
+
+`Ordinary.callableInterval` derives the recording interval for a
+successful `Check.declareCallables` run. It uses the supported type
+traversal and the actual headers at registration. The preparation
+and header proofs now consume the same unit runs as the earlier
+owner lookup proof. Preparation preserves the environment read by
+`fnItems`. Each completed unit preserves the header list needed by
+later units, even while extending the callable table.
+
+`Ordinary.setupActive` no longer takes a registration interval as an
+input. The remaining recursive checks in setup are range endpoints
+and scheduled assignment bodies. The shared frame also needs block
+checks and model lowering. There are 22 open obligations.
+
+### Checkpoint 125, trait and impl preparation
+
+`Ordinary.prepareHeaders` follows the per-unit preparation loop.
+Trait methods accumulate declared return types locally. Built-in and
+generic impls extend the corresponding signature tables. The generic
+case keeps prior entries under the same name and leaves other keys
+unchanged. Neither insertion requires support for method bodies.
+
+The next step connects this loop and the header checks to the actual
+registration run. There are 22 open obligations.
+
+### Checkpoint 124, shared assignment traversal
+
+After merging induct-quant `94f342fa`, the expression proof uses
+`RecordingFrame.definedConstants` for both passes. The expression
+registry supplies `AssignmentSources.ofRegistry` for the actual
+assignment rows and `Entries.ofRegistry` for registration. The local
+`valueVisits` and file projection proofs are removed. The expression
+audit retains `Ordinary.declarationVisits`, which now checks the
+shared traversal with the expression lane's constant type proof.
+The quantifier audit also checks the shared proofs directly.
+
+There are 22 open obligations.
+
+### Checkpoint 123, callable header checks
+
+`Ordinary.headerChecks` follows the registration loop over supported
+headers, including trait return shapes and duplicate-key rejection.
+The owner, parameters and return use the supported type traversal.
+Registering a formula adds the body at the current unit to the lookup
+invariant. Function and action rows require only the signature.
+
+Connecting the header loop to the enclosing unit loop still requires
+the preceding trait and impl pass and transport of the header list
+across units. There are 22 open obligations.
 
 ### Checkpoint 122, constant type and value visits
 
