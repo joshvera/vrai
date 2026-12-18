@@ -1988,6 +1988,62 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
     | throw <| IO.userError "scanner missed the resolution conflict"
   unless sp == pos do throw <| IO.userError "scanner blamed a different name span"
 
+-- An action let checks r.rows[i].len() twice up to the method name.
+-- Exercise direct and derived collections and a non-integer key.
+#eval show IO Unit from do
+  let key := "R::more"
+  let result := Check.Ty.seq (.seq .int)
+  let seq := fun i (a : TypeExpr) => TypeExpr.mk
+    (.path ⟨[⟨"Seq",i,i+3⟩],⟨i,i+3⟩⟩ [a]) ⟨i,a.sp.hi+1⟩
+  let int := TypeExpr.mk (.path ⟨[⟨"Int",48,51⟩],⟨48,51⟩⟩ []) ⟨48,51⟩
+  let value := Expr.mk (.seq [.mk (.seq [.mk (.int 1) ⟨58,59⟩]) ⟨57,60⟩]) ⟨56,61⟩
+  let fn : FnItem := ⟨false,.fn,⟨"more",26,30⟩,some ⟨.move,31,35⟩,[],
+    seq 40 (seq 44 int),.mk [] value ⟨54,63⟩,⟨23,63⟩,[]⟩
+  let start := emptyContext.st
+  let st := {start with
+    types := #[⟨"R",.struct [⟨"rows",result⟩,⟨"keys",.map .bool (.seq .int)⟩]⟩]
+    derived := [(0,"more",key,result)]
+    fnDefs := start.fnDefs.insert key (fn,0)
+    callables := start.callables.insert key (.fn [.def_ 0] result) }
+  let .ok (_,ready) := (Check.exprAt 40 value (some result)).run {st with within := some key}
+    | throw <| IO.userError "derived sequence did not check"
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  for name in ["rows","more","keys"] do
+    let dest := if name == "keys" then Check.Ty.bool else .int
+    let .ok (_,bound) := (do Check.bind "r" (.def_ 0); Check.bind "i" dest).run ready
+      | throw <| IO.userError "binding the receiver and key failed"
+    let field := Expr.mk (.field (read "r" 0) ⟨name,2,6⟩) ⟨0,6⟩
+    let indexed := Expr.mk (.index field (read "i" 7)) ⟨0,9⟩
+    let root := Expr.mk (.method indexed ⟨"len",10,13⟩ []) ⟨0,15⟩
+    let pat := Pattern.mk (.path ⟨[⟨"n",16,17⟩],⟨16,17⟩⟩) ⟨16,17⟩
+    let body := Block.mk [.let_ pat none root ⟨0,17⟩] (read "n" 19) ⟨0,20⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError s!"expected a negative probe on {name}"
+      let .ok ((),done) := (Check.stepBlockAt 48 body .int).run initial
+        | throw <| IO.userError s!"indexed action let failed on {name}"
+      for state in [probed,done] do
+        unless BodyLimits.typed (cx state) ⟨7,8⟩ == some dest &&
+            BodyLimits.typed (cx state) indexed.sp == some (.seq .int) do
+          throw <| IO.userError s!"lost the key or indexed result on {name}"
+      let scan := fun st => visit 32 (cx st) 64 (.block true body)
+      let .ok () := scan done
+        | throw <| IO.userError s!"indexed receiver failed to scan on {name}"
+      replayRead probed root "r" ⟨0,1⟩
+      replayRead probed root "i" ⟨7,8⟩
+      if name == "more" then
+        let broken := {done with fnDefs := done.fnDefs.erase key}
+        let .error ⟨.missingRecord,0,"caller",⟨2,6⟩,_⟩ := scan broken
+          | throw <| IO.userError "indexed receiver skipped the derived field call"
+        let inside := {done with monoClash := done.monoClash.insert (key,0,56,61)}
+        let .error ⟨.limit .siteConflict,0,"R::more",⟨56,61⟩,_⟩ := scan inside
+          | throw <| IO.userError "indexed receiver skipped the derived body or used the caller key"
+  IO.println "Checked repeated direct and derived fields with sequence and Boolean map indices"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2629,6 +2685,13 @@ end Bindings
     ``StatementSlot.ReplayRegion.path,
     ``StatementSlot.TwiceAt.pathRemaining,
     ``StatementSlot.TwiceAt.pathChild,
+    ``Operand.indexExpected,
+    ``StatementSlot.checkedBody,
+    ``StatementSlot.TwiceAt.index,
+    ``StatementSlot.TwiceAt.indexPath,
+    ``StatementSlot.ReplaySlot.field,
+    ``StatementSlot.TwiceAt.field,
+    ``StatementSlot.TwiceAt.fieldPath,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,

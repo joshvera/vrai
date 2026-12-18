@@ -36,18 +36,23 @@ theorem rangePair {closed} (ok : ValueRecording c (.mk (.range l r closed) sp)) 
   exact recordedPair reg .range first last (Index.Good.some (Index.Nominal.scalar (by trivial)))
     (Index.Good.some (Index.Nominal.scalar (by trivial)))
 
-theorem indexPair (ok : ValueRecording c (.mk (.index l r) sp)) :
-    ValueRecording c l ∧ ValueRecording c r := by
-  obtain ⟨d,_,_,_,_,body,_,reg⟩ := Region.body ok
-  obtain ⟨base,a,k,_,first,domain,last⟩ := BodyExpr.indexRun body
-  apply recordedPair reg .index first last Index.Good.none
+theorem indexExpected {base : Check.V} {t k} (valid : Index.State (Index.extent b) b)
+    (first : (Check.exprAt d l none).run b = .ok (base,a)) (domain : BodyExpr.Domain t base.ty k) :
+    Index.Good (Index.extent a) (some k) := by
   have key : Index.Good (Index.extent a) base.ty :=
-    ((Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) reg.valid first).2.2
+    ((Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid first).2.2
   apply Index.Good.some
   generalize eq : base.ty = t at key domain
   cases domain with
   | seq => exact Index.Nominal.scalar (by trivial)
   | map => exact (Index.Good.mapTy key).1
+
+theorem indexPair (ok : ValueRecording c (.mk (.index l r) sp)) :
+    ValueRecording c l ∧ ValueRecording c r := by
+  obtain ⟨d,_,_,_,_,body,_,reg⟩ := Region.body ok
+  obtain ⟨base,a,k,_,first,domain,last⟩ := BodyExpr.indexRun body
+  apply recordedPair reg .index first last Index.Good.none
+  exact indexExpected reg.valid first domain
 
 end Operand
 
