@@ -129,8 +129,9 @@ theorem scannedLocalRow
   obtain ⟨_,ts,rfl,layout,slots⟩ := here.structLayout selected plain ty decl rows (.whole full)
   obtain ⟨k,rfl,pass⟩ := structBudget layout scan
   obtain ⟨_,written⟩ := pass.checkedRow (id := id) (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
-    layout.types slots here.frame.scope start.scope.1 rows (.whole full) rfl
-    (closeWritten here plain fits smaller ty (.record start decl (.whole full)) other) names locals
+    layout.types slots here.frame.scope rows (.whole full) rfl
+    (closeWritten here plain fits smaller ty (.record start decl (.whole full)) other) names
+    (rows.localShorts start.scope.1 locals)
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
     ⟨_,Families.Records.construct layout written p args⟩
 
@@ -160,8 +161,9 @@ theorem scannedLocalUpdate {spread : SExpr}
   | update check =>
     obtain ⟨term,_,run,isVar⟩ := child check (pass.2 _ rfl)
     obtain ⟨_,written⟩ := pass.checkedRow (id := id) (term := some term)
-      layout.types slots here.frame.scope start.scope.1 rows (.update check) rfl
-      (closeWritten here plain fits smaller ty (.record start decl (.update check)) other) names locals
+      layout.types slots here.frame.scope rows (.update check) rfl
+      (closeWritten here plain fits smaller ty (.record start decl (.update check)) other) names
+      (rows.localShorts start.scope.1 locals)
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,Families.Records.update layout run isVar written p args⟩
 
@@ -437,9 +439,9 @@ theorem scannedLocalSpread {spread : SExpr}
       exact scannedLocalUpdate here selected plain fits scan smaller ty start decl rows
         (.update check) names locals (fun _ _ => ⟨term,v,run,eq⟩) (simple ⟨v,eq⟩)
     have nonvar : ∀ v, term.e ≠ .var v := fun v eq => variableBase ⟨v,eq⟩
-    exact pass.computedUpdate layout slots (here.baseFrame _).scope start rows (.update check)
-      names locals run nonvar (closeComputed here plain fits smaller ty start decl rows check
-        layout.lay run nonvar (computed nonvar))
+    exact pass.computedUpdate layout slots (here.baseFrame _).scope rows (.update check)
+      names (rows.localShorts start.scope.1 locals) run nonvar
+      (closeComputed here plain fits smaller ty start decl rows check layout.lay run nonvar (computed nonvar))
 
 open BodyHistory in
 /-- The named fallback can follow an instantiation. Recover its payload
@@ -626,11 +628,12 @@ theorem Visit.namedReady {u i cs}
   have children : FieldValues d (depth-1) k Φ Γ c u m (cs.getD [])[i]!.fields gs :=
     closeWritten here plain fits smaller ty route other
   obtain ⟨xs,written⟩ := pass.checkedRow (id := id) (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
-    fields slots here.frame.scope route.before.2.1 rows (.whole complete) rfl children names (by
-      intro f x mem found
-      rcases direct with all | locals
-      · exact (all x (List.mem_of_find?_eq_some found)).elim
-      exact locals mem found)
+    fields slots here.frame.scope rows (.whole complete) rfl children names
+      (rows.localShorts route.before.2.1 (by
+        intro f x mem found
+        rcases direct with all | locals
+        · exact (all x (List.mem_of_find?_eq_some found)).elim
+        exact locals mem found))
   exact finish written
 
 /-- Direct rows consume smaller values. Other shorthands and named

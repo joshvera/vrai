@@ -450,6 +450,18 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     here.shortConstructor selected scan route rows mem first layout absent
   exact Short.slot here.frame.scope found (.constructorName free hit types index) (scan.shortRoom mem)
 
+-- A constructor override still reads the same tag under the base binder.
+example {b : Check.St} {c : Cx} {fs gs} {f : Check.Field} {x : Ident} {σ : TypedTLA.Ty}
+    (shorts : RowShorts b c fs gs) (mem : f ∈ fs)
+    (first : fs.find? (·.name == f.name) = some f)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (layout : c.lay f.ty = .ok σ)
+    (absent : (b.body.scopes.findSome? fun sc => sc.lookup f.name) = none) :
+    ∃ t i, c.deeper.resAtRec c.deeper.unit x.span = some (.ctor t i) := by
+  cases shorts.deeper mem first found layout with
+  | localName visible => rw [absent] at visible; contradiction
+  | constructorName _ hit => exact ⟨_,_,hit⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1415,7 +1427,8 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
     (child : trAt (k+1) Φ Γ c (Front.tupTy ts) e = .ok term)
     (nonvar : ∀ v, term.e ≠ .var v) :
     BodyExpr.Ready (k+2) Φ Γ c (.mk (.struct p args gs (some e)) s) (Front.tupTy ts) := by
-  refine scan.computedUpdate layout slots scope start rows finish names locals child nonvar ?_
+  refine scan.computedUpdate layout slots scope rows finish names
+    (rows.localShorts start.scope.1 locals) child nonvar ?_
   intro f g x y σ site _ pending
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
@@ -2164,6 +2177,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.checkedRow, ``scannedLocalRow,
     ``scannedLocalUpdate,
     ``RecordScan.computedUpdate,
+    ``RowShorts.deeper, ``RowChecks.localShorts,
     ``scannedLocalSpread,
     ``ValuePath.baseSpace, ``Visit.baseFrame,
     ``scannedStruct,

@@ -1795,6 +1795,21 @@ comes from compatibility with the declared destination. The control
 builds the field slot when the translator also has no local binding.
 That last lookup remains an explicit premise of the control.
 
+## Checkpoint 119
+
+The declaration-order proof now consumes `RowShorts` at the field
+and layout chosen by the checker. This separates selection of a
+local or constructor from the recursion over the row. The existing
+local cases use `RowChecks.localShorts`. The computed spread uses
+`RowShorts.deeper`, with a control recovering a constructor tag under
+the new base binding. Dispatch still needs to provide constructor
+evidence from the visit.
+
+After the whole-bodies slot generalization, the records lane uses
+`Tables.inactive` for the mode proof and designates expression slots
+explicitly at shorthand and constructor writes. A scrutinee checked
+with `exprAt` uses the full-expression branch of `Write`.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

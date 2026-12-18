@@ -459,19 +459,38 @@ theorem ExplicitSite.visit {σ : Ty} {j : Nat}
   split at layout <;> cases layout
   assumption
 
-/-- Merge explicit destinations and local shorthands in declaration
+/-- Each shorthand is interpreted at its own identifier and at the
+layout of the declaration chosen by the checker. -/
+def RowShorts (b : St) (c : Cx) (fs : List Check.Field) (gs : Entries) : Prop :=
+  ∀ {f : Check.Field} {x σ}, f ∈ fs → fs.find? (·.name == f.name) = some f →
+    gs.find? (·.1.text == f.name) = some (x,none) → c.lay f.ty = .ok σ → Short b c x f σ
+
+theorem RowChecks.localShorts (rows : RowChecks d fs a gs m) (scopeEq : a.body = b.body)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    RowShorts b c fs gs :=
+  fun mem first found lay =>
+    rows.localShort scopeEq (fieldScopes d gs) first found lay (locals mem found)
+
+theorem RowShorts.deeper (shorts : RowShorts b c fs gs) : RowShorts b c.deeper fs gs := by
+  intro f x σ mem first found lay
+  cases shorts mem first found lay with
+  | localName seen ordinary accepted layout simple plain =>
+    exact .localName seen ordinary accepted layout simple plain
+  | constructorName free res types index => exact .constructorName free res types index
+
+/-- Merge explicit destinations and shorthand fields in declaration
 order. Only missing entries need an inherited projection. -/
 theorem RecordScan.checkedRow {ts : List Ty}
     {term : Option (Tm Φ Γ (Front.tupTy ts))}
     (scan : RecordScan depth k c fs gs base)
     (mappedFields : fs.mapM (c.lay ·.ty) = .ok ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
-    (scope : BodyEntry.Scope b Γ c) (scopeEq : a.body = b.body)
+    (scope : BodyEntry.Scope b Γ c)
     (rows : RowChecks d fs a gs m) (finish : RowFinish d id fs gs m base mid)
     (spread : term.isSome = base.isSome)
     (children : FieldValues d depth k Φ Γ c a m fs gs)
     (names : (fs.map (·.name)).Nodup)
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    (shorts : RowShorts b c fs gs) :
     ∃ xs, Families.Records.Row k c gs term 0 fs ts xs := by
   have types : ∀ (i : Nat) (f : Check.Field), fs[i]? = some f → ∃ σ, c.lay f.ty = .ok σ ∧ ts[i]? = some σ := by
     intro i f field
@@ -493,8 +512,7 @@ theorem RecordScan.checkedRow {ts : List Ty}
     rw [spread,eq]; rfl
   | some entry =>
     obtain ⟨x,_ | e⟩ := entry
-    · exact ⟨rows.localShort scopeEq (fieldScopes d gs) (firstDeclaration names mem) found lay
-        (locals mem found),
+    · exact ⟨shorts mem (firstDeclaration names mem) found lay,
         scan.shortRoom (List.mem_of_find?_eq_some found)⟩
     obtain ⟨pre,rest,u,v,g,sc,pos,first,decl,check,last,same,child,dest⟩ :=
       scan.written (f := f) rows found
@@ -511,11 +529,10 @@ theorem RecordScan.computedUpdate {ts : List Ty} {name : String}
     (scan : RecordScan depth k c fs gs (some e))
     (layout : Layout c s id name fs ts) (slots : BodyStmt.Guard.Layouts c (fs.map (·.ty)) ts)
     (scope : BodyEntry.Scope b (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper)
-    (start : RowStart d p args b a) (rows : RowChecks d fs a gs m)
+    (rows : RowChecks d fs a gs m)
     (finish : RowFinish d id fs gs m (some e) mid)
     (names : (fs.map (·.name)).Nodup)
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (shorts : RowShorts b c fs gs)
     (child : trAt (k+1) Φ Γ c (Front.tupTy ts) e = .ok term)
     (nonvar : ∀ v, term.e ≠ .var v)
     (children : FieldValues d depth k Φ (Γ.extend (c.temp "base") (Front.tupTy ts))
@@ -526,7 +543,7 @@ theorem RecordScan.computedUpdate {ts : List Ty} {name : String}
     ⟨layout.plain,layout.ty,layout.lay,layout.decl,layout.types⟩
   obtain ⟨bound,read⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := Front.tupTy ts) (c.temp "base")
   obtain ⟨_,written⟩ := deeper.checkedRow (term := some bound)
-    lay.types slots scope start.scope.1 rows finish rfl children names locals
+    lay.types slots scope rows finish rfl children names shorts.deeper
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
     ⟨_,Families.Records.computed layout child nonvar read written p args⟩
 
