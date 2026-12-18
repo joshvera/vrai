@@ -452,7 +452,7 @@ impl Run<'_, '_> {
         let inputs = system.inputs();
         let mut probes = inputs
             .iter()
-            .map(|i| self.event(json!({ "action": i.action, "args": i.args }), 2))
+            .map(|i| self.event(json!({ "action": i.action, "args": i.args }), 2, None))
             .collect::<Result<Vec<Event>, _>>()?;
         let mut live: Vec<bool> = vec![true; inputs.len()];
         for step in 1..=self.drive.steps {
@@ -576,7 +576,8 @@ impl Run<'_, '_> {
         let last = seen.len();
         for (k, state) in seen.into_iter().chain([end.clone()]).enumerate() {
             let line = json!({ "state": state });
-            let event = self.event(line.clone(), (self.lines.len() + lines.len()) as u32 + 1)?;
+            let number = (self.lines.len() + lines.len()) as u32 + 1;
+            let event = self.event(line.clone(), number, Some(step))?;
             lines.push(line.to_string());
             if self.session.push(&event).is_err() {
                 self.session.rewind(mark);
@@ -627,15 +628,27 @@ impl Run<'_, '_> {
     }
 
     /// Reads `line` as the trace's line `number`, the initial state's when 1.
-    fn event(&self, line: Value, number: u32) -> Result<Event, Box<Failed>> {
+    /// Only the adapter's input inventory is parsed without an observation step.
+    fn event(
+        &self,
+        line: Value,
+        number: u32,
+        step: Option<u32>,
+    ) -> Result<Event, Box<Failed>> {
         spock_types::trace_line(self.program, &line.to_string(), number, number == 1)
-            .map_err(|d| self.fail(0, Failure::Spec, format!("line {number}: {}", d.message)))
+            .map_err(|d| {
+                let message = format!("line {number}: {}", d.message);
+                match step {
+                    Some(step) => self.driver(step, DriverError::Unmodelled(message)),
+                    None => self.fail(0, Failure::Spec, message),
+                }
+            })
     }
 
     /// Pushes `line`, the run's next.
     fn push(&mut self, step: u32, line: Value) -> Result<(), Box<Failed>> {
         let number = self.lines.len() as u32 + 1;
-        let event = self.event(line.clone(), number)?;
+        let event = self.event(line.clone(), number, Some(step))?;
         self.lines.push(line.to_string());
         match self.session.push(&event) {
             Ok(_) => Ok(()),
