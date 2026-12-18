@@ -130,9 +130,9 @@ open BinderPath (Recorded)
 variable {key : Expr} {bs : List Binder} {seq : Bool} {filter : Option Expr}
   {q : Quant} {body : _root_.Surface.Block}
 
-theorem Framed.checkedMap (seen : Framed c (.mk (.mapOf key e bs) s)) :
+theorem BinderPath.Entry.checkedMap (seen : BinderPath.Entry c (.mk (.mapOf key e bs) s)) :
     BinderPath.CheckedPatterns c bs := by
-  obtain ⟨d,_,_,_,_,run,valid,dest,known,later⟩ := seen.patternEntry
+  obtain ⟨d,_,_,_,_,run,valid,dest,known,later⟩ := seen
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   cases d with
@@ -147,6 +147,10 @@ theorem Framed.checkedMap (seen : Framed c (.mk (.mapOf key e bs) s)) :
         | solve | contradiction
         | solve | exact BinderPath.tuple valid known later run
         | solve | exact BinderPath.single valid (by checker_index) known later run
+
+theorem Framed.checkedMap (seen : Framed c (.mk (.mapOf key e bs) s)) :
+    BinderPath.CheckedPatterns c bs :=
+  BinderPath.Entry.checkedMap seen.patternEntry
 
 theorem Framed.mapPatterns (seen : Framed c (.mk (.mapOf key e bs) s)) : Recorded c bs :=
   seen.checkedMap.sites
