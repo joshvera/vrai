@@ -1365,6 +1365,44 @@ theorem VisitPath.booleanParent {actual i e}
       ArithPrefix op target l :=
   path.flatParent skip (.inr flat) pos
 
+private theorem sameTypedOp {op other : BinaryOp} (kind : TypedOp op)
+    (eq : (other == op) = true) : other = op := by
+  cases kind <;> cases other <;> first | rfl | contradiction
+
+/-- A skipped typed fold has no independent expression check. Its
+first actual ancestor has the same input state and expectation, and
+the same operator all the way down to the target. -/
+theorem VisitPath.typedParent {actual i e}
+    (path : VisitPath rs c actual i b e w fuel) (skip : actual = false)
+    {op : BinaryOp} {target : SExpr} (kind : TypedOp op) (pos : ArithPrefix op target e) :
+    ∃ j l r sp n, ValuePath rs c (j+5) b (.mk (.binary op l r) sp) w n ∧
+      ArithPrefix op target l := by
+  induction path generalizing op target <;> try contradiction
+  case typedPrefix actual _ _ _ _ other _ _ _ _ _ parent _ _ prev ih =>
+    have same := pos.same
+    have eq : other = op := by
+      cases prev <;> simp [sameLeft,Expr.k] at same <;> exact sameTypedOp kind same
+    subst op
+    cases actual with
+    | true => exact ⟨_,_,_,_,_,parent,pos⟩
+    | false => exact ih rfl kind (.left pos)
+  case arithLeft _ arith _ _ left _ =>
+    cases left with
+    | leaf => simp at skip
+    | branch =>
+      have same := pos.same
+      simp [sameLeft,Expr.k] at same
+      cases sameTypedOp kind same
+      cases kind <;> cases arith
+  case logicLeft _ logical _ _ left _ =>
+    cases left with
+    | leaf => simp at skip
+    | branch =>
+      have same := pos.same
+      simp [sameLeft,Expr.k] at same
+      cases sameTypedOp kind same
+      cases kind <;> simp [Logical] at logical
+
 /-- A skipped arithmetic position comes from the accumulator at
 that precise subtree, with its own checker input and output states. -/
 theorem VisitPath.skippedArithmetic {cx : Cx} {op i l r sp want n}
