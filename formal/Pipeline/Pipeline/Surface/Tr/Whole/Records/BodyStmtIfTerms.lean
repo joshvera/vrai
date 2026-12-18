@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtIfLayouts
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtIfWrites
 
 /-! F0019, #440. Follow a flattened conditional in source order.
 The checker depth stays fixed. Scanner depth and translator fuel
@@ -92,7 +92,7 @@ def TailChildren (h : Schedule d b rows sites last w v z) (c : Cx) (Γ : TyEnv) 
   | i+1 =>
     match e with
     | .mk (.if_ _ _ (some no)) s =>
-      c.wantAtRec c.unit s = none ∧ c.tyAt s = .ok σ ∧
+      c.wantAtRec c.unit s = none ∧ Retained c z s ∧
       RowChildren h c Γ σ j i (n-2) ∧ TailChildren h c Γ σ (j+1) (n-2) no i
     | .mk (.block (.mk [] t _)) s =>
       c.wantAtRec c.unit s = none ∧ Nested.Children d (i-1) h.hint t σ [] h.before Γ c (n-2)
@@ -156,6 +156,7 @@ theorem remaining {rs : List Row} {spans : List Span}
     (chain : Chain e rs spans last)
     (frame : BodyExpr.Frame c.st b Γ c) (layout : lay c.st layDepth v.ty = some σ)
     (nonempty : 0 < rows.size) (eq : rows.toList.drop j = rs)
+    (writes : ∀ p ∈ spans, Written z p v.ty)
     (scanner : q.toCx = scanCx { c with met := none })
     (room : 2 ≤ i) (ok : expected i q n e = .ok ())
     (children : TailChildren h c Γ σ j n e i) :
@@ -167,7 +168,8 @@ theorem remaining {rs : List Row} {spans : List Span}
   | @more test yes no s rs spans last rest ih =>
     obtain ⟨k,rfl⟩ : ∃ k, i = k+1 := ⟨i-1,by omega⟩
     rw [TailChildren.eq_def] at children
-    obtain ⟨plain,read,one,later⟩ := children
+    obtain ⟨plain,keep,one,later⟩ := children
+    have read := keep.read (writes s List.mem_cons_self) layout
     apply alternative plain scanner ok
     intro scan
     have enough := branchDepth scan
@@ -176,7 +178,8 @@ theorem remaining {rs : List Row} {spans : List Span}
       omega
     rw [← budget] at one later
     exact translateRow frame layout eq read (.inl plain) scanner scan one
-      (fun pass => ih (h := h) (headRow eq).2.2 (by omega) pass later)
+      (fun pass => ih (h := h) (headRow eq).2.2
+        (fun p mem => writes p (List.mem_cons_of_mem _ mem)) (by omega) pass later)
 
 def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (w : Option Check.Ty)
     (test : SExpr) (yes : _root_.Surface.Block) (no : SExpr) (s : Span) (σ : Ty) : Prop :=
@@ -222,6 +225,9 @@ theorem rhsIf (fresh : c.met = none)
           scanner ok one
         intro pass
         obtain ⟨nonempty,_,tail⟩ := headRow (j := 0) pos
-        exact remaining rest caller intrinsic nonempty tail scanner (by decide) pass later
+        have active := (((BodyHistory.Pass.step (j+2)).exprBodyAt _ _).run
+          (b := true) body).record.trans frame.recording
+        exact remaining rest caller intrinsic nonempty tail
+          (fun _ mem => closeWrites h.join active mem) scanner (by decide) pass later
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional

@@ -620,6 +620,35 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   checkTyped (chain (.mk (.block (.mk [] last ⟨771,777⟩)) ⟨771,777⟩)) none (.int 42) 9
   IO.println "Checked conditional chains at both final wrapper budgets"
 
+#eval show IO Unit from do
+  let s : Span := ⟨712,760⟩
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let y : Check.V := { ty := .bool }
+  let join := BodyLayout.Conditions.close #[s,⟨730,760⟩,s] none #[some y] y
+  for mono in [false,true] do
+    let init := { start with inMono := mono }
+    let .ok (_,z) := join.run init
+      | throw <| IO.userError "conditional join failed"
+    let c := Cx.forCall z 0 "test" "test"
+    for p in [s,⟨730,760⟩] do
+      unless c.tyAtRec 0 p == some .bool do
+        throw <| IO.userError "conditional lost a nested type"
+      let .ok () := BodyLimits.site c p
+        | throw <| IO.userError "same-type join marked a conflict"
+    let old := if mono then
+        { init with monoTy := init.monoTy.insert ("test",0,s.lo,s.hi) .int }
+      else { init with tyAt := init.tyAt.insert (0,s.lo,s.hi) .int }
+    let .ok (_,bad) := join.run old
+      | throw <| IO.userError "conflict did not reach the scanner"
+    let expected : Check.Ty := if mono then .int else .bool
+    unless BodyStmt.TypeWrite.slot bad "test" s == some expected do
+      throw <| IO.userError "conditional used the wrong insertion policy"
+    let .error { kind := .limit .siteConflict, .. } :=
+        BodyLimits.site (Cx.forCall bad 0 "test" "test") s
+      | throw <| IO.userError "conflicting conditional write survived the scan"
+  IO.println "Checked nested conditional type writes and conflicting sites"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -651,6 +680,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.start, ``BodyStmt.Conditional.Prefix.pending, ``BodyStmt.Conditional.Prefix.past, ``BodyStmt.Conditional.fromBody,
   ``BodyStmt.Conditional.blockLayout, ``BodyStmt.Conditional.Prefix.aligned, ``BodyStmt.Conditional.Schedule.layouts,
   ``BodyStmt.Conditional.peeled, ``BodyStmt.Conditional.translateRow, ``BodyStmt.Conditional.remaining, ``BodyStmt.Conditional.rhsIf,
+  ``BodyStmt.Conditional.closeWrites, ``BodyStmt.Conditional.Retained.read,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

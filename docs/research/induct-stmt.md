@@ -624,9 +624,13 @@ integer widening. The gate evaluates both sides of a Nat and Int join.
 `Conditional.rhsIf` consumes the checked schedule in source order.
 Each nested else-if costs two translation steps and one scan depth.
 The final empty block costs one more translation step than its bare
-tail. The gate checks both boundaries on a three-row chain. The
-children still supply recursive terms, type reads at nested conditional
-spans, and absence of recorded conversions at the skipped wrappers.
+tail. The gate checks both boundaries on a three-row chain.
+`Conditional.closeWrites` recovers the joined type at every nested
+span, including repeated spans. The gate checks ordinary replacement,
+specialized first-write retention and rejection of both kinds of conflict.
+`Retained` still requires transport to the selected table, the specialized
+owner and freedom from specialized type conflicts. Children supply
+recursive terms and absence of conversions at skipped wrappers.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded
