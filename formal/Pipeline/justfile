@@ -492,6 +492,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked endpoint signatures across type definitions, registration, formulas and constant values' "$log"
     grep -Fxq 'Checked endpoint signatures through ordinary visits and both queue drains around a formula lookup' "$log"
     grep -Fxq 'Checked imported fairness and endpoint names at equal offsets and rejected a same-unit alias' "$log"
+    grep -Fxq 'Checked the imported fairness binder writes its endpoint only when lowering visits the body' "$log"
     grep -Fxq 'Checked nested temporal and fairness paths through model lowering and retained the header signature' "$log"
     grep -Fxq 'Checked declaration endpoints through constant types and model assignments and rejected setting and derived aliases' "$log"
     grep -Fxq 'Checked named endpoint arguments before callee bodies and excluded implicit results at Int' "$log"
@@ -522,7 +523,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shared endpoint names in nested callable and constant annotations' "$log"
     grep -Fxq 'Checked nested alias and variant bounds and detected an injected dangling constructor' "$log"
     grep -Fxq 'Checked inherited constructor rows through specialized argument allocation and ordinary fallback' "$log"
-    grep -Fxq 'Verified 1118 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 1131 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

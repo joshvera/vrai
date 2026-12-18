@@ -931,11 +931,25 @@ open _root_.Surface in
   let useLeaf := _root_.Surface.Item.use ⟨⟨[],moduleName,moduleName.span⟩,none,.path,[],⟨48,57⟩⟩
   let scenario (op action : String) (property : Bool) (target := "wf")
       (decl : _root_.Surface.Item := .fn row) (given : List _root_.Surface.ModelEntry := [])
-      (helper : _root_.Surface.FnItem := lo) : Graph :=
+      (helper : _root_.Surface.FnItem := lo) (bounded := false) (referenced := true) : Graph :=
+    let actionCall := _root_.Surface.Expr.mk (.call (pathAt op 18) [.mk none (pathAt action 32)]) ⟨18,35⟩
     let wf := {fair with
       name := ⟨"wf",3,5⟩, ret := named "Fairness" 8,
-      body := .mk [] (.mk (.call (pathAt op 18) [.mk none (pathAt action 32)]) ⟨18,35⟩)
+      body := .mk [] actionCall
         ⟨17,36⟩, span := ⟨0,36⟩}
+    let wf := if bounded then
+        let pat := _root_.Surface.Pattern.mk (.path ⟨[⟨"i",244,245⟩],⟨244,245⟩⟩) ⟨244,245⟩
+        let hi := _root_.Surface.Expr.mk (.binary .add (.mk (.int 17) ⟨253,255⟩)
+          (.mk (.int 1) ⟨258,259⟩)) ⟨253,259⟩
+        let interval := _root_.Surface.TypeExpr.mk (.range (.mk (.int 17) ⟨248,250⟩) hi true) ⟨248,259⟩
+        let call := _root_.Surface.Expr.mk (.call (pathAt op 262) [.mk none (pathAt action 275)]) ⟨262,278⟩
+        let tail := _root_.Surface.Expr.mk (.quant .all [.mk pat (.type interval) ⟨244,259⟩]
+          (.mk [] call ⟨261,280⟩)) ⟨240,280⟩
+        {wf with
+          name := ⟨"wf",230,232⟩, ret := named "Fairness" 232,
+          body := .mk [] tail ⟨240,281⟩, span := ⟨227,282⟩}
+      else wf
+    let rules := if referenced then rules else {rules with entries := rules.entries.take 2}
     let entries : List _root_.Surface.ModelEntry :=
       given ++ [.spec ⟨[⟨"leaf",76,80⟩,⟨"S",82,83⟩],⟨76,83⟩⟩ ⟨71,84⟩] ++
       if property then [.set ⟨"properties",86,96⟩
@@ -970,6 +984,23 @@ open _root_.Surface in
       nested.msg == "xx isn't a temporal formula" do
     throw <| IO.userError s!"failed before entering the temporal body: {nested.msg}"
   IO.println "Checked nested temporal and fairness paths through model lowering and retained the header signature"
+
+  for referenced in [false,true] do
+    let graph := scenario "weakly_fair" "go" false (bounded := true) (referenced := referenced)
+    let (_,final) ← IO.ofExcept (Check.checkModelInfo graph "demo" true false |>.mapError (·.msg))
+    let .ok _ := BodyLimits.roots final | throw <| IO.userError "fairness endpoint lost selection"
+    let some (.formula _ true 1) := final.callables.get? "leaf::wf"
+      | throw <| IO.userError "fairness function was not registered in the imported unit"
+    if referenced then
+      let some (.range _ hi) := final.patTy.get? (1,244,245)
+        | throw <| IO.userError "lowering skipped the imported fairness binder"
+      let some (writer,1,false) := final.boundExprs.get? hi
+        | throw <| IO.userError "fairness endpoint lost its declaring unit"
+      unless writer.sp == ⟨253,259⟩ do throw <| IO.userError "unexpected fairness endpoint writer"
+    else
+      unless (final.patTy.get? (1,244,245)).isNone && (final.boundExprs.get? "17").isNone do
+        throw <| IO.userError "unreferenced fairness body ran at declaration time"
+  IO.println "Checked the imported fairness binder writes its endpoint only when lowering visits the body"
 
   let two := _root_.Surface.Expr.mk (.int 2) ⟨43,44⟩
   let name : _root_.Surface.Ident := ⟨"K",21,22⟩
@@ -3251,6 +3282,13 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Segment.origin, ``NamedDispatch.HeaderName.Source.preserve,
     ``NamedDispatch.HeaderName.Children.Ordered.children, ``NamedDispatch.HeaderName.Children.orderedTuple,
     ``NamedDispatch.HeaderName.Children.orderedGeneric, ``NamedDispatch.HeaderName.Children.orderedPath,
+    ``BodyRecords.readSettings, ``BodyRecords.qualifyRead,
+    ``BoundOrigin.Flow.Lower.Context.body, ``BoundOrigin.Flow.Lower.Rule.inUnit,
+    ``BoundOrigin.Flow.Lower.fairnessPath, ``BoundOrigin.Flow.Lower.fairnessCall,
+    ``BoundOrigin.Flow.Lower.fairness, ``BoundOrigin.Flow.Lower.fair,
+    ``BoundOrigin.Flow.Lower.temporalProbability, ``BoundOrigin.Flow.Lower.temporalCall,
+    ``BoundOrigin.Flow.Lower.temporal, ``BoundOrigin.Flow.Lower.fairnessWriter,
+    ``BoundOrigin.Flow.Lower.FormulaRun.origin,
     ``BoundOrigin.Flow.Frame.record, ``BoundOrigin.Flow.step, ``BoundOrigin.Flow.Safe.checkBlock,
     ``BoundOrigin.Flow.Inputs.expression, ``BoundOrigin.Flow.Inputs.job,
     ``BodyHistory.Pass.locatedWalk, ``NamedDispatch.HeaderName.Lookup.Separate.sourceHeader,

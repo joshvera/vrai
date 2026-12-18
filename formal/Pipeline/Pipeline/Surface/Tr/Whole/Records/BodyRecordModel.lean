@@ -66,7 +66,7 @@ theorem ModelInputs.formula {name f b unit} {check : SExpr → M α}
     ModelInputs watch u sp t j :=
   h.inUnit run (recurse _ (Good.blockTail (h.formulas _ _ _ _ found)))
 
-private theorem qualifyRead {p : Path} {key}
+theorem qualifyRead {p : Path} {key}
     (run : (Check.qualify p).run s = .ok (key,t)) : t = s := by
   simp only [Check.qualify,Check.scopedPath,StateT.run_bind,StateT.run_get,
     StateT.run_pure,pure_bind] at run
@@ -198,7 +198,7 @@ private theorem finishFormula (run : work.run s = .ok (x,t)) [Support α]
     · exact guarded h.initial)
 
 -- The fairness argument loop and both settings loops collect syntax without writing state.
-private theorem readSettings {β : Type} {xs : List α} {init out : β}
+theorem readSettings {β : Type} {xs : List α} {init out : β}
     {step : α → β → M (ForInStep β)}
     (run : (forIn xs init step).run s = .ok (out,t)) (P : β → Prop) (start : P init)
     (one : ∀ e ∈ xs, ∀ a y z, P a → (step e a).run s = .ok (y,z) →
