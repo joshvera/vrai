@@ -2591,6 +2591,17 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let firstDiv : SExpr := .mk (.binary .div dividend half) ⟨1880,1888⟩
   let lastDiv : SExpr := .mk (.binary .div six third) ⟨1892,1899⟩
   let quotient : SExpr := .mk (.binary .div firstDiv lastDiv) ⟨1880,1900⟩
+  have _covered : BodyStmt.Paths.ProductDefinition quotient := by
+    refine .chain (.inr .div) rfl ?_
+      (.paired (.inr ⟨.div,by intro h; cases h⟩) (.scalar .digits) (.scalar .integer))
+    intro x leaf
+    dsimp only [firstDiv,dividend] at leaf
+    cases leaf with
+    | first stop => exact (stop.resolve_left (by decide) rfl).elim
+    | right => exact .scalar .integer
+    | left _ prior =>
+      cases prior with
+      | first => exact .scalar .digits
   let byte := Check.Ty.bv false 8
   let setup := { table with
     consts := table.consts.insert "N" ⟨default,0,some quotient,0,false⟩

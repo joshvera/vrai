@@ -726,6 +726,9 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.tuple xs) pos)
   | logical {op l r pos} : BodyExpr.Logical op → (op = .implies ∨ BodyExpr.sameLeft op l ≠ true) →
       ProductDefinition l → ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
+  | chain {op l r pos} : ((op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op) →
+      BodyExpr.sameLeft op l = true → (∀ x, Want.ChainLeaf op l x → ProductDefinition x) →
+      ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
   | paired {op l r pos} : BodyExpr.Paired op l → ProductDefinition l → ProductDefinition r →
       ProductDefinition (.mk (.binary op l r) pos)
   | index {x key pos} : ProductDefinition x → ProductDefinition key →
@@ -756,7 +759,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index | paired | logical =>
+    | tuple | interval | map | component | index | paired | chain | logical =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -927,6 +930,50 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
             (fun seen => ir rhs (flag.trans active) rs same seen y.boolLayout)
           exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
             (Binary.logicTerms kind (Fuel.atType cost lt) (Fuel.atType cost rt))
+  | @chain op l r pos kind repeated leaves rf il ir =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have both : Binary.Both op := kind.elim (fun h => .inl (h.imp_right Or.inl)) (fun h => .inr (.inr h))
+      obtain ⟨room,left,right⟩ := Binary.operands (i := depth) both pass
+      obtain ⟨site,_⟩ := BodyLimits.Failure.valueSite pass
+      obtain ⟨_,read,_,_,target⟩ :=
+        DefinitionSites.root (c := c) sites run active same site layout
+      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+      have body := trace.body
+      cases i with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ i =>
+        have intrinsic := trace.intrinsicLayout.trans layout
+        have data : ∃ j t, i = j+1 ∧ Binary.Kind op t ∧ lay c.st layDepth t = some σ ∧
+            Binary.Chain op j t b (j+4) (.mk (.binary op l r) pos) mid := by
+          rcases kind with logic | arith
+          · have logical : BodyExpr.Logical op := logic.imp_right Or.inl
+            obtain ⟨j,eq,ty,tree⟩ := BodyExpr.logicRun logical body
+            rw [ty] at intrinsic
+            exact ⟨j,_,eq,.inl ⟨logical,rfl⟩,intrinsic,Binary.logicalChain tree⟩
+          obtain ⟨t,ty,⟨single,_⟩ | ⟨_,j,eq,tree⟩⟩ := BodyExpr.arithmeticRun arith body
+          · exact (single repeated).elim
+          have fixed : BodyExpr.scalar t = some t := by
+            generalize raw.ty = u at ty
+            cases u <;> cases ty <;> rfl
+          rw [BodyExpr.scalarLayout ty] at intrinsic
+          exact ⟨j,t,eq,.inr ⟨arith,fixed⟩,intrinsic,Binary.arithmeticChain arith tree⟩
+        obtain ⟨_,_,_,mode,ly,tree⟩ := data
+        obtain ⟨_,prior,last⟩ := DefinitionSites.chain sites run body active tree
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m enough _ skip
+        let a := { c with met := m }
+        have cost : n - BodyLimits.Failure.charge q pos - 2 ≤ j-2 := by
+          rw [same]
+          exact Nat.sub_le_sub_right enough 2
+        obtain ⟨rl,_,lt⟩ := prior.term (c := a) (Γ := Γ) mode same left ly
+          (fun x leaf => ⟨leaves x leaf,fun check flag sub seen ty => il x leaf check flag sub same seen ty⟩)
+        obtain ⟨rr,_,rt⟩ := last.term (c := a) (Γ := Γ) same right ly
+          ⟨rf,fun check flag sub seen ty => ir check flag sub same seen ty⟩
+        exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
+          (combineChain mode ly ⟨rl,_,Fuel.atType cost lt⟩ ⟨rr,_,Fuel.atType cost rt⟩)
   | @paired op l r pos kind leftForm rightForm il ir =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     cases depth with

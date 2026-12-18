@@ -1659,6 +1659,11 @@ charge and dispatches on its checked right operand. In the control
 `(48u8 / 2) / (6u8 / 3)`, only the left quotient lacks a recording.
 The right quotient keeps its byte layout. The match returns 12 at
 twelve fuel. Flattening the right quotient as well would return 1.
+The `ProductDefinition.chain` case uses `Want.ChainLeaf` for the
+left subtree and an ordinary child hypothesis for the last operand.
+Its recursive hypotheses cover only the expressions checked in full.
+The byte division control also proves that the expression belongs to
+this branch of the constant grammar.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
