@@ -755,6 +755,41 @@ theorem ordinaryEndpointReads {c : BodyLimits.ScanCx} {g m key e d b z v}
   rw [← (read e.sp).1]
   exact ⟨run.agreement hc clean,(read p).2.1,(read q).2.2⟩
 
+open _root_.Surface in
+/-- A failed scan through a projection must reach the checked operand.
+The child can have its own expectation and a different source span. -/
+theorem endpointProjection {c : BodyLimits.ScanCx} {g m key u adj x idx pos sp i n j leaf err}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (.mk (.component x idx pos) sp,u,adj))
+    (path : ChildPath i (.job (endpoint c key u) n (.value (.mk (.component x idx pos) sp))) j leaf)
+    (gap : Frontier err j leaf) :
+    CheckedValue (endpoint c key u) x ∧
+    ∃ k fuel, k < i ∧ ChildPath k (.job (endpoint c key u) fuel (.value x)) j leaf := by
+  obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc hit gap
+  obtain ⟨_,_,lt,operand,tail⟩ := run.value.single .component path gap
+  exact ⟨operand.checked,_,_,lt,tail⟩
+
+open _root_.Surface in
+/-- Follow the key through the preceding collection check and the
+enclosing expression's final writes. No clean-site premise is needed. -/
+theorem endpointIndexKey {c key d b z v base x sp}
+    (run : EndpointRun c key (.mk (.index base x) sp) d b z v) :
+    CheckedValue c x := run.value.indexKey.checked
+
+open _root_.Surface in
+/-- A clean read of an intrinsic Boolean at a nested site cannot have
+acquired the Int type expected at the enclosing range endpoint. -/
+theorem endpointBoolChild {c : BodyLimits.ScanCx} {g m d b x w z v a}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (r : EndpointRegion c b z) (run : ValueRun d b x w z)
+    (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) (ty : v.ty = .bool)
+    (ok : BodyLimits.site c.toCx x.sp = .ok ()) :
+    BodyLimits.typed c.toCx x.sp = some .bool := by
+  rcases r.agreement run hc ok raw with same | ⟨bad,_⟩
+  · rwa [ty] at same
+  rw [ty] at bad
+  contradiction
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -918,6 +953,14 @@ theorem ordinaryEndpointReads {c : BodyLimits.ScanCx} {g m key e d b z v}
     ``BodyHistory.Index.Good.qualifiedKey, ``BodyHistory.Slots.Chain.vacantAt,
     ``BodyHistory.Slots.specializedOwner, ``BodyHistory.Slots.emptyKey,
     ``EndpointRun.noShadow, ``EndpointRun.ordinaryReads, ``noEmptyWriter, ``ordinaryEndpointReads,
+    ``EndpointRun.physicalAt, ``EndpointRun.readSlot, ``BodyHistory.Index.TypeTrail.refl,
+    ``BodyHistory.Index.TypeTrail.trans, ``BodyHistory.Index.TypeTrail.inner,
+    ``BodyHistory.Index.TypeTrail.expected, ``ValueRun.typeTrail, ``EndpointRun.region,
+    ``EndpointRegion.before, ``EndpointRegion.after, ``EndpointRegion.body,
+    ``EndpointRegion.intrinsic, ``EndpointRegion.occupied, ``EndpointRegion.checkedValue,
+    ``EndpointRegion.agreement, ``EndpointRegion.full, ``EndpointRun.value,
+    ``EndpointValue.checked, ``EndpointValue.body, ``EndpointValue.single, ``EndpointValue.indexKey,
+    ``endpointProjection, ``endpointIndexKey, ``endpointBoolChild,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

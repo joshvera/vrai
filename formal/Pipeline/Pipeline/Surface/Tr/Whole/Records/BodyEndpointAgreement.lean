@@ -31,26 +31,42 @@ theorem written (run : EndpointRun c key e d b z v) (clean : Clean z c.key e.sp)
 
 /-- At the physical address there is no fallback. A clean final read
 rules out both an incompatible type write and a specialized clash. -/
-theorem physical (run : EndpointRun c key e d b z v)
+theorem physicalAt
+    (types : Index.PreservesTypes (cells z) (cells c.st))
+    (unit : z.cur = c.unit)
+    (owned : (z.inMono || z.synthetic) = true → z.within = some c.key)
+    (written : Clean z c.key e.sp → slot z c.key e.sp = some v.ty)
     (clear : (cells c.st (if z.inMono || z.synthetic then some c.key else none)
       (c.unit,e.sp.lo,e.sp.hi)).2 = false) :
     Agrees v.ty (cells c.st (if z.inMono || z.synthetic then some c.key else none)
       (c.unit,e.sp.lo,e.sp.hi)).1 := by
-  obtain ⟨early,save⟩ := run.types _ _ clear
+  obtain ⟨early,save⟩ := types _ _ clear
   apply save
-  have unit := run.progress.cur.trans run.unit
   rw [← unit] at early ⊢
   have clean : Clean z c.key e.sp := by
     intro on
     rw [ite_eq_left on] at early
-    exact ⟨run.owned on,(Bool.or_eq_false_iff.mp early).2⟩
-  have stamp := run.written clean
+    exact ⟨owned on,(Bool.or_eq_false_iff.mp early).2⟩
+  have stamp := written clean
   unfold slot at stamp
   split <;> split at stamp <;> first | exact stamp | contradiction
 
+theorem physical (run : EndpointRun c key e d b z v)
+    (clear : (cells c.st (if z.inMono || z.synthetic then some c.key else none)
+      (c.unit,e.sp.lo,e.sp.hi)).2 = false) :
+    Agrees v.ty (cells c.st (if z.inMono || z.synthetic then some c.key else none)
+      (c.unit,e.sp.lo,e.sp.hi)).1 :=
+  physicalAt (e := e) run.types (run.progress.cur.trans run.unit) run.owned run.written clear
+
 /-- A specialized visit selects its own entry. An ordinary visit reads
 the fallback only if no specialized entry masks it. -/
-private theorem readSlot (run : EndpointRun c key e d b z v)
+theorem readSlot
+    (hit : Index.occupied c.st (if z.inMono || z.synthetic then some c.key else none)
+      (c.unit,e.sp.lo,e.sp.hi))
+    (read : (cells c.st (if z.inMono || z.synthetic then some c.key else none)
+      (c.unit,e.sp.lo,e.sp.hi)).2 = false →
+      Agrees v.ty (cells c.st (if z.inMono || z.synthetic then some c.key else none)
+        (c.unit,e.sp.lo,e.sp.hi)).1)
     (ok : site c.toCx e.sp = .ok ())
     (fallback : (z.inMono || z.synthetic) = false →
       c.st.monoTy.get? (c.key,c.unit,e.sp.lo,e.sp.hi) = none) :
@@ -60,7 +76,6 @@ private theorem readSlot (run : EndpointRun c key e d b z v)
     fun clash => (SiteLimit.conflict .expression (.inl rfl) clash).rejects ok
   simp only [TypeConflict,Std.HashMap.contains_eq_isSome_getElem?,
     ← Std.HashMap.get?_eq_getElem?] at clear
-  have read := run.physical
   unfold typed Cx.tyAtRec
   cases mode : (z.inMono || z.synthetic) with
   | false =>
@@ -68,7 +83,6 @@ private theorem readSlot (run : EndpointRun c key e d b z v)
     rw [mode] at read
     exact read (Bool.eq_false_iff.mpr clear)
   | true =>
-    have hit := run.occupied
     rw [mode] at hit read
     obtain ⟨ty,found⟩ := Option.ne_none_iff_exists'.mp hit
     rw [found] at clear ⊢
@@ -80,7 +94,7 @@ private theorem readSlot (run : EndpointRun c key e d b z v)
 theorem specializedAgreement (run : EndpointRun c key e d b z v)
     (ok : site c.toCx e.sp = .ok ()) (on : (z.inMono || z.synthetic) = true) :
     Agrees v.ty (typed c.toCx e.sp) :=
-  run.readSlot ok (fun off => nomatch on.symm.trans off)
+  readSlot (z := z) (v := v) (e := e) run.occupied run.physical ok (fun off => nomatch on.symm.trans off)
 
 variable {g : Graph} {m : String}
 
@@ -90,7 +104,7 @@ theorem agreement (run : EndpointRun c key e d b z v)
     (hc : Check.checkModel g m true = .ok c.st)
     (ok : site c.toCx e.sp = .ok ()) :
     Agrees v.ty (typed c.toCx e.sp) :=
-  run.readSlot ok (run.noShadow hc)
+  readSlot (z := z) (v := v) (e := e) run.occupied run.physical ok (run.noShadow hc)
 
 /-- Literal narrowing is the only alternative. In particular a slot
 already narrowed to Nat can never revert to a provisional Int. -/
