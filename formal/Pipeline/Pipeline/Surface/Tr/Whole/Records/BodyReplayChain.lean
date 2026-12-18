@@ -66,10 +66,16 @@ theorem Position.typed (pos : Position True op l r e) (kind : Operand.Chain.Type
     obtain ⟨_,_,_,pre,part⟩ := Pieces.peel valid good run
     exact (ih pre).under part
 
+theorem Replayed.rootOrConflict (twice : Replayed c x) :
+    SiteLimit c x.sp 64 .siteConflict ∨ RootRecording c x := by
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,good,reg⟩ := twice
+  rcases reg.atValue one two with clash | ⟨saved,_⟩
+  · exact .inl clash
+  exact .inr ⟨reg.registry,_,_,_,_,two,reg.valid,good,reg.home,reg.tables,saved⟩
+
 theorem Replayed.atSite (twice : Replayed c x) :
-    SiteLimit c x.sp 64 .siteConflict ∨ CheckedValue c x := by
-  obtain ⟨_,_,_,_,_,_,_,_,first,second,_,_,reg⟩ := twice
-  exact (reg.atValue first second).imp_right And.right
+    SiteLimit c x.sp 64 .siteConflict ∨ CheckedValue c x :=
+  twice.rootOrConflict.imp_right RootRecording.checkedValue
 
 theorem Replayed.onPath {source} (twice : Replayed c x)
     (path : ChildPath i source (d+1) (.job c n (.value x))) :
@@ -82,15 +88,14 @@ theorem Replayed.rootAtFrontier {g m} (twice : Replayed c x)
     (hc : Check.checkModel g m true = .ok c.st)
     (gap : Frontier err i (.job c n (.value x)))
     (bad : Child.run i (.job c n (.value x)) = .error err) : RootRecording c x := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,good,reg⟩ := twice
-  rcases reg.atValue one two with clash | ⟨saved,_⟩
+  rcases twice.rootOrConflict with clash | root
   · cases i with
     | zero => cases gap
     | succ i =>
       rcases valueFailure hc (d := i) (n := n) (e := x) bad with ⟨_,_,tag,_⟩ | good
       · rw [gap.missingRecord] at tag; contradiction
       exact False.elim (clash.rejects good.clean)
-  exact ⟨reg.registry,_,_,_,_,two,reg.valid,good,reg.home,reg.tables,saved⟩
+  exact root
 
 theorem Replayed.atFrontier {g m} (twice : Replayed c x)
     (hc : Check.checkModel g m true = .ok c.st)

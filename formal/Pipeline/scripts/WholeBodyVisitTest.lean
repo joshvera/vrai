@@ -2474,7 +2474,7 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
 -- Wrap the whole call in a receiver. A top-level action probe
 -- alone would not visit the actuals of a pure call.
 private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (String × Nat))
-    (target : Option (Span × String) := none) : IO Unit := do
+    (target : Option (Span × Check.Res) := none) : IO Unit := do
   let recv := Expr.mk (.seq [call]) ⟨0,24⟩
   let root := Expr.mk (.method recv ⟨"len",25,28⟩ []) ⟨0,30⟩
   for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
@@ -2484,16 +2484,23 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
     let .ok (_,done) := (Check.exprAt 46 root none).run probed
       | throw <| IO.userError "nested call failed on its second visit"
     let cx := fun st => {emptyContext with st, key := "caller"}
-    if let some (pos,key) := target then
+    if let some (pos,expected) := target then
       for st in [probed,done] do
-        let some (.fn actual) := BodyLimits.resolved (cx st) pos
-          | throw <| IO.userError s!"nested call lost its key {key}"
-        unless actual == key do throw <| IO.userError s!"expected {key}, got {actual}"
+        unless BodyLimits.resolved (cx st) pos == some expected do
+          throw <| IO.userError s!"wrong nested call target at {pos.lo}"
+    let retry := match target with
+      | some (_,.fn key) => [["caller",key]]
+      | _ => []
     for (name,off) in reads do
       replayRead probed root name ⟨off,off+1⟩
-    for stack in [[]] ++ target.toList.map (fun (_,key) => ["caller",key]) do
+    for stack in [[]] ++ retry do
       let scan := fun st => visit 32 {emptyContext with st, key := "caller", stack} 64 (.value root)
       let .ok () := scan done | throw <| IO.userError "repeated call failed to scan"
+      let site := ("caller",0,call.sp.lo,call.sp.hi)
+      let clash := {done with monoClash := done.monoClash.insert site}
+      let .error ⟨.limit .siteConflict,0,"caller",pos,_⟩ := scan clash
+        | throw <| IO.userError "nested call skipped a conflict at its result"
+      unless pos == call.sp do throw <| IO.userError "wrong nested call conflict span"
       for (_,off) in reads do
         let erased := {done with
           resAt := done.resAt.erase (0,off,off+1)
@@ -2676,7 +2683,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
         | throw <| IO.userError "method argument scan missed a deleted caller resolution"
       unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong method argument blamed"
-  replayCallInputs b root [("r",0),("n",7),("b",10)] (some (⟨2,6⟩,key))
+  replayCallInputs b root [("r",0),("n",7),("b",10)] (some (⟨2,6⟩,.fn key))
   IO.println "Checked nested method receivers, range endpoints and argument replay through dispatch and retry"
   IO.println "Checked both method arguments through ordinary dispatch and recursive retry"
 
@@ -2712,6 +2719,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       | throw <| IO.userError "named call with two actuals did not check"
     unless recorded.resAt.get? (0,0,hi) == some (.fn key) do
       throw <| IO.userError "named call key missing after argument visits"
+    replayCallInputs b root [("n",15),("b",18)] (some (⟨0,hi⟩,.fn key))
     let pat := Pattern.mk (.path ⟨[⟨"x",21,22⟩],⟨21,22⟩⟩) ⟨21,22⟩
     let body := Block.mk [.let_ pat none root ⟨0,22⟩] (read "x" 24) ⟨0,25⟩
     let .ok (none,probed) := (Check.actionCallAt 46 root).run b
@@ -2740,6 +2748,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
         unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong named call argument blamed"
   for (name,inputs) in [("Some", [("n",7)]), ("maps", [("s",7),("s",10)])] do
     let root := Expr.mk (.call (read name 0) (inputs.map fun (x,i) => .mk none (read x i))) ⟨0,12⟩
+    replayCallInputs b root inputs
     let .ok (_,st) := (Check.exprAt 48 root none).run b
       | throw <| IO.userError s!"{name} failed to check"
     let cx := { emptyContext with st, key := "caller" }
@@ -2773,6 +2782,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       | throw <| IO.userError s!"{name} constructor did not check"
     unless recorded.resAt.get? (0,0,p.span.hi) == some (.ctor (.def_ 0) 0) do
       throw <| IO.userError s!"{name} lost the specialized constructor"
+    replayCallInputs b root [("x",21)] (some (p.span,.ctor (.def_ 0) 0))
     let cx := { emptyContext with st := recorded, key := "caller" }
     let .ok () := visit 32 cx 64 (.value root)
       | throw <| IO.userError s!"{name} took the action predicate path"
@@ -2780,6 +2790,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
     let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
       | throw <| IO.userError s!"{name} skipped the constructor input"
     unless sp == x.sp do throw <| IO.userError "wrong specialized argument blamed"
+  IO.println "Checked repeated named arguments, retries, built-ins and generic constructor dispatch"
   IO.println "Checked specialized constructor arguments under action predicate names"
 
 #eval show IO Unit from do
@@ -3460,6 +3471,11 @@ end Bindings
     ``StatementSlot.Replayed.method,
     ``StatementSlot.CheckedPiece.methodArgument,
     ``StatementSlot.Replayed.methodPath,
+    ``Specialized.entered,
+    ``StatementSlot.Replayed.rootOrConflict,
+    ``StatementSlot.CheckedPiece.namedArgument,
+    ``StatementSlot.CheckedPiece.specializedArgument,
+    ``StatementSlot.Replayed.namedPath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
