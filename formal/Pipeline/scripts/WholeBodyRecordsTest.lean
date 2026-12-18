@@ -50,6 +50,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -1640,6 +1641,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Γ c d b e w n}
     (roots : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ())
     (absent : BodyBindings.visible b "(step)" = none) : c.locals.lookup "(step)" = none :=
   path.reflectsLocals roots passed _ absent
+
+-- Even a free shorthand named like the step slot needs no exception.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ} {fs : List Check.Field}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (free : ∀ f ∈ fs, BodyBindings.visible b f.name = none) :
+    DirectRow b c fs gs := by
+  apply Classical.byContradiction
+  intro bad
+  obtain ⟨f,mem,_,_,_,_,hit,_⟩ := here.uncoveredShort roots bad
+  exact nomatch (free f mem).symm.trans hit
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3449,6 +3462,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``inferredHead,
     ``implicitAgreement,
     ``negativeAgreement, ``noLocalConflict, ``ValuePath.reflectsLocals,
+    ``Visit.uncoveredShort,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

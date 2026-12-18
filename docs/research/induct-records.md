@@ -2441,6 +2441,10 @@ implicitAgreement retains the StmtPath when classifying direct calls to Some, Op
 
 negativeAgreement keeps the same action head across method, generic and direct dispatch. This closes LocalConflict under selection and scan. ValuePath.reflectsLocals now derives translator absence for every checker miss, including the internal step spelling, without a separate action hypothesis.
 
+## Checkpoint 212
+
+Visit.uncoveredShort applies noLocalConflict to every failed direct row. It returns an actual supplied shorthand, its visible checker binding and either the self spelling or a destination mentioning Nat. An entirely free row needs no exception for internal spellings.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
