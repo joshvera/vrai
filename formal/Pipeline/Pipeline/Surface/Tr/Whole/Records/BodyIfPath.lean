@@ -56,15 +56,16 @@ private theorem peeled {t pos}
     | tail => exact ⟨_,_,by omega,tail⟩
     | statement => simp at eq
 
-inductive Endpoint (c : ScanCx) (j : Nat) (leaf : Child) : Nat → Prop where
-  | value {e : Expr} {n k : Nat} (ok : ValueRecording c e)
-      (path : ChildPath k (.job c n (.value e)) j leaf) : Endpoint c j leaf k
-  | block {b : Block} {n k : Nat} (ok : BlockRecording c b)
-      (path : ChildPath k (.job c n (.block false b)) j leaf) : Endpoint c j leaf k
+inductive Endpoint (value : Expr → Prop) (blocks : Block → Prop)
+    (c : ScanCx) (j : Nat) (leaf : Child) : Nat → Prop where
+  | value {e : Expr} {n k : Nat} (ok : value e)
+      (path : ChildPath k (.job c n (.value e)) j leaf) : Endpoint value blocks c j leaf k
+  | block {b : Block} {n k : Nat} (ok : blocks b)
+      (path : ChildPath k (.job c n (.block false b)) j leaf) : Endpoint value blocks c j leaf k
 
-theorem Covered.follow (cov : Covered c e) (path : ChildPath i (.job c n (.value e)) j leaf)
-    (gap : Frontier p j leaf) :
-    ∃ k, k ≤ i ∧ (∀ x t y, e.k = .if_ x t (some y) → k < i) ∧ Endpoint c j leaf k := by
+theorem Covered.follow {value : Expr → Prop} {blocks : Block → Prop} (cov : Covered value blocks e)
+    (path : ChildPath i (.job c n (.value e)) j leaf) (gap : Frontier p j leaf) :
+    ∃ k, k ≤ i ∧ (∀ x t y, e.k = .if_ x t (some y) → k < i) ∧ Endpoint value blocks c j leaf k := by
   induction cov generalizing i n with
   | @last e final ok =>
     obtain ⟨kind,s⟩ := e
@@ -86,17 +87,26 @@ theorem Covered.follow (cov : Covered c e) (path : ChildPath i (.job c n (.value
       obtain ⟨_,le,_,out⟩ := ih tail
       exact ⟨_,le.step,fun _ _ _ _ => Nat.lt_succ_of_le le,out⟩
 
-theorem reduce (form : Form kind) (ok : ValueRecording c (.mk kind s))
+theorem Form.follow {value : Expr → Prop} {blocks : Block → Prop} (form : Form kind)
+    (block : ∀ t, kind = .block t → blocks t)
+    (branch : ∀ x t y, kind = .if_ x t (some y) → Covered value blocks (.mk (.if_ x t (some y)) s))
     (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf) (gap : Frontier p j leaf) :
-    ∃ k, k < i ∧ Endpoint c j leaf k := by
+    ∃ k, k < i ∧ Endpoint value blocks c j leaf k := by
   cases form with
   | block =>
     obtain ⟨_,_,rfl,step,rest⟩ := next .block path gap
     cases step
-    exact ⟨_,Nat.lt_succ_self _,.block (Conditions.block ok) rest⟩
+    exact ⟨_,Nat.lt_succ_self _,.block (block _ rfl) rest⟩
   | branch =>
-    obtain ⟨_,_,lt,hit⟩ := (covered ok).follow path gap
+    obtain ⟨_,_,lt,hit⟩ := (branch _ _ _ rfl).follow path gap
     exact ⟨_,lt _ _ _ rfl,hit⟩
+
+theorem reduce (form : Form kind) (ok : ValueRecording c (.mk kind s))
+    (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf) (gap : Frontier p j leaf) :
+    ∃ k, k < i ∧ Endpoint (ValueRecording c) (BlockRecording c) c j leaf k := by
+  apply form.follow _ _ path gap
+  · rintro t rfl; exact block ok
+  · rintro x t y rfl; exact covered ok
 
 end Conditions
 
