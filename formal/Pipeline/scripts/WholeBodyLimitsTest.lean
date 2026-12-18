@@ -108,7 +108,14 @@ private def foldedKeys (label : String) (lo : Int) (hi : Expr) (incl : Bool)
   | some n, .error ⟨.limit .bodyFuel,0,key,⟨11030,11038⟩,_⟩,
       .error "translator: out of fuel", .error "translator: out of fuel" =>
     unless n ≥ 998 && key == r.key do throw <| IO.userError s!"{label} wrong fuel refusal"
-  | n, .ok (), .ok _, .ok _ =>
+  | n, .ok (), .ok _, .ok model =>
+    unless step do
+      let (states,failed) := TypedTLA.evalActionM model.M.cfg (fun _ => none) model.M.init
+      match n with
+      | none => unless failed && states.isEmpty do
+          throw <| IO.userError s!"{label} fallback hid the failing initializer"
+      | some _ => unless !failed && states == [.int 1] do
+          throw <| IO.userError s!"{label} lost a valid initializer"
     unless n.getD 0 < 998 do throw <| IO.userError s!"{label} bypassed the closed draw budget"
   | _, _, _, _ => throw <| IO.userError s!"{label} inconsistent map budget, scan {repr result}"
 
@@ -118,22 +125,25 @@ private def foldedKeys (label : String) (lo : Int) (hi : Expr) (incl : Bool)
   let neg := Expr.mk (.unary .neg (lit (-top))) ⟨11035,11037⟩
   let block := Expr.mk (.block (.mk [] (lit top) ⟨11034,11038⟩)) ⟨11034,11038⟩
   foldedKeys "MAX" (top-1001) (lit (top-1)) false (some 1000)
-  foldedKeys "MAX+1" (top-1000) (lit top) false (some 1000)
-  foldedKeys "negated MIN" (top-1000) neg false (some 1000)
-  foldedKeys "empty block" (top-1000) block false (some 1000)
-  foldedKeys "single key" (top-1) (lit top) false (some 1)
+  foldedKeys "MAX+1" (top-1000) (lit top) false none
+  foldedKeys "negated MIN" (top-1000) neg false none
+  foldedKeys "empty block" (top-1000) block false none
+  foldedKeys "single key" (top-1) (lit top) false none
   foldedKeys "inclusive overflow" (top-1000) (lit top) true none
+  foldedKeys "overflow before negation" (-top) (.mk (.unary .neg (lit top)) ⟨11035,11037⟩) false none
+  foldedKeys "failed lower before MIN" top (lit (-top)) false none
+  foldedKeys "valid singleton" (top-2) (lit (top-1)) false (some 1)
   foldedKeys "MIN" (-top) (lit (-top)) false (some 0)
   foldedKeys "MAX+2" (top-1) (lit (top+1)) false none
   let add := Expr.mk (.binary .add (.mk (.int (top-1)) ⟨11032,11033⟩) (lit 1)) ⟨11032,11037⟩
   foldedKeys "checked addition" (top-1) add false none
   let value := Expr.mk (.int top) ⟨501,502⟩
   let cn := Item.const ⟨ident "K" 460, ty "Int" 470, some value, ⟨450,505⟩⟩
-  foldedKeys "constant" (top-1000) (ref "K" 11034) false (some 1000) [cn]
+  foldedKeys "constant" (top-1000) (ref "K" 11034) false none [cn]
   let fn : FnItem := ⟨false,.fn,ident "hi" 461,none,[],ty "Int" 475,
     .mk [] value ⟨500,505⟩,⟨458,505⟩,[]⟩
   let call := Expr.mk (.call (ref "hi" 11033) []) ⟨11033,11037⟩
-  foldedKeys "inline" (top-1000) call false (some 1000) [.fn fn]
+  foldedKeys "inline" (top-1000) call false none [.fn fn]
   let method := { fn with
     selfParam := some ⟨.move,466,470⟩
     body := .mk [] (.mk (.int 1000) ⟨501,502⟩) ⟨500,505⟩ }
@@ -144,7 +154,7 @@ private def foldedKeys (label : String) (lo : Int) (hi : Expr) (incl : Bool)
     (.mk (.int top) ⟨524,525⟩) false) ⟨520,525⟩
   let bind := Stmt.let_ (.mk (.path (path "r" 516)) ⟨516,517⟩) none inner ⟨512,526⟩
   let nested := Expr.mk (.block (.mk [bind] (lit 3) ⟨510,11037⟩)) ⟨510,11037⟩
-  foldedKeys "nested exclusive range" 0 nested true (some 4)
+  foldedKeys "nested exclusive range" 0 nested true none
   let read := { method with
     body := .mk [] (.mk (.field (.mk .selfValue ⟨501,505⟩) (ident "x" 506)) ⟨501,507⟩) ⟨500,508⟩ }
   foldedKeys "used receiver" 0 member true none [] [read]
@@ -1691,6 +1701,15 @@ private def helperAtInit (name result : String) (body : Expr)
 #eval helperAtInit "seed" "Bool" (.mk (.unary .not (.mk (.bool true) ⟨532,536⟩)) ⟨531,536⟩)
 #eval helperAtInit "seed" "u8" (.mk (.unary .not (.mk (.bitVec "1u8") ⟨532,535⟩)) ⟨531,535⟩)
   (some (.bitNot, "translator: an expression has the wrong type"))
+#eval helperAtInit "seed" "u64" (.mk (.int 9223372036854775807) ⟨531,550⟩)
+#eval helperAtInit "seed" "u64" (.mk (.int 9223372036854775808) ⟨531,550⟩)
+  (some (.bitDigits, "translator: Int literal out of range: 9223372036854775808"))
+#eval helperAtInit "seed" "i8" (.mk (.unary .neg (.mk (.int 128) ⟨532,535⟩)) ⟨531,535⟩)
+#eval helperAtInit "seed" "u8" (.mk (.bitVec "255u8") ⟨531,536⟩)
+#eval helperAtInit "seed" "u8" (.mk (.bitVec "256u8") ⟨531,536⟩)
+  (some (.bitDigits, "translator: fixed-width literal out of range: 256u8"))
+#eval helperAtInit "seed" "u8" (.mk (.bitVec "1__2u8") ⟨531,537⟩)
+  (some (.bitDigits, "translator: invalid digit separator in 1__2u8"))
 #eval helperAtInit "seed" "u8" (.mk (.bitVec "u8") ⟨531,533⟩)
   (some (.bitDigits, "translator: the literal u8"))
 #eval helperAtInit "init" "u8" (.mk (.bitVec "u8") ⟨531,533⟩)

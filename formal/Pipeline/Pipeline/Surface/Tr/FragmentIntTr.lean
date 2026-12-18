@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.FragmentParamReads
+import Pipeline.Surface.Tr.FoldOverflow
 
 /-! # Experimental F0019 / #248, reading integer operands in source order -/
 
@@ -56,7 +57,7 @@ private theorem base_term {ref : FieldCopy.Base} (valid : BaseOK h ref)
 independently of the checker's visit order and omitted span writes. -/
 inductive OperandTerm : _root_.Surface.Expr → Tm .empty (Pipeline.Model.selfTy .int) .int → Prop where
   | lit (v sp) : OperandTerm (.mk (.int v) sp) (.intLit v)
-  | negative (v p sp) : OperandTerm (.mk (.unary .neg (.mk (.int v) p)) sp) (.intLit (-v))
+  | negative (v p sp) : OperandTerm (.mk (.unary .neg (.mk (.int v) p)) sp) (negIntLit v)
   | field (ref : FieldCopy.Base) (p f sp) :
       OperandTerm (.mk (.field (.mk ref.kind p) f) sp) selfTerm
   | add {l r x y} (sp) (a : OperandTerm l x) (b : OperandTerm r y) :
@@ -97,7 +98,7 @@ theorem operand_translate (tree : ArithOperand e ps qs xs n) (plain : NamedLt.Pl
     rfl
   | negative v p sp =>
     obtain ⟨d,rfl⟩ : ∃ j, fuel = j+1 := ⟨fuel-1,by omega⟩
-    refine ⟨Tm.intLit (-v),.negative _ _ _,?_⟩
+    refine ⟨negIntLit v,.negative _ _ _,?_⟩
     rw [tr,no.want]
     simp only [safe _ ok.span]
     rfl

@@ -50,15 +50,16 @@ theorem intValue (n : Int) (plain : cx.wantAtRec cx.unit sp = none)
   simp only [ordinary] <;> rfl
 
 theorem narrowedValue (n : Int) {s w} (plain : cx.wantAtRec cx.unit sp = none)
-    (bits : bvAt cx sp = some (s,w)) :
-    tr (k+1) Φ Γ cx (.mk (.int n) sp) = .ok (bvLitAt s w n) := by
+    (bits : bvAt cx sp = some (s,w))
+    (fits : inI64b n = true ∧ inBvBounds s w n = true) :
+    tr (k+1) Φ Γ cx (.mk (.int n) sp) = .ok ⟨.bv s w,Tm.bvLit s w n⟩ := by
   rw [tr,plain]
-  simp only [bits] <;> rfl
+  simp [bits,bvLitAt,checkedBvLit,fits.1,fits.2,Bind.bind,Except.bind,pure,Except.pure]
 
 theorem suffixedValue {raw : String} {n : Int} {s w}
     (plain : cx.wantAtRec cx.unit sp = none)
-    (bits : bvAt cx sp = some (s,w)) (digits : bvLitValue raw = some n) :
-    tr (k+1) Φ Γ cx (.mk (.bitVec raw) sp) = .ok (bvLitAt s w n) := by
+    (bits : bvAt cx sp = some (s,w)) (digits : bvLitValue s w raw = .ok n) :
+    tr (k+1) Φ Γ cx (.mk (.bitVec raw) sp) = .ok ⟨.bv s w,Tm.bvLit s w n⟩ := by
   rw [tr,plain]
   simp only [bits,digits] <;> rfl
 
@@ -220,6 +221,76 @@ def FlatBoolean (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (op = .and ∨ op = .or) → Spine op i (i+4) b (.mk (.binary op l r) sp) z →
     c.wantAtRec c.unit sp = none
 
+/-- Direct bitvector arguments must fit both the Int operand and the
+destination after its sign is applied. -/
+def FitsLiteral : Ty → SExpr → Prop
+  | .bv s w, .mk (.int i) _ => inI64b i = true ∧ inBvBounds s w i = true
+  | .bv s w, .mk (.unary .neg (.mk (.int i) _)) _ => inI64b i = true ∧ inBvBounds s w (-i) = true
+  | _, _ => True
+
+private theorem bindOk {α β : Type} {x : E α} {f : α → E β} {y}
+    (h : (x >>= f) = .ok y) : ∃ z, x = .ok z ∧ f z = .ok y := by
+  cases x with
+  | error _ => contradiction
+  | ok a => exact ⟨a,rfl,h⟩
+
+private theorem meetType {a v : STm Φ Γ} {src dst}
+    (h : natMeet cx src dst a = .ok v) : a.ty = v.ty := by
+  unfold natMeet at h
+  obtain ⟨_,_,h⟩ := bindOk h
+  obtain ⟨z,_,h⟩ := bindOk h
+  cases z with
+  | none => cases h; rfl
+  | some =>
+    obtain ⟨_,_,h⟩ := bindOk h
+    cases h; rfl
+
+private theorem fromLit {sg w i neg} {v : STm Φ Γ}
+    (h : bvLitAt sg w i neg = .ok v) :
+    v.ty = .bv sg w ∧ inI64b i = true ∧ inBvBounds sg w (if neg then -i else i) = true := by
+  cases p : inI64b i <;> cases q : inBvBounds sg w (if neg then -i else i) <;>
+    simp only [bvLitAt,checkedBvLit,p,q,Bool.false_eq_true,↓reduceIte] at h <;> try contradiction
+  cases h
+  exact ⟨rfl,rfl,rfl⟩
+
+/-- A coercion either produces Int or keeps the value layout. Peel it
+before extracting the bounds on a successfully translated literal. -/
+private theorem literalFits {v : STm Φ Γ}
+    (lit : BVLiteral v.ty e) (run : tr n Φ Γ cx e = .ok v) :
+    FitsLiteral v.ty e := by
+  obtain ⟨τ,a⟩ := v
+  change BVLiteral τ e at lit
+  change FitsLiteral τ e
+  induction n generalizing cx a with
+  | zero => rw [tr] at run; contradiction
+  | succ n ih =>
+    cases lit <;> rw [tr] at run <;> simp only at run
+    all_goals
+      split at run
+      try split at run
+      all_goals
+        first
+        | (split at run <;> try contradiction
+           obtain ⟨⟨ty,v⟩,h,rest⟩ := bindOk run
+           split at rest
+           · obtain ⟨_,_,rest⟩ := bindOk rest
+             obtain ⟨_,_,rest⟩ := bindOk rest
+             cases rest
+           · have eq := meetType rest
+             simp only at eq
+             subst ty
+             exact ih v h)
+        | (split at run
+           · obtain ⟨eq,valid⟩ := fromLit run
+             cases eq
+             exact valid
+           · cases run)
+
+theorem BVLiteral.argument {n} (lit : BVLiteral τ e) (fits : FitsLiteral τ e) :
+    ∃ a, trAt (n+1) Φ Γ cx τ e = .ok a := by
+  cases lit <;> obtain ⟨p,q⟩ := fits <;>
+    simp [trAt.eq_def,bvLitAt,checkedBvLit,p,q,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
 /-- A parent may translate its child as a value or at a known layout.
 In particular, trAt translates the elements of a nonempty bit-vector
 set itself, without first translating the set as a value. -/
@@ -230,16 +301,26 @@ theorem readyOfValue {n} (other : ¬ ∃ es, e.k = .set es)
     (value : ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩) : Ready n Φ Γ cx e τ := by
   refine ⟨value,?_⟩
   obtain ⟨a,run⟩ := value
+  by_cases lit : BVLiteral τ e
+  · exact lit.argument (literalFits (v := ⟨τ,a⟩) lit run)
   simp only [trAt.eq_def]
   split
-  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
-  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · exact False.elim (lit .pos)
+  · exact False.elim (lit .neg)
   · exact False.elim (other ⟨_,rfl⟩)
   · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
-theorem BVLiteral.argument {n} (lit : BVLiteral τ e) :
-    ∃ a, trAt (n+1) Φ Γ cx τ e = .ok a := by
-  cases lit <;> simp [trAt.eq_def,bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+theorem bvArgument {sign width} {a : Tm Φ Γ (.bv sign width)}
+    (run : tr n Φ Γ cx e = .ok ⟨.bv sign width,a⟩) :
+    ∃ b, trAt (n+1) Φ Γ cx (.bv sign width) e = .ok b := by
+  by_cases lit : BVLiteral (.bv sign width) e
+  · exact lit.argument (literalFits (v := ⟨_,a⟩) lit run)
+  simp only [trAt.eq_def]
+  split
+  · exact False.elim (lit .pos)
+  · exact False.elim (lit .neg)
+  · contradiction
+  · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
 /-- The induction also visits the RHS of a left-first pair. This is
 the same selected occurrence evidence with its actual finishing rule. -/
@@ -260,6 +341,47 @@ theorem ExprReached.useBody
     BodyUse rs d before e want v after result out k Φ Γ cx τ :=
   ⟨h.toFrame,.full h.toTrace,h.selected,h.scan,h.path,h.functions,h.site,h.layout⟩
 
+/-- Immediate trAt arguments bypass the recursive value visit. Retain
+the same parent and checker position as the corresponding VisitPath edge,
+including the probe that fixes the element width of a literal set. -/
+structure DirectLiteralBounds (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop where
+  slot : ∀ {i b e w n v z τ}, SlotPath rs c i b e w n →
+    (Check.exprAt i e w).run b = .ok (v,z) → Front.lay st Front.layDepth v.ty = some τ →
+    BVLiteral τ e → FitsLiteral τ e
+  index : ∀ {i b x key sp w n base a t k κ arg z},
+    ValuePath rs c (i+3) b (.mk (.index x key) sp) w (n+1) →
+    c.wantAtRec c.unit sp = none → (Check.exprAt i x none).run b = .ok (base,a) →
+    Domain t base.ty k → Front.lay st Front.layDepth k = some κ →
+    (Check.exprAt i key (some k)).run a = .ok (arg,z) →
+    BVLiteral κ key → FitsLiteral κ key
+  arm : ∀ {i b w n x arms s y a v z t σ original e u m hint c' j k r out τ},
+      ValuePath rs c (i+3) b (.mk (.match_ x arms) s) w (n+1) →
+      c.wantAtRec c.unit s = none →
+      (Check.exprAt i x none).run b = .ok (y,a) →
+      ArmSchedule i arms y.ty s a w v z →
+      c.checkTy x.sp = .ok t → Front.lay c.st Front.layDepth t = some σ →
+      RowAt i arms y.ty v.ty a w original e u m hint →
+      ArmContext c t σ arms original e (k+1) c' →
+      BodyLimits.AtTypeScan j c (k+1) e →
+      (Check.exprAt i e hint).run m = .ok (r,out) →
+      Front.lay st Front.layDepth r.ty = some τ →
+      BVLiteral τ e → FitsLiteral τ e
+  seqValue : ∀ {i b w k x filter s a u y m σ},
+      ValuePath rs c (i+3) b (.mk (.seqOf x [] filter) s) w (k+3) →
+      c.wantAtRec c.unit s = none → Check.enter.run b = .ok ((),a) →
+      FilterRun i a filter u →
+      (Check.exprAt i x (seqWant w)).run u = .ok (y,m) →
+      Front.lay st Front.layDepth y.ty = some σ →
+      BVLiteral σ x → FitsLiteral σ x
+  member : ∀ {i b l x xs p sp w n v a y z sign width},
+    ValuePath rs c (i+4) b (.mk (.binary .in_ l (.mk (.set (x::xs)) p)) sp) w n →
+    c.wantAtRec c.unit sp = none →
+    (Check.exprInnerAt i l (some .int)).run b = .ok (v,a) →
+    (Check.exprAt i (.mk (.set (x::xs)) p) (some (.set v.ty))).run a = .ok (y,z) →
+    Front.lay st Front.layDepth v.ty = some (.bv sign width) →
+    (∀ e ∈ x::xs, Check.untypedLiteral e = true) →
+    ∀ e ∈ x::xs, FitsLiteral (.bv sign width) e
+
 /-- The recursive call is indexed by the smaller intrinsic body check.
 Its caller supplies the actual continuation, never a translated child. -/
 structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
@@ -268,6 +390,7 @@ structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
   scan : BodyLimits.scan st = .ok ()
   functions : Φ = FnTyEnv.empty
   budget : PathBudget rs c
+  bounds : DirectLiteralBounds rs c
   recur : ∀ i, i ≤ depth → ∀ b x w v m y z n τ,
     BodyUse rs i b x w v m y z (n+1) Φ Γ c τ →
     Ready (n+1) Φ Γ c x τ
@@ -1011,42 +1134,48 @@ def NumericSite : ExprKind → Prop
   | .int _ | .bitVec _ | .unary .neg _ => True
   | _ => False
 
-theorem PathBudget.digits {i b raw w n} (budget : PathBudget rs cx)
-    (path : ValuePath rs cx i b (.mk (.bitVec raw) sp) w n) :
-    ∃ value, bvLitValue raw = some value :=
-  parsedMagnitude (raw := raw) (budget path).2.2.2
+/-- At a direct numeric occurrence only the target layout is observed.
+An Int to Nat write may change the recorded type without changing it. -/
+def NumericRead (c : Cx) (sp : Span) (τ : Ty) : Prop :=
+  (c.tyAtRec c.unit sp >>= Front.lay c.st Front.layDepth) = some τ
+
+theorem PathBudget.digits {i b kind w n} (budget : PathBudget rs cx)
+    (path : ValuePath rs cx i b (.mk kind sp) w n) :
+    BodyLimits.validLiteral cx sp kind = true := by
+  have h := (budget path).2.2.2
+  cases kind <;> first | rfl | exact h | skip
+  rename_i op x
+  cases op <;> try rfl
+  obtain ⟨k,p⟩ := x
+  cases k <;> first | rfl | exact h
 
 theorem integerTerm {m : Int}
     (run : (Check.exprBodyAt (d+1) (.mk (.int m) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ)
-    (read : RecordedLayout cx sp τ) (plain : cx.wantAtRec cx.unit sp = none) :
+    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none)
+    (valid : BodyLimits.validLiteral cx sp (.int m) = true) :
     ∃ t, tr (k+1) Φ Γ cx (.mk (.int m) sp) = .ok ⟨τ,t⟩ := by
-  unfold RecordedLayout at read
+  unfold NumericRead at read
   rcases intRun run with ty | ⟨_,_,ty,_⟩
   · rw [ty] at layout
     have eq := Option.some.inj (show some Ty.int = some τ from layout)
     subst τ
     exact ⟨_,intValue m plain (by rw [bvAt,read])⟩
   · obtain ⟨_,_,rfl⟩ := bitsLayout layout ty
-    exact ⟨_,narrowedValue m plain (by rw [bvAt,read])⟩
+    simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true] at valid
+    exact ⟨_,narrowedValue m plain (by rw [bvAt,read]) valid⟩
 
 theorem suffixTerm {raw : String}
     (run : (Check.exprBodyAt (d+1) (.mk (.bitVec raw) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ)
-    (read : RecordedLayout cx sp τ) (plain : cx.wantAtRec cx.unit sp = none)
-    (digits : ∃ m, bvLitValue raw = some m) :
+    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none)
+    (digits : BodyLimits.validLiteral cx sp (.bitVec raw) = true) :
     ∃ t, tr (k+1) Φ Γ cx (.mk (.bitVec raw) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨_,_,ty⟩ := bitRun run
   obtain ⟨_,_,rfl⟩ := bitsLayout layout ty
-  obtain ⟨m,ok⟩ := digits
-  unfold RecordedLayout at read
+  unfold NumericRead at read
+  obtain ⟨m,ok⟩ := parsedMagnitude (c := cx) (by rw [bvAt,read]) digits
   exact ⟨_,suffixedValue plain (by rw [bvAt,read]) ok⟩
-
-theorem bvArgument {sign width} {a : Tm Φ Γ (.bv sign width)}
-    (run : tr n Φ Γ cx e = .ok ⟨.bv sign width,a⟩) :
-    ∃ b, trAt (n+1) Φ Γ cx (.bv sign width) e = .ok b := by
-  simp only [trAt.eq_def]
-  split <;> simp_all [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
 section
 
@@ -1862,7 +1991,7 @@ theorem Descent.negativeTerm {x : SExpr}
     (path : ValuePath rs cx (d+3) before (.mk (.unary .neg x) sp) want (n+1))
     (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg x) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ)
-    (read : RecordedLayout cx sp τ) :
+    (read : RecordedLayout cx sp τ) (recording : LayoutRecording rs cx) :
     ∃ t, tr (n+1) Φ Γ cx (.mk (.unary .neg x) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨shape,arg⟩ := negativeLayout (negativeRun run) layout
   unfold RecordedLayout at read
@@ -1896,11 +2025,26 @@ theorem Descent.negativeTerm {x : SExpr}
       rw [show n+1-2+1 = n by omega] at term
       simp only [term]; exact ⟨_,rfl⟩
   · split
-    · exact ⟨_,rfl⟩
-    · obtain ⟨_,_,child,_⟩ := arg (by simp [_root_.Surface.Expr.k])
+    · have valid := PathBudget.digits go.budget path
+      simp only [BodyLimits.validLiteral,BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true,↓reduceIte] at valid
+      simp [bvLitAt,checkedBvLit,valid.1,valid.2,Bind.bind,Except.bind,pure,Except.pure]
+    · obtain ⟨_,_,child,lay⟩ := arg (by simp [_root_.Surface.Expr.k])
       have p := VisitPath.minus path plain child (by simp [_root_.Surface.Expr.k])
-      obtain ⟨_,valid⟩ := PathBudget.digits go.budget p
-      rw [valid]; exact ⟨_,rfl⟩
+      obtain ⟨j,_,_,rfl,trace⟩ := traceExpr child
+      have body := trace.body
+      cases j with
+      | zero => rw [Check.exprBodyAt] at body; contradiction
+      | succ j =>
+        obtain ⟨sg,w,ty⟩ := bitRun body
+        obtain ⟨_,eq,childRead⟩ := scalarRead (t := .bv sg w) recording p (.full trace)
+          frame.finalState (go.budget p).1 (by rw [ty]; rfl)
+        rw [trace.resultEq,ty,eq] at lay
+        cases lay
+        simp only [RecordedLayout,_root_.Surface.Expr.sp] at childRead
+        obtain ⟨_,valid⟩ := parsedMagnitude (c := cx) (by rw [bvAt,childRead]) (PathBudget.digits go.budget p)
+        rw [valid]
+        simp only [Bind.bind,Except.bind]
+        split <;> exact ⟨_,rfl⟩
     · rename_i otherInt other
       have notInt : ∀ k, x.k ≠ .int k := by
         cases x with
@@ -2051,7 +2195,7 @@ theorem Descent.indexTerm {x key : SExpr}
   | succ n =>
     have argument : ∃ b, trAt (n+1) Φ Γ cx κ key = .ok b := by
       by_cases lit : BVLiteral κ key
-      · exact lit.argument
+      · exact lit.argument (go.bounds.index path plain child dom keyType check lit)
       have q := VisitPath.indexKey path plain child dom keyType lit
       have next := frame.transport (exprPreserves child)
       exact (go.ready (Nat.le_refl _) q next check
@@ -2163,7 +2307,7 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     | zero => contradiction
     | succ n =>
       by_cases lit : BVLiteral τ e
-      · exact lit.argument
+      · exact lit.argument (descend.bounds.arm path plain child schedule recorded layout row scope scanned run target lit)
       have visit := VisitPath.arm path plain child schedule recorded layout row scope scanned run target lit
       exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit here run (fun _ _ _ _ => target)).2
   refine scan.plan visible layout ?_ ?_ s
@@ -2336,7 +2480,7 @@ theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
   | zero => contradiction
   | succ m =>
     by_cases lit : BVLiteral τ e
-    · exact lit.argument
+    · exact lit.argument (go.bounds.slot pos run layout lit)
     obtain ⟨_,_,_,_,_,_,parent,plain,slot⟩ := pos
     have path := VisitPath.argument parent plain slot run layout lit
     exact (go.ready le path frame run (fun _ _ _ _ => layout)).2
@@ -2402,7 +2546,7 @@ theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
         | zero => omega
         | succ n =>
           by_cases lit : BVLiteral υ x
-          · exact lit.argument
+          · exact lit.argument (go.bounds.slot (sites (.value key)) value ((valueTy _ _).trans values) lit)
           obtain ⟨_,_,_,_,_,_,parent,plain,slot⟩ := sites (.value key)
           have direct := VisitPath.argument parent plain slot value ((valueTy _ _).trans values) lit
           have path := guarded (.value key) rfl direct
@@ -2732,7 +2876,7 @@ theorem Descent.seqLeaf {x filter} (go : Descent rs d Φ Γ cx)
     | present checked => exact first.transport (exprPreserves checked)
   have term : ∃ t, trAt (k+1) Φ Δ cx.deeper σ x = .ok t := by
     by_cases lit : BVLiteral σ x
-    · exact lit.argument
+    · exact lit.argument (go.bounds.seqValue path plain enter guard value elem lit)
     have visit := VisitPath.seqValue path plain enter guard value elem lit
     exact ((under visit Δ).ready (Nat.le_refl _) visit next value (fun _ _ _ _ => elem)).2
   refine SeqInputs.translate ?_ plain read
@@ -2809,7 +2953,8 @@ private theorem listElement {t u : Check.Ty} (same : LayoutEq (.set u) (.set t))
   rfl
 
 private theorem memberLiterals {x : SExpr} {xs : List SExpr} {p}
-    (room : (x::xs).length < k) (all : ∀ y ∈ x::xs, Check.untypedLiteral y = true) :
+    (room : (x::xs).length < k) (all : ∀ y ∈ x::xs, Check.untypedLiteral y = true)
+    (fits : ∀ e ∈ x::xs, FitsLiteral (.bv s w) e) :
     ∃ a, trAt (k+1) Φ Γ cx (.set (.bv s w)) (.mk (.set (x::xs)) p) = .ok a := by
   apply memberList
   apply listAtOfIndices room
@@ -2822,7 +2967,7 @@ private theorem memberLiterals {x : SExpr} {xs : List SExpr} {p}
     split at lit <;> first | constructor | contradiction
   obtain ⟨m,eq⟩ : ∃ m, k-1-j = m+1 := ⟨k-1-j-1,by omega⟩
   rw [eq]
-  exact arg.argument
+  exact arg.argument (fits _ (by rw [getElem!_pos (x::xs) j lt]; exact List.getElem_mem lt))
 
 /-- A range container is checked and recorded but trBinary skips its
 value and visits the bounds directly. Its span still participates in
@@ -2992,7 +3137,9 @@ theorem Descent.memberTerm (go : Descent rs d Φ Γ cx)
         | cons x xs =>
           have room : (x::xs).length + 1 < k+3-2 := (go.budget path).2.2.2
           apply memberBits plain left
-          exact memberLiterals (by omega) (by simpa [List.all_eq_true] using literal)
+          have all : ∀ e ∈ x::xs, Check.untypedLiteral e = true := by
+            simpa [List.all_eq_true] using literal
+          exact memberLiterals (by omega) all (go.bounds.member path plain inner rhs lay all)
       · contradiction
   | ints literal lhs rhs =>
     have next := frame.transport (exprPreserves lhs)

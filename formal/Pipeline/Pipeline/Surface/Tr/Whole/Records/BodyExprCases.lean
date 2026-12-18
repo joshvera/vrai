@@ -526,7 +526,7 @@ theorem BodyUse.initializers {p args gs base fs d Δ cx id name}
     have fuel : n+1-2 = n+1-2-1+1 := by omega
     rw [fuel]
     by_cases lit : BVLiteral t e
-    · exact lit.argument
+    · exact lit.argument (go.bounds.slot ⟨_,_,_,_,_,_,here.path,plain,pos⟩ checked shape lit)
     have direct := VisitPath.argument here.path plain pos checked shape lit
     have path := VisitPath.heldField here.path plain pos direct
     exact ((under x rfl path _).ready (Nat.le_succ _) path (frame.temporary here.path.baseSpace)
@@ -1525,6 +1525,7 @@ right operand through the inner check and sibling join. BodyUse keeps
 that continuation as well as the full traces supplied by ExprReached. -/
 structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   scans : ScanTrace rs c
+  bounds : DirectLiteralBounds rs c
   logic : BooleanFallback rs c
   sites : VisitSites rs c
   skipped : SkippedWrites rs c
@@ -1663,7 +1664,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   have step : ∀ {cx}, NestedScopes rs root cx → ∀ Δ, Descent rs d Φ Δ cx := by
     intro cx inScope Δ
     have rules := atScope inScope
-    exact ⟨here.selected,here.scan,here.functions,rules.scans.budgetAt,
+    exact ⟨here.selected,here.scan,here.functions,rules.scans.budgetAt,rules.bounds,
       fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n Δ cx t inScope h⟩
   have go := step under Γ
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
@@ -1686,7 +1687,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     rw [ty] at layout
     cases layout
     exact ⟨_,h⟩
-  | int => exact integerTerm checked layout read plain
+  | int => exact integerTerm checked layout read plain (PathBudget.digits go.budget here.path)
   | bitVec => exact suffixTerm checked layout read plain (PathBudget.digits go.budget here.path)
   | selfValue =>
     obtain ⟨x,σ,name,lay,bound⟩ := here.toFrame.selfPresent (Δ := Γ) checked (fun _ _ h => h)
@@ -1736,7 +1737,7 @@ theorem Cases.translate (casesAt : Cases rs c)
       cases layout
       exact term
     | neg =>
-      exact go.negativeTerm plain here.toFrame here.path checked layout read
+      exact go.negativeTerm plain here.toFrame here.path checked layout read recording
   | binary op l h =>
     cases op with
     | implies | or | and =>

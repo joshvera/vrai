@@ -1679,20 +1679,21 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.
 #eval show IO Unit from do
-  for (raw,n) in [("0u8",0),("1__2u8",12),("-1_2i8",-12),("_3_i8",3)] do
-    unless hasMagnitude raw && bvLitValue raw == some n do
-      throw <| IO.userError s!"unexpected magnitude for {raw}"
+  unless (bvLitValue .unsigned .w8 "0u8").toOption == some 0 &&
+      (bvLitValue .signed .w8 "-1_2i8").toOption == some (-12) do
+    throw <| IO.userError "unexpected signed or unsigned magnitude"
   checkFuelBoundary (.mk (.bitVec "-1_2i8") ⟨1,7⟩) none (.bv true 8) (.bv .signed .w8) 1
   checkFuelBoundary (.mk (.unary .neg (.mk (.bitVec "1_2i8") ⟨2,7⟩)) ⟨1,7⟩) none
     (.bv true 8) (.bv .signed .w8) 1
-  for raw in ["u8","__u8","-__i8","x1u8"] do
-    if hasMagnitude raw then throw <| IO.userError s!"counted a suffix digit for {raw}"
+  for (raw,reason) in [("u8","the literal"),("x1u8","the literal"),
+      ("__u8","invalid digit separator in"),("-__i8","invalid digit separator in"),
+      ("1__2u8","invalid digit separator in"),("_3_i8","invalid digit separator in")] do
     let e := Expr.mk (.bitVec raw) ⟨1,1+raw.length⟩
     let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
     let cx : Cx := { st, unit := 0, fn := "literal" }
     let .error msg := tr 1 .empty (fun _ => none) cx e
-      | throw <| IO.userError s!"translated {raw} without a magnitude"
-    unless msg == s!"translator: the literal {raw}" do
+      | throw <| IO.userError s!"accepted invalid literal {raw}"
+    unless msg == s!"translator: {reason} {raw}" do
       throw <| IO.userError s!"unexpected failure for {raw}: {msg}"
   IO.println "Checked separated and signed magnitudes, unary minus and missing digits"
 

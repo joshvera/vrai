@@ -81,12 +81,11 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
     match k with
     | .bool b => return ⟨.bool, Tm.boolLit b⟩
     | .int n =>
-      if let some (s, w) := bvAt cx sp then return bvLitAt s w n
-      return ⟨.int, Tm.intLit n⟩
+      if let some (s, w) := bvAt cx sp then bvLitAt s w n
+      else return ⟨.int, Tm.intLit n⟩
     | .bitVec raw =>
-      match bvAt cx sp, bvLitValue raw with
-      | some (s, w), some n => return bvLitAt s w n
-      | _, _ => throw s!"translator: the literal {raw}"
+      let some (s, w) := bvAt cx sp | throw s!"translator: the literal {raw}"
+      return ⟨.bv s w, Tm.bvLit s w (← bvLitValue s w raw)⟩
     | .selfValue => match cx.self with
       | some v => Tm.var v
       | none => throw "translator: self outside a method"
@@ -113,14 +112,15 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
     | .unary .neg a =>
       if let some (s, w) := bvAt cx sp then
         match a with
-        | .mk (.int n) _ => return bvLitAt s w (-n)
-        | .mk (.bitVec raw) _ => match bvLitValue raw with
-          | some n => return bvLitAt s w (-n)
-          | none => throw s!"translator: the literal {raw}"
+        | .mk (.int n) _ => return ← bvLitAt s w n true
+        | .mk (.bitVec raw) _ =>
+          let n ← bvLitValue s w raw
+          if inBvBounds s w (-n) then return ⟨.bv s w, Tm.bvLit s w (-n)⟩
+          return ⟨.bv s w, Tm.bvArith .checked .sub (Tm.bvLit s w 0) (Tm.bvLit s w n)⟩
         | _ =>
           return ⟨.bv s w, Tm.bvArith .checked .sub (Tm.bvLit s w 0) (← trAt fuel Φ Γ cx (.bv s w) a)⟩
       match a with
-      | .mk (.int n) _ => return ⟨.int, Tm.intLit (-n)⟩
+      | .mk (.int n) _ => return ⟨.int, negIntLit n⟩
       | _ => return ⟨.int, Tm.sub (Tm.intLit 0) (← trAt fuel Φ Γ cx .int a)⟩
     | .binary op l r => trBinary fuel Φ Γ cx op l r
     | .range lo hi inclusive =>
@@ -298,8 +298,8 @@ def trAt : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → SExp
     -- An unsuffixed literal takes the fixed-width type expected where it stands (spock's
     -- `untyped_literal`, `literal_set`), whichever side `check` met it on.
     let lit : STm Φ Γ ← match τ, e with
-      | .bv s w, .mk (.int n) _ => pure (bvLitAt s w n)
-      | .bv s w, .mk (.unary .neg (.mk (.int n) _)) _ => pure (bvLitAt s w (-n))
+      | .bv s w, .mk (.int n) _ => bvLitAt s w n
+      | .bv s w, .mk (.unary .neg (.mk (.int n) _)) _ => bvLitAt s w n true
       | .set (.bv s w), .mk (.set es) _ =>
         if es.isEmpty then tr fuel Φ Γ cx e
         else pure ⟨.set (.bv s w), setLit (.bv s w) (← trListAt fuel Φ Γ cx (.bv s w) es)⟩

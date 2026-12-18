@@ -241,6 +241,19 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+### ICR 12, checked fixed-width literals
+
+Whole-bodies `dce6cb2b` checks the magnitude, sign and width during
+translation. For visited literals, `PathBudget.digits` now recovers
+`validLiteral` from either the ordinary scan or the immediate check.
+The scanner and translator share the parser for suffixed values.
+
+The new checks reopen `bitDigits` only for immediate arguments that
+bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
+and checker evidence for each slot, index, match arm, sequence result
+and literal member. Its proof still needs to connect the scanned width
+to the target width at these sites. There are 22 open obligations.
+
 ### Checkpoint 111, derived fields and specs
 
 `Ordinary.derived` and `Ordinary.specs` prove the two corresponding

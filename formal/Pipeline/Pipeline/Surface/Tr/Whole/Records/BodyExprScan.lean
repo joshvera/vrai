@@ -99,7 +99,9 @@ def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
       c.checkTy x.sp = .ok t → ArmScan c t k arms
   | .binary .in_ _ (.mk (.set (x::xs)) _) => (x::xs).length + 1 < n-2
-  | .bitVec raw => hasMagnitude raw = true
+  | .bitVec raw => BodyLimits.validLiteral c sp (.bitVec raw) = true
+  | .int i => BodyLimits.validLiteral c sp (.int i) = true
+  | .unary .neg (.mk (.int i) p) => BodyLimits.validLiteral c sp (.unary .neg (.mk (.int i) p)) = true
   | .unary .not x => (BodyLimits.typed c x.sp).any Check.isBv = false
   | .tuple xs => xs.length + 1 < n
   | .map xs => xs.length + 1 < n
@@ -462,16 +464,26 @@ private theorem tupleRoom {xs} (h : Scanned (d+1) c n (.value (.mk (.tuple xs) s
     xs.length + 1 < n := by
   exact (listRoom (c := c) (s := s) (n := n) (xs := xs) (tuple := true) (seq := false) (loop := fun _ _ => _) h).1
 
-private theorem digits {raw} (h : Scanned (d+1) c n (.value (.mk (.bitVec raw) s))) :
-    hasMagnitude raw = true := by
-  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
-    if hasMagnitude raw then pure () else stop c s .bitDigits raw) = .ok () at h
+private theorem digits {kind} (h : literalCheck c s kind = .ok ()) :
+    validLiteral c s kind = true := by
+  unfold literalCheck at h
+  cases ok : validLiteral c s kind
+  · rw [ok] at h
+    contradiction
+  · rfl
+
+private theorem literalFlow {kind}
+    (h : (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+      literalCheck c s kind) = .ok ()) : validLiteral c s kind = true := by
   obtain ⟨_,_,flow⟩ := splitOK h
   obtain ⟨_,_,tail⟩ := splitOK flow
-  apply Classical.byContradiction
-  intro bad
-  rw [ite_eq_right bad] at tail
-  exact nomatch tail
+  exact digits tail
+
+private theorem immediate {e : SExpr} (h : immediateCheck c e = .ok ()) :
+    site c e.sp = .ok () ∧ validLiteral c e.sp e.k = true := by
+  unfold immediateCheck at h
+  obtain ⟨_,check,tail⟩ := splitOK h
+  exact ⟨check,digits tail⟩
 
 private theorem negation {x} (h : Scanned (d+1) c n (.value (.mk (.unary .not x) s))) :
     (typed c x.sp).any Check.isBv = false := by
@@ -483,15 +495,15 @@ private theorem negation {x} (h : Scanned (d+1) c n (.value (.mk (.unary .not x)
 
 private theorem typedVisit {n} (h : AtTypeScan d c (n+1) e) :
     Scanned d c n (.value e) ∨
-      site c e.sp = .ok () ∧ ScanLiteral e.k := by
+      site c e.sp = .ok () ∧ ScanLiteral e.k ∧ validLiteral c e.sp e.k = true := by
   change (budget c e.sp (n+1) "expected type" >>= fun _ =>
     match typed c e.sp, e.k with
-    | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => site c e.sp
+    | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => immediateCheck c e
     | _, _ => (_ : Result)) = .ok () at h
   obtain ⟨_,_,tail⟩ := splitOK h
   split at tail
-  · exact .inr ⟨tail,by rw [‹e.k = _›]; exact .pos⟩
-  · exact .inr ⟨tail,by rw [‹e.k = _›]; exact .neg⟩
+  · exact .inr ⟨(immediate tail).1,by rw [‹e.k = _›]; exact .pos,(immediate tail).2⟩
+  · exact .inr ⟨(immediate tail).1,by rw [‹e.k = _›]; exact .neg,(immediate tail).2⟩
   · exact .inl tail
 
 private theorem scrutinee {x arms k} (plain : c.wantAtRec c.unit s = none)
@@ -776,7 +788,8 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     · obtain ⟨room,first,steps⟩ := firstSequence ok
       exact ⟨room,first,fun plain => ⟨d,steps plain⟩⟩
   case block b => cases b; exact blockReads ok
-  case bitVec => exact digits ok
+  case bitVec raw => exact literalFlow (kind := .bitVec raw) (c := c) (s := s) (n := n) ok
+  case int j => exact literalFlow (kind := .int j) (c := c) (s := s) (n := n) ok
   case seq => exact seqRoom ok
   case set => exact setRoom ok
   case tuple => exact tupleRoom ok
@@ -784,7 +797,11 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
   case unary op x =>
     cases op with
     | not => exact negation ok
-    | neg => exact True.intro
+    | neg =>
+      obtain ⟨k,p⟩ := x
+      cases k <;> try exact True.intro
+      rename_i j
+      exact literalFlow (kind := .unary .neg (.mk (.int j) p)) (c := c) (s := s) (n := n) ok
   case match_ x arms =>
     intro plain k t fuel read
     subst n
@@ -800,14 +817,14 @@ in addition to the expression itself. -/
 theorem budgetAt (trace : ScanTrace rs c) : PathBudget rs c := by
   intro actual i b e w n reach
   have direct : (∃ d, Scanned d c n (.value e)) ∨
-      (site c e.sp = .ok () ∧ 0 < n ∧ ScanLiteral e.k) := by
+      (site c e.sp = .ok () ∧ 0 < n ∧ ScanLiteral e.k ∧ validLiteral c e.sp e.k = true) := by
     cases trace.visits reach with
     | value h => exact .inl ⟨_,h⟩
     | expected h pos =>
-      rcases typedVisit h with value | ⟨check,form⟩
+      rcases typedVisit h with value | ⟨check,form,valid⟩
       · exact .inl ⟨_,value⟩
-      exact .inr ⟨check,pos form,form⟩
-  rcases direct with ⟨d,h⟩ | ⟨check,pos,lit⟩
+      exact .inr ⟨check,pos form,form,valid⟩
+  rcases direct with ⟨d,h⟩ | ⟨check,pos,lit,valid⟩
   · obtain ⟨check,pos⟩ := room h
     cases d with
     | zero => contradiction
@@ -821,7 +838,7 @@ theorem budgetAt (trace : ScanTrace rs c) : PathBudget rs c := by
       · exact member p h
   · obtain ⟨kind,s⟩ := e
     change ScanLiteral kind at lit
-    cases lit <;> exact ⟨check,pos,(fun _ form => nomatch form),True.intro⟩
+    cases lit <;> exact ⟨check,pos,(fun _ form => nomatch form),valid⟩
 
 end ScanTrace
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

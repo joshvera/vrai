@@ -66,7 +66,7 @@ theorem inheritAll {Φ : FnTyEnv} {sp id name fs ts n x a}
 theorem booleanGuard (x : Var) (p : Bool) (sp : Span) (n : Nat) :
     BodyRecords.Matched (Γ.extend x .bool) c (n+1) (.mk (.bool p) sp) .bool
       (fun _ => varAt (Φ := .empty) x .bool) :=
-  guardPattern x (fun h => False.elim h)
+  guardPattern x (by intros; contradiction) (fun h => False.elim h)
 
 /-- At any reached suffix, returning a struct uses the expression
 induction without assuming the action case for that return. -/

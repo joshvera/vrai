@@ -27,8 +27,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
   have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
   have budget : PathBudget rs c := budgets c
+  have bounds : ∀ scope, DirectLiteralBounds rs scope := by
+    sorry -- [bitDigits] recover the target width and signed bounds at immediate trAt slots
   have atScope : ∀ cx Δ, Descent rs depth Φ Δ cx := fun cx Δ =>
-    ⟨reached.selected,reached.scan,reached.functions,budgets cx,
+    ⟨reached.selected,reached.scan,reached.functions,budgets cx,bounds cx,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
   have go := atScope c Γ
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
@@ -77,7 +79,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨_,ty,h⟩ := checkedBool (Φ := Φ) (Γ := Γ) (k := n) checked plain
     exact ⟨.bool,by rw [ty] <;> rfl,_,h⟩
   | int _ =>
-    exact ⟨target,rawLayout,integerTerm checked rawLayout read plain⟩
+    exact ⟨target,rawLayout,integerTerm checked rawLayout read plain (PathBudget.digits budget reached.path)⟩
   | bitVec _ =>
     exact ⟨target,rawLayout,suffixTerm checked rawLayout read plain (PathBudget.digits budget reached.path)⟩
   | selfValue =>
@@ -134,7 +136,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg =>
       exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked
-        rawLayout read⟩
+        rawLayout read recording⟩
   | binary op l h =>
     cases op with
     | implies | or | and =>
