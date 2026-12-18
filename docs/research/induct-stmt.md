@@ -932,6 +932,13 @@ scalar fallback, a direct type definition or an alias cache hit. Only
 successful uncached alias visits that fill their key still need a
 role interval. Disjoint expression walks also remain open.
 
+`Alias.Targets.chain` follows the checker loop through consecutive
+bare aliases. `Alias.probe` proves that a successful bare probe has
+no state effect. For a terminal target, `Alias.declared` identifies
+the actual declaration state, and `Alias.Targets.visit` carries both
+expression and pattern support into that state. Only its successful
+`tyAt` interval remains an alias premise.
+
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
@@ -988,7 +995,7 @@ and recording intervals remain inputs to this theorem.
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
 `MatchSteps` still requires pattern support at entry and in the final
-tables, uncached alias intervals, disjoint expression walks and two
+tables, terminal alias type intervals, disjoint expression walks and two
 outer intervals for each charged pattern site.
 
 `ArmIntervals.descend` retains every charged role through expansion,
