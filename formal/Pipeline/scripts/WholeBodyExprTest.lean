@@ -8,6 +8,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
+import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -539,6 +540,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``RowAt.indices,
     ``statementRoom, ``VisitPath.entryRoom, ``BodyUse.checkedBranches,
     ``BodyUse.entryBranches,
+    ``getterKey, ``VisitPath.getter,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
