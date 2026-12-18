@@ -1251,6 +1251,59 @@ theorem ElsePosition.guardInput {y t result m}
     rw [order,infer] at seed
     contradiction
 
+/-- A terminal conditional always checks its first block. The last
+alternative is skipped precisely when the seed already supplied it. -/
+private theorem terminalLoop {first vs prior m y r}
+    (run : (complete d #[(e,yes)] #[] last (hint,first,vs) prior).run b = .ok (v,z))
+    (empty : vs[0]! = none)
+    (guard : (Check.exprAt d e (some .bool)).run b = .ok (r,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m)) :
+    (prior ≠ none → Closing #[] m z) ∧
+    (prior = none → ∃ out s, (Check.exprAt d last (some (inferred hint y))).run m =
+      .ok (out,s) ∧ Closing #[] s z) := by
+  unfold complete at run
+  obtain ⟨acc,s,step,rest⟩ := bindRun run
+  rw [BodyLayout.Conditions.loop,show List.range #[(e,yes)].size = [0] from rfl,
+    List.forIn_cons] at step
+  obtain ⟨_,_,row,tail⟩ := bindRun step
+  obtain ⟨_,_,test,branch⟩ := bindRun row
+  change (Check.exprAt d e (some .bool)).run b = _ at test
+  rw [guard] at test
+  cases test
+  rw [empty,Option.isNone_none,ite_eq_left rfl] at branch
+  obtain ⟨_,_,checked,done⟩ := bindRun branch
+  change (Check.blockAt d yes hint).run u = _ at checked
+  rw [block] at checked
+  cases checked
+  have same : s = m ∧ acc.1 = some (inferred hint y) := by
+    cases hint <;> cases done <;> cases tail <;> exact ⟨rfl,rfl⟩
+  obtain ⟨rfl,ty⟩ := same
+  cases prior with
+  | none =>
+    obtain ⟨_,_,visit,finish⟩ := bindRun rest
+    rw [ty] at visit
+    exact ⟨fun bad => (bad rfl).elim,fun _ => ⟨_,_,visit,_,_,_,_,finish⟩⟩
+  | some =>
+    obtain ⟨_,_,skip,finish⟩ := bindRun rest
+    cases skip
+    exact ⟨fun _ => ⟨_,_,_,_,finish⟩,by intro bad; cases bad⟩
+
+theorem IfPrefix.finish {r y m}
+    (start : IfPrefix d b w e yes other a hint) (stop : FinalElse other)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (r,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m))
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    (hint ≠ w → Closing #[] m z) ∧
+    (hint = w → ∃ out s, (Check.exprAt d (ifElse other) (some (inferred hint y))).run m =
+      .ok (out,s) ∧ Closing #[] s z) := by
+  obtain ⟨_,_,_,chain,seed⟩ := start
+  obtain ⟨_,_,_,rest,empty,pending⟩ := chain.resume seed body
+  cases chain with
+  | more => exact (stop _ _ _ rfl).elim
+  | last =>
+    obtain ⟨early,late⟩ := terminalLoop (e := e) (yes := yes) rest empty guard block
+    exact ⟨fun ne => early (mt (pending rfl).mp ne),fun eq => late ((pending rfl).mpr eq)⟩
+
 end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
