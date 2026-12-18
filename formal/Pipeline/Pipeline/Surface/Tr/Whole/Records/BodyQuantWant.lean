@@ -134,7 +134,7 @@ theorem wantClear {j : BodyHistory.Slots.Focus} {m : St}
   obtain ⟨_,unit,same,owner⟩ := hit
   apply False.elim
   apply away _ same
-  rw [BodyHistory.Slots.Focus.live,← mode]
+  rw [BodyHistory.Slots.FocusAt.live,← mode]
   refine ⟨unit,?_⟩
   change (if m.inMono || m.synthetic then m.within else none) = _
   split at owner

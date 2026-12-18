@@ -38,7 +38,7 @@ theorem typeValues {r : Address} (ordinary : r.owner = none) :
       obtain ⟨unit,lo,hi⟩ := (Prod.mk.inj eq).imp_right Prod.mk.inj
       apply away _ (congr (congrArg Span.mk lo) hi)
       change (⟨r,mode⟩ : Focus).live
-      rw [Focus.live,← live.mode,ordinary]
+      rw [Slots.FocusAt.live,← live.mode,ordinary]
       exact ⟨unit,ite_eq_right (by change (s.inMono || s.synthetic) ≠ true; simp only [off]; decide)⟩
     simp only [ordinarySlot,set,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,
       beq_iff_eq,apart,↓reduceIte]
