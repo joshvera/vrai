@@ -4,7 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprEnclosed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
 import Pipeline.Surface.Tr.Whole.Records.BodyExprActionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
-import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
+import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -482,6 +482,10 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Anchored.spread,
     ``Initializers.keep, ``RowEnd.keep, ``Anchored.initializer,
     ``StructSlot.enclosed, ``visitSites, ``typeHistory,
+    ``ScanTrace.CleanName, ``ScanTrace.pathClean,
+    ``VisitPath.anchorOfGaps, ``VisitPath.anchored, ``ResolutionAt.ofWrite,
+    ``PathForm.bodyWrites, ``VisitPath.pathWrite, ``Anchored.noShadow,
+    ``VisitPath.resolution,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

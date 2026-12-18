@@ -1,0 +1,362 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordVisit
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
+
+/-! F0019, #440. Recover the scan at the expression reached from a
+selected statement. A Nat destination at a let spends two units before
+entering the value. Preserve that difference at every child. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open BodyLimits (ScanCx Scanned AtTypeScan splitRun)
+open BodyLimits.Failure (visit expected immediate boundKey CallForm)
+open BodyStmt (scanCx)
+
+variable {c : Cx} {d n : Nat} {e : SExpr} {s : Span}
+
+-- Keep the scan's declaration source when moving between public views.
+theorem contextOf (c : Cx) :
+    ∃ a : ScanCx, a.toCx = c ∧
+      (∀ j k job, visit j a k job = .ok () ↔ Scanned j c k job) ∧
+      (∀ j k x, expected j a k x = .ok () ↔ AtTypeScan j c k x) ∧
+      (∀ k x w, BodyLimits.Failure.rhs 1000 a k w x = .ok () ↔ BodyLimits.RhsScan c k x w) := by
+  refine ⟨_,?_,fun _ _ _ => Iff.rfl,fun _ _ _ => Iff.rfl,fun _ _ _ => Iff.rfl⟩
+  rfl
+
+private theorem expectedValue (scan : AtTypeScan d c (n+1) e)
+    (regular : immediate c e = false) : Scanned d c n (.value e) := by
+  obtain ⟨a,same,job,atType,_⟩ := contextOf c
+  have ok := (atType _ _ _).mpr scan
+  rw [BodyLimits.Failure.expectedSucc,same,regular] at ok
+  exact (job _ _ _).mp ok
+
+private theorem expectedChild {a : ScanCx}
+    (passed : expected d a (n-1) e = .ok ()) (regular : immediate a e = false) :
+    ∃ k, n = k+2 ∧ visit d a k (.value e) = .ok () := by
+  match n with
+  | 0 | 1 =>
+    obtain ⟨_,spent⟩ := BodyLimits.Failure.expectedZero (d := d) (c := a) (e := e)
+    change expected d a 0 e = .ok () at passed
+    rw [spent] at passed
+    contradiction
+  | k+2 =>
+    change expected d a (k+1) e = .ok () at passed
+    rw [BodyLimits.Failure.expectedSucc,regular] at passed
+    exact ⟨k,rfl,passed⟩
+
+/-- Ordered arms receive an expected-type scan. Outside immediate
+literals, the body must pay for both the wrapper and the value. -/
+theorem expectedValueStart {a : ScanCx} (passed : expected d a n e = .ok ())
+    (regular : immediate a e = false) :
+    ∃ j k, d = j+1 ∧ n = k+2 ∧ visit (j+1) a (k+1) (.value e) = .ok () := by
+  obtain ⟨m,eq,scan⟩ := expectedChild (n := n+1) (by simpa using passed) regular
+  cases d with
+  | zero => contradiction
+  | succ j =>
+    have room := (BodyLimits.Failure.valueSite scan).2
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : m ≠ 0)
+    exact ⟨j,k,rfl,by omega,scan⟩
+
+theorem destinationExpected {a : ScanCx} {t : Check.Ty}
+    (scan : BodyLimits.Failure.destination d a n t e = .ok ()) :
+    expected d a (n-1) e = .ok () := by
+  rw [BodyLimits.Failure.destinationRun] at scan
+  split at scan
+  · split at scan
+    · exact (splitRun scan).choose_spec.2
+    · exact scan
+  · exact scan
+
+theorem destinationValue {a : ScanCx} {t : Check.Ty}
+    (scan : BodyLimits.Failure.destination d a n t e = .ok ())
+    (regular : immediate a e = false) :
+    ∃ k, n = k+2 ∧ visit d a k (.value e) = .ok () :=
+  expectedChild (destinationExpected scan) regular
+
+private theorem rhsValue {w : Option Check.Ty} (scan : BodyLimits.RhsScan c n e w)
+    (regular : immediate c e = false) :
+    ∃ k, (n = k ∨ n = k+2) ∧ Scanned 1000 c k (.value e) := by
+  obtain ⟨a,same,job,_,rhs⟩ := contextOf c
+  have ok := (rhs _ _ _).mpr scan
+  unfold BodyLimits.Failure.rhs at ok
+  split at ok
+  · split at ok
+    · obtain ⟨k,eq,child⟩ := destinationValue ok (by rw [same]; exact regular)
+      exact ⟨k,.inr eq,(job _ _ _).mp child⟩
+    · exact ⟨n,.inl rfl,(job _ _ _).mp ok⟩
+  · exact ⟨n,.inl rfl,(job _ _ _).mp ok⟩
+
+private theorem returnedCall {pos recv args} (form : CallForm e pos recv args)
+    (scan : Scanned (d+1) c (n+1) (.action e)) (unbound : boundKey c e = none) :
+    Scanned d c n (.value e) := by
+  obtain ⟨a,same,job,_⟩ := contextOf c
+  have ok := (job _ _ _).mpr scan
+  rcases form.dispatch (c := a) (d := d) (n := n) with ⟨_,eq⟩ | ⟨_,_,_,eq⟩
+  · rw [eq,same,unbound] at ok
+    exact (job _ _ _).mp ok
+  · rw [eq] at ok
+    contradiction
+
+private theorem returnedValue (scan : Scanned (d+1) c (n+1) (.action e))
+    (ordinary : match e.k with
+      | .any .. | .block .. | .if_ .. | .match_ .. | .random .. => False
+      | _ => True)
+    (unbound : boundKey c e = none) : Scanned d c n (.value e) := by
+  by_cases direct : BodyLimits.directValue e.k = true
+  · obtain ⟨_,eq,child⟩ := scan.stateValue direct
+    cases eq
+    exact child
+  obtain ⟨kind,sp⟩ := e
+  cases kind <;> try contradiction
+  · exact returnedCall .function scan unbound
+  · exact returnedCall .method scan unbound
+
+/-- The callable scanner's actual fuel at a value. A let annotated with
+a type mentioning Nat can reserve a destination and an expected type. -/
+def LocalScan (c : Cx) (n : Nat) (e : SExpr) : Prop :=
+  ∃ d k, (n = k ∨ n = k+2) ∧ Scanned d (scanCx c) k (.value e)
+
+private theorem descend {p : SExpr} {cost : Nat} (parent : LocalScan c (n+cost) p)
+    (child : ∀ {j m}, Scanned (j+1) (scanCx c) m (.value p) →
+      ∃ k, m = k+cost ∧ Scanned j (scanCx c) k (.value e)) : LocalScan c n e := by
+  obtain ⟨j,m,fuel,scan⟩ := parent
+  cases j with
+  | zero =>
+    obtain ⟨a,_,job,_⟩ := contextOf (scanCx c)
+    have ok := (job _ _ _).mpr scan
+    change BodyLimits.stop a p.sp .bodyFuel "body depth" = Except.ok () at ok
+    contradiction
+  | succ j =>
+    obtain ⟨k,room,passed⟩ := child scan
+    exact ⟨j,k,by omega,passed⟩
+
+private theorem free {a : ScanCx} (same : a.toCx = scanCx c)
+    (plain : c.wantAtRec c.unit s = none) : BodyLimits.Failure.charge a s = 0 := by
+  rw [same]
+  change BodyLimits.Failure.charge c s = 0
+  simp [BodyLimits.Failure.charge,plain]
+
+private theorem projectionValue
+    (passed : AtTypeScan d (scanCx c) (n-1) e) (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
+  obtain ⟨k,room,child⟩ := expectedChild ((atType _ _ _).mpr passed) (by rw [same]; exact regular)
+  exact ⟨k,room,(job _ _ _).mp child⟩
+
+private theorem componentValue {i pos}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.component e i pos) s)))
+    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
+  have ok := (job _ _ _).mpr scan
+  obtain ⟨_,_,rest⟩ := splitRun ok
+  obtain ⟨_,_,passed⟩ := splitRun rest
+  refine projectionValue ((atType _ _ _).mp ?_) regular
+  rw [← Nat.sub_zero n,← free same plain]
+  exact passed
+
+theorem fieldValue {f}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
+    (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
+  have ok := (job _ _ _).mpr scan
+  obtain ⟨_,_,rest⟩ := splitRun ok
+  obtain ⟨_,_,passed⟩ := splitRun rest
+  obtain ⟨r,dispatch,passed⟩ := splitRun passed
+  obtain ⟨q,read,ret⟩ := splitRun dispatch
+  have empty : BodyLimits.resolved a f.span = none := by rw [same]; exact stored
+  change BodyLimits.resolution a f.span = .ok q at read
+  have eq : q = none := by
+    simp only [BodyLimits.resolution,empty,Bind.bind,Except.bind,pure,Except.pure] at read
+    repeat' first | contradiction | split at read | (cases read; rfl)
+  subst q
+  cases ret
+  refine projectionValue ((atType _ _ _).mp ?_) regular
+  rw [← Nat.sub_zero n,← free same plain]
+  exact passed
+
+open BodyLayout in
+private theorem spreadValue {p args gs}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.struct p args gs (some e)) s)))
+    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
+  have passed := RecordVisit.Edge.passes .spread ((job _ _ _).mpr scan)
+  refine projectionValue ((atType _ _ _).mp ?_) regular
+  rw [← Nat.sub_zero n,← free same plain]
+  exact passed
+
+open BodyLayout in
+private theorem writtenValue {owner args fs base} {f : Ident}
+    (scan : Scanned (d+1) (scanCx c) n
+      (.value (.mk (.struct owner args fs base) s)))
+    (plain : c.wantAtRec c.unit s = none) (mem : (f,some e) ∈ fs)
+    (regular : immediate c e = false) :
+    ∃ k, n = k+4 ∧ Scanned d (scanCx c) k (.value e) := by
+  obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+  have ok := (job _ _ _).mpr scan
+  obtain ⟨clean,room⟩ := BodyLimits.Failure.valueSite ok
+  have passed := ok
+  rw [RecordVisit.valueRun (s := s) clean room,RecordVisit.run] at passed
+  split at passed <;> try contradiction
+  rename_i t read
+  split at passed <;> try contradiction
+  obtain ⟨decl,found,_⟩ := splitRun passed
+  cases hit : decl.find? (·.name == f.text) with
+  | none => exact False.elim (RecordVisit.Issue.rejects (.field read found mem (.absent hit)) ok)
+  | some g =>
+    have dest := RecordVisit.Edge.passes (.field read found mem (.explicit hit)) ok
+    obtain ⟨k,eq,child⟩ := destinationValue (d := d) (a := a) (e := e) (t := g.ty)
+      (n := valueBudget a n s - 1) dest (by rw [same]; exact regular)
+    have no : a.wantAtRec a.unit s = none := by rw [same]; exact plain
+    simp [valueBudget,BodyLimits.Failure.charge,no] at eq
+    exact ⟨k,by omega,(job _ _ _).mp child⟩
+
+theorem tupleBudget {xs : List SExpr}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
+    (plain : c.wantAtRec c.unit s = none) :
+    xs.length + 1 < n ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
+      ∃ k, n = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
+  obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+  have ok := (job _ _ _).mpr scan
+  obtain ⟨_,_,rest⟩ := splitRun ok
+  obtain ⟨_,_,passed⟩ := splitRun rest
+  have no : a.wantAtRec a.unit s = none := by rw [same]; exact plain
+  simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp,no,Option.isSome_none,
+    Bool.false_eq_true,↓reduceIte,Nat.sub_zero,Bool.not_true,Bool.and_false] at passed
+  obtain ⟨_,loop,last⟩ := splitRun passed
+  have fits : n-1-xs.length ≠ 0 := by
+    intro h
+    rw [h] at last
+    contradiction
+  refine ⟨by omega,?_⟩
+  intro e i mem
+  have child := BodyLimits.eachScan
+    (f := fun x : SExpr × Nat => visit d a (n-1-1-x.2) (.value x.1)) loop _ mem
+  have idx := (List.getElem?_eq_some_iff.mp (List.mk_mem_zipIdx_iff_getElem?.mp mem)).choose
+  exact ⟨n-1-1-i,by omega,(job _ _ _).mp child⟩
+
+theorem tuplePosition {xs : List SExpr} {w a : Option Check.Ty}
+    {pre rest : List (SExpr × Option Check.Ty)}
+    (position : componentChecks xs w = pre ++ (e,a)::rest) : (e,pre.length) ∈ xs.zipIdx := by
+  have all : (componentChecks xs w).map Prod.fst = xs := by
+    unfold componentChecks
+    apply List.map_fst_zip
+    split
+    · split <;> simp_all
+    · simp
+  rw [position,List.map_append,List.map_cons] at all
+  rw [← all]
+  apply List.mk_mem_zipIdx_iff_getElem?.mpr
+  simp
+
+variable {st b : Check.St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {w : Option Check.Ty}
+
+private theorem notImmediate {x : SExpr}
+    (other : match x.k with | .int _ | .unary .neg _ => False | _ => True) :
+    immediate c x = false := by
+  unfold immediate
+  split <;> first | rfl | (rename_i _ eq; rw [eq] at other; contradiction)
+
+/-- At ordinary values the selected statement scan follows the checked
+path. Only fixed-width immediate literals and bound action calls can
+bypass the value visitor. -/
+theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c d b e w n)
+    (regular : immediate c e = false) (unbound : boundKey c e = none) :
+    LocalScan c n e := by
+  induction path with
+  | predicate site => exact ⟨1000,_,.inl rfl,site.scannedTail selected⟩
+  | returned site ordinary _ =>
+    exact ⟨999,_,.inl rfl,returnedValue (site.scannedTail selected) ordinary unbound⟩
+  | @rhs _ _ _ _ _ _ _ _ _ _ m _ _ site _ =>
+    have root := site.path.scanned selected site.scan
+    obtain ⟨_,_,scan,_⟩ := root.ordinary (step := false) (j := m) (by simp) (by simp)
+    exact ⟨1000,rhsValue scan regular⟩
+  | guard site =>
+    exact ⟨1000,_,.inl rfl,expectedValue (site.path.scanned selected site.scan).guard regular⟩
+  | scrutinee _ plain ih =>
+    refine descend (cost := 1) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    obtain ⟨_,k,eq,rfl,child⟩ := valueMatchStart scan plain
+    cases eq
+    exact ⟨k+1,rfl,child⟩
+  | field _ plain stored ih =>
+    exact descend (ih (notImmediate trivial) rfl) (fun scan => fieldValue scan plain stored regular)
+  | component _ plain ih =>
+    exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
+  | spread _ plain _ ih =>
+    exact descend (ih (notImmediate trivial) rfl) (fun scan => spreadValue scan plain regular)
+  | written _ plain field ih | computed _ plain field _ ih =>
+    obtain ⟨_,_,_,rfl,_,_,_,_⟩ := field
+    exact descend (ih (notImmediate trivial) rfl)
+      (fun scan => writtenValue scan plain (List.mem_append_right _ (.head _)) regular)
+  | firstField _ plain _ _ _ ih =>
+    exact descend (ih (notImmediate trivial) rfl) (fun scan => writtenValue scan plain (.head _) regular)
+  | element _ plain pos _ ih =>
+    apply descend (cost := 2+_) _ (fun scan => (tupleBudget scan plain).2 (tuplePosition pos))
+    rw [← Nat.add_assoc]
+    exact ih (notImmediate trivial) rfl
+
+/-- For a match neither bypass is possible. Keep the scrutinee's
+checker path at the path budget and its scan at the actual value budget. -/
+theorem ValuePath.matchScan {xs : Arms} (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c (d+3) b (.mk (.match_ e xs) s) w n)
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ j k, (n = k+2 ∨ n = k+4) ∧
+      Scanned (j+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)) ∧
+      ValuePath rs Γ c d b e none (n-1) ∧ Scanned j (scanCx c) (k+1) (.value e) := by
+  obtain ⟨depth,m,charge,scan⟩ := path.scanned selected (notImmediate trivial) rfl
+  obtain ⟨j,k,rfl,rfl,child⟩ := valueMatchStart scan plain
+  refine ⟨j,k,charge,scan,?_,child⟩
+  exact .scrutinee (by rwa [show n - 1 + 1 = n by omega]) plain
+
+open _root_.Surface.Check (St V)
+variable {mid after : St} {raw result : V} {τ : Ty} {Φ : FnTyEnv} {depth pathFuel : Nat}
+
+theorem Visit.rawLayout (here : Visit rs d b e w raw mid result after n Γ c τ) :
+    Front.lay st Front.layDepth raw.ty = some τ := by
+  obtain ⟨q,inner,meet⟩ := here.recorded
+  obtain ⟨accepts,eq⟩ := BodyExpr.expectedResult meet
+  have trace : BodyExpr.Trace d b e w raw mid result after :=
+    ⟨here.body,accepts,⟨q,inner,meet,here.effective⟩,by cases w <;> exact eq⟩
+  exact trace.intrinsicLayout.trans here.layout
+
+/-- Projection pays once for the value and once for trAt. A recorded
+tuple base cannot take the immediate bit-vector shortcut. -/
+theorem scannedComponent {j : Nat} {pos : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (fits : n ≤ pathFuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.component e j pos) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (child : n-2 < n → ∀ {i p m v σ}, d = i+2 →
+      Visit rs i b e none p m v mid (pathFuel-2) Γ c σ →
+      Scanned (depth-1) (scanCx c) (n-2) (.value e) →
+      BodyExpr.Ready (n-2) Φ Γ c e σ) :
+    BodyExpr.Ready n Φ Γ c (.mk (.component e j pos) s) τ := by
+  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
+  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  have base := read.trans (congrArg some ty)
+  have regular : immediate c e = false := by
+    simp only [immediate,BodyLimits.typed,base]
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,rfl,test⟩ := componentValue scan plain regular
+    have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
+      .component (j := j) (pos := pos) (s := s) (w := w)
+        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
+    obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+    have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
+      rw [here.finalState,← ty]; exact sub.layout
+    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
+    rw [here.finalState,here.rawLayout] at field
+    cases field
+    obtain ⟨_,term⟩ := (child (by omega) eq sub test).2
+    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+      (BodyExpr.componentValue plain base mapped slot term)
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

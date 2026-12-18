@@ -252,10 +252,52 @@ experimental-whole-batch:
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
     grep -Fxq 'Verified 7 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExprLexical Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExprWrites Pipeline.Surface.Tr.Whole.Records.BodyExprAddress Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordActions Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds Pipeline.Surface.Tr.Whole.Records.BodyRecordLets \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordRows Pipeline.Surface.Tr.Whole.Records.BodyRecordFlat \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites Pipeline.Surface.Tr.Whole.Records.BodyRecordReplay \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordPayloads Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordQueues Pipeline.Surface.Tr.Whole.Records.BodyRecordStorage \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeFuel Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeSelection \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordValuePlan Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSlot \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordValueIndex \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordNegative \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordAbsence \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordModel \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordScope \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordResolution \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordDeclarations \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdinary \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
-    grep -Fxq 'Verified 29 records and matches axiom reports' "$log"
+    grep -Fxq 'Verified 536 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked contextual endpoints and one-key and ten-key ranges' "$log"
@@ -278,9 +320,9 @@ experimental-whole-batch:
     grep -Fxq 'Verified 10 expression frame axiom reports' "$log"
     grep -Fxq 'Checked model atom visibility after function and action lets' "$log"
     grep -Fxq 'Checked shadowing and retained writes across tuple lets, match arms and an action probe' "$log"
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprIf Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprNat Pipeline.Surface.Tr.Whole.Records.BodyExprSequence Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases Pipeline.Surface.Tr.Whole.Records.BodyExprRecording Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage SpockIR.Eval
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprIf Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprNat Pipeline.Surface.Tr.Whole.Records.BodyExprSequence Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases Pipeline.Surface.Tr.Whole.Records.BodyExprRecording Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage Pipeline.Surface.Tr.Whole.Records.BodyExprResolution SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 781 expression axiom reports' "$log"
+    grep -Fxq 'Verified 790 expression axiom reports' "$log"
     grep -Fxq 'Checked a Nat then block joined with an Int else at the fuel boundary' "$log"
     grep -Fxq 'Checked a direct else after leaving the then scope and rejected a leaked local' "$log"
     grep -Fxq 'Checked an annotated shadowing then block at the conditional fuel boundary' "$log"

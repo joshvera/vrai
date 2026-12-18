@@ -840,5 +840,38 @@ theorem budgetAt (trace : ScanTrace rs c) : PathBudget rs c := by
     change ScanLiteral kind at lit
     cases lit <;> exact ⟨check,pos,(fun _ form => nomatch form),valid⟩
 
+/-- The scanner checks the table selected by the final name lookup.
+The path span may be smaller than the enclosing expression span. -/
+def CleanName (c : Cx) (sp : Span) : Prop :=
+  let owner := if c.st.monoRes.contains (c.key,c.unit,sp.lo,sp.hi) then some c.key else none
+  c.st.resClash.contains (owner,c.unit,sp.lo,sp.hi) = false
+
+theorem pathClean {actual i b w kind p} (trace : ScanTrace rs c)
+    (form : PathForm p kind) (reach : VisitPath rs c actual i b (.mk kind s) w n) :
+    CleanName c p.span := by
+  have scanned : ∃ j, Scanned j c n (.value (.mk kind s)) := by
+    cases trace.visits reach with
+    | value ok => exact ⟨_,ok⟩
+    | expected ok _ =>
+      rcases typedVisit ok with value | ⟨_,lit,_⟩
+      · exact ⟨_,value⟩
+      change ScanLiteral kind at lit
+      cases form <;> cases lit
+  obtain ⟨_|j,h⟩ := scanned
+  · contradiction
+  cases form <;>
+    change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+      budget c p.span (left c s n - 1) "path" >>= fun _ => resolution c p.span >>= _) = .ok () at h
+  all_goals
+    obtain ⟨_,_,h⟩ := splitOK h
+    obtain ⟨_,_,h⟩ := splitOK h
+    obtain ⟨_,_,h⟩ := splitOK h
+    obtain ⟨_,read,_⟩ := splitOK h
+    unfold CleanName
+    apply Bool.eq_false_iff.mpr
+    intro clash
+    simp only [resolution,clash,↓reduceIte] at read
+    contradiction
+
 end ScanTrace
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
