@@ -2778,6 +2778,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ValueRun.resolvedWrite, ``Specialized.localWrite, ``NamedDispatch.classifyAt,
     ``NamedDispatch.MethodName.classify, ``NamedDispatch.methodVacant, ``NamedDispatch.fieldVacant,
     ``NamedDispatch.fieldName, ``EndpointRegion.nameRead, ``EndpointRegion.localRow, ``EndpointRegion.callGap,
+    ``RecordVisit.observed, ``recordedLiteral, ``EndpointRegion.payloadField,
+    ``EndpointValue.literalRows, ``EndpointValue.recordMissing,
     ``EndpointRegion.suppliedField, ``EndpointRun.localConstructor, ``BodyHistory.Index.Entries.rows,
     ``BodyHistory.Index.PopulatedRows.refl, ``BodyHistory.Index.PopulatedRows.trans,
     ``BodyHistory.Index.PopulatedRows.push, ``BodyHistory.Index.PopulatedRows.fill,
