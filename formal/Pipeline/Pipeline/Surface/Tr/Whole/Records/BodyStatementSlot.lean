@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeSurvival
 import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
 
 /-! F0019, #440. Select a checked statement by its position, then lift
@@ -84,20 +85,14 @@ theorem probesAt {rest : List Stmt}
   | here => exact start
   | next first _ ih => exact ih (.next start first)
 
-def Probed (c : ScanCx) (act : Bool) (a : St) (stmt : Stmt) : Prop :=
-  act = true → ∀ {p ann e sp want u call z}, stmt = .let_ p ann e sp →
-    (ann.mapM (Check.tyAt (checkDepth-2))).run a = .ok (want,u) →
-    (Check.actionCallAt (checkDepth-2) e).run u = .ok (some call,z) →
-    ProbeAt c e call z
-
 structure Checked (c : ScanCx) (act : Bool) (stmt : Stmt) : Prop where
   registry : BodyStmt.Guard.Registry c.st
   ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = []
-  head : ∃ a t, Head a t act (checkDepth-1) stmt ∧
-    (if act then Check.stepStmtAt (checkDepth-1) stmt else binding (checkDepth-1) stmt).run a = .ok ((),t) ∧
+  head : ∃ depth a t, Head a t act (depth+1) stmt ∧
+    (if act then Check.stepStmtAt (depth+1) stmt else binding (depth+1) stmt).run a = .ok ((),t) ∧
     Index.State (Index.extent a) a ∧ a.cur = c.unit ∧ Pass.During t c.st ∧
-    Probed c act a stmt ∧
-    ∀ {x u}, Inside (checkDepth-1) act a stmt x u → Saved c u x.sp
+    (act = true → ProbeScope c a) ∧
+    ∀ {x u}, Inside (depth+1) act a stmt x u → Pass.During u t → Saved c u x.sp
 
 end StatementSlot
 
@@ -106,14 +101,15 @@ theorem RecordedSuffix.statement {g m} {c : ScanCx} {f : FnItem}
     (evidence : RecordedSuffix g m c f act (before ++ stmt :: after) tail)
     (selected : roots c.st = .ok rs) (body : f.body = .mk (before ++ stmt :: after) tail sp) :
     StatementSlot.Checked c act stmt := by
-  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,_,probes,save⟩ := evidence.interval selected body
+  obtain ⟨_,_,_,_,loop,entry,result,loc,tables,reg,ready,base,save⟩ := evidence.interval selected body
   obtain ⟨a,t,pre,head,actual,more⟩ := StatementSlot.splitAt loop
   obtain ⟨valid,_,home⟩ := pre.indices entry result
-  refine ⟨reg,ready,a,t,head,actual,valid,home.trans loc,(StatementSlot.during more).trans tables,?_,?_⟩
-  · intro action p ann e span want u call z shape read probe
-    subst act stmt
-    exact probes rfl (StatementSlot.probesAt pre .here) read probe
-  intro x u site
+  refine ⟨reg,ready,checkDepth-2,a,t,head,actual,valid,home.trans loc,(StatementSlot.during more).trans tables,?_,?_⟩
+  · intro action
+    subst act
+    have prior := StatementSlot.probesAt (rest := stmt :: after) pre .here
+    exact (base.scope selected).move prior.progress.toEffect (beforeOwner prior)
+  intro x u site _
   exact save (x := x) site.costSuffix fun _ h active room {_ _} trace =>
     site.keep pre h active room trace
 
@@ -121,39 +117,55 @@ namespace StatementSlot
 variable {c : ScanCx} {act : Bool} {s : Span} {e : Expr} {p : Pattern}
 
 theorem Checked.guard (checked : Checked c act (.require e s)) : ValueRecording c e := by
-  obtain ⟨a,t,head,actual,valid,home,later,_,keep⟩ := checked.head
+  obtain ⟨_,a,t,head,actual,valid,home,later,_,keep⟩ := checked.head
   cases head with
   | guard test =>
     obtain ⟨_,run⟩ := ValueRun.full test
     refine ⟨checked.registry,checked.ready,_,_,_,_,run,valid,
       Index.Good.some (Index.Nominal.scalar (by trivial)),home,later,?_⟩
     intro y u site
-    apply keep
+    refine keep ?_ site.later
     refine ⟨site.cost,?_⟩
     intro mode n z k h active room other
     rw [actual] at other
     cases other
     exact site.protect h active room
 
-theorem Checked.matching (checked : Checked c act (.requireLet p e s)) : ValueRecording c e := by
-  obtain ⟨a,t,head,actual,valid,home,later,_,keep⟩ := checked.head
+theorem Checked.matchingFacts (checked : Checked c act (.requireLet p e s)) :
+    ValueRecording c e ∧ ∃ ty, BodyLimits.typed c e.sp = some ty ∧ PatternKnown c p ty := by
+  obtain ⟨_,a,t,head,actual,valid,home,later,_,keep⟩ := checked.head
   cases head with
-  | matching test pat miss =>
+  | @matching _ _ _ _ mid _ val _ _ test pat miss =>
     obtain ⟨_,run⟩ := ValueRun.full test
     have patEff := ((Pass.step _).patternAt _ _ _).progress (b := true) pat
     have missEff := (Pass.Safe.missing _ _).progress (b := true) miss
-    refine ⟨checked.registry,checked.ready,_,_,_,_,run,valid,Index.Good.none,home,
-      patEff.during.trans (missEff.during.trans later),?_⟩
-    intro y u site
-    apply keep
-    refine ⟨fun n => Cost.seq growsVisit (site.cost n),?_⟩
-    intro mode n z k h active room other
-    rw [actual] at other
-    cases other
-    rw [statements] at room
-    obtain ⟨held,snap⟩ := site.protect h active (room.split growsVisit (site.cost n)).2
-    have after := ((step _).patternAt _ _ _ held pat).1
-    exact ⟨(Safe.missing _ _ after miss).1,snap⟩
+    have saved : ∀ {y u}, InsideValue a mid e y u → Saved c u y.sp := by
+      intro y u site
+      refine keep ?_ (site.later.trans (patEff.during.trans missEff.during))
+      refine ⟨fun n => Cost.seq growsVisit (site.cost n),?_⟩
+      intro mode n z k h active room other
+      rw [actual] at other
+      cases other
+      rw [statements] at room
+      obtain ⟨held,snap⟩ := site.protect h active (room.split growsVisit (site.cost n)).2
+      have after := ((step _).patternAt _ _ _ held pat).1
+      exact ⟨(Safe.missing _ _ after miss).1,snap⟩
+    refine ⟨⟨checked.registry,checked.ready,_,_,_,_,run,valid,Index.Good.none,home,
+      patEff.during.trans (missEff.during.trans later),saved⟩,val.ty,?_,?_⟩
+    · have slot := saved (InsideValue.here test)
+      have active := (((Pass.step _).exprAt _ _).run (b := true) test).record.symm.trans slot.active
+      obtain ⟨_,read,_,same⟩ := BodyStmt.TypeWrite.agreement test active slot.stable
+      rwa [same rfl] at read
+    obtain ⟨_,state,value⟩ := (Index.step _).exprAt _ none Index.Good.none
+      (Index.Extent.refl _) valid test
+    have cur := (((Pass.step _).exprAt _ _).run (b := true) test).cur.trans home
+    obtain ⟨_,keys⟩ := BodyStmt.Guard.orderedFacts (a := c.toCx) checked.registry state (Index.Good.val value)
+      pat cur (missEff.during.trans later).toTables
+    intro _ _ _ problem
+    exact keys checked.ready problem
+
+theorem Checked.matching (checked : Checked c act (.requireLet p e s)) : ValueRecording c e :=
+  checked.matchingFacts.1
 
 end StatementSlot
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

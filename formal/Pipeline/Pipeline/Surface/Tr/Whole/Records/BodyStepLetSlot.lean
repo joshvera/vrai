@@ -70,8 +70,10 @@ theorem ProbedValue.single (input : ProbedValue c e) (once : ¬ Revisit e) :
   exact site.protect (negative once h probe) (check.record.trans active) room
 
 theorem Checked.probeInput (checked : Checked c true (.let_ p ann e sp))
-    (plain : draw? e = none) : (ActionPredicate.Probe c e ∧ ∃ call z, ProbeAt c e call z) ∨ ProbedValue c e := by
-  obtain ⟨b,t,head,actual,valid,home,later,probed,keep⟩ := checked.head
+    (selected : roots c.st = .ok rs) (plain : draw? e = none) :
+    (ActionPredicate.Probe c e ∧ ((∀ s, ¬ BodyLimits.Failure.Collision c e s) → boundKey c e ≠ none)) ∨
+      ProbedValue c e := by
+  obtain ⟨_,b,t,head,actual,valid,home,later,probed,keep⟩ := checked.head
   cases head with
   | step read intro post =>
     obtain ⟨before,dest⟩ := inputStart valid read
@@ -86,20 +88,23 @@ theorem Checked.probeInput (checked : Checked c true (.let_ p ann e sp))
         (writesDuring _ _).trans later,?_⟩
       intro y u site _
       exact keep (Inside.input site actual read (afterWrites _))
+        (site.later.trans (writesDuring _ _))
     | action probe edge _ | destruct probe edge _ _ _ =>
       have more := ((Pass.Safe.addStep _).progress (b := true) edge).during
+      have scope := (probed rfl).move (BodyBindings.annotationPass read) (annotationOwner read)
       refine .inl ⟨⟨_,_,_,_,probe,checked.registry,checked.ready,before,unit,
-        more.trans ((writesDuring _ _).trans later),?_⟩,_,_,probed rfl rfl read probe⟩
+        more.trans ((writesDuring _ _).trans later),?_⟩,
+        scope.noFallback selected probe unit (more.trans ((writesDuring _ _).trans later))⟩
       intro y u site _
       exact keep (Inside.input site actual read fun h => afterWrites _ (Safe.addStep _ h edge).1)
+        (site.later.trans (more.trans (writesDuring _ _)))
 
 theorem Checked.stepLet (checked : Checked c true (.let_ p ann e sp))
     (selected : roots c.st = .ok rs) (ready : Eligible c true p e)
     (ordinary : draw? e = none ∧ boundKey c e = none) :
     ProbedValue c e := by
-  rcases checked.probeInput ordinary.1 with ⟨_,_,_,found⟩ | input
-  · exact False.elim (DispatchGap.impossible (c := c)
-      (found.gap selected rfl ready ordinary.1 ordinary.2) selected ordinary.1)
+  rcases checked.probeInput selected ordinary.1 with ⟨_,found⟩ | input
+  · exact False.elim (found (ready.key rfl ordinary.1) ordinary.2)
   exact input
 
 /-- The cases still requiring a separate checker interval. -/

@@ -21,19 +21,14 @@ def ActionSlot (c : ScanCx) (e : Expr) : Prop :=
 
 theorem RecordedSuffix.actionSlot (seen : RecordedSuffix g m c f true xs e)
     (selected : roots c.st = .ok rs) (body : f.body = .mk xs e sp) : ActionSlot c e := by
-  obtain ⟨b,r,z,_,loop,entry,result,loc,tables,reg,ready,base,_,save⟩ := seen.interval selected body
+  obtain ⟨b,r,z,_,loop,entry,result,loc,tables,reg,ready,base,save⟩ := seen.interval selected body
   obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
   obtain ⟨valid,ret,home⟩ := pre.indices entry result
-  obtain ⟨w,j,q,visit,key,enter⟩ := base
   have prior : Before (checkDepth-1) b xs a [] := by
     apply StatementSlot.probesAt pre
     rw [List.append_nil]
     exact .here
-  have scope : ProbeScope c a := by
-    refine (ProbeScope.atVisit visit key selected).move ?_ ?_
-    · exact prior.progress.record.trans ((Pass.Safe.enter.run (b := true) enter).record)
-    cases enter
-    exact (beforeOwner prior).trans rfl
+  have scope := (base.scope selected).move prior.progress.toEffect (beforeOwner prior)
   cases returned with
   | action run =>
     refine ⟨checkDepth-2,a,r,z,run,scope,ret,reg,ready,valid,home.trans loc,tables,?_⟩
@@ -48,32 +43,6 @@ theorem RecordedSuffix.actionSlot (seen : RecordedSuffix g m c f true xs e)
         exact site.protect h active room
     exact save (x := x) inside.costSuffix fun _ h active room {_ _} trace =>
       pre.keep inside h active room trace
-
-theorem ProbeScope.noFallback (scope : ProbeScope c b) (selected : roots c.st = .ok rs)
-    (run : (Check.actionCallAt d e).run b = .ok (some call,a))
-    (unit : b.cur = c.unit) (later : Pass.During a c.st)
-    (clean : ∀ s, ¬ Collision c e s) : boundKey c e ≠ none := by
-  obtain ⟨pos,recv,args,t,u,site,_,link,sig,note⟩ := BodyStmt.Calls.probeWrite run
-  have name : keySite e = some pos := by cases site <;> rfl
-  have final := (link.toCallFrame.trans later.calls).read
-    (Pass.unique (BodyLimits.roots_distinctDeclarations selected)).order sig
-  have effect := ((Pass.step d).actionCallAt _).progress (b := true) run
-  have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
-  have last := scope.move effect.record (probeOwner run)
-  have active := wrote.record.symm.trans last.active
-  have home := wrote.cur.symm.trans (effect.cur.trans unit)
-  obtain ⟨within,flags⟩ := Prod.mk.inj (PathVisit.resOwner note)
-  have read : BodyLimits.resolved c pos = some (.fn call.key) := by
-    refine PathVisit.selected (c := c) (a := u) ?_ (fun off => last.free (flags.trans off) _)
-      (Bool.eq_false_iff.mpr fun clash => clean pos ⟨name,.inl clash⟩)
-    rw [← home]
-    split
-    · exact (Pass.ResFrame.specialized note active (by assumption)
-        (within.symm.trans last.within)).later later.resolutions
-    exact (Pass.ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later later.resolutions
-  simp only [boundKey,name,Option.bind_eq_bind,Option.bind,read,final]
-  intro miss
-  contradiction
 
 /-- The positive branch checks the state and records the step
 after the probe. The negative branch checks a value in its post-state. -/
