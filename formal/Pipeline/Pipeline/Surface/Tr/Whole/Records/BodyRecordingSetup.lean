@@ -1,0 +1,92 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
+
+/-! F0019, #440. Assemble the recording rules with the expression
+lane's type traversal. The only expression calls from type declarations
+are integer bounds. Initializers have their own expected type. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame
+open _root_.Surface
+open _root_.Surface.Check (St)
+open Slots (Address Good quiet)
+open BodyExpr (OrdinaryFrame ordinaryType ordinaryWant)
+
+variable {policy : Policy} {r : Address}
+
+/-- A generic instantiation may check arguments at the use site, then
+switch to a declaration site. Recur on the remaining type depth in both
+cases. A successful endpoint needs a bound step and two expression steps. -/
+theorem Walks.declarationType (ok : Passive policy) (values : ValueRules policy r)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e (some .int))) :
+    ∀ n, n ≤ checkDepth → ∀ u t, Good (quiet r u) t →
+      Walks policy (quiet r u) (Check.tyAt n t) := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro le u t good
+    refine BodyExpr.Ordinary.typeWalk ok ?_ ?_ good
+    · intro d lt j e neg input
+      cases d with
+      | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
+      | succ d =>
+        apply BodyExpr.Ordinary.endpoint ok
+        match d with
+        | 0 | 1 =>
+          intro s v z run
+          obtain ⟨_,_,_,eq,_⟩ := BodyExpr.traceExpr run
+          omega
+        | d+2 => exact Walks.exprAt values input (bound d (by omega) j e input)
+    · intro d lt j key args sp input
+      cases d with
+      | zero => rw [Check.instGenericAt.eq_def]; exact Walks.failure _
+      | succ d =>
+        apply BodyExpr.Ordinary.generic (ih d (by omega) (by omega) j) _ input
+        intro ts
+        cases d with
+        | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
+        | succ d => exact BodyExpr.Ordinary.instanceTypes ok (ih d (by omega) (by omega))
+
+/-- Type, constant and owner resolution now use the same bounded
+recursion. Values are supplied only for real rows at their assignment
+units, via the source evidence of the committed definition pass. -/
+theorem Rules.ofBodies (ok : Passive policy) (values : ValueRules policy r)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)))
+    (assign : ∀ j e ty, Good (quiet r j) e →
+      Walks policy (quiet r j) (Check.exprBodyAt (checkDepth-2) e (some ty)))
+    (calls : ∀ {s t}, Headers (quiet r) s → Check.declareCallables.run s = .ok ((),t) →
+      Carries policy (Active (quiet r)) s t)
+    (blocks : Blocks policy r)
+    (model : Walks policy (quiet r 0) (Check.lowerModel false)) :
+    Rules policy r := by
+  have ty := Walks.declarationType ok values bound
+  refine ⟨ok,registrationPrefix (BodyExpr.Ordinary.preliminaryTypes ok)
+    (BodyExpr.Ordinary.preliminaryConsts ok) ?_,calls,BodyExpr.Ordinary.derived ok,
+    declareSpecs ok,?_,?_,blocks,Walks.inUnit ok model⟩
+  · apply BodyExpr.Ordinary.definitions ok
+    intro u t good n depth
+    exact ty n (by rcases depth with rfl | rfl <;> omega) u t good
+  · intro s t sources run
+    refine definedConstants ok ?_ ?_ sources run
+    · intro u key sp
+      exact BodyExpr.Ordinary.constType (d := checkDepth-1) ok (ty _ (Nat.sub_le _ _))
+    · intro j e expected good
+      exact Walks.exprAt (d := checkDepth-2) values good (assign j e expected good)
+  · intro u s t name out active run
+    exact BodyExpr.Ordinary.namedType (n := checkDepth-2) (k := quiet r u) (name := name)
+      ok (ty _ (Nat.sub_le _ _)) run active
+
+/-- The ordinary pair observer supplies both expression-lane projections
+from one traversal, even in the presence of generated same-span jobs. -/
+theorem ordinaryFrames (st : St)
+    (steps : ∀ u sp, Rules (BodyExpr.Ordinary.policy u sp) ⟨u,none,sp,none,none⟩) :
+    OrdinaryFrame ordinaryType st ∧ OrdinaryFrame ordinaryWant st := by
+  constructor
+  · intro g m w p u sp k sig registered direct
+    exact congrArg Prod.fst (BodyExpr.Ordinary.keep
+      ((steps u sp).ordinary (p := p) sig registered direct))
+  · intro g m w p u sp k sig registered direct
+    exact congrArg Prod.snd (BodyExpr.Ordinary.keep
+      ((steps u sp).ordinary (p := p) sig registered direct))
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame
