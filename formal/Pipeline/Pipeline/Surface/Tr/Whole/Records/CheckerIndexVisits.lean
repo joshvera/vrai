@@ -117,12 +117,12 @@ theorem typeHome {g m st} {i : Nat} {d : Check.TypeDef} (w : History g m st) (sl
   rw [size] at inRange
   exact ⟨_,Array.getElem?_eq_getElem inRange⟩
 
-private theorem signatureArgs {v : Option Check.Callable} {sig : Signature}
-    (valid : Good k v) (h : signature v = some sig) : Good k sig.params := by
+private theorem signatureTypes {v : Option Check.Callable} {sig : Signature}
+    (valid : Good k v) (h : signature v = some sig) : Good k sig.params ∧ Good k sig.result := by
   unfold signature at h
   split at h <;> try contradiction
-  · cases h; exact (Good.fn (Good.unsome valid)).1
-  · cases h; exact (Good.action (Good.unsome valid)).1
+  · cases h; exact (Good.fn (Good.unsome valid))
+  · cases h; exact (Good.action (Good.unsome valid))
 
 private theorem bodyParams {sig : Signature} {o} (ps : Good k sig.params)
     (own : Good k o) (f : FnItem) : Safe k (parameters f sig o) := by
@@ -131,8 +131,8 @@ private theorem bodyParams {sig : Signature} {o} (ps : Good k sig.params)
   unfold parameters
   checker_index
 
-theorem stateAt {g model st} {w : History g model st} {i p} (atBlock : At w i p) :
-    State (extent p.start) p.start := by
+theorem signatureAt {g model st} {w : History g model st} {i p} (atBlock : At w i p) :
+    State (extent p.start) p.start ∧ Good (extent p.start) p.sig.result := by
   obtain ⟨v,hit,pos⟩ := Option.bind_eq_some_iff.mp atBlock.position
   obtain ⟨start,job⟩ := snapshots w v (List.mem_of_getElem? hit)
   have localOk : State (extent v.before) (v.job.localState v.before) := by
@@ -162,7 +162,7 @@ theorem stateAt {g model st} {w : History g model st} {i p} (atBlock : At w i p)
       rw [sig] at pos
       change (enter v.job name a b).toOption = some p at pos
       unfold enter at pos
-      have args := signatureArgs (hs.callables name) sig
+      obtain ⟨args,res⟩ := signatureTypes (hs.callables name) sig
       have owner : Safe (extent b) v.job.owner := by
         cases eq : v.job with
         | ordinary => simp only [Job.owner]; checker_index
@@ -185,6 +185,11 @@ theorem stateAt {g model st} {w : History g model st} {i p} (atBlock : At w i p)
           simp only [body,okBind] at pos
           cases pos
           have finalOwner := Bound.more more own
-          cases v.job <;> simp only [Job.mark] <;> change State (extent z) _ <;> checker_index
+          have resultTy := Bound.more more (Bound.more le' res)
+          cases v.job <;> simp only [Job.mark] <;> refine ⟨?_,resultTy⟩ <;>
+            change State (extent z) _ <;> checker_index
+
+theorem stateAt {g model st} {w : History g model st} {i p} (atBlock : At w i p) :
+    State (extent p.start) p.start := (signatureAt atBlock).1
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

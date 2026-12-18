@@ -550,8 +550,18 @@ uses the checker's inference order. With an expected type the checker
 visits the arms in source order. Otherwise it may move a later arm to
 the front to infer a type for its siblings. Each source index occurs
 once. The selected expression retains its actual expected type and
-checker state. For both match forms, the remaining local obligation is
-to show that the recorded scrutinee type survives.
+checker state.
+
+[RecordedSuffix.returned](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyTailSlot.lean)
+recovers the return check, its type bounds and its later tables from
+the same committed visit. It lifts a recording inside the return
+expression through scope exit and the rest of the schedule.
+[RootAt.matchDescent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyMatchSlot.lean)
+applies this to a match at the tail of a selected action or predicate.
+The scrutinee consumes the one occurrence allowed at its span. Neither
+the arms nor the enclosing match can overwrite that slot. A remaining
+missing-record path must descend to the scrutinee or a source arm.
+The proof still needs to follow those children through nested expressions.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
