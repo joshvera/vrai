@@ -1578,6 +1578,17 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
   rw [Cx.resAtRec,state,owner,unit,specialized]
   exact ordinary
 
+-- A preceding statement changes the state used by the selected head.
+open BodyHistory.Slots in
+example {d n : Nat} {b a z : Check.St} {first stmt : SStmt} {ss : List SStmt}
+    {tail : SExpr} {k : FocusAt true} {ret out}
+    (prior : (Check.stepStmtAt d first).run b = .ok ((),a))
+    (site : NameHead d a stmt k.key.span) (h : State k b)
+    (room : ByRole.Room k.key.span (suffixSites n (first :: stmt :: ss) tail) 1 .resolution)
+    (trace : BodyStmt.Suffixes d ret tail z true out b (first :: stmt :: ss)) :
+    State k z :=
+  site.suffix (prior := [first]) (ss := ss) (.next prior .here) h room trace
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3381,6 +3392,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelLowering,
     ``modelExit, ``ordinaryAbsent,
     ``recordedAbsent,
+    ``NameHead.costSuffix, ``NameHead.suffix,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

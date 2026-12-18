@@ -2421,6 +2421,10 @@ modelExit uses the recorded model run at unit zero and obtains callable-order di
 
 In BodyRecordNameSite, recordedAbsent follows the job at the recorded block index to identify its source unit. A single KeepsName proof over the two concrete addresses now protects both tables. The ordinary fallback uses the same occurrence charge even for queued bodies.
 
+## Checkpoint 207
+
+NameHead tracks one charged resolution in an action statement. The actual prefix determines the selected checker input by determinism. The charge excludes competing writes in both the prefix and the remaining statements and tail. The control puts the site after another statement.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
