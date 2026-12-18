@@ -715,6 +715,12 @@ checks that the built-in `Ok` and `Err` names are distinct at allocation.
 The gate specializes `Outer<T>` with a `Wrap(Result<T, Bool>)` payload at
 `Int` and checks both rows, then verifies reuse of the nested result.
 
+[`Tags.step`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagStep.lean)
+proves preservation simultaneously for all 45 functions in the recursive
+checker. `Tags.Safe.defineTypes` therefore has no remaining elaboration
+premise. The range case checks the state returned by `recordBound` before
+reinstalling it, including on a cache hit.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

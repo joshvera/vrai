@@ -1662,6 +1662,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Tags.defineTypes,
   ``BodyStmt.MatchRhs.Tags.instTysAt,
   ``BodyStmt.MatchRhs.Tags.Safe.resultTy,
+  ``BodyStmt.MatchRhs.Tags.step, ``BodyStmt.MatchRhs.Tags.Safe.defineTypes,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

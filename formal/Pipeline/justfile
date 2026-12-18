@@ -349,7 +349,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked named sibling exports with shorthand, renaming and reordered wildcards' "$log"
     grep -Fxq 'Checked distinct and duplicate tags in direct and instantiated variants' "$log"
     grep -Fxq 'Checked nested Result allocation, payload substitution and cached reuse' "$log"
-    grep -Fxq 'Verified 223 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 225 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
