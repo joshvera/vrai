@@ -18,13 +18,13 @@ variable {b z a : St} {xs ys rows : List Row} {e : Expr} {name : Ident}
 theorem Visits.progress (order : Visits b xs z) : Pass.Progress true b z := by
   induction order with
   | nil => exact .refl _
-  | short step _ ih => exact step.progress.trans ih
+  | short step _ ih => exact step.frame.progress.trans ih
   | value run _ dest _ ih => exact (interval run dest).progress.trans ih
 
 theorem Visits.safe {k} (order : Visits b xs z) (ok : Good k xs) : State k b → State k z := by
   induction order with
   | nil => exact id
-  | short step _ ih => exact ih (fun _ mem => ok _ (.tail _ mem)) ∘ step.safe
+  | short step _ ih => exact ih (fun _ mem => ok _ (.tail _ mem)) ∘ step.frame.safe
   | value run _ dest _ ih =>
     exact ih (fun _ mem => ok _ (.tail _ mem)) ∘ (interval run dest).safe ((ok _ (.head _)).2 _ rfl)
 
