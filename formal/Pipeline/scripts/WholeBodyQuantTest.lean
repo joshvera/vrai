@@ -430,6 +430,37 @@ theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
       (setDescendantInside here.toTrace hit init loop order prior
         (.fresh diff ⟨read,site⟩) last)⟩
 
+/-- A Boolean key with an integer set value used to require the
+value's saved type, plus the element writes needed for integer scans.
+Both come from the reached map, including when its key guards the value. -/
+theorem nestedStatementMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d l n : Nat} {xs : List SExpr} {q : Bool} {sp key inner : Span}
+    {raw v : Check.V} {w : Option Check.Ty}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+1) b
+      (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) w raw mid v z (n+1) Φ Γ c τ)
+    (depth : d+3 = checkDepth-2 ∨ d+3 = checkDepth-1)
+    (scan : BodyLimits.Scanned (l+1) c (n+1)
+      (.value (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp)))
+    (outer : c.wantAtRec c.unit sp = none)
+    (left : c.wantAtRec c.unit key = none)
+    (right : c.wantAtRec c.unit inner = none)
+    (items : ∀ x ∈ xs, (∃ i, x.k = .int i) ∧ c.wantAtRec c.unit x.sp = none) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.map [(.mk (.bool q) key,.mk (.set xs) inner)]) sp) τ := by
+  refine LiteralTree.collection (.map outer ?_ ?_) (by intro atom; cases atom) here
+    (by unfold PendingWrite; omega) scan
+  · intro p mem
+    obtain rfl := List.mem_singleton.mp mem
+    exact .atom .boolean left
+  · intro p mem
+    obtain rfl := List.mem_singleton.mp mem
+    refine .set right ?_
+    intro x hx
+    obtain ⟨⟨i,kind⟩,plain⟩ := items x hx
+    cases x
+    cases kind
+    exact .atom .integer plain
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1822,6 +1853,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedStatementMap,
     ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,
     ``mapEntryInside, ``mapInsideAtVisit, ``setEntryElementWrite,
     ``LiteralOperand.mapChild, ``booleanMapEntry,

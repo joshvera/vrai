@@ -534,6 +534,29 @@ private theorem collectionWrite {raw mid v n Φ Γ τ}
   obtain ⟨_,_,_,run⟩ := here.continuation
   exact visitSurvives here.selected here.scan here.path run other
 
+/-- At either statement depth, a collection of plain literals needs
+no per-child translation or recording premise. The scan still fixes
+every translation allowance, including direct bit-vector arguments. -/
+theorem LiteralTree.collection {l : Nat} {raw mid result Φ Γ τ}
+    (tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) e)
+    (group : ¬ Atomic e)
+    (here : ExprReached rs (d+1) b e w raw mid result z (n+1) Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+3))
+    (scan : Scanned (l+1) c (n+1) (.value e)) :
+    Ready (n+1) Φ Γ c e τ := by
+  have keep := collectionWrite here (fun p => False.elim (shallow p))
+  have shape := tree
+  cases shape with
+  | atom leaf _ => exact False.elim (group leaf)
+  | set plain _ =>
+    apply scannedSetLiteral here plain keep scan
+    intro j eq items
+    subst d
+    exact tree.setInputs here.toTrace fun site => setInsideAtVisit here items shallow site
+  | map plain _ _ =>
+    apply scannedMapLiteral here plain keep scan
+    exact tree.mapInputs here.toTrace fun site => mapInsideAtVisit here shallow site
+
 end Recording
 
 

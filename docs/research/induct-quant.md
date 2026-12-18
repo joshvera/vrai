@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 48, recursive literal inputs
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+proves `LiteralTree.input` by induction over sets and maps with
+integer or Boolean leaves. Each child inherits `WritesInside` at its
+actual checker interval, including a reused pivot. A guarded update
+extends the translation environment and preserves the scanner caller.
+The operand check and scan supply the two recursion budgets.
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+derives `Ready` for the whole collection at either statement depth.
+The [map of integer sets](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs the reached visit, depth, scan and absence of coercions, with
+no operand survival or child translation premise. The audits cover
+307 local results and four integration results. `ValueInputs` still
+needs to select this case in the parent induction.
+
 ## Checkpoint 47, nested recordings through set elements
 
 [BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
