@@ -130,8 +130,24 @@ theorem VisitGap.minus (gap : VisitGap rs c d b e none)
   intro i eq
   exact nonliteral i (congrArg _root_.Surface.Expr.k (ExprKind.unary.inj eq).2)
 
-/-- Sufficient evidence for a complete child check three levels below
-a value visit. Each alternative uses the actual checker input. -/
+/-- Translation can visit the two endpoints without a value path
+for the range itself. Recover that intermediate check from the
+membership order, including its input state. -/
+theorem Anchored.memberBound {l lo hi incl p j start t mid hint}
+    (parent : Anchored rs c (d+3+4) b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) w)
+    (order : MemberOrder (d+3) b l (.mk (.range lo hi incl) p) j start t mid hint)
+    (pos : (x = lo ∧ a = mid) ∨
+      (x = hi ∧ ∃ y, (Check.exprAt d lo (some .int)).run mid = .ok (y,a))) :
+    Enclosed rs c d a x (some .int) := by
+  obtain ⟨same,run⟩ := order.rangeInput
+  subst mid
+  have container : Enclosed rs c (d+3) b (.mk (.range lo hi incl) p) none :=
+    parent.descend (fun _ => run)
+      (fun full {_ _} slot => During.rangeContainer full slot)
+  exact container.endpoint pos
+
+/-- Sufficient evidence for a complete child check below a value
+visit. Each alternative uses the actual checker input. -/
 inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
     St → SExpr → Option Check.Ty → Prop where
   | single {kind sp b x w n}
@@ -155,6 +171,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+3) b (.mk (.tuple xs) sp) w n)
       (pos : Element d b xs (tupleWants xs w) i a x t j) :
       DirectParent rs c d a x t
+  | memberBound {l lo hi incl p sp w n b j start t mid hint a x}
+      (parent : ValuePath rs c (d+3+4) b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) w n)
+      (order : MemberOrder (d+3) b l (.mk (.range lo hi incl) p) j start t mid hint)
+      (pos : (x = lo ∧ a = mid) ∨ (x = hi ∧ ∃ y, (Check.exprAt d lo (some .int)).run mid = .ok (y,a))) :
+      DirectParent rs c d a x (some .int)
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
@@ -166,5 +187,7 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
   | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
   | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
+  | memberBound parent order pos =>
+    exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 160
+# F0019 expression induction, #440 checkpoint 161
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 161, membership bounds
+
+`MemberOrder.rangeInput` recovers the initial state as well as
+the successful container check. This lets `Anchored.memberBound`
+compose the membership and endpoint proofs even when translation
+skips the range node. `VisitGap.noDirect` now excludes this route.
+There are 19 open obligations.
 
 ### Checkpoint 160, direct parent exclusions
 
