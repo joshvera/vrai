@@ -411,9 +411,33 @@ theorem guardResume {xs : List SStmt}
       Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) :=
   (guardResumeAfter p selected atPos hit action body enter loop .here run child).2.2
 
-/-- The guard's live observation can continue through arbitrary
-steps. Match the first statement's exit with the complete guard
-check before applying the suffix traversal. -/
+/-- Intervals on either side of a checked guard, at the observation's
+actual owner. Align its expression exit with the first remaining step. -/
+theorem guardSuffixAfter {entry : St} {ss xs : List SStmt} {owner : Option String}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result ss tail).run entry = .ok ((),z))
+    (prev : Before (checkDepth-1) entry ss b (.require parent stmt :: xs))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u)
+    (live : (Slots.localMode job.job q.key).owner = owner) :
+    CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) entry b ∧
+      CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) out z := by
+  obtain ⟨_,pre,start,rest⟩ := guardResumeAfter p selected atPos hit action body enter loop prev run child
+  obtain ⟨_,first,last⟩ := BodyStmt.stepsCons (prev.rest loop)
+  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  rw [run] at test
+  cases test
+  unfold Slots.focus at pre start
+  rw [Slots.modeUnit,live] at pre start
+  let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
+  have bodies := BodyExpr.Ordinary.intrinsic (wantPassive a) (wantValues a)
+  exact ⟨pre,(Walks.actionSuffix (wantPassive a) (wantValues a) bodies rest last start).2⟩
+
+/-- At entry, only the interval after the guard is needed. -/
 theorem guardSuffix {xs : List SStmt} {owner : Option String}
     (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
     (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
@@ -425,29 +449,20 @@ theorem guardSuffix {xs : List SStmt} {owner : Option String}
     (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
     (child : BodyLayout.InsideValue b out parent e u)
     (live : (Slots.localMode job.job q.key).owner = owner) :
-    CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) out z := by
-  obtain ⟨start,rest⟩ := guardResume p selected atPos hit action body enter loop run child
-  obtain ⟨_,first,last⟩ := BodyStmt.stepsCons loop
-  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
-  rw [run] at test
-  cases test
-  unfold Slots.focus at start
-  rw [Slots.modeUnit,live] at start
-  let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
-  have bodies := BodyExpr.Ordinary.intrinsic (wantPassive a) (wantValues a)
-  exact (Walks.actionSuffix (wantPassive a) (wantValues a) bodies rest last start).2
+    CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) out z :=
+  (guardSuffixAfter p selected atPos hit action body enter loop .here run child live).2
 
 /-- The local guard interval is needed only at its actual owner.
 Both final lookups start empty. Selection and the committed schedule
 supply the prefix, the rest of the action and all later visits. -/
-theorem guardDestination {xs : List SStmt}
+theorem guardDestinationAfter {entry : St} {ss xs : List SStmt}
     (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
     (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
     (action : q.sig.action = true)
-    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
-    (enter : Check.enter.run q.start = .ok ((),b))
-    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
-      .ok ((),z))
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result ss tail).run entry = .ok ((),z))
+    (prev : Before (checkDepth-1) entry ss b (.require parent stmt :: xs))
     (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
     (child : BodyLayout.InsideValue b out parent e u)
     (unit : c.unit = home job.job) (key : c.key = q.key)
@@ -455,7 +470,7 @@ theorem guardDestination {xs : List SStmt}
       CommittedInterval (wantPolicy ⟨home job.job,mode.owner,e.sp,none,none⟩) b out) :
     c.wantAtRec c.unit e.sp = none := by
   have plain := BodyStmt.plainAt (atBlockOf atPos hit)
-  obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
+  obtain ⟨cost,slot⟩ := guardLocalAfter plain action body enter prev run child
   have mem := List.mem_of_getElem? atPos
   have observe (owner) (which : owner = some q.key ∨ owner = none)
       (indexed : Slots.generated job.job = true → owner = some q.key) :
@@ -464,9 +479,9 @@ theorem guardDestination {xs : List SStmt}
     by_cases live : (Slots.localMode job.job q.key).owner = owner
     · obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot which.symm indexed
         action body enter loop
-      have rest := guardSuffix p selected atPos hit action body enter loop run child live
+      obtain ⟨front,rest⟩ := guardSuffixAfter p selected atPos hit action body enter loop prev run child live
       subst owner
-      exact .seq pre (.seq first (.seq rest post))
+      exact .seq pre (.seq front (.seq first (.seq rest post)))
     · exact rules.inactive p selected mem hit cost which.symm indexed live
   have read (owner) (which : owner = some q.key ∨ owner = none) :
       wantSlot ⟨home job.job,owner,e.sp,none,none⟩ c.st = none := by
@@ -487,9 +502,47 @@ theorem guardDestination {xs : List SStmt}
   simp only [wantAddress,unit,read _ (.inl rfl),read _ (.inr rfl)]
   rfl
 
+/-- Destination at an occurrence in the first guard. -/
+theorem guardDestination {xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (first : let mode := Slots.localMode job.job q.key
+      CommittedInterval (wantPolicy ⟨home job.job,mode.owner,e.sp,none,none⟩) b out) :
+    c.wantAtRec c.unit e.sp = none :=
+  guardDestinationAfter p selected atPos hit action body enter loop .here run child unit key first
+
 /-- A literal membership test accounts for its own destination and
 those of any reached operand, including nested elements. The suffix
 can check arbitrary statements and a quantified return. -/
+theorem membershipDestinationAfter {entry : St} {ss xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail pos)
+    (enter : Check.enter.run q.start = .ok ((),entry))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result ss tail).run entry = .ok ((),z))
+    (prev : Before (checkDepth-1) entry ss b (.require (.mk (.binary .in_ l r) sp) stmt :: xs))
+    (run : (Check.exprAt (checkDepth-2) (.mk (.binary .in_ l r) sp) (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out (.mk (.binary .in_ l r) sp) e u)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r) :
+    c.wantAtRec c.unit e.sp = none := by
+  apply guardDestinationAfter p selected atPos hit action body enter loop prev run child unit key
+  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons (prev.rest loop)
+  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  rw [run] at test
+  cases test
+  exact protectedGuard (d := checkDepth-6) lhs rhs first
+
+/-- Literal membership in the first guard. -/
 theorem membershipDestination {xs : List SStmt}
     (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
     (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
@@ -502,14 +555,8 @@ theorem membershipDestination {xs : List SStmt}
     (child : BodyLayout.InsideValue b out (.mk (.binary .in_ l r) sp) e u)
     (unit : c.unit = home job.job) (key : c.key = q.key)
     (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r) :
-    c.wantAtRec c.unit e.sp = none := by
-  apply guardDestination p selected atPos hit action body enter loop run child
-    unit key
-  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
-  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
-  rw [run] at test
-  cases test
-  exact protectedGuard (d := checkDepth-6) lhs rhs first
+    c.wantAtRec c.unit e.sp = none :=
+  membershipDestinationAfter p selected atPos hit action body enter loop .here run child unit key lhs rhs
 
 /-- Both sides of the guard come from the committed schedule. The
 return is disjoint because this occurrence already spends the block's

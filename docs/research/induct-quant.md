@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 128, destination lookups after earlier statements
+
+[membershipDestinationAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+joins the action prefix, checked guard, remaining statements and
+later jobs for a literal membership guard. It protects the parent
+and any reached operand, accounting separately for the instance
+and ordinary reads. The gate's `guardAfterLet` takes a real first
+step from the checked loop before the membership test. It needs
+no table equality from the let. The focused audit covers 594
+declarations.
+
 ## Checkpoint 127, local state at a reached guard
 
 [guardLocalAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

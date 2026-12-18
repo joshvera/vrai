@@ -1335,6 +1335,30 @@ theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
   exact membershipDestination p selected atPos hit action body enter loop run
     (.here run) unit key lhs rhs
 
+/-- A preceding let may write and extend the local scope. Its state
+at the guard comes from the successful loop, with no assumption on
+either coercion table at that point. -/
+theorem guardAfterLet {g : Graph} {m : String} {b z : Check.St} {c : Cx}
+    {rs : BodyLimits.RequestRoots c.st} {w : BodyHistory.History g m c.st}
+    {i : Nat} {job : Visit} {q : BodyHistory.Block} {sp stmt pos : Span} {l r tail : SExpr}
+    {xs : List SStmt} {pat : Pattern} {ann : Option TypeExpr} {value : SExpr} {site : Span}
+    (p : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : w.visits[i]? = some job) (hit : blockAt job = some q)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk
+      (.let_ pat ann value site :: .require (.mk (.binary .in_ l r) sp) stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      (.let_ pat ann value site :: .require (.mk (.binary .in_ l r) sp) stmt :: xs) tail).run b = .ok ((),z))
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r) :
+    c.wantAtRec c.unit sp = none := by
+  obtain ⟨_,bind,rest⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons rest
+  obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  exact membershipDestinationAfter p selected atPos hit action body enter loop
+    (.next .here bind) run (.here run) unit key lhs rhs
+
 /-- For both generated and direct jobs the schedule suffices even for
 nested operands followed by another statement and an arbitrary return. -/
 theorem guardWithFollowingStatement {g : Graph} {model : String} {c : Cx} {b mid out z : Check.St}
@@ -3638,7 +3662,9 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
     ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
     ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,
-    ``guardResumeAfter, ``guardResume, ``guardSuffix, ``guardDestination, ``membershipDestination,
+    ``guardResumeAfter, ``guardResume, ``guardSuffixAfter, ``guardSuffix,
+    ``guardDestinationAfter, ``guardDestination, ``membershipDestinationAfter, ``membershipDestination,
+    ``guardAfterLet,
     ``GuardSite.ofVisit, ``generatedOrdinaryEmpty, ``scheduledGuardPlain,
     ``scheduledGuardReady, ``guardWithFollowingStatement,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
