@@ -693,12 +693,19 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     -- The recorded path to K is ordinary even though that caller table is populated.
     let owner := "G<Int>::read"
     let useN : _root_.Surface.Path := ⟨[⟨"N",72,73⟩],⟨72,73⟩⟩
-    let .ok (_,both) := (Check.exprAt 20 (.mk (.path useN) ⟨72,73⟩) none).run
-        {done with within := some owner, inMono := true}
+    let reader : FnItem := ⟨false,.fn,⟨"read",62,66⟩,none,[],natName,
+      .mk [] (.mk (.path useN) ⟨71,74⟩) ⟨70,75⟩,⟨61,75⟩,[]⟩
+    let queued := {done with
+      types := #[⟨"G<Int>",.struct []⟩], typeUnits := #[0]
+      callables := done.callables.insert owner (.fn [] .nat)
+      callableOrder := [owner], pending := [⟨0,.def_ 0,owner,reader,[("T",.int)]⟩]}
+    let .ok ([],both) := Check.drainPending.run queued
       | throw <| IO.userError "specialized read of a forward constant did not check"
     let some rowN := both.consts.get? "N" | throw <| IO.userError "lost N"
     let home := PathVisit.home {emptyContext with st := both, key := owner} "N" rowN
-    unless both.monoRes.get? (owner,0,72,73) == some (.const "N") &&
+    unless both.pending.isEmpty && !both.inMono && both.within.isNone &&
+        both.monoTy.get? (owner,0,71,74) == some .nat && (both.monoTy.get? (owner,0,1,5)).isNone &&
+        both.monoRes.get? (owner,0,72,73) == some (.const "N") &&
         both.monoRes.get? (owner,0,2,3) == none && home.key == owner &&
         BodyLimits.typed home ⟨1,5⟩ == some .nat &&
         BodyLimits.resolved home path.span == some (.const "K") do
@@ -2214,6 +2221,7 @@ end Bindings
     ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
     ``ConstantRows.Visit.nonhole, ``ConstantRows.Visit.noDirectBody,
     ``ConstantRows.Visit.noOrdinaryCharge, ``ConstantRows.Visit.directLookup,
+    ``ConstantRows.instanceLookup, ``ConstantRows.Visit.valueLookup,
     ``ConstantRows.Visit.pathWrite, ``ConstantRows.Visit.pathSelected,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
