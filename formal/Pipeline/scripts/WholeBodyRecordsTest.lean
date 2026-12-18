@@ -2502,6 +2502,20 @@ example {d n c s x y dst}
   simp [BodyLimits.Failure.charge,hit] at paid
   rwa [show n = k by omega]
 
+-- The second element inherits the tuple marker, the second
+-- expectation and the state returned by checking the first.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {Γ c d b a x y s n u t v dst}
+    (path : ValuePath rs Γ c (d+3) b (.mk (.tuple [x,y]) s) (some (.tuple [u,t])) (n+4))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (first : (Check.exprAt d x (some u)).run b = .ok (v,a)) :
+    ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} d a y (some t) n := by
+  refine .element (pre := [(x,some u)]) (rest := []) (vs := [v]) (fee := 1)
+    path (.marked hit) rfl ?_
+  simp only [List.mapM_cons,List.mapM_nil,StateT.run_bind,first,BodyHistory.okBind,
+    StateT.run_pure,pure_bind]
+  rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

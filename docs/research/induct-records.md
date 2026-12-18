@@ -2955,6 +2955,10 @@ Both computed getter branches now use ScanCases.inlineGetter. The recorded desti
 
 tupleRemaining recovers the budget after any recorded conversion and proves the exact scan at each index. For the second element of a converted pair the control spends four units, including the outer conversion.
 
+## Checkpoint 282
+
+ValueEntry identifies a plain or converted descent by the recorded destination. The element edge uses that evidence to charge the parent, preserving the actual prefix run, expected type and child state in both cases. The control follows the second element of a converted pair.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

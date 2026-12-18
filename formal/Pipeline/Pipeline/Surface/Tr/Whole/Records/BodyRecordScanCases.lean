@@ -24,8 +24,11 @@ theorem ValuePath.marker (path : ValuePath rs Γ c d b e w fuel) :
     exact .inl (ValueScan.unmarkedStatements site.path)
   | markedGetter _ hit _ _ | markedField _ hit _ _ | markedComponent _ hit _ => exact .inr ⟨_,_,rfl,hit⟩
   | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | component _ _ ih | spread _ _ _ ih
-  | written _ _ _ ih | computed _ _ _ _ ih | firstField _ _ _ _ _ ih
-  | element _ _ _ _ ih => exact ih
+  | written _ _ _ ih | computed _ _ _ _ ih | firstField _ _ _ _ _ ih => exact ih
+  | element _ entry _ _ ih =>
+    cases entry with
+    | plain => exact ih
+    | marked hit => exact .inr ⟨_,_,rfl,hit⟩
 
 /-- The option constructor can be resolved with braces, but the
 record scan rules it out, even when a destination is recorded. -/

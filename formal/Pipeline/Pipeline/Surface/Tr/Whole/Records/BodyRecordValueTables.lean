@@ -190,7 +190,7 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     obtain ⟨_,_,body,post⟩ := ih.body
     obtain ⟨_,_,_,expr,tail,safe,_⟩ := firstFieldRun record resolved lookup body
     exact ⟨_,_,expr,(tailInterval tail safe).trans post⟩
-  | @element _ _ i b xs s w n e a z vs pre rest _ _ position earlier ih =>
+  | @element _ _ i b xs s w n e a z vs pre rest _ _ _ _ position earlier ih =>
     obtain ⟨_,_,body,post⟩ := ih.body
     obtain ⟨_,_,_,expr,tail⟩ := tupleElementRun position earlier body
     have safe : Pass.Safe (rest.mapM fun p => Check.exprAt i p.1 p.2) :=

@@ -89,8 +89,8 @@ private theorem scannedItems {ys ws vs ts} {j k : Nat}
         obtain ⟨σ,ts,head,tail,rfl⟩ := BodyExpr.layoutCons layout
         have full := BodyExpr.layoutMore (Nat.le_of_succ_le le) head
         have path : ValuePath rs Γ c d a e t (fuel-(2+pre.length)) := by
-          refine .element (xs := xs) (s := s) (w := w) ?_ plain position earlier
-          rw [show fuel - (2+pre.length) + 2 + pre.length = fuel by omega]
+          refine .element (xs := xs) (s := s) (w := w) (fee := 0) (mark := c.met) ?_ (.plain plain) position earlier
+          rw [Nat.add_zero,show fuel - (2+pre.length) + 2 + pre.length = fuel by omega]
           exact here.path
         have opened : ∃ sc : BodyLimits.ScanCx, sc.toCx = scanCx c ∧
             BodyLimits.Failure.visit depth sc k (.value e) = .ok () := ⟨_,rfl,test⟩

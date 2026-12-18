@@ -342,6 +342,13 @@ inductive ComputedBase (Γ : TyEnv) (c : Cx) (d : Nat) (b : St) (p : _root_.Surf
       (nonvar : ∀ v, term.e ≠ .var v) :
       ComputedBase Γ c d b p args gs s w spread τ fuel
 
+/-- The recorded destination fixes both the translation marker and
+the extra unit spent before descending to the children. -/
+inductive ValueEntry (c : Cx) (s : Span) : Option (Nat × Nat × Nat) → Nat → Prop where
+  | plain (absent : c.wantAtRec c.unit s = none) : ValueEntry c s c.met 0
+  | marked {dst} (hit : c.wantAtRec c.unit s = some dst) :
+      ValueEntry c s (some (c.unit,s.lo,s.hi)) 1
+
 /-- Expression edges from reached statement suffixes. Depth counts
 exprAt, including the two recording wrappers. -/
 inductive ValuePath (rs : BodyLimits.RequestRoots st) :
@@ -423,11 +430,12 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) :
       (slot : decls.find? (·.name == f.text) = some field) :
       ValuePath rs Γ c i b e (some field.ty) n
   | element {Γ c i b xs s w n e a z vs} {pre rest : List (SExpr × Option CTy)}
-      (parent : ValuePath rs Γ c (i+3) b (.mk (.tuple xs) s) w (n+2+pre.length))
-      (plain : c.wantAtRec c.unit s = none)
+      {mark fee}
+      (parent : ValuePath rs Γ c (i+3) b (.mk (.tuple xs) s) w (n+2+pre.length+fee))
+      (entry : ValueEntry c s mark fee)
       (position : componentChecks xs w = pre ++ (e,a)::rest)
       (earlier : (pre.mapM fun x => Check.exprAt i x.1 x.2).run b = .ok (vs,z)) :
-      ValuePath rs Γ c i z e a n
+      ValuePath rs Γ {c with met := mark} i z e a n
 
 structure Visit (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (e : SExpr)
     (w : Option CTy) (raw : V) (mid : St) (result : V) (z : St)

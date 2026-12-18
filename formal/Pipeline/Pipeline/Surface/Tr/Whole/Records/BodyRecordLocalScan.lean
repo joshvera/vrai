@@ -439,10 +439,18 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
       (fun scan => writtenValue scan plain (List.mem_append_right _ (.head _)) regular)
   | firstField _ plain _ _ _ ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => writtenValue scan plain (.head _) regular)
-  | element _ plain pos _ ih =>
-    apply descend (cost := 2+_) _ (fun scan => (tupleBudget scan plain).2 (tuplePosition pos))
-    rw [← Nat.add_assoc]
-    exact ih (notImmediate trivial) rfl
+  | @element _ c i b xs s w n e a z vs pre rest mark fee _ entry pos _ ih =>
+    change LocalScan c n e
+    have parent := ih (notImmediate trivial) rfl
+    rw [Nat.add_assoc n 2, Nat.add_assoc n] at parent
+    refine descend parent ?_
+    intro j m scan
+    obtain ⟨k,paid,child⟩ := (tupleRemaining scan).2 (tuplePosition pos)
+    have cost : BodyLimits.Failure.charge c s = fee := by
+      cases entry with
+      | plain h | marked h => simp [BodyLimits.Failure.charge,h]
+    rw [cost] at paid
+    exact ⟨k,by omega,child⟩
 
 /-- For a match neither bypass is possible. Keep the scrutinee's
 checker path at the path budget and its scan at the actual value budget. -/
