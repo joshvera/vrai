@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 233
+# F0019 expression induction, #440 checkpoint 234
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 234, ordered pattern bindings
+
+`orderedLookup` follows the statement lane's ordered route. Skips
+spend queue fuel, and expansions descend one checker level.
+For the first alternative it uses restoration of the sibling suffix.
+For a later alternative it carries absence through `laterSibling`.
+At the leaf it reuses `BodyRecords.guardLocalsAt` with the actual
+checked pattern and ordered lookups.
+
+`RowAt.orderedLocals` handles the recorded narrowing to Nat and
+composes with the parent scope. It requires a scanned pattern and
+a route to that leaf with enough depth. There are 15 open obligations.
 
 ### Checkpoint 233, missing names in a later sibling's full stack
 
