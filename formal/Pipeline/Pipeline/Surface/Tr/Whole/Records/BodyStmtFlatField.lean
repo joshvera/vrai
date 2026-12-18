@@ -15,7 +15,8 @@ theorem fieldBinding {x : Ident} {pos sp ip}
     (run : (Check.patternAt (d+2) (.mk (.path ⟨[x],pos⟩) sp) t none).run b = .ok (ip,z))
     (sites : Prefixes c (d+2) b (.mk (.path ⟨[x],pos⟩) sp) t)
     (unit : c.unit < c.st.units.size) (miss : c.lookupCtor t ⟨[x],x.span⟩ = none) :
-    z = BodyBindings.push b ⟨.source x.text,t,.none⟩ := by
+    z = BodyBindings.push { b with patternRoles := b.observePattern sp t .binding }
+      ⟨.source x.text,t,.none⟩ := by
   rw [Prefixes] at sites
   rw [Check.patternAt.eq_def] at run
   obtain ⟨_,_,read,flow⟩ := bindRun run
@@ -60,6 +61,13 @@ theorem fieldBinding {x : Ident} {pos sp ip}
         rw [lookupAgreement _ unit,resolved,decl] at miss
         simp [hit,guard,rows,slot] at miss
 
+/-- FieldWrites describes lexical pushes only. Replay those pushes
+with a common role table at both ends. The actual checker runs below
+retain every intermediate observation. -/
+abbrev withRoles (snapshot s : St) : St := { s with patternRoles := snapshot.patternRoles }
+
+variable {snapshot : St}
+
 /-- Positional and named probes both consume a wildcard or one
 singleton binding at the field index recovered from the checker. -/
 theorem fieldStep {p : _root_.Surface.Pattern} {fs : List Check.Field} {f : Check.Field}
@@ -68,8 +76,9 @@ theorem fieldStep {p : _root_.Surface.Pattern} {fs : List Check.Field} {f : Chec
     (sites : Prefixes c (d+2) b p f.ty)
     (head : (Check.patternAt (d+2) p f.ty none).run b = .ok (pat,m))
     (out : Probe.positional ((p,c.patternField f),i) = .ok value)
-    (after : BodyExpr.FieldWrites fs (values.filterMap id) m z) :
-    BodyExpr.FieldWrites fs ((value :: values).filterMap id) b z := by
+    (after : BodyExpr.FieldWrites fs (values.filterMap id) (withRoles snapshot m) (withRoles snapshot z)) :
+    BodyExpr.FieldWrites fs ((value :: values).filterMap id)
+      (withRoles snapshot b) (withRoles snapshot z) := by
   obtain ⟨kind,sp⟩ := p
   cases kind <;> try contradiction
   case wild =>
@@ -99,7 +108,7 @@ theorem positionalWrites {all fs : List Check.Field} {ps : List _root_.Surface.P
     (sites : Each (d+2) (Prefixes c (d+2)) b (ps.zip (fs.map (·.ty))))
     (checks : (checkList (d+2) (ps.zip (fs.map (·.ty)))).run b = .ok (subs,z))
     (picked : ((ps.zip (fs.map c.patternField)).zipIdx i).mapM Probe.positional = .ok bs) :
-    BodyExpr.FieldWrites all (bs.filterMap id) b z := by
+    BodyExpr.FieldWrites all (bs.filterMap id) (withRoles snapshot b) (withRoles snapshot z) := by
   unfold checkList at checks
   induction ps generalizing fs i b subs bs with
   | nil =>
@@ -142,7 +151,7 @@ theorem positionalAt {fs : List Check.Field} {ps : List _root_.Surface.Pattern}
     (checks : ((ps.zip fs).mapM fun (p,f) => Check.patternAt (d+2) p (Check.Field.ty f) none).run b =
       .ok (subs,z))
     (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.positional path ps) sp) =
-      some (.ok binds)) : BodyExpr.FieldWrites fs binds b z := by
+      some (.ok binds)) : BodyExpr.FieldWrites fs binds (withRoles snapshot b) (withRoles snapshot z) := by
   rw [positionalChecks] at checks
   rw [patBinds] at pick
   dsimp only at pick

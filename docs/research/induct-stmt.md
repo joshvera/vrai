@@ -681,6 +681,19 @@ branches when a later arm binds the scrutinee and supplies the type of
 an earlier empty set. It checks ordinary and instance recordings.
 Both the ordinary and conversion-marked paths use these child results.
 
+`MatchRhs.replayClear` and `replayMember` recover the scanner's replay
+check for every source arm before dispatch, including arms after a
+wildcard. A passing plan requires agreement with recorded pattern
+roles at the sites the scanner checks. This does not require stable
+constructor tables across declarations. The control changes a later
+binding to a constructor in the recording and checks for
+`patternReplay` at that span in both recording modes.
+
+The positional and named field proofs keep the actual checker runs
+and their successive role observations. The lexical `FieldWrites`
+derivation uses the final role table at both ends, so its end state
+is the checked state and its start has the original locals.
+
 `MatchRhs.dispatch` derives the arm plan from the shared constructor
 table, payload layout and flat-name check. `orderedArms` follows the
 scanner through alternatives and stops at unconditional patterns.

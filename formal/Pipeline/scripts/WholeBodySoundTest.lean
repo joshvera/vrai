@@ -2034,6 +2034,26 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let .ok () := sites continueMatch | throw <| IO.userError "conditional prefix sites overlap"
   checkTyped continueMatch none (.bool false) 7
   IO.println "Checked that an ordered wildcard skips an unaffordable suffix"
+  let slot : Span := ⟨1790,1794⟩
+  let rows := [_root_.Surface.Arm.mk wild yes ⟨1774,1785⟩,
+    .mk (pat "late" slot) late ⟨1790,1804⟩]
+  let expr : SExpr := .mk (.match_ flag rows) ⟨1750,1806⟩
+  for mono in [false,true] do
+    let initial : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+    let .ok (_,st) := (Check.exprAt 32 expr none).run initial
+      | throw <| IO.userError "late pattern did not check after wildcard"
+    let scan := fun (post : Check.St) =>
+      let c := Cx.forCall post 0 "test" "test"
+      BodyLimits.Failure.visit 1000 ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some initial⟩ 4 (.value expr)
+    let .ok () := scan st | throw <| IO.userError "unchanged late pattern failed replay"
+    let owner := if mono then some "test" else none
+    let key := (owner,0,slot.lo,slot.hi)
+    let changed := { st with patternRoles := st.patternRoles.insert key (.bool,.ctor .bool 0) }
+    let .error ⟨.limit .patternReplay,_,_,pos,_⟩ := scan changed
+      | throw <| IO.userError "wildcard hid a later pattern role mismatch"
+    unless pos == slot do throw <| IO.userError "pattern replay reported the wrong site"
+  IO.println "Checked pattern replay before ordered wildcard selection in both recording modes"
   let either := Pattern.mk (.or [
     .mk (.tuple [.mk (.bool true) ⟨2031,2035⟩,pat "ms" ⟨2037,2039⟩]) ⟨2030,2040⟩,
     .mk (.tuple [pat "ms" ⟨2044,2046⟩,.mk (.bool true) ⟨2048,2052⟩]) ⟨2043,2053⟩]) ⟨2030,2053⟩
@@ -2771,6 +2791,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.namedLocal, ``BodyStmt.Quantified.namedTranslated, ``BodyStmt.Quantified.projectionLayout,
   ``BodyStmt.Quantified.LiteralBinders.inputs, ``BodyStmt.Quantified.projectionPlain,
   ``BodyStmt.Quantified.readyNameSuffix, ``BodyStmt.Quantified.checkedProjectionSuffix,
+  ``BodyStmt.MatchRhs.replayClear, ``BodyStmt.MatchRhs.replayMember,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

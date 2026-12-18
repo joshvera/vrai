@@ -111,9 +111,9 @@ private theorem tupleCase {cs : List CTy} (ih : Induction a d)
 private theorem Valid.recorded {r : PRes Φ} (h : Valid x ξ b u c r)
     (same : Lexical u z) : Valid x ξ b z c r := by
   refine ⟨⟨h.state,h.unit,h.keep,?_⟩,h.trivial,h.test,h.ready⟩
-  intro Δ frame sep spare
-  obtain ⟨next,sep',spare'⟩ := h.post frame sep spare
-  exact ⟨same.frame next,sep',spare'⟩
+  intro outer Δ frame sep spare
+  obtain ⟨next,sep',spare'⟩ := h.postAt outer frame sep spare
+  exact ⟨(same.under outer).frame next,sep',spare'⟩
 
 private theorem positionalCase (ih : Induction a d)
     (h : (Check.patternAt (d+1) (.mk (.positional path ps) s) t none).run b = .ok (pat,z))
