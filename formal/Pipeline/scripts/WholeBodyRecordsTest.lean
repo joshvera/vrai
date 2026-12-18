@@ -10,6 +10,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPayloads
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueues
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -112,6 +113,23 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
       (.mk p body pos :: .mk q body pos :: rest) := .expand initial
   exact stepQueuePlan selected reached expr lay (.next expanded single first test) scan
 
+-- Expansion and the first test leave a queue with one unit.
+-- The second pattern itself has zero fuel, so its span gets the limit.
+example {Φ : TypedTLA.FnTyEnv} (input : Open Φ .bool)
+    (c : Cx) (s first last : Span) (body : SExpr) :
+    QueueLimit c s c .bool input 3
+      [.mk (.mk (.or [.mk (.bool true) first,.mk .wild last]) s) body s] last .bodyFuel := by
+  let xs : Arms := [.mk (.mk (.or [.mk (.bool true) first,.mk .wild last]) s) body s]
+  have expanded : QueueAt c .bool input 3 xs 2
+      [.mk (.mk (.bool true) first) body s,.mk (.mk .wild last) body s] := by
+    exact .expand (ps := [.mk (.bool true) first,.mk .wild last]) (s := s)
+      (body := body) (pos := s) (rest := []) .start
+  obtain ⟨r,hit,test⟩ : ∃ r, matchPat .testing 1 c (.mk (.bool true) first) .bool .bool input =
+      .ok r ∧ r.isTrue = false := by rw [matchPat]; exact ⟨_,rfl,rfl⟩
+  have later := QueueAt.next expanded (fun _ _ eq => by cases eq) hit test
+  exact .pattern (problem := ⟨.limit .bodyFuel,c.unit,c.key,last,"pattern"⟩) later
+    (fun _ _ eq => by cases eq) (by rw [BodyLimits.pattern]; rfl) ⟨rfl,rfl,rfl⟩ rfl .spent
+
 -- Pick the second field by shorthand, then rename the first.
 -- The second projection still reads the original pair.
 example {Φ : TypedTLA.FnTyEnv} (s : Span) (c : Cx) (Γ : TypedTLA.TyEnv) :
@@ -195,6 +213,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valueArmPlan,
     ``ArmScan.failure,
     ``stepArmLookups, ``stepArmPlan, ``QueueAt.stepLookups, ``stepQueuePlan,
+    ``QueueAt.origins, ``stepQueue, ``valueQueue,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatLayouts, ``flatStep, ``flatFailure, ``retryStep,
