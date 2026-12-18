@@ -65,11 +65,35 @@ theorem rejectMissingTest {p : Input} {rs : RequestRoots p.st} {r : Ref} {i : Na
   rw [missing] at hit
   contradiction
 
+/- The checker reads the suffix alone. The scanner must exclude an
+empty magnitude before the translator consumes the recorded width. -/
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for (raw,valid) in [("-1_2i8",true),("-__i8",false)] do
+    let e : SExpr := .mk (.bitVec raw) ⟨4,10⟩
+    let .ok (_,st) := (Check.exprAt 8 e none).run start
+      | throw <| IO.userError s!"bit literal did not reach the scanner {raw}"
+    let c := Cx.forCall st 0 "test" "test"
+    let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+    let scan := BodyLimits.Failure.visit 1000 a 1 (.value e)
+    let term := tr 1 .empty (fun _ => none) c e
+    if valid then
+      let .ok () := scan | throw <| IO.userError "scanner rejected signed digits"
+      let .ok ⟨.bv ..,_⟩ := term | throw <| IO.userError "signed digits failed to translate"
+      unless bvLitValue raw == some (-12) do throw <| IO.userError "signed magnitude changed"
+    else
+      let .error ⟨.limit .bitDigits,_,_,_,_⟩ := scan
+        | throw <| IO.userError "missing bitDigits rejection"
+      let .error _ := term | throw <| IO.userError "an empty magnitude translated"
+  IO.println "Checked signed bit digits and empty magnitude exclusion"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
   ``BodyHistory.Pass.modesAt, ``BodyStmt.headEffect, ``checkedModes, ``noStaticSuffix,
   ``BodyStmt.valueBindings, ``BodyStmt.actionLets, ``BodyStmt.guardCases, ``BodyStmt.remainder,
+  ``BodyExpr.parsedMagnitude, ``BodyStmt.rhsNumericRead, ``BodyStmt.rhsLeafReady,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
 

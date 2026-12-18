@@ -500,9 +500,14 @@ uses the expression lane's proofs from `b2618d92` with the local
 uses the checker run to recover the RHS layout, scope and scan. A Nat
 destination spends two fuel units before its value visit. Scalar and
 nested conversions use the recorded want slot when present. The first
-unannotated predicate let is an existing expression root. `OtherRhs`
-is the remaining expression induction hypothesis, restricted to sites
-outside `BodyExpr.ValuePath`.
+unannotated predicate let is an existing expression root. At any suffix,
+[`rhsLeafReady`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtLeaves.lean)
+uses the surviving type slot and receiver scope for uncoerced leaves.
+The scanner excludes stopped leaves and supplies the digit check for
+`BodyExpr.parsedMagnitude` (from induct-expr at `4f902717`). The control
+checks `-1_2i8` and the checker-accepted but digitless `-__i8`.
+`OtherRhs` remains for sites outside `BodyExpr.ValuePath` with a recorded
+conversion or non-leaf syntax.
 
 [`actionLetChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
 restores the caller scope and constructs the draw from its checked
