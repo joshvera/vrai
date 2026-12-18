@@ -741,6 +741,7 @@ succeeds would reintroduce the premise we need to prove.
 | `UnclassifiedIntrinsic` | A call lacks both a declaration and a recognized intrinsic rule. For methods check receiver type, name and arity. This guards against drift in the checker. |
 | `ReceiverForm`, `ForeignMethod` | Call syntax supplies a receiver to a static declaration or omits a declared receiver, or a cross-unit pure receiver function takes arguments or has a result layout other than Bool or Int. |
 | `ChoiceName`, `AnnotationScope` | A choice binds a path other than a single identifier, or a let annotation needs a substitution or `Self` binding unavailable in the final unit-only context. Compare source resolution under both contexts. A plain value let at bare `Self` with a recorded struct owner recovers the owner and stays covered. |
+| `CallArity` | An ordinary pure call supplies a different number of arguments than the signature lists after dropping the receiver. A derived field supplies zero arguments. Report the mismatch at the caller’s name span before visiting arguments or entering the body. |
 | `ConstantCycle`, `ActionCycle`, `RecursiveSignature` | A constant or action re-enters its active stack, or a recursive call changes its packed signature. Ordinary typed pure recursion stays in scope. |
 | `NatChoice`, `NatActionResult`, `NatRecursion` | A Nat-containing annotation on a choice or bound step (through tuple, option, set, sequence or map), an action returning Nat, or a recursive pure function with a top-level Nat parameter or result. |
 

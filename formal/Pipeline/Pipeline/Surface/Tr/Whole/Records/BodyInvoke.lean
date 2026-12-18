@@ -55,6 +55,7 @@ private def enter (op : Ops c M) (n : Nat) (s : Span) (key : String)
   if installed.isSome || stack.contains key then
     retry op n s key recv args f u step ps r stack recs
   else
+    if !step && args.length != params.length then op.limit s .callArity key
     for ((.mk _ a,t),i) in (args.zip params).zipIdx do op.ask (.argument c (n-2-i) t a) rfl
     op.ask (.job own (n-2-args.length) (.block step f.body)) rfl
 
@@ -95,6 +96,73 @@ theorem invokeRun : inlineCall d c n s key recv args =
 variable {f : FnItem} {u : Nat} {step foreign : Bool} {ps : List Check.Ty} {r : Check.Ty}
   {stack : List String} {recs : List (String × Ty × Ty)}
 
+/-- Both pure-call paths check the number of actuals. The ordinary
+path reports callArity, while a retry retains recursiveSignature. -/
+private theorem enterArity
+    (ok : enter (actual d c) n s key recv args f u false ps r foreign = .ok ()) :
+    args.length = (ps.drop f.selfParam.toList.length).length := by
+  apply Classical.byContradiction
+  intro mismatch
+  have bad : (args.length != (ps.drop f.selfParam.toList.length).length) = true :=
+    bne_iff_ne.mpr mismatch
+  unfold enter at ok
+  cases foreign <;> simp only [Bool.false_eq_true,↓reduceIte] at ok <;> split at ok
+  all_goals
+    simp only [retry,bad,Bool.not_false,Bool.true_and,Bool.true_or,Bool.false_eq_true,
+      ↓reduceIte] at ok
+    try split at ok
+    all_goals contradiction
+
+theorem invokeArity
+    (item : c.st.fnDefs.get? key = some (f,u))
+    (sig : c.st.callables.get? key = some (.fn ps r))
+    (ok : inlineCall d c n s key recv args = .ok ()) :
+    recv.isSome = f.selfParam.isSome ∧ args.length = (ps.drop f.selfParam.toList.length).length := by
+  rw [invokeRun] at ok
+  simp only [invoke,item,sig,pure_bind] at ok
+  obtain ⟨_,_,ok⟩ := BodyLimits.splitRun ok
+  cases same : (recv.isSome != f.selfParam.isSome)
+  case true => simp only [checkCall,same,↓reduceIte] at ok; contradiction
+  refine ⟨by simpa using same,?_⟩
+  simp only [checkCall,same,Bool.false_eq_true,↓reduceIte] at ok
+  suffices ∃ foreign, signature (actual d c) n s key recv args f u false ps r foreign = .ok () by
+    obtain ⟨_,scan⟩ := this
+    simp only [signature,Bool.false_and,Bool.false_eq_true,↓reduceIte] at scan
+    obtain ⟨_,_,enter⟩ := BodyLimits.splitRun scan
+    exact enterArity enter
+  split at ok
+  · split at ok
+    all_goals first | contradiction | split at ok <;> first | contradiction | exact ⟨_,ok⟩
+  exact ⟨_,ok⟩
+
+private theorem checkedShapes (c : ScanCx) (s : Span) (ts : List Check.Ty) :
+    (forIn ts PUnit.unit fun t _ => do
+      (source c).check s t
+      pure (ForInStep.yield PUnit.unit)).yields () := by
+  induction ts with
+  | nil => rw [List.forIn_nil]; exact rfl
+  | cons t ts ih =>
+    rw [List.forIn_cons]
+    exact ⟨.yield (),⟨(),trivial,rfl⟩,ih⟩
+
+/-- At an ordinary local pure call, a count mismatch is a source
+limit even when the callee never reads the unmatched parameter. -/
+theorem localCallArity
+    (item : c.st.fnDefs.get? key = some (f,c.unit))
+    (sig : c.st.callables.get? key = some (.fn ps r))
+    (receiver : recv.isSome = f.selfParam.isSome)
+    (inactive : ((c.recs.lookup key).isSome || c.active.contains key) = false)
+    (mismatch : args.length ≠ (ps.drop f.selfParam.toList.length).length) :
+    (invoke (source c) (n+1) s key recv args).issue s (.limit .callArity) := by
+  have bad := bne_iff_ne.mpr mismatch
+  simp only [invoke,item,sig]
+  refine .inr ⟨(),rfl,.inr ⟨(false,ps,r),rfl,?_⟩⟩
+  simp only [checkCall,receiver,bne_self_eq_false,Bool.false_eq_true,Bool.and_false,
+    signature,Bool.false_and,↓reduceIte]
+  refine .inr ⟨(),checkedShapes c s (r :: ps),?_⟩
+  simp only [enter,inactive,Bool.false_eq_true,↓reduceIte,Bool.not_false,bad,Bool.true_and]
+  exact .inl ⟨rfl,rfl⟩
+
 private theorem retryAccounts :
     Accounts d c (retry (source c) n s key recv args f u step ps r stack recs)
       (retry (actual d c) n s key recv args f u step ps r stack recs) := by
@@ -124,6 +192,7 @@ private theorem enterAccounts :
   unfold enter
   cases foreign <;> apply branch retryAccounts
   all_goals
+    refine branch stopped ?_
     apply Accounts.bind
     · apply Accounts.loop
       rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ _
@@ -314,6 +383,7 @@ private theorem enterTargets
   unfold enter
   cases foreign <;> apply Routes.branch (retryTargets item sig)
   all_goals
+    refine Routes.branch Routes.stopped ?_
     apply Routes.bind
     · apply Routes.loop
       rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ hit _
@@ -408,6 +478,7 @@ private theorem enterGap {allowed : Span → Prop} :
   unfold enter
   cases foreign <;> dsimp only [Bool.false_eq_true,↓reduceIte] <;> refine Gaps.branch retryGap ?_
   all_goals
+    refine Gaps.branch Gaps.stopped ?_
     apply Gaps.bind
     · apply Gaps.loop
       rintro ⟨⟨⟨_,_⟩,_⟩,_⟩ _ _
