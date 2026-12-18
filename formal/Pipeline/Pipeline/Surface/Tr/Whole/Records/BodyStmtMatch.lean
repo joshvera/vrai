@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleArms
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleTuple
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagModel
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
@@ -525,19 +525,6 @@ theorem replayBinding {path : _root_.Surface.Path} {pos loc : Span}
 
 open Guard.Observed (probes)
 
-/-- The source walk starts three steps below the replay scan. Each
-alternative consumes one step in both, even through nested groups. -/
-structure ReplayAt (cx : Cx) (u : St) (p : _root_.Surface.Pattern) (t : Check.Ty)
-    (level : Nat) : Prop where
-  room : ∀ sp, BodyHistory.Slots.ByRole.Room sp
-    (BodyLimits.Occurrence.visit (level+1) (.pat p)) 1 .pattern
-  replayed : BodyLimits.replayPattern cx (level+4) t p = none
-  valid : cx.unit < cx.st.units.size
-  clear : cx.st.opaqueTys = []
-  active : u.record = true
-  unit : u.cur = cx.unit
-  owner : u.within = some cx.key
-
 theorem ReplayAt.alternative {cx : Cx} {ps : List _root_.Surface.Pattern}
     {pos : Span} {p : _root_.Surface.Pattern} {level}
     (parent : ReplayAt cx u (.mk (.or ps) pos) t level)
@@ -845,16 +832,6 @@ def RouteIntervals (cx : Cx) (d : Nat) (u z : St) (t : Check.Ty)
     (∀ ps sp, leaf ≠ _root_.Surface.Pattern.mk (.or ps) sp) →
     patBinds k.name (k.fields.map cx.patternField) (fuel+1) leaf = some (.ok binds) →
     LeafIntervals cx j a v t leaf
-
-open Guard.Observed RecordingFrame in
-/-- The remaining recording inputs live at the outer arm. For each
-charged role, account for the surrounding calls and the resolver. -/
-structure ArmIntervals (cx : Cx) (d : Nat) (u z : St) (p : _root_.Surface.Pattern) : Prop where
-  walk : WalksPatternRoles
-  outside : ∀ sp, Charged sp p →
-    Interval cx sp (BodyEntry.recordingStart cx.st) u ∧ Interval cx sp z cx.st
-  active : ∃ f : Slots.Focus, Active f u ∧ ∀ sp, Charged sp p →
-    ∀ i, i < d → ∀ path w, Walks (policy cx sp) f (Check.resolveCtorAt i path w)
 
 open Guard.Observed RecordingFrame in
 /-- The observation interval outside the match is common to every arm.

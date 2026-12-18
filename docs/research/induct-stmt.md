@@ -962,6 +962,13 @@ actual descent, checked input, replay scan, declaration row and
 intervals at the leaf. Both routes use `retainedAtLeaf` to compare
 the scrutinee declaration inside the arm.
 
+`ArmIntervals.tupleChildren` uses the successful tuple length check to
+recover the full order of child visits. For each charged site inside a
+child, `childIntervals` frames the earlier checks in its prefix and the
+later checks in its suffix. It preserves each intermediate checker
+state, including any bindings introduced by earlier children. The
+pattern walk and resolver walks are still explicit outer premises.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
