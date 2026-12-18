@@ -102,7 +102,7 @@ theorem Visit.structLayout
 
 open BodyLimits (Scanned AtTypeScan ScanCx)
 open BodyLimits.Failure (visit)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 open BodyLayout
 
 /-- A record field and the spread share the declaration scan. Preserve

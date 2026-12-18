@@ -8,7 +8,7 @@ open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyHistory (bindRun)
 open BodyLimits (Scanned)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 
 variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}

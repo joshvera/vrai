@@ -112,7 +112,7 @@ example {st b m : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx} {Γ : Typ
       (.mk (.match_ x xs) s) id) :
     ValuePath rs Γ c d m x none (n-1) ∧
       ∃ j k, (n = k+2 ∨ n = k+4) ∧
-        BodyLimits.Scanned j (BodyStmt.scanCx c) (k+1) (.value x) := by
+        BodyLimits.Scanned j (ValueScan.scanCx c) (k+1) (.value x) := by
   obtain ⟨j,k,cost,_,child,passed⟩ := (path.spread plain last).matchScan selected inner
   exact ⟨child,j,k,cost,passed⟩
 
@@ -135,7 +135,7 @@ example {st b u m : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     ValuePath rs (Γ.extend (c.temp "base") τ) c.deeper d u x none (n-1) ∧
       c.deeper.temp "base" ∉ c.deeper.live ∧
       ∃ j q, (n = q+2 ∨ n = q+4) ∧
-        BodyLimits.Scanned j (BodyStmt.scanCx c.deeper) (q+1) (.value x) := by
+        BodyLimits.Scanned j (ValueScan.scanCx c.deeper) (q+1) (.value x) := by
   have sub := path.computed plain field (.checked last layout fits run nonvar)
   obtain ⟨j,q,cost,_,child,passed⟩ := sub.matchScan selected inner
   exact ⟨child,child.baseSpace,j,q,cost,passed⟩
@@ -168,8 +168,8 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     (site : ExplicitSite d depth k c a m fs gs f g x e)
     (target : g.ty = .tuple [.nat,.int]) (plain : c.wantAtRec c.unit e.sp = none) :
     ∃ src j, c.tyAtRec c.unit e.sp = some src ∧
-      BodyLimits.conversion (BodyStmt.scanCx c) e.sp 64 src (.tuple [.nat,.int]) = .ok () ∧
-      k = j+2 ∧ BodyLimits.Scanned depth (BodyStmt.scanCx c) j (.value e) := by
+      BodyLimits.conversion (ValueScan.scanCx c) e.sp 64 src (.tuple [.nat,.int]) = .ok () ∧
+      k = j+2 ∧ BodyLimits.Scanned depth (ValueScan.scanCx c) j (.value e) := by
   rw [← target]
   exact site.nestedScan here selected ty (.record start decl finish) (by rw [target]; rfl) plain
 
@@ -322,7 +322,7 @@ example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c :
     {d depth n fuel i : Nat} {t p args gs s w cs}
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.struct p args gs none) s)))
     (plain : c.wantAtRec c.unit s = none)
     (ty : raw = {ty := t}) (start : RowStart d p args b a)
     (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u))
@@ -361,7 +361,7 @@ example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c :
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.struct p args gs none) s)))
     (smaller : SmallerValues rs Φ Γ c (d+1))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
     (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
@@ -969,7 +969,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
 -- resolution occurrence belongs to the callee, leaving the payload clear.
 example {k : BodyHistory.Slots.FocusAt true} {p : _root_.Surface.Path} {n} {x : SExpr}
     (eq : k.key.span = p.span)
-    (room : k.live → BodyHistory.Slots.ByRole.Room k.key.span
+    (room : BodyHistory.Slots.FocusFor.live k → BodyHistory.Slots.ByRole.Room k.key.span
       (BodyLimits.Occurrence.visit n
         (.expr (.mk (.call (.mk (.path p) p.span) [.mk none x]) p.span))) 1 .resolution) :
     BodyHistory.Slots.Good k x :=
@@ -1751,7 +1751,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs (some e)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
@@ -1768,7 +1768,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.struct p args gs none) s)))
     (smaller : SmallerValues rs Φ Γ c (d+1))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
     (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
@@ -1787,7 +1787,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) :
     ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
   (here.orderedStruct (Φ := Φ) roots plain fits scan smaller).1
@@ -1860,7 +1860,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     (here : Visit rs (d+1) b (.mk (.struct p args gs (some base)) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs (some base)) s)))
     (hit : c.st.monoWant.get? (c.key,c.unit,s.lo,s.hi) = some t) : False := by
   have present : c.wantAtRec c.unit s ≠ none := by rw [Cx.wantAtRec,hit]; simp
@@ -1872,7 +1872,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     (here : Visit rs (d+1) b (.mk (.struct p args gs none) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs none) s))) :
     c.wantAtRec c.unit s = none :=
   here.structPlain roots scan
@@ -1885,7 +1885,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx d) :
     ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
   (here.scannedStruct (Φ := Φ) roots fits scan smaller).1
@@ -1898,7 +1898,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s))) :
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.struct p args gs base) s))) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
   laws.translate roots here fits scan
 
@@ -1979,10 +1979,10 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 -- The first visit of a converted field cannot be mistaken for the
 -- recursive call that is already processing its conversion.
 example {st : Check.St} {rs : BodyLimits.RequestRoots st}
-    {d b e field s w raw mid result after fuel Γ c τ}
-    (here : Visit rs d b (.mk (.field e field) s) w raw mid result after fuel Γ c τ) :
+    {d b tail step ss fuel Γ c} (s : Span)
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c) :
     (c.met != some (c.unit,s.lo,s.hi)) = true := by
-  rw [here.path.unmarked]
+  rw [ValueScan.unmarkedStatements path]
   rfl
 
 -- The scalar conversion of a field uses one translation step and
@@ -2007,7 +2007,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.component e i pos) s)))
     (go : SmallerValues rs Φ Γ c d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.component e i pos) s) = .ok a := by
@@ -2016,12 +2016,12 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 
 -- A converted stored field spends three units before the receiver.
 example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n dst}
-    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+1)
+    (scan : BodyLimits.Scanned (d+1) (ValueScan.scanCx c) (n+1)
       (.value (.mk (.field e f) s)))
     (stored : c.resAtRec c.unit f.span = none)
     (regular : BodyLimits.Failure.immediate c e = false)
     (hit : c.wantAtRec c.unit s = some dst) :
-    ∃ k, n = k+2 ∧ BodyLimits.Scanned d (BodyStmt.scanCx c) k (.value e) := by
+    ∃ k, n = k+2 ∧ BodyLimits.Scanned d (ValueScan.scanCx c) k (.value e) := by
   simpa [BodyLimits.Failure.charge,hit] using fieldBudget scan stored regular
 
 -- No regularity or resolution assumption is needed on the stored
@@ -2030,10 +2030,10 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     {d b e field s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field e field) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs) (hit : c.wantAtRec c.unit s = some dst)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.field e field) s))) :
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.field e field) s))) :
     DerivedRun d b e field raw mid ∨
       ∃ k, n = k+3 ∧ c.resAtRec c.unit field.span = none ∧
-        BodyLimits.Scanned (depth-1) (BodyStmt.scanCx c) k (.value e) := by
+        BodyLimits.Scanned (depth-1) (ValueScan.scanCx c) k (.value e) := by
   rcases here.fieldBranch roots scan with call |
     ⟨_,_,_,_,_,k,_,_,_,_,_,_,empty,cost,child⟩
   · exact .inl call
@@ -2046,7 +2046,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field e f) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field e f) s)))
     (hit : c.wantAtRec c.unit s = some dst) (stored : ¬ DerivedRun d b e f raw mid)
     (child : ∀ {v σ id}, ProjectionBase c d b e v mid (depth-1) (n-2) σ → v.ty = .def_ id →
       ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
@@ -2071,7 +2071,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.field (.mk .selfValue x) f) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.field (.mk .selfValue x) f) s)))
     (hit : c.wantAtRec c.unit s = some .nat) (owner : b.body.selfTy = .def_ id)
     (row : b.types[id]? = some ⟨name,.struct fs⟩) (stored : fs.find? (·.name == f.text) = some fd) :
@@ -2087,7 +2087,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.field (.mk (.path p) x) f) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.field (.mk (.path p) x) f) s)))
     (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p)
     (stored : ¬ DerivedRun d b (.mk (.path p) x) f raw mid) :
@@ -2105,9 +2105,9 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     (here : Visit rs (d+1) b (.mk (.component e 1 pos) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs) (hit : c.wantAtRec c.unit s = some dst)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.component e 1 pos) s))) :
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.component e 1 pos) s))) :
     ∃ cs k, c.tyAtRec c.unit e.sp = some (.tuple cs) ∧ cs[1]? = some raw.ty ∧
-      n = k+3 ∧ BodyLimits.Scanned (depth-1) (BodyStmt.scanCx c) k (.value e) := by
+      n = k+3 ∧ BodyLimits.Scanned (depth-1) (ValueScan.scanCx c) k (.value e) := by
   obtain ⟨v,cs,k,_,ty,item,read,cost,test⟩ := here.componentBranch roots scan
   simp [BodyLimits.Failure.charge,hit] at cost
   exact ⟨cs,k,read.trans (congrArg some ty),item,by omega,test⟩
@@ -2119,7 +2119,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e j pos s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
     (hit : c.wantAtRec c.unit s = some dst)
     (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
       v.ty = .tuple cs → cs[j]? = some raw.ty →
@@ -2135,7 +2135,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.component (.mk (.path p) x) j pos) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.component (.mk (.path p) x) j pos) s)))
     (hit : c.wantAtRec c.unit s = some dst) (seen : LocalPath b p) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk (.path p) x) j pos) s) τ := by
@@ -2197,7 +2197,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field x f) s)))
     (stored : ¬ DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
   have inner := (laws.field roots here fits scan hit go).resolve_left stored
@@ -2211,7 +2211,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.component (.mk .selfValue x) j pos) s)
       w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.component (.mk .selfValue x) j pos) s)))
     (hit : c.wantAtRec c.unit s = some dst) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk .selfValue x) j pos) s) τ := by
@@ -2227,7 +2227,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x j pos s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.component x j pos) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.component x j pos) s)))
     (hit : c.wantAtRec c.unit s = some dst) (direct : DirectOperand b x) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.component x j pos) s) τ := by
   apply here.converted roots trivial hit
@@ -2267,11 +2267,11 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 
 -- A getter uses tr on its receiver, so no trAt charge intervenes.
 example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key}
-    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+1)
+    (scan : BodyLimits.Scanned (d+1) (ValueScan.scanCx c) (n+1)
       (.value (.mk (.field e f) s)))
     (plain : c.wantAtRec c.unit s = none)
     (hit : c.resAtRec c.unit f.span = some (.fn key)) :
-    BodyLimits.Scanned d (BodyStmt.scanCx c) n (.value e) :=
+    BodyLimits.Scanned d (ValueScan.scanCx c) n (.value e) :=
   (fieldCallScan scan plain hit).2.1
 
 -- Each function field consumes one unit even when its receiver
@@ -2319,7 +2319,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b x f s w raw mid result after Γ c τ depth n id key σ}
     (laws : ScanCases rs Φ) (roots : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after (n+2) Γ c τ)
-    (scan : BodyLimits.Scanned (depth+1) (BodyStmt.scanCx c) (n+2)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (n+2)
       (.value (.mk (.field x f) s)))
     (plain : c.wantAtRec c.unit s = none)
     (site : DerivedSite c d b x f raw mid depth (n+1) id key σ)
@@ -2332,7 +2332,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
 -- A destination spends one unit before getter dispatch. Both jobs
 -- must still have room at the common remaining budget.
 example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key dst}
-    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+2)
+    (scan : BodyLimits.Scanned (d+1) (ValueScan.scanCx c) (n+2)
       (.value (.mk (.field e f) s)))
     (hit : c.wantAtRec c.unit s = some dst)
     (keyed : c.resAtRec c.unit f.span = some (.fn key)) :
@@ -2344,7 +2344,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     {d b x f s w raw mid result after fuel Γ c τ depth n dst}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
       (.value (.mk (.field x f) s)))
     (hit : c.wantAtRec c.unit s = some dst)
     (run : DerivedRun d b x f raw mid) :
@@ -2380,11 +2380,84 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
     (roots : BodyLimits.roots st = .ok rs) (laws : ScanCases rs Φ)
     (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field x f) s)))
-    (run : DerivedRun d b x f raw mid) (go : SmallerValues rs Φ Γ c d) :
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (run : DerivedRun d b x f raw mid)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
     ∃ a, trAt (n+2) Φ Γ c τ (.mk (.field x f) s) = .ok a := by
   have inner := laws.markedGetter roots here fits scan hit go run
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
+
+-- At a selected state method, enter supplies a nominal self before
+-- the first statement. Exercise the actual checker and marked translator
+-- without postulating a component visit or a successful receiver check.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {step r b c Γ id} {d k : Nat} {x s : Span}
+    (entry : BodyEntry.Entry rs step r b c)
+    (frame : BodyStmt.Frame b Γ c)
+    (method : r.fn.selfParam.isSome = true)
+    (state : rs.state = .def_ id)
+    (plain : c.wantAtRec c.unit x = none) :
+    (Check.exprBodyAt (d+1) (.mk .selfValue x) none).run b =
+        .ok (({ty := .def_ id} : Check.V),b) ∧
+    ∃ σ a, Front.lay c.st Front.layDepth (.def_ id) = some σ ∧
+      tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+        (.mk .selfValue x) = .ok ⟨σ,a⟩ := by
+  obtain ⟨start,_,_,_,_,has,owner,enter,_⟩ := entry.block
+  have active : b.body.hasSelf = true := by cases enter; exact has.trans method
+  have nominal : b.body.selfTy = .def_ id := by
+    cases enter
+    exact (owner (has.trans method)).trans state
+  obtain ⟨_,σ,read,layout,bound⟩ := frame.scope.receiver active
+  rw [nominal] at layout
+  refine ⟨?_,σ,_,layout,BodyExpr.receiver (cx := {c with met := some (c.unit,s.lo,s.hi)})
+    plain read bound⟩
+  rw [Check.exprBodyAt.eq_def]
+  simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,active,
+    ↓reduceIte,nominal,StateT.run_pure]
+  <;> rfl
+
+-- When a caller has already paid for this field's conversion, an
+-- additional unit of fuel does not require a second conversion.
+open TypedTLA in
+example {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty} {x : SExpr}
+    {s : Span} {f : Ident} {n : Nat}
+    (done : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field x f) s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+      (.mk (.field x f) s) τ :=
+  Enclosing.more trivial done
+
+-- Installing a field marker cannot alter the selected statement scan.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {tail step d b ss fuel Γ c j n x} {s : Span}
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c)
+    (scan : BodyLimits.Scanned j (BodyStmt.scanCx c) n (.value x)) :
+    BodyLimits.Scanned j (ValueScan.scanCx {c with met := some (c.unit,s.lo,s.hi)})
+      n (.value x) := by
+  change BodyLimits.Scanned j (ValueScan.scanCx c) n (.value x)
+  rw [ValueScan.atStatement path]
+  exact scan
+
+-- A caller marker preserves the selected scan's pattern evidence.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {d b x f s w r m v z fuel Γ c τ} {a : BodyLimits.ScanCx}
+    (here : Visit rs d b (.mk (.field x f) s) w r m v z fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (same : a.toCx = ValueScan.scanCx {c with met := some (c.unit,s.lo,s.hi)}) :
+    BodyLayout.PatternFree a z :=
+  (here.saved roots trivial same).patterns
+
+-- A nested field sees the outer getter's marker and the reduced budget.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f g s t w raw mid result after Γ c τ depth k id key σ dst}
+    (here : Visit rs (d+1) b (.mk (.field (.mk (.field x g) t) f) s) w
+      raw mid result after (k+2) Γ c τ)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (site : DerivedSite c d b (.mk (.field x g) t) f raw mid depth k id key σ)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ a, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x g) t) = .ok ⟨σ,a⟩ :=
+  (site.markedReceiverReady here hit (by omega) go).1
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2551,9 +2624,9 @@ example (s : Span) (sc : BodyLimits.ScanCx) (Γ : TypedTLA.TyEnv) (left right ot
 -- for the selected payload, even under a nonempty local environment.
 example (s : Span) (c : Cx) (e body : SExpr) (depth : Nat)
     (plain : c.wantAtRec c.unit s = none) (read : c.checkTy e.sp = .ok (.option .bool))
-    (scan : BodyLimits.Scanned (depth+1) (BodyStmt.scanCx c) 6
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) 6
       (.value (.mk (.match_ e [.mk (.mk .wild s) body s]) s))) :
-    ∃ sc : BodyLimits.ScanCx, sc.toCx = BodyStmt.scanCx c ∧
+    ∃ sc : BodyLimits.ScanCx, sc.toCx = ValueScan.scanCx c ∧
       BodyLimits.Failure.visit depth sc 5 (.value e) = .ok () ∧
       BodyLimits.Failure.expected depth sc 4 body = .ok () := by
   obtain ⟨sc,same,test,arms⟩ := valueMatchScan scan plain read
@@ -2586,7 +2659,7 @@ private def boolWildcard : SExpr :=
   let c : Cx := {st, unit := 0, fn := "run"}
   let .bool := v.ty | throw <| IO.userError "wrong match result type"
   let .ok .bool := c.checkTy ⟨6,10⟩ | throw <| IO.userError "missing Boolean scrutinee"
-  let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with source := Thunk.mk fun _ => some st }
+  let sc : BodyLimits.ScanCx := { ValueScan.scanCx c with source := Thunk.mk fun _ => some st }
   let .ok () := BodyLimits.Failure.visit 32 sc 4 (.value boolWildcard)
     | throw <| IO.userError "scanner rejected Boolean wildcard"
   let .error ⟨.limit .bodyFuel,_,_,⟨18,23⟩,_⟩ := BodyLimits.Failure.visit 32 sc 3 (.value boolWildcard)
@@ -2613,7 +2686,7 @@ private def boolWildcard : SExpr :=
   let .ok (_,st) := (Check.exprAt 64 term none).run start
     | throw <| IO.userError "checker rejected exhaustive Option alternatives"
   let c : Cx := {st, unit := 0, fn := "run", locals := [("opt","arg")]}
-  let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with source := Thunk.mk fun _ => some st }
+  let sc : BodyLimits.ScanCx := { ValueScan.scanCx c with source := Thunk.mk fun _ => some st }
   let .ok () := BodyLimits.Failure.visit 32 sc 6 (.value term)
     | throw <| IO.userError "scan failed on the shared Boolean arm"
   let Γ : TypedTLA.TyEnv := fun name => if name == "arg" then some (.sum .bool .bool) else none
@@ -2676,7 +2749,7 @@ private def boolWildcard : SExpr :=
   let .bool := v.ty | throw <| IO.userError "wrong checked field type"
   let c : Cx := {st, unit := 0, fn := "run", locals := [("point","arg")]}
   let scan := fun (st : Check.St) n =>
-    let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with st, source := Thunk.mk fun _ => some st }
+    let sc : BodyLimits.ScanCx := { ValueScan.scanCx c with st, source := Thunk.mk fun _ => some st }
     BodyLimits.Failure.visit 32 sc n (.value field)
   let .ok () := scan st 4 | throw <| IO.userError "stored field scan failed"
   let clash := { st with resAt := st.resAt.insert (0,6,12) (.fn "unrelated") }
@@ -2714,7 +2787,7 @@ private def boolWildcard : SExpr :=
   let c : Cx := {st, unit := 0, fn := "run", locals := [("point","arg")]}
   let some (.fn "Cell::ready") := c.resAtRec 0 ⟨6,11⟩
     | throw <| IO.userError "missing derived method at the name span"
-  let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with source := Thunk.mk fun _ => some st }
+  let sc : BodyLimits.ScanCx := { ValueScan.scanCx c with source := Thunk.mk fun _ => some st }
   let scan := fun n => BodyLimits.Failure.visit 32 sc n (.value field)
   let .ok () := scan 5 | throw <| IO.userError "derived field scan failed"
   let .error ⟨.limit .bodyFuel,_,_,⟨40,44⟩,_⟩ := scan 4
@@ -2748,7 +2821,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
     (plain : c.wantAtRec c.unit s = none)
     (items : ∀ e ∈ xs, ∃ p q arms r, e = .mk (.match_ (.mk (.path p) q) arms) r ∧
       c.wantAtRec c.unit r = none ∧ c.wantAtRec c.unit q = none ∧ ¬PendingPath c p ∧
@@ -2830,11 +2903,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some base)) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs (some base)) s))) :
     ∃ id name fs ts m val k, τ = Front.tupTy ts ∧ Families.Records.Layout c s id name fs ts ∧
       (Check.exprAt d base (some (.def_ id))).run m = .ok (val,mid) ∧
-      n = k+2 ∧ BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (k+1) base := by
+      n = k+2 ∧ BodyLimits.AtTypeScan (depth-1) (ValueScan.scanCx c) (k+1) base := by
   have run := here.body
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
@@ -2855,7 +2928,7 @@ example {d depth k : Nat} {a m : Check.St} {c : Cx} {fields gs base}
       gs = pre ++ (x,some e)::rest ∧ RowChecks d fields a pre u ∧
       fields.find? (·.name == f.name) = some g ∧
       (Check.exprAt d e (some g.ty)).run u = .ok (val,v) ∧
-      RowChecks d fields v rest m ∧ sc.toCx = BodyStmt.scanCx c ∧
+      RowChecks d fields v rest m ∧ sc.toCx = ValueScan.scanCx c ∧
       BodyLimits.Failure.destination depth sc k g.ty e = .ok () := by
   obtain ⟨_,_,_,_,_,_,pos,pre,decl,check,rest,same,_,passed⟩ :=
     scan.written (f := f) rows found
@@ -2880,7 +2953,7 @@ example {st b a after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+2) b (.mk (.struct p args [] none) s) w raw a result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args [] none) s)))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
     (decl : a.types[id]!.kind = .struct []) :
@@ -2899,7 +2972,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args [] (some e)) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args [] (some e)) s)))
     (fits : n ≤ fuel) (smaller : SmallerValues rs Φ Γ c (d+1)) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
@@ -2929,7 +3002,7 @@ example {d depth k : Nat} {a m : Check.St} {c : Cx} {gs base}
       RowChecks d [⟨name,.range lo hi⟩] a pre u →
       (Check.exprAt d e (some (.range lo hi))).run u = .ok (val,v) →
       RowChecks d [⟨name,.range lo hi⟩] v rest m →
-      BodyLimits.Scanned depth (BodyStmt.scanCx c) j (.value e) →
+      BodyLimits.Scanned depth (ValueScan.scanCx c) j (.value e) →
       BodyExpr.Ready j Φ Γ c e .int) :
     ∃ term, trDest k Φ Γ c (.range lo hi) .int e = .ok term := by
   obtain ⟨_,_,_,_,g,_,j,pos,first,hit,run,last,rfl,passed⟩ :=
@@ -2993,14 +3066,14 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs (some e)) s)))
     (values : BooleanFields c gs)
     (unique : ∀ {a id fs}, RowStart d p args b a → raw.ty = .def_ id →
       a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup)
     (child : ∀ {a m id fs v}, RowStart d p args b a → RowChecks d fs a gs m →
       (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid) →
-      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) e →
+      BodyLimits.AtTypeScan (depth-1) (ValueScan.scanCx c) (n-2+1) e →
       ∃ term, trAt (n-2+1) Φ Γ c τ e = .ok term) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some e)) s) τ := by
   have run := here.body
@@ -3143,7 +3216,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs none) s)))
     (smaller : SmallerValues rs Φ Γ c (d+1))
     (ty : raw.ty = .def_ id) {a : Check.St} {fs}
@@ -3173,7 +3246,7 @@ example {st b a mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args [(y,none),(x,some e)] none) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args [(y,none),(x,some e)] none) s)))
     (smaller : SmallerValues rs Φ Γ c (d+1))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
@@ -3213,7 +3286,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p [] [(x,some e)] none) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p [] [(x,some e)] none) s)))
     (regular : BodyLimits.Failure.immediate c e = false)
     (path : p.segments = [y]) (self : y.text = "Self") (owner : b.body.owner = some (.def_ id))
@@ -3248,7 +3321,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (ty : raw.ty = .def_ id) (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
@@ -3267,7 +3340,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs none) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (hit : c.literalCtor raw.ty (c.resAtRec c.unit p.span) = some (i,fs))
@@ -3286,7 +3359,7 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : SmallerValues rs Φ Γ c (d+1))
     (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
@@ -3296,7 +3369,7 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
       gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
     (child : ∀ {v}, (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
-      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) spread →
+      BodyLimits.AtTypeScan (depth-1) (ValueScan.scanCx c) (n-2+1) spread →
       ∃ term name, trAt (n-2+1) Φ Γ c τ spread = .ok term ∧ term.e = .var name) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
   refine scannedLocalUpdate here selected plain fits scan smaller ty start decl rows finish
@@ -3376,7 +3449,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
     (free : ∀ {id name fs}, raw.ty = .def_ id →
@@ -3397,7 +3470,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.struct p args gs base) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) (written : AllExplicit gs) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ :=
@@ -3480,7 +3553,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {xs : List SExpr} {s : Span}
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
     (plain : c.wantAtRec c.unit s = none) (smaller : SmallerValues rs Φ Γ c d) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
   refine scannedTuple here fits scan plain tuplePrefixScope ?_
@@ -3511,7 +3584,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {xs : List SExpr} {s : Span}
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
     (plain : c.wantAtRec c.unit s = none)
     (items : ∀ e ∈ xs, ∃ x p, e = .mk (.bool x) p ∧ c.wantAtRec c.unit p = none) :
     BodyExpr.Ready n Φ Γ c (.mk (.tuple xs) s) τ := by
@@ -3534,7 +3607,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.tuple xs) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.tuple xs) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.tuple xs) s)))
     (plain : c.wantAtRec c.unit s = none)
     (items : ∀ e ∈ xs, c.wantAtRec c.unit e.sp = none ∧
       ((∃ p q, e = .mk (.path p) q ∧ ¬ PendingPath c p) ∨
@@ -3568,7 +3641,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (here : Visit rs (d+1) b (.mk (.component (.mk (.tuple [.mk (.bool x) p]) q) 0 pos) s)
       w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.component (.mk (.tuple [.mk (.bool x) p]) q) 0 pos) s)))
     (outer : c.wantAtRec c.unit s = none)
     (pair : c.wantAtRec c.unit q = none)
@@ -3603,7 +3676,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
     (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
     ∃ j m, (n = m ∨ n = m+2) ∧
-      BodyLimits.Scanned j (BodyStmt.scanCx c) m (.value boolWildcard) ∧
+      BodyLimits.Scanned j (ValueScan.scanCx c) m (.value boolWildcard) ∧
       ∃ y, tr m Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
   unfold boolWildcard at here ⊢
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
@@ -3639,7 +3712,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {t : Check.Ty} {p : _root_.Surface.Path} {s : Span}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.path p) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.path p) s)))
     (plain : c.wantAtRec c.unit s = none)
     (tag : c.resAtRec c.unit p.span = some (.ctor t i)) :
     BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
@@ -3655,7 +3728,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {p : _root_.Surface.Path} {ts member} {s : Span}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs d b (.mk (.genericPath p ts member) s) w raw mid result after fuel Γ c τ)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n
       (.value (.mk (.genericPath p ts member) s))) :
     1 < n ∧ ∀ key, c.resAtRec c.unit p.span ≠ some (.fn key) := by
   obtain ⟨room,_,_,_,_,val,_,_,_,hit⟩ := here.pathRead selected .generic scan
@@ -3717,7 +3790,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
     (fits : n ≤ fuel)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.field e f) s)))
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.field e f) s)))
     (plain : c.wantAtRec c.unit s = none)
     (empty : c.resAtRec c.unit f.span = none)
     (child : SmallerValues rs Φ Γ c d) :
@@ -3782,7 +3855,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 -- dispatch. One unit cannot suffice for the enclosing expression.
 example (s : Span) (c : Cx) (e : SExpr) (depth : Nat)
     (plain : c.wantAtRec c.unit s = none)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) 1
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) 1
       (.value (.mk (.match_ e []) s))) : False := by
   obtain ⟨_,_,_,fuel,_⟩ := valueMatchStart scan plain
   omega
@@ -3791,7 +3864,7 @@ example (s : Span) (c : Cx) (e : SExpr) (depth : Nat)
 -- Some(None) then needs the ordered queue in the scanner's context.
 example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
     (alg : Alg Φ F) (out : Out Φ F) (Γ : TypedTLA.TyEnv) (c : Cx) (sc : BodyLimits.ScanCx)
-    (same : sc.toCx = BodyStmt.scanCx c) (s : Span) (left right other : SExpr) (depth : Nat) :
+    (same : sc.toCx = ValueScan.scanCx c) (s : Span) (left right other : SExpr) (depth : Nat) :
     let n := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
     let p := Pattern.mk (.positional ⟨[⟨"Some",s⟩],s⟩ [n]) s
     let xs : Arms := [.mk n left s,.mk p right s,.mk (.mk .wild s) other s]
@@ -3902,7 +3975,7 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
 -- The second pattern itself has zero fuel, so its span gets the limit.
 example {Φ : TypedTLA.FnTyEnv} (input : Open Φ .bool)
     (c : Cx) (s first last : Span) (body : SExpr)
-    (sc : BodyLimits.ScanCx) (same : sc.toCx = BodyStmt.scanCx c) :
+    (sc : BodyLimits.ScanCx) (same : sc.toCx = ValueScan.scanCx c) :
     let xs : Arms := [.mk (.mk (.or [.mk (.bool true) first,.mk .wild last]) s) body s]
     QueueLimit c s c .bool input 3 xs last .bodyFuel ∧
       BodyLayout.ArmPlan.Issue sc .bool (BodyLayout.ArmPlan.ordered sc s .bool 3 xs)
@@ -3924,7 +3997,7 @@ example {Φ : TypedTLA.FnTyEnv} (input : Open Φ .bool)
 -- binder. The value translator has entered its temporary scope.
 example {Φ : TypedTLA.FnTyEnv} (input : Open Φ (.sum .bool .bool))
     (c : Cx) (s : Span) (left right : SExpr)
-    (sc : BodyLimits.ScanCx) (same : sc.toCx = BodyStmt.scanCx c) :
+    (sc : BodyLimits.ScanCx) (same : sc.toCx = ValueScan.scanCx c) :
     let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
     let q := Pattern.mk (.path ⟨[⟨"x",s⟩],s⟩) s
     let xs : Arms := [.mk p left s,.mk q right s]
@@ -4220,7 +4293,10 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.pairOrCrossed,
     ``Visit.conversionPair, ``Visit.destination,
     ``Visit.conversionParts,
-    ``ValuePath.unmarked,
+    ``ValuePath.marker,
+    ``ValueScan.unmarkedStatements, ``ValueScan.atStatement,
+    ``Visit.saved,
+    ``Enclosing.more,
     ``natField, ``Visit.converted,
     ``componentBudget, ``fieldBudget,
     ``Visit.fieldBranch,
@@ -4263,6 +4339,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,
+    ``DerivedSite.markedReceiverReady,
     ``ScanCases.pending,
     ``ScanCases.markedGetter,
     ``Visit.following, ``Visit.pathRead,

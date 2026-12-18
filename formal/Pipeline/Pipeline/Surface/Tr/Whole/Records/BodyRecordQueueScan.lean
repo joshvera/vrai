@@ -10,7 +10,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open BodyLayout (ArmPlan PatternIssue PatternFields)
 open BodyLimits (ScanCx)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 
 variable {pathFuel : Nat} {Φ : FnTyEnv} {σ : Ty} {input : Open Φ σ} {sc : ScanCx} {c cx : Cx}
   {t : Check.Ty} {s pos : Span} {k n : Nat} {xs queue rest : Arms} {p : Pattern} {body : SExpr}

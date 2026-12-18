@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
@@ -8,37 +9,20 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyLimits (Scanned)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 
 variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
   {depth d n fuel : Nat} {e : SExpr} {s : Span}
 
-private theorem unmarkedRequest {step r} (req : BodyEntry.Requested rs step r c) :
-    c.met = none := by
-  have bound : c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn → c.met = none := by
-    rintro rfl
-    unfold Cx.bindState
-    split <;> rfl
-  cases step with
-  | false => exact bound req.2
-  | true =>
-    rcases req with ⟨_,_,rfl⟩ | ⟨_,_,ctx⟩
-    · rfl
-    exact bound ctx
-
-private theorem unmarkedStatements {tail step ss}
-    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c) : c.met = none := by
-  induction path with
-  | root entry _ => exact unmarkedRequest entry.requested
-  | suffix _ _ move ih => exact (congrArg Cx.met (BodyStmt.moveCaller move)).trans ih
-
-/-- Ordinary descent has not yet entered the translator's marked
-recursive call. Binding a computed base changes only temporary depth. -/
-theorem ValuePath.unmarked (path : ValuePath rs Γ c d b e w fuel) : c.met = none := by
+/-- A marker inherited by a receiver belongs to a recorded conversion. -/
+theorem ValuePath.marker (path : ValuePath rs Γ c d b e w fuel) :
+    c.met = none ∨ ∃ s : Span, ∃ dst, c.met = some (c.unit,s.lo,s.hi) ∧
+      c.wantAtRec c.unit s = some dst := by
   induction path with
   | predicate site | returned site _ _ | rhs site _ | guard site =>
-    exact unmarkedStatements site.path
+    exact .inl (ValueScan.unmarkedStatements site.path)
+  | markedGetter _ hit _ _ => exact .inr ⟨_,_,rfl,hit⟩
   | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | component _ _ ih | spread _ _ _ ih
   | written _ _ _ ih | computed _ _ _ _ ih | firstField _ _ _ _ _ ih
   | element _ _ _ _ ih => exact ih
@@ -198,6 +182,26 @@ theorem DerivedSite.receiverReady {f k j id key σ}
     (plain : c.wantAtRec c.unit s = none) (fits : k+1 ≤ fuel)
     (go : SmallerValues rs Φ Γ c d) : BodyExpr.Ready k Φ Γ c e σ := by
   obtain ⟨i,p,m,v,u,dep,sub,_⟩ := site.operand here plain fits
+  exact go (by omega) sub (by omega) site.scan.1
+
+/-- Enter the receiver with the caller's conversion marker. The getter
+writes its resolution after this checked child, as in the plain case. -/
+theorem DerivedSite.markedReceiverReady {f k j id key σ dst}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (hit : c.wantAtRec c.unit s = some dst) (fits : k+2 ≤ fuel)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} e σ := by
+  obtain ⟨v,u,_,_,run,ty,_⟩ := site.checked
+  have path : ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} d b e none (fuel-2) := by
+    refine .markedGetter (f := f) (s := s) (w := w) ?_ hit site.resolved
+    rw [Nat.sub_add_cancel (by omega : 2 ≤ fuel)]
+    exact here.path
+  obtain ⟨i,p,m,ρ,dep,sub⟩ := here.operand (mark := some (c.unit,s.lo,s.hi)) path run
+    (by rw [ty]; exact site.base) site.scan.1
+  have layout := site.layout
+  rw [here.finalState,← ty,sub.layout] at layout
+  cases layout
   exact go (by omega) sub (by omega) site.scan.1
 
 theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
@@ -531,6 +535,34 @@ theorem Visit.directTuple {x j pos v σ k cs}
   | self => exact here.tupleSelf selected base ty item
   | path seen => exact here.tupleLocal selected base ty item seen
 
+/-- An enclosing form has no literal shortcut in trAt. Recover its
+translation when a caller has already paid this span's conversion. -/
+theorem Enclosing.more {k} (kind : Enclosing k)
+    (inner : ∃ a, tr n Φ Γ c (.mk k s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk k s) τ := by
+  obtain ⟨a,run⟩ := (BodyExpr.readyOfValue (by
+    rintro ⟨_,eq⟩
+    change k = .set _ at eq
+    subst k
+    contradiction) inner).2
+  have lifted := Fuel.atType (k' := n+2) (by omega) run
+  refine ⟨?_,a,lifted⟩
+  simp only [trAt.eq_def] at lifted
+  split at lifted
+  · rename_i eq; cases eq; contradiction
+  · rename_i eq; cases eq; contradiction
+  · rename_i eq; cases eq; contradiction
+  cases value : tr (n+1) Φ Γ c (.mk k s) with
+  | error err => rw [value] at lifted; contradiction
+  | ok t =>
+    obtain ⟨ty,term⟩ := t
+    simp only [value,Bind.bind,Except.bind,STm.at,Tm.at?] at lifted
+    split at lifted
+    · rename_i same
+      subst ty
+      exact ⟨term,rfl⟩
+    contradiction
+
 /-- Reassemble the translator's conversion wrapper from its marked
 recursive call. Scalar Nat and nested conversions share the same
 destination proof and consume a single translation step. -/
@@ -540,13 +572,16 @@ theorem Visit.converted {k dst}
     (hit : c.wantAtRec c.unit s = some dst)
     (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k s) = .ok ⟨τ,a⟩) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk k s) τ := by
+  by_cases same : c.met = some (c.unit,s.lo,s.hi)
+  · rw [← same] at inner
+    exact kind.more inner
   apply BodyExpr.readyOfValue
   · rintro ⟨es,eq⟩
     change k = .set es at eq
     subst k
     contradiction
   obtain ⟨src,stored,_,layout,parts⟩ := here.conversionParts selected kind hit
-  exact parts.convert stored hit layout (by rw [here.path.unmarked]; rfl) inner
+  exact parts.convert stored hit layout (by simpa using same) inner
 
 /-- A stored self projection needs no recursive translation
 hypothesis, even if the projected field has a destination. -/
@@ -637,8 +672,9 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     c.wantAtRec c.unit s = some dst → 1 < n →
     DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
     c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
-    SmallerValues rs Φ Γ c d →
-    PendingCall Φ Γ {c with met := some (c.unit,s.lo,s.hi)} b (n-1) e key σ τ
+    ∀ base : Tm Φ Γ σ, tr (n-1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} e = .ok ⟨σ,base⟩ →
+      ∃ a, inlineFn (n-1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
+        key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
   marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
@@ -717,14 +753,14 @@ theorem ScanCases.field {x f dst} (laws : ScanCases rs Φ)
   exact (base.ready (fun t => by rw [ty]; intro h; contradiction)
     (laws.receiver here fits scan hit direct base ty free go)).2
 
-/-- A marked getter leaves only computed receiver translation and
-inlining in the context carrying this field's conversion marker. -/
+/-- Only inlining remains after translating the marked receiver. -/
 theorem ScanCases.markedGetter {x f dst} (laws : ScanCases rs Φ)
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
     (fits : n+1 ≤ fuel)
     (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.field x f) s)))
-    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d)
     (run : DerivedRun d b x f raw mid) :
     ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x f) s) =
       .ok ⟨τ,a⟩ := by
@@ -732,7 +768,8 @@ theorem ScanCases.markedGetter {x f dst} (laws : ScanCases rs Φ)
   simp [BodyLimits.Failure.charge,hit] at paid
   obtain ⟨room,id,key,σ,site⟩ := paid
   have call := site.finish (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected here
-    (fun free _ sig => laws.convertedCall here fits scan hit room site free sig go)
+    (fun free _ sig => ⟨fun _ => (site.markedReceiverReady here hit (by omega) go).1,
+      laws.convertedCall here fits scan hit room site free sig⟩)
   have projected := site.project here (.inr rfl) call
   rw [Nat.sub_add_cancel (by omega : 1 ≤ n)] at projected
   exact projected

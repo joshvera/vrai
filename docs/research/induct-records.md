@@ -2899,6 +2899,38 @@ receiver conversion absence and direct operand proof. The remaining
 marker and inlining on the translated term. The control consumes the
 marked result through the enclosing conversion.
 
+## Checkpoint 271
+
+The tuple-self control is conditional on a tuple component visit.
+A separate control starts at a requested state method with a nominal
+state. From the committed entry and frame it derives the checker
+result for self and the translated variable under a field marker.
+It assumes neither a component visit nor a receiver translation.
+
+## Checkpoint 272
+
+`Visit.converted` no longer assumes a fresh marker. When it already
+matches this span, `Enclosing.more` uses `Fuel.atType` and excludes
+the expected-type literal shortcuts to recover the result at the
+larger budget. Otherwise the ordinary conversion proof applies.
+This prepares for nested receivers under an outer marker.
+
+## Checkpoint 273
+
+`ValueScan.atStatement` proves that clearing the translator's
+conversion marker gives precisely the statement's selected scan
+context. The control changes the receiver's translation marker
+while retaining the original scan. This uses the committed request
+and each actual statement transition.
+
+## Checkpoint 274
+
+Use the statement scan throughout the records induction, including when a caller conversion has marked the translation context. Visit.saved carries the ordinary pattern table vacancy from the selected committed run into the scan. The control asks for that vacancy at a field visit under a caller marker.
+
+## Checkpoint 275
+
+A getter with a recorded destination descends with the caller's marker and two fewer units. ValuePath.marker tracks the recorded destination through further children. DerivedSite.markedReceiverReady supplies the computed receiver by induction, including a nested field in the control. ScanCases.convertedCall now asks only for inlining on the receiver term returned by tr.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
