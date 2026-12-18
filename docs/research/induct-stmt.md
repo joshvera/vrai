@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 628 named
+The `experimental-whole-batch` recipe builds it and checks all 632 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -85,7 +85,6 @@ The positive filter result survives from either registration branch
 to the final environment. A direct occurrence would need a negative
 result at the same impl, since a second owner would duplicate the
 resolution. The gate contrasts concrete, generic and built-in impls.
-The remaining proof must establish this classification during setup.
 
 [`Registry.Sources.visits`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRegistry.lean)
 transports a method property through the direct pass and both drains,
@@ -101,6 +100,15 @@ supply the actual registered impl. Visits and model lowering now
 preserve the same property. The gate looks up the second method
 of a pair and checks that a second lookup leaves exactly the two
 original visits in declaration order.
+
+[`Sites.sources`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRegistration.lean)
+derives the initial registry from the recorded declaration pass.
+Type and constant setup preserve the empty registry. Both registration
+branches use the actual source item and positive test, and the later
+passes preserve this evidence. Thus `Sites.neighbors` requires no
+separate registry, stamping or lowering assumptions. The gate checks
+that an alias registered through the type-name table is absent from
+ordinary headers and queued only on demand.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

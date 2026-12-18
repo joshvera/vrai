@@ -1191,6 +1191,21 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
   unless a.unit == 0 && b.unit == 0 && first != second && a.key == first && b.key == second &&
       a.item.name.text == "bind" && b.item.name.text == "again" && finished.pending.isEmpty do
     throw (IO.userError "stamping changed the order or origin of queued methods")
+  let aliasImpl := {inst with ty := ⟨"Flag",⟨615,619⟩⟩}
+  let aliasFile : File := ⟨[.type ⟨aliasImpl.ty,[],.alias ret,⟨610,626⟩⟩,.impl aliasImpl]⟩
+  let start := {base with units := #[{ (default : Check.SrcUnit) with file := aliasFile }]}
+  let .ok ((),typed) := Check.declareTypes.run start
+    | throw (IO.userError "alias setup did not populate the name table")
+  let .ok ((),constants) := (Check.declareConsts false).run typed
+    | throw (IO.userError "constant setup failed for the alias impl")
+  let .ok ([],_) := Check.fnItems.run constants
+    | throw (IO.userError "alias method was scheduled as a concrete header")
+  let .ok ((),aliases) := Check.declareCallables.run constants
+    | throw (IO.userError "alias registration failed")
+  let [(0,registeredAlias)] := aliases.builtinImpls
+    | throw (IO.userError "alias registration lost its source unit")
+  unless registeredAlias.ty.text == "Flag" && aliases.genericImpls.isEmpty && aliases.pending.isEmpty do
+    throw (IO.userError "registration stamped an alias too early or used the wrong table")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1773,6 +1788,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Registry.Sources.addGeneric, ``Registry.Sources.push, ``Registry.Sources.drain, ``Registry.Sources.visits,
     ``Sites.queuedSource, ``Sites.neighbors,
     ``Log.advance_stampImplAt, ``Log.advance_ensureMonoAt, ``Log.advance_pureMethodAt, ``Log.frame,
+    ``Registry.types, ``Registry.consts, ``Sites.declared, ``Sites.sources,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

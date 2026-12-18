@@ -208,7 +208,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked user and builtin methods on Int' "$log"
     grep -Fxq 'Checked ordinary and static Rational dispatch' "$log"
     grep -Fxq 'Checked alias, struct, variant and Result cache retention' "$log"
-    grep -Fxq 'Verified 628 statement axiom reports' "$log"
+    grep -Fxq 'Verified 632 statement axiom reports' "$log"
     grep -Fxq 'Checked tuple coercions, literal narrowing and instance type conflicts' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
     grep -Fxq 'Verified 30 checked body soundness axiom reports' "$log"
