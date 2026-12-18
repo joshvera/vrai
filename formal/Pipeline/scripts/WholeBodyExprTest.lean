@@ -120,6 +120,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``requestedCaller, ``ArmContext.caller, ``NameVisit.caller,
     ``VisitFacts.statement, ``VisitFacts.atStatement, ``NameVisit.progress,
     ``GlobalCtors.later, ``GlobalCtors.entry, ``RootSite.facts, ``VisitFacts.body,
+    ``VisitPath.owner, ``VisitPath.bodyRecording,
     ``VisitPath.innerRecording, ``VisitFacts.entry, ``VisitFacts.recording, ``VisitFacts.advance,
     ``VisitPath.facts, ``GlobalCtors.retains, ``Descent.storedTerm,
     ``VisitPath.checkedModel, ``ctorSource, ``CtorSource.bound, ``CtorSource.declared, ``BraceCtor.exclude,

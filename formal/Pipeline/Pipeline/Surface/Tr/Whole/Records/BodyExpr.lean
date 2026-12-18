@@ -435,8 +435,9 @@ check to its own endpoint, including a sibling checked without expectedV. -/
 theorem VisitPath.innerRecording (path : ValuePath rs cx (i+2) before e want n)
     (selected : BodyLimits.roots st = .ok rs)
     (inner : (Check.exprInnerAt (i+1) e want).run before = .ok (v,after)) :
-    after.record = true ∧ after.cur = cx.unit :=
-  ((path.facts selected).advance (((BodyHistory.Pass.step _).exprInnerAt _ _).progress inner)).recording
+    (after.record = true ∧ after.cur = cx.unit) ∧ after.within = some cx.key :=
+  ⟨((path.facts selected).advance (((BodyHistory.Pass.step _).exprInnerAt _ _).progress inner)).recording,
+    (innerPreserves inner).2.2.1.trans path.owner⟩
 
 theorem TypeHistory.unhinted (history : TypeHistory rs cx)
     (selected : BodyLimits.roots st = .ok rs) (budget : PathBudget rs cx)
@@ -645,6 +646,15 @@ theorem VisitFacts.body {b z : St} {x w unit}
     VisitFacts z st unit :=
   start.advance (((BodyHistory.Pass.step d).exprBodyAt _ _).progress run)
 
+/-- A terminal resolution write uses the visiting callable's key even
+when a subcheck temporarily changes declaration scope. -/
+theorem VisitPath.bodyRecording (path : ValuePath rs cx (d+2) before e want n)
+    (selected : BodyLimits.roots st = .ok rs)
+    (run : (Check.exprBodyAt d e want).run before = .ok (v,after)) :
+    (after.record = true ∧ after.cur = cx.unit) ∧ after.within = some cx.key :=
+  ⟨((path.facts selected).body run).recording,
+    (((Lexical.step d).exprBodyAt _ _).run run).2.trans path.owner⟩
+
 /-- Only owners absent from both registries need a separate argument. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {p kind sp d b w n raw z cs i}, PathForm p kind →
@@ -669,7 +679,7 @@ theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
     ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
   have enough := (budget path).2.2.1 p form
   have global := (path.facts selected).body run
-  have resolved := (writes form path run).read global.recording write
+  have resolved := (writes form path run).read (path.bodyRecording selected run) write
   have atExit := variantAfter decl write
   rw [← state] at global
   have row := global.toGlobalCtors.retains (ctors form path run resolved atExit)
@@ -1699,7 +1709,7 @@ theorem Descent.storedTerm {x : SExpr} {f : Ident}
   cases finish with
   | derived miss lookup write =>
     simp only [miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte] at record
-    have resolved := record.read ((path.facts go.selected).body run).recording write
+    have resolved := record.read (path.bodyRecording go.selected run) write
     rw [stored] at resolved
     contradiction
   | stored hit result _ =>

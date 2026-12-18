@@ -35,7 +35,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have go := atScope c Γ
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have histories : ∀ scope, TypeHistory rs scope := by
-    sorry -- [typeHistory] instance owner, conflict persistence and slot stability through narrowing and substitution
+    sorry -- [typeHistory] conflict persistence and slot stability through narrowing and substitution
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
@@ -90,7 +90,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       obtain ⟨m,rfl⟩ : ∃ m, n = m+1 := ⟨n-1,by omega⟩
       cases pathRun checked with
       | local_ single visible write =>
-        have recorded := ((reached.path.facts reached.selected).body checked).recording
+        have recorded := reached.path.bodyRecording reached.selected checked
         exact lexicalRead reached.toFrame plain (resolved.read recorded write) visible
       | const home name declared write look =>
         sorry -- [constReplay] constTy preserves the write, value unit, bound owner and substitution-indexed const cache

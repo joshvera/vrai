@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 57
+# F0019 expression induction, #440 checkpoint 58
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,20 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 58 derives `VisitPath.owner` alongside the exclusion of
+model constants. The committed entry or reached statement frame
+identifies the active callable. The lexical proofs preserve that key
+through checker visits, including lets, reordered operands and match
+arms. On the translator side, bindings and temporary scopes preserve
+the caller key.
+
+`VisitPath.innerRecording` and `VisitPath.bodyRecording` supply the
+recording flag, unit and key at intrinsic type writes and terminal
+resolution writes. This removes the active-key premise from both
+`TypeAt` and `ResolutionAt`. The 22 named obligations still include
+conflict and slot stability, fresh unlisted owners and identifying the
+callee of a call.
+
 Checkpoint 57 proves the checker unit agrees with the translator
 unit at each selected visit. Direct roots use `requestedCaller` and
 the committed entry. Statement roots use their reached frame. Checker
@@ -252,7 +266,7 @@ proof and caller identity use it.
 
 `TypeAt` and `ResolutionAt` now take unit agreement from the visit.
 There are 22 named obligations. For instance writes, linking the
-checker's active callable to the translator key is still open.
+checker's active callable to the translator key was still open.
 
 Checkpoint 56 uses `VisitPath.facts` to carry the recording flags
 alongside the constructor tables. The committed entry gives the

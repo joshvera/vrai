@@ -60,26 +60,27 @@ Track the active table, the persistence of conflicts and the possible
 in-place narrowing to Nat. The intrinsic result is not a premise. -/
 def TypeAt (c : Cx) (sp : Span) (s : St) : Prop :=
   ((s.inMono || s.synthetic) = true →
-    s.within = some c.key ∧ (s.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true →
-      c.st.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true)) ∧
+    s.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true →
+      c.st.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true) ∧
   ∀ t, (if s.inMono || s.synthetic then s.monoTy.get? (c.key,c.unit,sp.lo,sp.hi)
           else s.tyAt.get? (c.unit,sp.lo,sp.hi)) = some t →
     c.tyAtRec c.unit sp = some t ∨
     (Check.narrowsToNat t .nat = true ∧ c.tyAtRec c.unit sp = some .nat)
 
-theorem TypeAt.read (history : TypeAt c sp z) (recording : z.record = true ∧ z.cur = c.unit)
+theorem TypeAt.read (history : TypeAt c sp z)
+    (recording : (z.record = true ∧ z.cur = c.unit) ∧ z.within = some c.key)
     (site : BodyLimits.site c sp = .ok ())
     (slot : SlotWritten z sp ty) :
     c.tyAtRec c.unit sp = some ty ∨
       (Check.narrowsToNat ty .nat = true ∧ c.tyAtRec c.unit sp = some .nat) := by
-  obtain ⟨recording,unit⟩ := recording
+  obtain ⟨⟨recording,unit⟩,owner⟩ := recording
   obtain ⟨special,final⟩ := history
   apply final
   specialize slot recording
   rw [unit] at slot
   split at slot
   · rename_i mode
-    obtain ⟨owner,persists⟩ := special mode
+    have persists := special mode
     rw [ite_eq_left mode]
     apply slot c.key owner
     cases clash : z.monoClash.contains (c.key,c.unit,sp.lo,sp.hi)
@@ -90,7 +91,8 @@ theorem TypeAt.read (history : TypeAt c sp z) (recording : z.record = true ∧ z
   · rename_i mode
     rwa [ite_eq_right mode]
 
-theorem TypeAt.layout {st : St} (history : TypeAt c sp z) (recording : z.record = true ∧ z.cur = c.unit)
+theorem TypeAt.layout {st : St} (history : TypeAt c sp z)
+    (recording : (z.record = true ∧ z.cur = c.unit) ∧ z.within = some c.key)
     (site : BodyLimits.site c sp = .ok ()) (slot : SlotWritten z sp ty) :
     ∃ t, c.tyAtRec c.unit sp = some t ∧
       Front.lay st Front.layDepth t = Front.lay st Front.layDepth ty := by
@@ -99,7 +101,8 @@ theorem TypeAt.layout {st : St} (history : TypeAt c sp z) (recording : z.record 
   refine ⟨_,read,?_⟩
   cases ty <;> first | contradiction | rfl
 
-theorem TypeAt.exactType (history : TypeAt c sp z) (recording : z.record = true ∧ z.cur = c.unit)
+theorem TypeAt.exactType (history : TypeAt c sp z)
+    (recording : (z.record = true ∧ z.cur = c.unit) ∧ z.within = some c.key)
     (site : BodyLimits.site c sp = .ok ()) (slot : SlotWritten z sp ty)
     (keep : Check.narrowsToNat ty .nat ≠ true) :
     c.tyAtRec c.unit sp = some ty := by
