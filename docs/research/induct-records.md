@@ -1576,6 +1576,24 @@ nested allocation control shows that writing back to an outer row
 preserves the inner row's evidence. Lifting this property through
 the complete recorded run remains open.
 
+## Checkpoint 96
+
+The publication proof reuses `Across` and its sequence, loop and
+state rules from the ordinary pass. The induction takes the mutual
+blocks from Lean, covering all 45 checker functions in the expression
+block and all three temporal functions. The only writes of nonempty
+structs consume the actual field check before the write. Cache reads
+and variant writes introduce no field lists.
+
+## Checkpoint 97
+
+`checkedPublications` applies this invariant to `History.run` from
+the empty recording state. Installing effects preserves the table.
+Every final struct slot now supplies `FieldPublication` even when
+the first use in a particular visit hits a previously allocated
+specialization. The control derives the head field's absence from
+the tail without a name registration or an allocation premise.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

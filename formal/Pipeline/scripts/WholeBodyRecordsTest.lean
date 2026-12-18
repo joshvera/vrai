@@ -270,6 +270,15 @@ example {b z : Check.St} {id d : Nat} {key args sp item unit fs}
   obtain ⟨a,k,u,_,miss,source,checked,tables⟩ := prior lowered hit
   exact .generic miss source checked tables
 
+-- A cached struct needs no name-table registration or earlier
+-- publication witness, even if the final row is a specialization.
+example {g model st id name f fs}
+    (history : BodyHistory.History g model st)
+    (slot : st.types[id]? = some ⟨name,.struct (f :: fs)⟩) :
+    FieldPublication id (f :: fs) ∧ f.name ∉ fs.map (·.name) := by
+  have source := checkedPublications history slot
+  exact ⟨source,(List.nodup_cons.mp source.names).1⟩
+
 -- The final ordinary table cannot contain two fields with the same
 -- name, even when the two types differ and more fields follow.
 example {g model st key id name label t u fs}
@@ -1992,6 +2001,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.expectedOrigin, ``cachedGenericState,
     ``Visit.genericUpdateInputs,
     ``FieldPublication.names, ``PublishedRows.distinct, ``PublishedRows.push, ``PublishedRows.write, ``PublishedRows.generic,
+    ``sequenceRows, ``loopRows, ``unitRows, ``sameRows, ``branchRows, ``readRows, ``pureRows, ``failRows, ``mapRows, ``checkedPublications,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

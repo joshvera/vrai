@@ -12,16 +12,17 @@ open BodyHistory.Pass (Tables Safe inUnitEffect)
 variable {b z : St} {α β : Type} {f : M α} {k : α → M β}
   {P : Array Check.TypeDef → Std.HashMap String Check.TypeName → Prop}
 
-private def Across (P : Array Check.TypeDef → Std.HashMap String Check.TypeName → Prop) (f : M α) : Prop :=
+/-- Transport a table property through a successful checker action. -/
+def Across (P : Array Check.TypeDef → Std.HashMap String Check.TypeName → Prop) (f : M α) : Prop :=
   ∀ ⦃b z : St⦄ ⦃a⦄, P b.types b.names → f.run b = .ok (a,z) → P z.types z.names
 
-private theorem sequenceRows (first : Across P f) (rest : ∀ x, Across P (k x)) :
+theorem sequenceRows (first : Across P f) (rest : ∀ x, Across P (k x)) :
     Across P (f >>= k) := by
   intro b z a pre run
   obtain ⟨x,_,one,more⟩ := bindRun run
   exact rest x (first pre one) more
 
-private theorem loopRows {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
+theorem loopRows {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
     (one : ∀ x y, Across P (step x y)) : Across P (forIn xs init step) := by
   intro b z a pre run
   induction xs generalizing b init with
@@ -34,25 +35,25 @@ private theorem loopRows {xs : List α} {init : β} {step : α → β → M (For
     | done => cases rest; exact next
     | yield => exact ih next rest
 
-private theorem unitRows {i} (inside : Across P f) : Across P (Check.inUnit i f) := by
+theorem unitRows {i} (inside : Across P f) : Across P (Check.inUnit i f) := by
   intro b z a pre run
   obtain ⟨m,ok,rfl⟩ := inUnitEffect run
   exact inside (z := m) (b := {b with cur := i}) pre ok
 
-private theorem sameRows {g : St → St}
+theorem sameRows {g : St → St}
     (same : ∀ s : St, P s.types s.names → P (g s).types (g s).names) :
     Across P (modify g : M Unit) := by
   intro b z a pre run
   cases run
   exact same b pre
 
-private theorem branchRows {p : Prop} [Decidable p] {g : M α}
+theorem branchRows {p : Prop} [Decidable p] {g : M α}
     (left : Across P f) (right : Across P g) : Across P (if p then f else g) := by
   split <;> assumption
 
-private theorem readRows : Across P (get : M St) := by intro _ _ _ h e; cases e; exact h
-private theorem pureRows {a : α} : Across P (pure a) := by intro _ _ _ h e; cases e; exact h
-private theorem failRows {e : Check.Diag} : Across P (throw e : M α) := by
+theorem readRows : Across P (get : M St) := by intro _ _ _ h e; cases e; exact h
+theorem pureRows {a : α} : Across P (pure a) := by intro _ _ _ h e; cases e; exact h
+theorem failRows {e : Check.Diag} : Across P (throw e : M α) := by
   intro _ _ _ _ run; contradiction
 
 /-- Every struct in the reserved table has a duplicate-free field list. -/
@@ -124,7 +125,7 @@ private theorem postStruct {id decls} {rest : M α}
     setRow (by intro gs eq; cases eq; exact (fieldNames checked).1)
   exact tail (h (safeRows (Safe.fields _) pre checked) posted) last
 
-private theorem mapRows {xs : List α} {f : α → M β}
+theorem mapRows {xs : List α} {f : α → M β}
     (each : ∀ x, Across P (f x)) : Across P (xs.mapM f) := by
   induction xs with
   | nil => intro _ _ _ h e; cases e; exact h

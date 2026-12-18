@@ -71,4 +71,377 @@ theorem PublishedRows.generic {unit sub d decls}
   cases eq
   exact .specialized checked posted
 
+/-- A single property of the type table, independent of the active
+unit, the lexical environment and the order of cache lookups. -/
+abbrev KeepsRows (f : M α) := Across (fun rows _ => PublishedRows rows) f
+
+namespace Publication
+
+private theorem read {k : St → M α} (more : ∀ s : St, PublishedRows s.types → KeepsRows (k s)) :
+    KeepsRows (get >>= k) := by
+  intro b z a pre run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  exact more b pre pre run
+
+private theorem restore {s : St} (ok : PublishedRows s.types) :
+    KeepsRows (set s : M Unit) := by
+  intro b z a pre run
+  cases run
+  exact ok
+
+private theorem attempt {g : Check.Diag → M α} (x : KeepsRows f) (y : ∀ d, KeepsRows (g d)) :
+    KeepsRows (tryCatch f g) := by
+  intro s t a pre ok
+  change tryCatch (f.run s) (fun d => (g d).run s) = _ at ok
+  cases eq : f.run s with
+  | error d => rw [eq] at ok; exact y d pre ok
+  | ok p => cases p; rw [eq] at ok; cases ok; exact x pre eq
+
+private theorem dependent {c : Prop} [Decidable c] {f : c → M α} {g : ¬c → M α}
+    (x : ∀ h, KeepsRows (f h)) (y : ∀ h, KeepsRows (g h)) :
+    KeepsRows (if h : c then f h else g h) := by split <;> solve_by_elim
+
+private theorem rangeLoop {xs : Std.Legacy.Range} {init : β} {step : Nat → β → M (ForInStep β)}
+    (h : ∀ a b, KeepsRows (step a b)) : KeepsRows (forIn xs init step) := by
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  exact loopRows h
+
+private theorem arrayLoop {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
+    (h : ∀ a b, KeepsRows (step a b)) : KeepsRows (forIn xs init step) := by
+  rw [← Array.forIn_toList]
+  exact loopRows h
+
+private theorem members {xs : List α} {step : α → M β}
+    (h : ∀ a ∈ xs, KeepsRows (step a)) : KeepsRows (xs.mapM step) := by
+  induction xs with
+  | nil => exact pureRows
+  | cons a xs ih =>
+    rw [List.mapM_cons]
+    obtain ⟨ha,hs⟩ := List.forall_mem_cons.mp h
+    exact sequenceRows ha fun _ => sequenceRows (ih hs) fun _ => pureRows
+
+private theorem arrayMap {xs : Array α} {step : α → M β}
+    (h : ∀ a, KeepsRows (step a)) : KeepsRows (xs.mapM step) := by
+  rw [Array.mapM_eq_mapM_toList,← bind_pure_comp]
+  exact sequenceRows (mapRows h) fun _ => pureRows
+
+private theorem optMap {x : Option α} {step : α → M β}
+    (h : ∀ a, KeepsRows (step a)) : KeepsRows (x.mapM step) := by
+  cases x with
+  | none => exact pureRows
+  | some a => exact sequenceRows (h a) fun _ => pureRows
+
+private theorem allM {xs : List α} {step : α → M Bool}
+    (h : ∀ a, KeepsRows (step a)) : KeepsRows (xs.allM step) := by
+  induction xs with
+  | nil => exact pureRows
+  | cons a xs ih =>
+    rw [List.allM_cons]
+    exact sequenceRows (h a) fun _ => branchRows ih pureRows
+
+private theorem findM {xs : List α} {step : α → M Bool}
+    (h : ∀ a, KeepsRows (step a)) : KeepsRows (xs.findM? step) := by
+  induction xs with
+  | nil => exact pureRows
+  | cons a xs ih =>
+    rw [List.findM?]
+    apply sequenceRows (h a)
+    intro c; cases c
+    · exact ih
+    · exact pureRows
+
+private theorem inDecl {unit sub} (inside : KeepsRows f) :
+    KeepsRows (Check.inDeclaration unit sub f) := by
+  intro b z a pre run
+  obtain ⟨_,_,u,v,checked,_,_,before,after⟩ := declarationRun run
+  change PublishedRows z.types
+  rw [← after]
+  exact inside (b := u) (z := v) (by change PublishedRows u.types; rwa [before]) checked
+
+private theorem postOrdinary {decls} {rest : M α}
+    (inside : KeepsRows (Check.fields decls)) (tail : KeepsRows rest) :
+    KeepsRows (do
+      Check.setKind id (.struct (← Check.fields decls))
+      rest) := by
+  intro b z a pre run
+  obtain ⟨fields,m,checked,next⟩ := bindRun run
+  obtain ⟨⟨⟩,t,posted,last⟩ := bindRun next
+  refine tail ((inside pre checked).write posted ?_) last
+  intro fs eq
+  cases eq
+  exact .ordinary checked posted
+
+private theorem postGeneric {unit sub d decls} {rest : M α}
+    (inside : KeepsRows (declaredAt d decls)) (tail : KeepsRows rest) :
+    KeepsRows (do
+      let fields ← Check.inDeclaration unit sub (declaredAt d decls)
+      Check.setKind id (.struct fields)
+      rest) := by
+  intro b z a pre run
+  obtain ⟨fields,m,checked,next⟩ := bindRun run
+  obtain ⟨⟨⟩,t,posted,last⟩ := bindRun next
+  exact tail (PublishedRows.generic checked (inDecl inside pre checked) posted) last
+
+private theorem postVariant {cs} :
+    KeepsRows (Check.setKind id (.variant cs)) := by
+  rintro b z ⟨⟩ pre run
+  exact PublishedRows.write pre run (by intro _ h; contradiction)
+
+private theorem discardResult (h : KeepsRows f) : KeepsRows (Functor.discard f) := by
+  change KeepsRows ((fun _ => PUnit.unit) <$> f)
+  rw [← bind_pure_comp]
+  exact sequenceRows h fun _ => pureRows
+
+private theorem bound {s : St} {payload name}
+    (ok : PublishedRows s.types) : KeepsRows (do
+      let (key,after) ← liftM <| Check.recordBound s payload name
+      set after
+      return key : M String) := by
+  intro b z a pre run
+  obtain ⟨⟨_,_⟩,_,hit,next⟩ := bindRun run
+  cases next
+  cases eq : Check.recordBound s payload name with
+  | error _ => rw [eq] at hit; contradiction
+  | ok p =>
+    rw [eq] at hit
+    cases hit
+    unfold Check.recordBound at eq
+    dsimp only at eq
+    split at eq
+    · contradiction
+    split at eq
+    · split at eq <;> first | contradiction | (cases eq; exact ok)
+    · cases eq; exact ok
+
+open Lean Meta Elab Tactic
+
+-- Project the induction hypothesis only for the recursive call at
+-- hand. No local copy of every conjunct is needed at each branch.
+private def lookupCall (type proof e : Lean.Expr) : MetaM (Option Lean.Expr) := do
+  let mut t := type
+  let mut h := proof
+  while t.isAppOf ``And do
+    let claim := t.appFn!.appArg!.getForallBody
+    if claim.isAppOf ``KeepsRows && claim.appArg!.getAppFn == e.getAppFn then
+      let p := mkAppN (.proj ``And 0 h) (e.getAppArgs.extract 1)
+      return some p
+    t := t.appArg!
+    h := .proj ``And 1 h
+  return none
+
+-- Traverse successful actions. The only special cases are the writes
+-- of a checked field list, reservations, and restoring a saved state.
+private partial def publish (g : MVarId) : TacticM Unit := g.withContext do
+  let t := (← instantiateMVars (← g.getType)).consumeMData
+  if t.isForall then return ← publish (← g.intro1).2
+  unless t.isAppOf ``Across || t.isAppOf ``KeepsRows do return ← g.assumption
+  let mut e := t.appArg!
+  repeat
+    e := e.consumeMData.headBeta
+    if e.isApp then
+      let f := e.getAppFn
+      if f.isLet then
+        e := mkAppN (f.letBody!.instantiate1 f.letValue!) e.getAppArgs
+        continue
+      if f.isLambda then continue
+    unless e.isLet do break
+    -- A do-block can jump to the same tail from many branches.
+    -- Check the tail once, then use its local proof at every jump.
+    if e.letName!.eraseMacroScopes == `__do_jp && e.letType!.isForall &&
+        e.letType!.getForallBody.isAppOf ``M then
+      let claim (cont : Lean.Expr) : MetaM Lean.Expr := forallTelescope e.letType! fun xs _ => do
+        mkForallFVars xs (← mkAppM ``KeepsRows #[mkAppN cont xs])
+      let ty ← claim e.letValue!
+      let p ← mkFreshExprMVar ty
+      publish p.mvarId!
+      let proof ← mkAuxTheorem ty (← instantiateMVars p)
+      return ← withLocalDeclD e.letName! e.letType! fun jp => do
+        withLocalDeclD `jump (← claim jp) fun h => do
+          let goal ← mkFreshExprMVar (mkApp t.appFn! (e.letBody!.instantiate1 jp))
+          publish goal.mvarId!
+          let body ← mkLambdaFVars #[jp,h] (← instantiateMVars goal)
+          g.assign (mkApp2 body e.letValue! proof)
+    e := e.letBody!.instantiate1 e.letValue!
+  let g ← if e == t.appArg! then pure g else g.change (mkApp t.appFn! e)
+  let n := e.getAppFn.constName?.getD .anonymous
+
+  if n == ``modify then
+    if (e.find? (·.isConstOf ``Array.modify)).isSome then
+      let [] ← g.applyConst ``postVariant | throwError "expected variant write"
+      return
+    let [m] ← g.applyConst ``sameRows | throwError "expected one row transition"
+    let (_,m) ← m.introN 2
+    if (← observing? m.assumption).isSome then return
+    let [pre,empty] ← m.applyConst ``PublishedRows.push | throwError "unsupported type write"
+    pre.assumption
+    let (_,empty) ← empty.intro1
+    let (eq,empty) ← empty.intro1
+    for sub in ← empty.cases eq do sub.mvarId.refl
+    return
+  if n == ``Bind.bind then
+    let left := e.appFn!.appArg!.getAppFn
+    for (head,rule) in [(``Check.fields,``postOrdinary),(``Check.inDeclaration,``postGeneric),
+                        (``liftM,``bound)] do
+      if left.isConstOf head then
+        -- Alias and variant bodies use inDeclaration too.
+        if head == ``Check.inDeclaration &&
+            !(e.appArg!.find? (·.isConstOf ``Check.DefKind.struct)).isSome then continue
+        if let some ms ← observing? (g.applyConst rule) then
+          for m in ms do publish m
+          return
+  let rule ← match n with
+    | ``Bind.bind => pure <| if e.appFn!.appArg!.isAppOf ``MonadState.get then ``read else ``sequenceRows
+    | ``Functor.discard => pure ``discardResult
+    | ``Pure.pure => pure ``pureRows
+    | ``MonadState.get => pure ``readRows
+    | ``MonadStateOf.set => pure ``restore
+    | ``MonadExcept.throw | ``Check.err | ``Check.bad => pure ``failRows
+    | ``MonadExcept.tryCatch => pure ``attempt
+    | ``ite => pure ``branchRows
+    | ``dite => pure ``dependent
+    | ``Check.inUnit => pure ``unitRows
+    | ``Check.inDeclaration => pure ``inDecl
+    | ``Check.setKind => pure ``postVariant
+    | ``ForIn.forIn => do
+      let xs ← inferType e.appFn!.appFn!.appArg!
+      pure <| if xs.isAppOf ``Array then ``arrayLoop
+        else if xs.isConstOf ``Std.Legacy.Range then ``rangeLoop else ``loopRows
+    | ``Array.mapM => pure ``arrayMap
+    | ``List.mapM => pure ``members
+    | ``Option.mapM => pure ``optMap
+    | ``List.allM => pure ``allM
+    | ``List.findM? => pure ``findM
+    | _ => pure Name.anonymous
+  let ms ← if (← matchMatcherApp? e).isSome then Split.splitMatch g e
+    else if !rule.isAnonymous then g.applyConst rule
+    else do
+      for d in (← getLCtx).decls.toList.reverse do
+        let some d := d | continue
+        if d.kind == .auxDecl then continue
+        let hyp := (← instantiateMVars d.type).consumeMData
+        if hyp.isAppOf ``And then
+          if let some p ← lookupCall hyp d.toExpr e then
+            unless ← isDefEq (← inferType p) (← g.getType) do throwError "depth mismatch {n}"
+            return ← g.assign p
+        let ty := hyp.getForallBody.consumeMData
+        unless ty.isAppOf ``KeepsRows || ty.isAppOf ``Across do continue
+        unless ty.appArg!.headBeta.getAppFn == e.getAppFn do continue
+        if let some gs ← observing? (g.apply d.toExpr) then
+          for m in gs do publish m
+          return
+      let helpers := [(``Check.showTy,`showRows),(``Check.boundText.text,`textRows),
+        (``Check.finite.go,`finiteRows),(``Check.uncoveredAt,`uncoveredRows),
+        (``Check.needsContextAt,`contextRows),(``Check.stateFormulaAt,`stateRows),
+        (``Check.historyPredicateAt,`predicateRows)]
+      if let some lemmaName := helpers.lookup n then
+        if let some name ← observing? (resolveGlobalConstNoOverload (mkIdent lemmaName)) then
+          if (← Term.getDeclName?) != some name then
+            for m in ← g.applyConst name do publish m
+            return
+        throwError "missing induction hypothesis for {n}\n{g}"
+      unless (`Surface.Check).isPrefixOf n || isPrivateName n || n == ``declaredAt do
+        throwError "unhandled checker action {n}"
+      let some body ← unfoldDefinition? e true | throwError "cannot unfold {e}"
+      pure [← g.change (mkApp t.appFn! body)]
+  for m in ms do publish m
+
+elab "publish_rows" : tactic => do
+  publish (← getMainGoal)
+  replaceMainGoal []
+
+set_option maxHeartbeats 2500000
+set_option maxRecDepth 4096
+
+private theorem showRows (t : Check.Ty) : KeepsRows (Check.showTy t) := by
+  induction t using Check.showTy.induct <;> rw [Check.showTy] <;> publish_rows
+
+private theorem textRows (d : Nat) (e : _root_.Surface.Expr) :
+    KeepsRows (Check.boundText.text d e) := by
+  induction d, e using Check.boundText.text.induct <;>
+    first | (rw [Check.boundText.text]; publish_rows; done)
+          | (simp only [Check.boundText.text]; publish_rows)
+
+private theorem finiteRows t xs n : KeepsRows (Check.finite.go t xs n) := by
+  induction n generalizing t xs <;> rw [Check.finite.go.eq_def] <;> dsimp only <;> publish_rows
+
+private theorem uncoveredRows (n : Nat) ts rows : KeepsRows (Check.uncoveredAt n ts rows) := by
+  induction n generalizing ts rows <;> rw [Check.uncoveredAt.eq_def] <;> dsimp only <;> publish_rows
+
+private theorem contextRows (n : Nat) e : KeepsRows (Check.needsContextAt n e) := by
+  induction n generalizing e <;> rw [Check.needsContextAt.eq_def] <;> dsimp only <;> publish_rows
+
+-- Use Lean's own mutual block inventory. A new checker entry adds
+-- a conjunct and a proof obligation, without a second syntax list.
+elab "publicationGroup% " fn:ident d:term : term => do
+  let depth ← Term.elabTerm d (some (mkConst ``Nat))
+  let info ← getConstInfo (← resolveGlobalConstNoOverload fn)
+  let mut out := mkConst ``True
+  for name in info.all.reverse do
+    let run := mkApp (mkConst name) depth
+    let claim ← forallTelescope (← inferType run) fun args _ => do
+      mkForallFVars args (← mkAppM ``KeepsRows #[mkAppN run args])
+    out := mkApp2 (mkConst ``And) claim out
+  return out
+
+private partial def groupStep (g : MVarId) : TacticM Unit := g.withContext do
+  let t := (← instantiateMVars (← g.getType)).consumeMData
+  if t.isAppOf ``True then return ← g.assign (mkConst ``True.intro)
+  if t.isAppOf ``And then
+    for sub in ← g.applyConst ``And.intro do groupStep sub
+    return
+  if t.isForall then return ← groupStep (← g.intro1).2
+  unless t.isAppOf ``KeepsRows do throwError "unexpected group goal {t}"
+  let fn := t.appArg!.getAppFn.constName!
+  let eq ← g.rewrite t (mkConst (fn ++ `eq_def))
+  let step ← g.replaceTargetEq eq.eNew eq.eqProof
+  let some action ← reduceRecMatcher? eq.eNew.appArg! | throwError "unknown depth at {fn}"
+  let sub ← step.change (mkApp eq.eNew.appFn! action)
+  withRef (← getRef) do
+    try publish sub
+    catch ex => throwError "{fn}: {ex.toMessageData}"
+
+elab "publish_group" : tactic => withMainContext do
+  groupStep (← getMainGoal)
+  replaceMainGoal []
+
+set_option maxHeartbeats 850000 in
+private theorem expressions (d : Nat) : publicationGroup% Check.tyAt d := by
+  induction d <;> publish_group
+
+private theorem stateRows n t sp : KeepsRows (Check.stateFormulaAt n t sp) := by
+  induction n generalizing t <;> rw [Check.stateFormulaAt.eq_def] <;> dsimp only <;> publish_rows
+
+private theorem predicateRows n t sp : KeepsRows (Check.historyPredicateAt n t sp) := by
+  induction n generalizing t <;> rw [Check.historyPredicateAt.eq_def] <;> dsimp only <;> publish_rows
+
+private theorem formulas (d : Nat) : publicationGroup% Check.temporalAt d := by
+  induction d
+  all_goals
+    have exprs := expressions checkDepth
+    publish_group
+
+private theorem run : KeepsRows (Check.run false) := by
+  have exprs := expressions checkDepth
+  have temporal := formulas checkDepth
+  unfold Check.run
+  publish_rows
+
+end Publication
+
+/-- The final table comes from the successful recording pass. Resolving
+the graph starts with no rows, and installing effects changes none. -/
+theorem checkedPublications {g model st} (history : BodyHistory.History g model st) :
+    PublishedRows st.types := by
+  have empty : history.source.types = #[] := by
+    rw [BodyHistory.recordingStartOfStable (w := history)
+      (BodyHistory.resolvedInputStability history)]
+    rfl
+  have initial : PublishedRows history.source.types := by
+    rw [empty]
+    simp [PublishedRows]
+  have same := congrArg Check.St.types history.output
+  change st.types = history.final.types at same
+  rw [same]
+  exact Publication.run initial history.run
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
