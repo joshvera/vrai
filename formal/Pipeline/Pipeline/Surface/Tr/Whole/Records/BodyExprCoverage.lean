@@ -186,6 +186,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
       (order : MemberOrder d b l r j a t u hint) :
       DirectParent rs c d u r hint
+  | mapElement {outer ps b sp w n j a e t}
+      (parent : ValuePath rs outer (d+3) b (.mk (.map ps) sp) w n)
+      (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
+      (same : BodyStmt.caller c = BodyStmt.caller outer) :
+      DirectParent rs c d a e t
   | seqElement {xs b sp w n j a t v z}
       (parent : ValuePath rs c (d+4) b (.mk (.seq xs) sp) w n)
       (pos : ListPosition d xs b (seqWant w) j a t)
@@ -546,6 +551,126 @@ theorem Anchored.memberElement {l p i s q hint}
 
 end Lists
 
+section Maps
+open BodyHistory BodyHistory.Slots BodyLayout.Operand
+variable {ps : List (SExpr × SExpr)} {j : Nat} {z : St}
+  {kw vw t : Option Check.Ty} {kt vt : Check.Ty}
+
+private def rowSites (n : Nat) (ps : List (SExpr × SExpr)) : Collect :=
+  (entries ps).forM fun e => BodyLimits.Occurrence.visit n (.expr e)
+
+/-- Row positions count pairs. The occurrence walk counts the key
+and value separately, in the same order as the checker. -/
+theorem RowPosition.cost (pos : RowPosition d b ps kw vw j a e t)
+    (slot : Nested d a e t x u) (n : Nat) : Cost x.sp (rowSites n ps) 1 := by
+  induction pos with
+  | key => exact Cost.seq (slot.cost n) (growsList fun _ => growsVisit)
+  | value => exact Cost.seq growsVisit (Cost.seq (slot.cost n) (growsList fun _ => growsVisit))
+  | later _ _ _ ih => exact Cost.seq growsVisit (Cost.seq growsVisit (ih slot))
+
+private theorem afterRows {k : Focus} (rows : Rows d kt vt b ps kw vw z)
+    (apart : Slots.Apart k.key.span (rowSites n ps)) (h : State k b) : State k z := by
+  induction rows with
+  | nil => exact h
+  | cons key value _ _ _ ih =>
+    obtain ⟨one,more⟩ := apart.seq growsVisit (growsList fun _ => growsVisit)
+    obtain ⟨two,tail⟩ := more.seq growsVisit (growsList fun _ => growsVisit)
+    have mid := ((Slots.step d).exprAt _ _ (child.expr fun _ => one) h key).1
+    exact ih tail ((Slots.step d).exprAt _ _ (child.expr fun _ => two) mid value).1
+
+theorem RowPosition.run (pos : RowPosition d b ps kw vw j a e t)
+    (rows : Rows d kt vt b ps kw vw z) :
+    ∃ y s, (Check.exprAt d e t).run a = .ok (y,s) := by
+  induction pos with
+  | key => cases rows with | cons first => exact ⟨_,_,first⟩
+  | value key =>
+    cases rows with
+    | cons first second =>
+      rw [key] at first
+      cases first
+      exact ⟨_,_,second⟩
+  | later key value _ ih =>
+    cases rows with
+    | cons first second _ _ rest =>
+      rw [key] at first
+      cases first
+      rw [value] at second
+      cases second
+      exact ih rest
+
+private theorem beforeRow (run : (Check.exprAt d e t).run b = .ok (v,a))
+    (apart : Slots.Apart x.sp (BodyLimits.Occurrence.visit n (.expr e)))
+    {m} (h : State (focus m x.sp) b) (active : b.record = true) :
+    State (focus m x.sp) a ∧ a.record = true :=
+  ⟨((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => apart) h run).1,
+    (((Pass.step d).exprAt _ _).run (b := true) run).record.trans active⟩
+
+/-- Preserve a nested write at either half of a row. A key write
+must survive its own value check as well as the remaining rows. -/
+theorem RowPosition.keep {m} (pos : RowPosition d b ps kw vw j a e t)
+    (rows : Rows d kt vt b ps kw vw z) (slot : Nested d a e t x u)
+    (room : Room x.sp (rowSites n ps) 1)
+    (h : State (focus m x.sp) b) (active : b.record = true) :
+    State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u := by
+  induction pos with
+  | key =>
+    cases rows with
+    | cons first second _ _ rest =>
+      obtain ⟨one,more⟩ := room.split (slot.cost n) (growsList fun _ => growsVisit)
+      obtain ⟨saved,snap⟩ := slot.keep h active one first
+      obtain ⟨two,tail⟩ := (more.none (growsList fun _ => growsVisit)).seq
+        growsVisit (growsList fun _ => growsVisit)
+      refine ⟨afterRows (n := n) rest tail ?_,snap⟩
+      exact ((Slots.step d).exprAt _ _ (by exact child.expr (d := n) fun _ => two) saved second).1
+  | value key =>
+    cases rows with
+    | cons first second _ _ rest =>
+      rw [key] at first
+      cases first
+      obtain ⟨one,more⟩ := room.split growsVisit
+        (Cost.seq (slot.cost n) (growsList fun _ => growsVisit))
+      obtain ⟨two,tail⟩ := more.split (slot.cost n) (growsList fun _ => growsVisit)
+      obtain ⟨mid,onKey⟩ := beforeRow key (one.none growsVisit) h active
+      obtain ⟨saved,snap⟩ := slot.keep mid onKey two second
+      exact ⟨afterRows (n := n) rest (tail.none (growsList fun _ => growsVisit)) saved,snap⟩
+  | later key value pos ih =>
+    cases rows with
+    | cons first second _ _ rest =>
+      rw [key] at first
+      cases first
+      rw [value] at second
+      cases second
+      obtain ⟨one,more⟩ := room.split growsVisit (Cost.seq growsVisit (pos.cost slot n))
+      obtain ⟨two,tail⟩ := more.split growsVisit (pos.cost slot n)
+      obtain ⟨mid,onKey⟩ := beforeRow key (one.none growsVisit) h active
+      obtain ⟨next,onValue⟩ := beforeRow value (two.none growsVisit) mid onKey
+      exact ih rest slot tail next onValue
+
+/-- Both the direct entry and the value under the duplicate-key
+guard use the original row check. Neither needs a second run. -/
+theorem Anchored.mapElement (parent : Anchored rs c (d+3) b (.mk (.map ps) sp) w)
+    (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t) :
+    Enclosed rs c d a e t := by
+  refine parent.descend ?_ ?_
+  · intro y s body
+    obtain ⟨_,_,_,rows⟩ := mapRun body
+    exact pos.run rows
+  · intro full f post slot
+    apply encloseEither full (sites := fun n => rowSites n ps)
+      (by rintro (_|i) s out miss <;> cases miss <;> rfl)
+      (fun n => Elements.map.walks n) (pos.cost slot)
+    intro n m y u h active room body
+    obtain ⟨_,_,_,rows⟩ := mapRun body
+    exact pos.keep rows slot room h active
+
+theorem DirectParent.guarded
+    (parent : ValuePath rs c (d+3) b (.mk (.map ps) sp) w n)
+    (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t) :
+    DirectParent rs c.deeper d a e t :=
+  .mapElement parent pos rfl
+
+end Maps
+
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
   cases edge with
@@ -562,6 +687,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
   | container parent order =>
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
+  | mapElement parent pos same =>
+    exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
   | seqElement parent pos checked =>
     exact gap.missing ((gap.parents (by omega) parent).seqElement pos checked).anchored
   | setElement parent pos checked =>
