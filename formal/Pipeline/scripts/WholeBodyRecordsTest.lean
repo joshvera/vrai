@@ -94,7 +94,7 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} (input : Open Φ σ)
 -- on the conditional test. Its own check supplies the constructor reads.
 example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
     {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
-    {e body : SExpr} {s pos sp : Span} {p q : Pattern} {rest : Arms} {k d Γ c}
+    {e body : SExpr} {s pos sp : Span} {p q : _root_.Surface.Pattern} {rest : Arms} {k d Γ c}
     {v : Check.V} {r : PRes Φ}
     (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
@@ -159,7 +159,8 @@ example (s : Span) (left right : SExpr) (c : Cx) (Γ : TypedTLA.TyEnv) :
 
 -- Replaying a later tuple alternative keeps the exact scope that
 -- supplied every requested export, even when the suffix is nonempty.
-example {d t names b pat results z} (ps : List Pattern) (s : Span) (q : Pattern)
+example {d t names b pat results z} (ps : List _root_.Surface.Pattern)
+    (s : Span) (q : _root_.Surface.Pattern)
     (runs : AlternativeRuns d t names b (.mk (.tuple ps) s :: q :: []) (pat::results) z) :
     ∃ a u, Check.enter.run b = .ok ((),a) ∧ top a = [] ∧
       (Check.patternAt d (.mk (.tuple ps) s) t none).run a = .ok (pat,u) ∧
