@@ -96,8 +96,7 @@ private theorem beginMatch
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     obtain ⟨node,arms,clear⟩ := separate (k := save (focus mode x.sp) u) rfl (fun m => costRoot m x) room
-    exact ⟨⟨atExpression h ⟨rfl,rfl⟩ rfl rfl node
-      (fun r => (BodyExpr.expectedResult r).1) first,d,none,b,sv,active,first⟩,arms,clear⟩
+    exact ⟨Slots.snapshot h active node first,arms,clear⟩
 
 theorem actionSnapshot
     (h : State (focus mode x.sp) b) (active : b.record = true)

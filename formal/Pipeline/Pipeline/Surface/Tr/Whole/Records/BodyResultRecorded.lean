@@ -180,8 +180,7 @@ theorem resultRead {id before x after y site}
   obtain ⟨u,cost,localRun⟩ := recorded unpack
   have keep := BodyHistory.Slots.committed selected atQ cost localRun
   have stable := keep.survives (c := c.toCx) rfl (keep.unit.trans unit).symm key.symm
-  obtain ⟨_,_,_,_,record,expr⟩ := keep.typed
-  obtain ⟨_,read,_⟩ := BodyStmt.TypeWrite.agreement expr record stable
+  obtain ⟨_,read⟩ := keep.read stable
   exact ⟨_,read⟩
 
 /-- A missing record in a pure callable must be inside a child visit.

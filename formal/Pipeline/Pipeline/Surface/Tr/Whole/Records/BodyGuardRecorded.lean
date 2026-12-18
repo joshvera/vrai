@@ -159,8 +159,7 @@ theorem RecordedSuffix.recordedGuard {c : BodyLimits.ScanCx} {f : FnItem} {rs : 
   obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromOrdinarySlot (BodyStmt.plainAt visit) mode occ
   have keep := BodyHistory.Slots.committed selected visit cost localRun
   have stable := keep.survives (c := c.toCx) rfl (keep.unit.trans unit).symm key.symm
-  obtain ⟨depth,_,_,_,record,expr⟩ := keep.typed
-  have recorded := (((BodyHistory.Pass.step depth).exprAt _ _).run (b := true) expr).record.trans record
+  have recorded := keep.typed.active
   have active := (((BodyHistory.Pass.step _).exprAt _ _).run (b := true) rhs).record.symm.trans recorded
   obtain ⟨t,read,_,same⟩ := BodyStmt.TypeWrite.agreement rhs active stable
   rw [same rfl] at read
@@ -208,8 +207,7 @@ theorem RecordedSuffix.typedOrProbe {c : BodyLimits.ScanCx} {f : FnItem} {rs : R
     obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromOrdinarySlot (BodyStmt.plainAt visit) mode occ
     have keep := BodyHistory.Slots.committed selected visit cost localRun
     have stable := keep.survives (c := c.toCx) rfl (keep.unit.trans unit).symm key.symm
-    obtain ⟨_,_,_,_,record,expr⟩ := keep.typed
-    obtain ⟨_,read,_⟩ := BodyStmt.TypeWrite.agreement expr record stable
+    obtain ⟨_,read⟩ := keep.read stable
     exact .inl ⟨_,read⟩
   exact .inr ⟨act.symm.trans action,_,_,g,m,w,j,q,b,_,_,_,_,_,_,_,_,_,_,
     visit,key,unit,action,eq,enter,prev,annRun,probe⟩

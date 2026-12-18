@@ -113,7 +113,7 @@ theorem snapshot {mode : Mode} {want v}
     (run : (Check.exprAt d e want).run s = .ok (v,u)) :
     Recorded (focus mode e.sp) e u :=
   ⟨atExpression h ⟨rfl,rfl⟩ rfl rfl room
-    (fun r => (BodyExpr.expectedResult r).1) run, d,want,s,v,active,run⟩
+    (fun r => (BodyExpr.expectedResult r).1) run, d,want,s,v,active,.inl run⟩
 
 theorem letSnapshot {mode : Mode} {p sp want v} {ann : BodyStmt.Ann}
     (h : State (focus mode e.sp) s) (active : s.record = true)

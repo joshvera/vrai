@@ -33,7 +33,7 @@ theorem ValueSlot.here (expr : (Check.exprAt d x w).run b = .ok (v,u)) :
   cases run
   have saved : Recorded k x u :=
     ⟨atExpression initial ⟨rfl,rfl⟩ rfl rfl room
-      (fun h => (BodyExpr.expectedResult h).1) expr,d,w,b,v,active,expr⟩
+      (fun h => (BodyExpr.expectedResult h).1) expr,d,w,b,v,active,.inl expr⟩
   exact ⟨saved.atNode,saved⟩
 
 private theorem keepRest {xv : V} {a : St} {r : M V} {f : V → M V}

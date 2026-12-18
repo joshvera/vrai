@@ -17,9 +17,15 @@ def focus (mode : Mode) (sp : Span) : Focus :=
 
 def save (k : Focus) (u : St) : Focus := k.expect (k.key.value u)
 
+/-- The two actual end points of an expression visit. A sibling
+probe can stop after intrinsic typing without an expected-value check. -/
+def Write (e : Expr) (u : St) : Prop :=
+  ∃ d a b v, (b : St).record = true ∧
+    ((Check.exprAt d e a).run b = .ok (v,u) ∨ (Check.exprInnerAt d e a).run b = .ok (v,u))
+
 structure Recorded (k : Focus) (e : Expr) (u : St) : Prop where
   atNode : State (save k u) u
-  checked : ∃ d a b v, (b : St).record = true ∧ (Check.exprAt d e a).run b = .ok (v,u)
+  checked : Write e u
 
 def Local (q : Block) (e : Expr) (u : St) : Prop :=
   ∀ mode, let k := focus mode e.sp
@@ -60,7 +66,7 @@ the proof that the owner's more specific lookup stayed absent. -/
 structure Committed (q : Block) (e : Expr) (u st : St) : Prop where
   unit : u.cur = q.start.cur
   owner : u.within = some q.key
-  typed : ∃ d a b v, (b : St).record = true ∧ (Check.exprAt d e a).run b = .ok (v,u)
+  typed : Write e u
   mono : (u.inMono || u.synthetic) = true →
     u.monoClash.contains (q.key,u.cur,e.sp.lo,e.sp.hi) = false ∧
     st.monoTy.get? (q.key,u.cur,e.sp.lo,e.sp.hi) =
