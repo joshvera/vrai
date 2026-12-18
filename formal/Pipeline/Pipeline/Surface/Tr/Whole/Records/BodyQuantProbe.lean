@@ -102,6 +102,87 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
       · obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest
         first | contradiction | (obtain ⟨_,_,bad,_⟩ := BodyHistory.bindRun bad; contradiction)
 
+section Coercion
+variable {plain : Span → Prop}
+
+private theorem checkedProbeTables {w : Option Check.Ty}
+    (lhs : LiteralTree plain l ∨ ∃ text pos, l = .mk (.bitVec text) pos)
+    (run : (Check.exprAt d l w).run before = .ok (x,after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  rcases lhs with tree | ⟨text,pos,rfl⟩
+  · exact tree.tables run
+  obtain ⟨j,raw,a,_,visit⟩ := BodyExpr.traceExpr run
+  have body := visit.body
+  cases j with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ j =>
+    obtain ⟨sign,width,ty⟩ := BodyExpr.bitRun body
+    have same : a = before := by
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [_root_.Surface.Expr.k] at body
+      split at body <;> cases body <;> rfl
+    subst a
+    apply destinationTables visit
+    intro target _
+    left
+    rw [ty]
+    cases target <;> try rfl
+    rw [Check.needsCoerce.eq_def]
+    split <;> rfl
+
+/-- The width test may skip the expected-value check of the probe.
+In that branch use only the intrinsic visit. In the other two orders
+the set's context test is read-only, whichever operand goes first. -/
+theorem ProbeOrder.tables
+    (order : ProbeOrder d before l r after x m t start expected y u)
+    (lhs : LiteralTree plain l ∨ ∃ text pos, l = .mk (.bitVec text) pos)
+    (rhs : LiteralTree plain r) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  cases order with
+  | literal _ left width right =>
+    obtain ⟨one,two⟩ := rhs.tables right
+    rw [one,two]
+    rcases literalProbe width with ⟨_,_,eq⟩ | ⟨_,_,v,meet⟩
+    · rw [eq]
+      exact intrinsicProbeTables lhs left
+    · have full : (Check.exprAt (d+1) l (some (Check.probeTy .int))).run before =
+          .ok (v,start) := by
+        rw [Check.exprAt,StateT.run_bind,left,BodyHistory.okBind]
+        exact meet
+      exact checkedProbeTables lhs full
+  | infer _ test left right =>
+    cases rhs.probe (d := checkDepth) test
+    obtain ⟨one,two⟩ := rhs.tables right
+    rw [one,two]
+    exact checkedProbeTables lhs left
+  | known _ test right _ left =>
+    cases rhs.probe (d := checkDepth) test
+    obtain ⟨one,two⟩ := checkedProbeTables lhs left
+    rw [one,two]
+    exact rhs.tables right
+
+/-- Include the membership node's own recording and Boolean result. -/
+theorem membershipTables {v : V} {z : St}
+    (visit : BodyExpr.Trace (d+2) before (.mk (.binary .in_ l r) sp) want raw after v z)
+    (lhs : LiteralTree plain l ∨ ∃ text pos, l = .mk (.bitVec text) pos)
+    (rhs : LiteralTree plain r) :
+    z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
+  have body := visit.body
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  obtain ⟨ty,_,_,_,_,_,_,_,order⟩ :=
+    probeRun (d := d) (l := l) (r := r) (sp := sp) (want := want) body
+  have neutral : NoDestination raw want := by
+    intro target _
+    left
+    rw [ty]
+    cases target <;> rfl
+  obtain ⟨one,two⟩ := destinationTables visit neutral
+  rw [one,two]
+  exact order.tables lhs rhs
+
+end Coercion
+
 theorem ProbeOrder.right (order : ProbeOrder d before l r after x m t start expected y u) :
     (Check.exprAt d r expected).run start = .ok (y,u) := by
   cases order <;> assumption

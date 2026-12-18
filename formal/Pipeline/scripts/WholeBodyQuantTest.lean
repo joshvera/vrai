@@ -512,6 +512,27 @@ theorem deferredPivot (b : Check.St) (outer inner leaf : Span) :
       (findPivot [empty]).run b = .ok (none,b) := by
   exact ⟨rfl,rfl⟩
 
+/-- A fixed-width probe with a singleton integer domain uses its
+intrinsic recording. An unrelated ordinary destination at the set
+element remains visible on a miss in the caller's instance table. -/
+theorem suffixProbeFallback {b mid z : Check.St} {d : Nat} {w : Option Check.Ty}
+    {sp probe domain item : Span} {raw v : Check.V} {i : Int} {c : Cx} {t : Check.Ty}
+    (visit : BodyExpr.Trace (d+2) b
+      (.mk (.binary .in_ (.mk (.bitVec "1u8") probe)
+        (.mk (.set [.mk (.int i) item]) domain)) sp) w raw mid v z)
+    (miss : b.monoWant.get? (c.key,c.unit,item.lo,item.hi) = none)
+    (prior : b.wantAt.get? (c.unit,item.lo,item.hi) = some t) :
+    ({ c with st := z } : Cx).wantAtRec c.unit item = some t := by
+  have tree : LiteralTree (fun _ => True) (.mk (.set [.mk (.int i) item]) domain) := by
+    refine .set trivial ?_
+    intro x mem
+    obtain rfl := List.mem_singleton.mp mem
+    exact .atom .integer trivial
+  obtain ⟨ordinary,mono⟩ := membershipTables visit (.inr ⟨_,_,rfl⟩) tree
+  change (z.monoWant.get? _).orElse (fun _ => z.wantAt.get? _) = some t
+  rw [ordinary,mono,miss,prior]
+  rfl
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1335,6 +1356,14 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
       throw (IO.userError "membership lost an operand type")
     let result ← IO.ofExcept (tr 12 .empty (fun _ => none) c e)
     unless result.ty == .bool do throw (IO.userError "membership did not translate at Bool")
+    let prior := { start with
+      within := some c.key, inMono := true
+      wantAt := start.wantAt.insert (0,30,33) .nat
+      monoWant := start.monoWant.insert (c.key,0,37,45) .bool }
+    let (_,post) ← IO.ofExcept (((Check.exprAt 32 e none).run prior).mapError (·.msg))
+    let read := ({ c with st := post } : Cx).wantAtRec 0
+    unless read l.sp == some .nat && read r.sp == some .bool && read e.sp == none do
+      throw (IO.userError "membership changed a prior coercion or the outer destination")
   let integers : List SExpr := [.mk (.int 1) ⟨38,39⟩,.mk (.int 2) ⟨41,42⟩]
   test (.int 1) integers true false .int
   test (.bitVec "1u8") integers true false (.bv false 8)
@@ -1935,6 +1964,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``intrinsicProbeTables, ``ProbeOrder.tables, ``membershipTables, ``suffixProbeFallback,
     ``LiteralTree.tables, ``LiteralTree.wantAtRec,
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
     ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,

@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 52, literal membership and coercion tables
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+proves `membershipTables` for a literal-tree domain and a literal-tree
+or fixed-width probe. `ProbeOrder.tables` follows both context-driven
+orders. On the integer-set path, a fixed-width probe uses the
+intrinsic visit from [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean).
+When the checker also calls `expectedV`, those two actual calls
+recover the full probe check.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+prove an ordinary fallback survives a fixed-width probe and exercise
+all three orders with prior ordinary and instance entries. The audits
+cover 320 local results and four integration results. The equality
+covers the membership check itself. It does not establish absence
+before the visit or protection from later writes in other checks.
+
 ## Checkpoint 51, nested coercion tables
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)

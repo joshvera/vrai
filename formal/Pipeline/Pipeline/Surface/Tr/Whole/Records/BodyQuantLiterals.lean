@@ -1262,6 +1262,24 @@ private theorem mapVisitTables
   obtain ⟨ordinary,instanceEq⟩ := destinationTables visit (mapNoDestination visit.body)
   exact ⟨ordinary.trans base,instanceEq.trans mono⟩
 
+private theorem setBodyTables {plain : Span → Prop}
+    (body : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) w).run before = .ok (raw,after))
+    (items : ∀ x ∈ xs, LiteralTree plain x)
+    (each : ∀ x ∈ xs, PreservesWants x) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  by_cases empty : xs = []
+  · subst xs
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at body
+    split at body
+    · cases body; exact ⟨rfl,rfl⟩
+    · cases body; exact ⟨rfl,rfl⟩
+    · contradiction
+  obtain ⟨_,_,run,_⟩ := nonemptySetRun empty body
+  cases d with
+  | zero => rw [Check.sameTypeAt] at run; contradiction
+  | succ d => exact setTablesOf items each run
+
 private theorem setVisitTables {plain : Span → Prop}
     (visit : BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw after v z)
     (items : ∀ x ∈ xs, LiteralTree plain x)
@@ -1269,19 +1287,7 @@ private theorem setVisitTables {plain : Span → Prop}
     z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
   obtain ⟨ordinary,instanceEq⟩ := destinationTables visit (setNoDestination visit.body)
   rw [ordinary,instanceEq]
-  by_cases empty : xs = []
-  · subst xs
-    have body := visit.body
-    rw [Check.exprBodyAt.eq_def] at body
-    simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at body
-    split at body
-    · cases body; exact ⟨rfl,rfl⟩
-    · cases body; exact ⟨rfl,rfl⟩
-    · contradiction
-  obtain ⟨_,_,run,_⟩ := nonemptySetRun empty visit.body
-  cases d with
-  | zero => rw [Check.sameTypeAt] at run; contradiction
-  | succ d => exact setTablesOf items each run
+  exact setBodyTables visit.body items each
 
 /-- Pointwise preservation for a whole literal includes the
 ordinary fallback and every instance key at every unit. -/
@@ -1324,5 +1330,37 @@ theorem LiteralTree.wantAtRec {plain : Span → Prop} {x : SExpr}
       ({ c with st := before } : Cx).wantAtRec unit pos := by
   obtain ⟨ordinary,mono⟩ := tree.tables run
   simp only [Cx.wantAtRec,ordinary,mono]
+
+/-- Membership in an integer literal set can omit expectedV entirely.
+The intrinsic visit still preserves both tables for a literal probe or
+a fixed-width suffix. -/
+theorem intrinsicProbeTables {plain : Span → Prop} {x : SExpr}
+    (syntaxOk : LiteralTree plain x ∨ ∃ text pos, x = .mk (.bitVec text) pos)
+    (run : (Check.exprInnerAt d x (some .int)).run before = .ok (v,after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  cases d with
+  | zero => rw [Check.exprInnerAt] at run; contradiction
+  | succ d =>
+    obtain ⟨mid,body⟩ := BodyExpr.innerRun run
+    obtain ⟨one,two⟩ := innerWants body run
+    rw [one,two]
+    cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ d =>
+      rcases syntaxOk with tree | ⟨text,pos,rfl⟩
+      · cases tree with
+        | atom leaf _ =>
+          cases leaf <;> rw [Check.exprBodyAt.eq_def] at body <;>
+            simp only [_root_.Surface.Expr.k] at body <;> cases body <;> exact ⟨rfl,rfl⟩
+        | set _ items =>
+          exact setBodyTables body items (fun x h => (items x h).tables)
+        | map _ keys values =>
+          obtain ⟨_,_,_,_,loop⟩ := mapPairsRun body
+          exact pairTablesOf (fun p h => (keys p h).tables) (fun p h => (values p h).tables) loop
+      · rw [Check.exprBodyAt.eq_def] at body
+        simp only [_root_.Surface.Expr.k] at body
+        split at body
+        · cases body; exact ⟨rfl,rfl⟩
+        · contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
