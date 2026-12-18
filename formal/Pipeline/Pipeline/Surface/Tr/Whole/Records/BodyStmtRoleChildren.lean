@@ -328,4 +328,33 @@ theorem namedOfIntervals
   cases rows
   exact ⟨resolvedScope atSite.hit,table,replayed.lookups checks ih⟩
 
+/-- Move the suffix boundary back across the enclosing constructor's
+own write. Sibling visits have already finished at this point. -/
+theorem throughParent {child : Span} {a : St} {role : Check.PatternRole}
+    (write : z = { v with patternRoles := v.observePattern sp t role })
+    (apart : sp ≠ child) (siblings : Interval c child a v)
+    (later : Interval c child z c.st) : Interval c child a c.st := by
+  refine .seq siblings (.seq ?_ later)
+  subst z
+  let record : Check.M Unit := modify fun s =>
+    { s with patternRoles := s.observePattern sp t role }
+  have step : record.run v = .ok ((),{ v with patternRoles := v.observePattern sp t role }) := rfl
+  refine .checked step ?_
+  intro x m h
+  cases h
+  exact .inr ⟨sp,t,role,Safe.apart (.inr apart),rfl⟩
+
+/-- A nested short binder can be discharged with the suffix split
+at the end of its sibling list. This works for both payload orders. -/
+theorem payloadBinding {child : Span} {a : St} {role : Check.PatternRole} {ty : Check.Ty}
+    (write : z = { v with patternRoles := v.observePattern sp t role })
+    (apart : sp ≠ child) (short : p.segments.length ≤ 1)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : Interval c child (BodyEntry.recordingStart c.st) b)
+    (run : (Check.patternAt (d+2) (.mk (.path p) child) ty none).run b = .ok (.bind,a))
+    (siblings : Interval c child a v) (later : Interval c child z c.st)
+    (ok : BodyLimits.replayPattern c (n+1) ty (.mk (.path p) child) = none) :
+    Lookups c (d+2) b (.mk (.path p) child) ty :=
+  bindingOfIntervals short run active unit owner before (throughParent write apart siblings later) ok
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

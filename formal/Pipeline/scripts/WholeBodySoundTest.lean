@@ -2713,6 +2713,13 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let start : Check.St :=
       { units := #[default], model := default, record := true, within := some "test", inMono := mono
         types := #[⟨"Pair",.variant [⟨"A",[⟨"x",.bool⟩,⟨"y",.int⟩]⟩,⟨"B",[]⟩]⟩] }
+    let collision := Pattern.mk (.positional path [q,r]) x.span
+    let .ok (.ctor 0 _,aliased) := (Check.patternAt 9 collision t none).run start
+      | throw <| IO.userError "payload with a shared observation span failed to check"
+    let cx := Cx.forCall aliased 0 "test" "test"
+    unless (BodyLimits.replayPattern cx 9 .bool q).isNone &&
+        BodyLimits.replayPattern cx 9 t collision == some x.span do
+      throw <| IO.userError "the parent replaced its earlier child observation"
     let dup : Ident := ⟨"y",⟨2138,2139⟩⟩
     let repeated := Pattern.mk (.named path [(y,none),(dup,some q)] true) outer
     let .error diag := (Check.patternAt 9 repeated t none).run start
@@ -2735,6 +2742,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
           throw <| IO.userError "parent role concealed missing nested observation"
   IO.println "Checked positional, explicit and shorthand children with the parent observation intact"
   IO.println "Checked first missing payload in source order and duplicate named fields"
+  IO.println "Checked child-first recording when an enclosing constructor reuses its span"
 
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
@@ -2886,6 +2894,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.namedChecks,
   ``BodyStmt.Guard.Observed.namedVisit,
   ``BodyStmt.Guard.Observed.namedOfIntervals,
+  ``BodyStmt.Guard.Observed.throughParent,
+  ``BodyStmt.Guard.Observed.payloadBinding,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

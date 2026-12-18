@@ -774,6 +774,12 @@ removes both child roles and checks which one fails first when the
 named fields reverse declaration order. A duplicate is rejected at
 the second field.
 
+`throughParent` composes the interval for later siblings with the
+enclosing constructor write and the remaining suffix. `payloadBinding`
+uses it for a short binder at a distinct span. The shared-span control
+shows why the order matters. The child records first, so the child alone
+replays and the enclosing constructor fails at the same span.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state
