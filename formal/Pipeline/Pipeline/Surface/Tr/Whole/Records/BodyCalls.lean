@@ -251,33 +251,89 @@ private theorem callTargets : Targets c (call (source c) n s x args) := by
   case h_3 => exact Targets.stopped
   all_goals exact Targets.bind Targets.pure (fun _ => namedTargets)
 
-private theorem receiverTargets {b : Bool} {r : Option Check.Res} :
-    Targets c (receiver (source c) n x f args b r) := by
+/-- Ordinary calls check the parameter destination. Intrinsics and
+recursive retries can ask for the actual at its recorded expectation. -/
+inductive Actual (c : ScanCx) (args : List Arg) : Child → Prop where
+  | expected {x : Expr} (hit : Arg.mk name x ∈ args) : Actual c args (.expected c fuel x)
+  | argument {x : Expr} (hit : Arg.mk name x ∈ args) : Actual c args (.argument c fuel ty x)
+
+/-- Range length asks for the two endpoints instead of the receiver.
+For other methods the receiver and all actuals remain in the caller. -/
+inductive MethodChild (c : ScanCx) (x : Expr) (f : Ident) (args : List Arg) : Child → Prop where
+  | lower (range : x.k = .range lo hi closed) (len : f.text = "len") :
+      MethodChild c x f args (.expected c fuel lo)
+  | upper (range : x.k = .range lo hi closed) (len : f.text = "len") :
+      MethodChild c x f args (.expected c fuel hi)
+  | receiver : MethodChild c x f args (.job c fuel (.value x))
+  | actual (hit : Actual c args child) : MethodChild c x f args child
+  | body {a : ScanCx} (read : resolved c f.span = some (.fn a.key))
+      (target : CallTarget c.st (.job a fuel (.block mode block))) :
+      MethodChild c x f args (.job a fuel (.block mode block))
+
+private theorem receiverChildren {b : Bool} {r : Option Check.Res}
+    (read : resolved c f.span = r) :
+    Routes (MethodChild c x f args) (receiver (source c) n x f args b r) := by
   unfold receiver
-  refine Targets.bind (Targets.ask ?_) ?_
-  · trivial
+  refine Routes.bind (Routes.ask .receiver) ?_
   intro _
   split
-  · exact invokeTargets
-  apply Targets.branch
-  case' no => exact Targets.stopped
-  apply Targets.bind
-  case right => exact fun _ => Targets.pure
-  apply Targets.loop
-  rintro ⟨_,_⟩ _
-  refine Targets.bind (Targets.ask ?_) (fun _ => Targets.pure)
-  trivial
+  · intro child need
+    cases invokeChildren need with
+    | receiver hit => cases hit; exact .receiver
+    | retry hit => exact .actual (.expected hit)
+    | argument hit => exact .actual (.argument hit)
+    | body owner target => exact .body (by rw [owner]; exact read) target
+  refine Routes.branch ?_ Routes.stopped
+  refine Routes.bind ?_ (fun _ => Routes.pure)
+  apply Routes.loop
+  rintro ⟨_,_⟩ hit _
+  exact Routes.bind (Routes.ask (.actual (.expected hit))) (fun _ => Routes.pure)
+
+theorem methodChildren : Routes (MethodChild c x f args) (method (source c) n s x f args) := by
+  intro child need
+  unfold method at need
+  rcases need with bad | ⟨r,hit,more⟩
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  have read := (lookupSource (child := child)).2 hit
+  dsimp only at more
+  split at more
+  case' h_1 =>
+    rename_i lo hi closed range
+    split at more
+    · rename_i len
+      have name := eq_of_beq len
+      rcases more with rfl | ⟨_,_,rfl | ⟨_,_,bad⟩⟩
+      · exact .lower range name
+      · exact .upper range name
+      · contradiction
+  all_goals exact receiverChildren read more
+
+theorem rangeLength {lo hi closed} (len : f.text = "len")
+    (range : x.k = .range lo hi closed) :
+    (∀ pos, ¬ (method (source c) n s x f args).issue pos .missingRecord) ∧
+    (∀ child, (method (source c) n s x f args).needs child →
+      child = .expected c (n-1) lo ∨ child = .expected c (n-1) hi) := by
+  unfold method
+  simp only [range,len,beq_self_eq_true,↓reduceIte]
+  constructor
+  · rintro pos (bad | ⟨_,_,bad⟩)
+    · unfold lookup resolve at bad
+      simp only [source,Bind.bind,next,Pure.pure,done,fault] at bad
+      repeat' first | contradiction | simp at bad | split at bad
+    simp [source,Bind.bind,next,Pure.pure,done,require] at bad
+  rintro child (bad | ⟨_,_,hit⟩)
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  rcases hit with same | ⟨_,_,same | ⟨_,_,bad⟩⟩
+  · exact .inl same
+  · exact .inr same
+  · contradiction
 
 private theorem methodTargets : Targets c (method (source c) n s x f args) := by
-  unfold method
-  apply Targets.bind lookupTargets
-  intro _
-  split
-  case' h_1 =>
-    apply Targets.branch
-    · refine Targets.bind (Targets.ask ?_) (fun _ => Targets.bind (Targets.ask ?_)
-        (fun _ => Targets.pure)) <;> trivial
-  all_goals exact receiverTargets
+  intro child need
+  cases methodChildren need with
+  | lower | upper | receiver => trivial
+  | actual hit => cases hit <;> trivial
+  | body _ target => exact target
 
 theorem callsTargets {k : ExprKind} : Targets c (calls (source c) n s k) := by
   cases k <;> first | exact Targets.pure | exact fieldTargets | exact callTargets | exact methodTargets
