@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhs
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtKeys
 
 /-! F0019, #440. A map draw has two value children and, only when
 enumeration succeeds, one smaller visit to the value set. -/
@@ -63,16 +64,15 @@ def Expressions (rs : RequestRoots st) (Φ : FnTyEnv) : Prop :=
   ∀ {c Γ d b e w v u n τ}, Visit rs c Γ d b e w n → Operand c Γ d b e w v u n τ →
     BodyExpr.Ready n Φ Γ c e (.set τ)
 
-/-- The semantic interface with source enumeration. Only successful
-closed reads require an upper bound. A refusal uses the symbolic branch. -/
-def Counts (rs : RequestRoots st) (Φ : FnTyEnv) : Prop :=
+/-- Expression semantics at the checked key occurrence. A free
+variable and an empty literal are handled without this hypothesis. -/
+def KeyObservations (rs : RequestRoots st) (Φ : FnTyEnv) : Prop :=
   ∀ {Γ c n d z e w keys vals p m κ}, DrawRun rs Γ c n (d+4) z e w → Maps e keys vals →
     PicksScan (scanCx c) n keys vals → Operand c Γ d z keys none p m (n-1) κ →
     ∀ dom : Tm Φ Γ (.set κ), tr (n-1) Φ Γ c keys = .ok ⟨.set κ,dom⟩ →
-    ∀ ks, closedElems (Φ := Φ) (Γ := Γ) "maps" κ dom.e = .ok ks →
-      ∃ count, BodyLimits.enumeration (scanCx c) keys = .ok (.closed count) ∧ ks.length ≤ count
+    dom.e ≠ .setEmpty → (∀ x, dom.e ≠ .var x) → Observed c keys dom
 
-theorem terms {p m q a} (expr : Expressions rs Φ) (counts : Counts rs Φ)
+theorem terms {p m q a} (expr : Expressions rs Φ) (observe : KeyObservations rs Φ)
     (source : DrawRun rs Γ c n (d+4) z e w) (shape : Maps e keys vals)
     (seen : PicksScan (scanCx c) n keys vals)
     (left : Operand c Γ d z keys none p m (n-1) κ)
@@ -82,14 +82,21 @@ theorem terms {p m q a} (expr : Expressions rs Φ) (counts : Counts rs Φ)
   obtain ⟨ran,hv⟩ := (expr (.value source shape left.run (fun _ _ => rfl) (by omega)) right).1
   refine ⟨κ,υ,dom,ran,rfl,hk,hv,?_⟩
   intro ks closed
-  obtain ⟨count,hit,le⟩ := counts source shape seen left dom hk ks closed
+  by_cases nil : ks = []
+  · subst ks
+    exact ⟨left.room,trivial⟩
+  have obs : Observed c keys dom := by
+    by_cases empty : dom.e = .setEmpty
+    · exact observedEmpty empty
+    by_cases free : ∃ x, dom.e = .var x
+    · obtain ⟨_,eq⟩ := free
+      exact observedVariable eq
+    exact observe source shape seen left dom hk empty (fun x eq => free ⟨x,eq⟩)
+  obtain ⟨count,hit,le⟩ := count seen obs closed nil
   obtain ⟨room,last⟩ := scannedCount seen hit
   have fresh : ∀ i, pick c i ∉ c.live := by
     cases source with
     | checked here _ _ _ _ => exact here.path.pickFresh
-  by_cases nil : ks = []
-  · subst ks
-    exact ⟨by simp; omega,trivial⟩
   have pos := List.length_pos_iff.mpr nil
   refine ⟨by omega,repeated fresh (by simp; omega) ?_⟩
   intro Δ ext j enough

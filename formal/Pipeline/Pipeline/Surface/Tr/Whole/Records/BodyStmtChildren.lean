@@ -287,7 +287,7 @@ private theorem sameOperands {l r k t : SExpr} (a : Maps e l r) (b : Maps e k t)
   exact ⟨rfl,rfl⟩
 
 theorem actionLetChildren (selected : BodyLimits.roots st = .ok rs)
-    (calls : Invocations rs alg) (expr : Picks.Expressions rs Φ) (counts : Picks.Counts rs Φ) :
+    (calls : Invocations rs alg) (expr : Picks.Expressions rs Φ) (observe : Picks.KeyObservations rs Φ) :
     ActionLetChildren rs alg where
   invoke := by
     intro d b p ann e s xs tail j Γ c w call z recv args here plain probe found seen σ f home pts
@@ -306,7 +306,7 @@ theorem actionLetChildren (selected : BodyLimits.roots st = .ok rs)
     · refine ⟨fun plain => False.elim (plain ⟨keys,vals,shape⟩),?_⟩
       intro k r pair _
       obtain ⟨rfl,rfl⟩ := sameOperands pair shape
-      exact Picks.terms expr counts source pair seen left right
+      exact Picks.terms expr observe source pair seen left right
 
 theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     (rhs : RhsChildren rs Φ) (ih : ActionLetChildren rs alg)

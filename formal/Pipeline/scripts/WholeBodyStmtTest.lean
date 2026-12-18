@@ -114,6 +114,29 @@ A set of Nats also needs the recorded source layout for natMeet. -/
     | throw <| IO.userError "nested Nat destination lost its recorded source"
   IO.println "Checked scalar and nested Nat destinations"
 
+/- Scalar projections agree at the public boundary even when the two
+endpoints produce different counts as children of the same range. -/
+private def keyEndpoint (i : Int) : SExpr := .mk (.int i) ⟨65,66⟩
+private def keyRange (i : Int) : SExpr :=
+  .mk (.range (.mk (.int 0) ⟨61,62⟩) (keyEndpoint i) true) ⟨61,66⟩
+
+#eval show IO Unit from do
+  let read := BodyLimits.enumeration (scanCx (ctx start))
+  let .error left := read (keyEndpoint 0)
+    | throw <| IO.userError "expected a scalar endpoint"
+  let .error right := read (keyEndpoint 9)
+    | throw <| IO.userError "expected a second scalar"
+  unless left == right do throw <| IO.userError "scalar enumeration distinguished the endpoints"
+  for (hi,n) in [(0,1),(9,10)] do
+    let .ok (.closed count) := read (keyRange hi)
+      | throw <| IO.userError "literal range count missing"
+    let .ok ⟨.set .int,t⟩ := tr 12 noFns emptyΓ (ctx start) (keyRange hi)
+      | throw <| IO.userError "literal range translation failed"
+    let .ok ks := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .int t.e
+      | throw <| IO.userError "literal range did not close"
+    unless count == n && ks.length == n do throw <| IO.userError "range count mismatch"
+  IO.println "Checked scalar projections and one-key and ten-key ranges"
+
 /- Closed maps allocate one pick per key. A symbolic domain uses a
 single map-valued choice. All three continuations read the bound map. -/
 #eval show IO Unit from do
@@ -1967,6 +1990,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Destination.requirements, ``Destination.valueScan, ``Destination.finish, ``rhsChecked,
     ``Picks.Operand.lastVisit, ``Picks.terms, ``actionLetChildren,
     ``Pipeline.Surface.Tr.Fuel.atType,
+    ``Picks.evaluated, ``Picks.intervalSize, ``Picks.observedRange, ``Picks.observedVariable,
+    ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

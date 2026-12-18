@@ -147,15 +147,14 @@ theorem remainder (selected : BodyLimits.roots st = .ok rs)
     intro b e z n Γ c here pending
     exact here.translateTail (d := checkDepth-2) selected (fun _ layout => step here pending layout)
 
-
 /-- Build both let obligations from the expression and call children.
 Keep the count agreement explicit until the expression observation
 proof relates source evaluation to closed target values. -/
 theorem statementCases (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (rhs : OtherRhs rs) (choices : Picks.Expressions rs .empty)
-    (counts : Picks.Counts rs .empty) (calls : Invocations rs (Alg.act .empty S))
+    (observe : Picks.KeyObservations rs .empty) (calls : Invocations rs (Alg.act .empty S))
     (step : PendingChildren rs S) : Remainder rs S :=
   remainder selected expr (rhsChildren selected expr rhs)
-    (actionLetChildren selected calls choices counts) step
+    (actionLetChildren selected calls choices observe) step
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

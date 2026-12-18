@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 719 named
+The `experimental-whole-batch` recipe builds it and checks all 726 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -341,11 +341,12 @@ outside `BodyExpr.ValuePath`.
 [`actionLetChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
 restores the caller scope and constructs the draw from its checked
 operands. `Picks.Expressions` supplies expression results at the actual
-operand visits. `Picks.Counts` asks for the source count to bound the
-length of a successful closed key enumeration. A symbolic choice or
-an empty list needs no repeated reads. Otherwise the last value visit,
-freshness and `Fuel.atType` supply all earlier picks. The count agreement
-is a semantic obligation, separate from scanner fuel accounting.
+operand visits. [`Picks.count`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtKeys.lean)
+derives the bound from the source strategy and target evaluation.
+Quoting preserves length. Symbolic choices and empty key lists need no
+agreement. For nonempty keys the last value visit, freshness and
+`Fuel.atType` supply all earlier picks. `Picks.KeyObservations` remains
+open for the expression semantics of the key set.
 `statementCases` composes these proofs with the inline and tail children.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
