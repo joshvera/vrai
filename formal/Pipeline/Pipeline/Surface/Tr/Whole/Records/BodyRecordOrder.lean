@@ -12,9 +12,17 @@ namespace RecordVisit
 def inputs (rows : List Row) (base : Option Expr) : List Row :=
   rows ++ base.toList.map fun e => (default,some e)
 
+/-- Shorthand takes the identifier's own span, with no enclosing exprAt. -/
+def ShortRun (name : Ident) (b a : St) :=
+  ∃ d ty v, (Check.pathExprAt d ⟨[name],name.span⟩ (some ty)).run b = .ok (v,a)
+
+theorem ShortRun.frame {name b a} (run : ShortRun name b a) : Frame b a := by
+  obtain ⟨d,_,_,hit⟩ := run
+  exact Arguments.frame ((Pass.step d).pathExprAt _ _) (fun {_} => (Slots.step d).pathExprAt _ _) hit
+
 inductive Visits : St → List Row → St → Prop where
   | nil {b} : Visits b [] b
-  | short {b a z rows name} (step : Frame b a) (rest : Visits a rows z) : Visits b ((name,none) :: rows) z
+  | short {b a z rows name} (step : ShortRun name b a) (rest : Visits a rows z) : Visits b ((name,none) :: rows) z
   | value {b a z d x w v rows name} (run : (Check.exprAt d x w).run b = .ok (v,a))
       (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
       (rest : Visits a rows z) : Visits b ((name,some x) :: rows) z
@@ -61,8 +69,7 @@ private theorem one {r : Row} {ty : Check.Ty} {names : List String}
       contradiction
     cases check
     obtain ⟨big,ready,_⟩ := (Index.step d).pathExprAt _ _ (Index.Good.some good) le valid path
-    exact ⟨⟨_,rfl⟩,big,ready,fun more => .short
-      (frame ((Pass.step d).pathExprAt _ _) (fun {_} => (Slots.step d).pathExprAt _ _) path) more⟩
+    exact ⟨⟨_,rfl⟩,big,ready,fun more => .short ⟨_,_,_,path⟩ more⟩
   · simp only [checkField] at first
     obtain ⟨big,ready,_⟩ := (Index.step d).exprAt _ _ (Index.Good.some good) le valid first
     exact ⟨⟨_,rfl⟩,big,ready,fun more => .value first valid dest more⟩

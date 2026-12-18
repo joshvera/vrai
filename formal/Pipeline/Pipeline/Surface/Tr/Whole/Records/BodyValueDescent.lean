@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordSlots
-import Pipeline.Surface.Tr.Whole.Records.BodyProbeResolution
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordShorthand
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -106,12 +105,12 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
     (hc : Check.checkModel g m true = .ok c.st)
     (gap : Frontier p i (.job c n (.value (.mk kind sp))))
     (bad : Child.run i (.job c n (.value (.mk kind sp))) = .error p) :
-    (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind := by
+    RecordVisit.DeclarationGap c sp kind ∨ CompoundForm kind := by
   have stuck := gap
   cases gap with
   | path form missing loc why => exact False.elim (form.remaining ok hc bad missing why)
   | compound form => exact .inr form
-  | record => exact .inl ⟨_,_,_,_,rfl⟩
+  | record _ _ why => exact .inl (RecordVisit.remaining ok why)
   | emptyType => exact False.elim (ok.checkedValue.noLiteral stuck)
   | nonValue form => exact False.elim (ok.checkedValue.isValue form)
   | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
@@ -165,7 +164,7 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
       (same : leaf = .job c n (.value (.mk kind sp)))
       (notLength : ¬ MethodVisit.Length kind)
       (notPredicate : ¬ ActionPredicate.Form kind)
-      (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
+      (form : RecordVisit.DeclarationGap c sp kind ∨ CompoundForm kind) :
       Remaining c cap j leaf
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
