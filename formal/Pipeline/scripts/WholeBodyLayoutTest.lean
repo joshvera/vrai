@@ -13,6 +13,8 @@ No premise describes a coercion table, target term or bitvector layout. -/
 inductive SignedBound : SExpr → Prop where
   | literal : SignedBound (.mk (.int i) sp)
   | minus : SignedBound x → SignedBound (.mk (.unary .neg x) sp)
+  | binary (kind : IntegerOp op) (direct : BodyExpr.sameLeft op l = false) :
+      SignedBound l → SignedBound r → SignedBound (.mk (.binary op l r) sp)
 
 open _root_.Surface BodyLimits.Failure in
 theorem SignedBound.term {c : BodyLimits.ScanCx} {g m cut e d n}
@@ -25,6 +27,12 @@ theorem SignedBound.term {c : BodyLimits.ScanCx} {g m cut e d n}
     cases d with
     | zero => contradiction
     | succ d => exact h.minus hc ok fun _ child seen => ih child seen
+  | binary kind plain _ _ lhs rhs =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      exact h.binary kind plain hc ok (fun _ child seen => lhs child seen)
+        (fun _ child seen => rhs child seen)
 
 theorem signedResult {p : Input} {rs : BodyLimits.RequestRoots p.st}
     (request : BodySound.Selected p rs)
@@ -37,6 +45,30 @@ theorem signedResult {p : Input} {rs : BodyLimits.RequestRoots p.st}
   apply remainingOfComputed hc request.selected
   intro i lo hi key e u adj d b z v path side hit _ _ checked seen
   exact (ends path side hit seen).term hc checked seen
+
+open _root_.Surface in
+#eval show IO Unit from do
+  -- The right subtree fixes the type of the literal on the left.
+  -- Two binary nodes on the longest path spend six units, then
+  -- the literal spends one. trBound and trAt each spend one more.
+  let rhs := _root_.Surface.Expr.mk
+    (.binary .sub (.mk (.int 3) ⟨15,16⟩) (.mk (.int 1) ⟨19,20⟩)) ⟨15,20⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    for op in [_root_.Surface.BinaryOp.add,.sub,.mul,.div,.rem] do
+      let bound := _root_.Surface.Expr.mk (.binary op (.mk (.int 9) ⟨10,11⟩) rhs) ⟨10,21⟩
+      let st : Check.St := { units := #[default], model := default, record := true,
+                             inMono := owner.isSome, within := owner }
+      let (key,z) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+      let c := BodyLimits.stateScope z 0
+      let scan := fun n => BodyLimits.boundVisit (endpoint c key 0) n bound
+      let translate := fun n => trBound n .empty (fun _ => none) c key
+      let .ok () := scan 7 | throw <| IO.userError s!"{repr op} rejected at seven: {repr (scan 7)}"
+      let .error ⟨.limit .bodyFuel,0,_,_,_⟩ := scan 6
+        | throw <| IO.userError s!"{repr op} missed the short budget: {repr (scan 6)}"
+      let .ok (_,false) := translate 9 | throw <| IO.userError s!"{repr op} failed at nine"
+      let .error why := translate 8 | throw <| IO.userError s!"{repr op} accepted at eight"
+      unless why == exhausted do throw <| IO.userError s!"{repr op} failed for {why}"
+  IO.println "Checked five arithmetic endpoint budgets in both recording tables"
 
 theorem nestedRange {c : BodyLimits.ScanCx} {lo hi : String} :
     Path c 4 (.map .bool (.map .int (.option (.range lo hi)))) 1 (.range lo hi) :=
@@ -3173,6 +3205,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``IntegerVisit.noSuffix, ``IntegerVisit.operand, ``IntegerVisit.expectedChild,
     ``IntegerVisit.minusScan, ``IntegerTerm.value, ``IntegerSite.term,
     ``IntegerVisit.literal, ``IntegerVisit.minus, ``remainingOfComputed,
+    ``EndpointRegion.integer, ``EndpointRegion.integerSiblings, ``EndpointRegion.integerPair,
+    ``IntegerOp.values, ``EndpointRegion.integerDefault, ``IntegerVisit.direct,
+    ``IntegerOp.Numeric.none, ``IntegerOp.inputs, ``IntegerOp.unwrapped,
+    ``IntegerOp.term, ``IntegerVisit.binary,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
