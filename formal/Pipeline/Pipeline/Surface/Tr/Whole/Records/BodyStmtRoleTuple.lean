@@ -304,4 +304,75 @@ theorem ArmIntervals.positionalLookups
   exact positionalOfIntervals run site facts.active facts.unit facts.owner before after facts.replayed
     facts.clear (fun _ _ found => Guard.resolvedFields good row site.hit found) children actual rows
 
+variable {xs : Guard.Named} {other : Bool}
+
+private theorem shorthandReplay (short : ∀ row ∈ xs, row.2 = none) :
+    BodyLimits.replayPattern cx 5 t (.mk (.named path xs other) pos) =
+    BodyLimits.replayPattern cx 4 t (.mk (.named path xs other) pos) := by
+  let scan (n : Nat) (fs : List Check.Field) (row : Ident × Option _root_.Surface.Pattern) :=
+    match fs.find? (·.name == row.1.text) with
+    | none => some row.1.span
+    | some field => BodyLimits.replayPattern cx n field.ty (Guard.shorthand row.1 row.2)
+  have same (fs : List Check.Field) : xs.findSome? (scan 4 fs) = xs.findSome? (scan 3 fs) := by
+    induction xs with
+    | nil => rfl
+    | cons row xs ih =>
+      obtain ⟨x,o⟩ := row
+      have empty : o = none := short _ (.head _)
+      subst o
+      have first : scan 4 fs (x,none) = scan 3 fs (x,none) := by
+        unfold scan
+        split
+        · rfl
+        · simp only [Guard.shorthand,Option.getD,BodyLimits.replayPattern]
+      rw [List.findSome?_cons,List.findSome?_cons,first,ih (fun r mem => short r (.tail _ mem))]
+  rw [BodyLimits.replayPattern,BodyLimits.replayPattern]
+  dsimp only
+  split
+  · exact same _
+  split
+  · rfl
+  split
+  · exact same _
+  · rfl
+
+theorem ReplayAt.namedDepth
+    (facts : ReplayAt cx b (.mk (.named path xs other) pos) t level) :
+    ∃ n, ReplayAt cx b (.mk (.named path xs other) pos) t (n+1) := by
+  cases level with
+  | succ n => exact ⟨n,facts⟩
+  | zero =>
+    have short := namedZero (facts.room pos)
+    exact ⟨0,fun sp => raiseNamedRoom short (facts.room sp),
+      (shorthandReplay short).trans facts.replayed,facts.valid,facts.clear,
+      facts.active,facts.unit,facts.owner⟩
+
+theorem ArmIntervals.namedLookups
+    (outer : ArmIntervals cx (d+1) b z (.mk (.named path xs other) pos))
+    (run : (Check.patternAt (d+1) (.mk (.named path xs other) pos) t none).run b = .ok (pat,z))
+    (facts : ReplayAt cx b (.mk (.named path xs other) pos) t level)
+    (miss : (Check.structFields t).run b = .ok (none,b))
+    (variant : (cx.structFields t).isOk = false)
+    (site : NamedVisit d b path xs pos t i u v z)
+    (good : Index.Good (Index.extent b) t)
+    (row : ∀ id, t = .def_ id → cx.st.types[id]? = b.types[id]?)
+    (step : Guard.Each d (ChildStep cx d) u (Guard.namedSites (Guard.Observed.selectedFields u t i) xs)) :
+    Guard.Lookups cx (d+1) b (.mk (.named path xs other) pos) t := by
+  obtain ⟨n,raised⟩ := facts.namedDepth
+  obtain ⟨_,checks⟩ := site.checks
+  have order := site.order
+  have room (sp : Span) := namedChildRoom (raised.room sp)
+  simp only [← order] at room
+  have lift : ∀ r ∈ Guard.namedSites (Guard.Observed.selectedFields u t i) xs, ∀ sp,
+      Charged sp r.1 → Charged sp (.mk (.named path xs other) pos) := by
+    intro r mem sp cost
+    apply namedChildCharge _ cost
+    rw [← order]
+    exact List.mem_map_of_mem mem
+  obtain ⟨before,after,children⟩ := outer.payloadCases raised
+    (fun _ => Guard.Observed.patternCost _) site.hit checks site.write room lift step
+  exact namedOfIntervals run miss site raised.active raised.unit raised.owner before after
+    raised.replayed raised.clear variant
+    (fun _ _ found => Guard.resolvedFields good row site.hit found) children
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

@@ -235,9 +235,10 @@ validated each name and rejected duplicate indices. The remaining
 checks give exactly the same state transitions, in source order. -/
 theorem namedChecks {k : Check.Ctor} {acc last : Slots}
     (checks : (forIn xs acc (visitNamed d k)).run b = .ok (last,z)) :
+    (namedSites k.fields xs).map Prod.fst = xs.map (fun row => shorthand row.1 row.2) ∧
     ∃ pats, (checkList d (namedSites k.fields xs)).run b = .ok (pats,z) := by
   induction xs generalizing b acc with
-  | nil => cases checks; exact ⟨[],rfl⟩
+  | nil => cases checks; exact ⟨rfl,[],rfl⟩
   | cons pair xs more =>
     obtain ⟨f,q⟩ := pair
     rw [List.forIn_cons] at checks
@@ -256,11 +257,12 @@ theorem namedChecks {k : Check.Ctor} {acc last : Slots}
         cases q <;> exact head
       obtain ⟨pat,m,checked,done⟩ := bindRun lifted
       cases done
-      obtain ⟨pats,rest⟩ := more tail
+      obtain ⟨order,pats,rest⟩ := more tail
       have names : namedSites k.fields ((f,q)::xs) =
           (shorthand f q,field.ty) :: namedSites k.fields xs := by simp [namedSites,direct]
-      refine ⟨pat :: pats,?_⟩
       rw [names]
+      refine ⟨?_,pat :: pats,?_⟩
+      · rw [List.map_cons,List.map_cons,order]
       unfold checkList at rest ⊢
       rw [List.mapM_cons,StateT.run_bind,checked,BodyHistory.okBind,
         StateT.run_bind,rest,BodyHistory.okBind]
@@ -270,6 +272,8 @@ theorem namedChecks {k : Check.Ctor} {acc last : Slots}
 structure NamedVisit (d : Nat) (b : St) (p : _root_.Surface.Path) (xs : Named)
     (sp : Span) (t : Check.Ty) (i : Nat) (u v z : St) : Prop where
   hit : (Check.resolveCtorAt d p (some t)).run b = .ok (some (t,i),u)
+  order : (namedSites ((variants u t).getD [])[i]!.fields xs).map Prod.fst =
+    xs.map (fun row => shorthand row.1 row.2)
   checks : ∃ pats, (checkList d (namedSites ((variants u t).getD [])[i]!.fields xs)).run u =
     .ok (pats,v)
   write : z = { v with patternRoles := v.observePattern sp t (.ctor t i) }
@@ -298,8 +302,9 @@ theorem namedVisit
   cases ctors
   obtain ⟨last,v,checks,done⟩ := bindRun fields
   let k := ((variants m t).getD [])[j]!
-  refine ⟨j,m,v,resolve,namedChecks (k := k) (xs := xs) (last := last)
-    (acc := k.fields.toArray.map fun _ => none) checks,?_⟩
+  obtain ⟨order,children⟩ := namedChecks (k := k) (xs := xs) (last := last)
+    (acc := k.fields.toArray.map fun _ => none) checks
+  refine ⟨j,m,v,resolve,order,children,?_⟩
   repeat' first | split at done | contradiction | (cases done; rfl)
 
 theorem namedOfIntervals

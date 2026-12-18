@@ -169,6 +169,83 @@ private theorem namedWalk {other : Bool} :
   rw [loop (g := fieldWalk d) (by rintro ⟨x,_|q⟩ <;> rfl)]
   rw [show (xs.forM (fieldWalk d) >>= fun _ => pure ()) = xs.forM (fieldWalk d) from bind_pure _]
 
+private theorem shorthandWalk (x : Ident) :
+    visit (d+1) (.pat (shorthand x none)) = add .pattern x.span := by
+  change visit (d+1) (.pat (.mk (.path ⟨[x],x.span⟩) x.span)) = _
+  rw [visit.eq_def]
+  exact show (add .pattern x.span >>= fun _ => pure ()) = _ from bind_pure _
+
+theorem namedChildCharge {q : _root_.Surface.Pattern} {s : Span} {other : Bool}
+    (mem : q ∈ xs.map (fun row => shorthand row.1 row.2)) (cost : Charged s q) :
+    Charged s (.mk (.named p xs other) sp) := by
+  obtain ⟨row,member,rfl⟩ := List.mem_map.mp mem
+  intro depth
+  cases depth with
+  | zero => intro x y run; rw [visit] at run; contradiction
+  | succ n =>
+    rw [namedWalk]
+    apply ByRole.Cost.seq (i := 0) (j := 1) ByRole.growsAdd
+    apply chargeAt member (fieldGrow _)
+    obtain ⟨x,_|q⟩ := row
+    · have h : ByRole.Cost s (visit (0+1) (.pat (shorthand x none))) 1 .pattern := cost 1
+      rw [shorthandWalk] at h
+      exact h
+    · exact cost n
+
+theorem namedChildRoom {other : Bool} {s : Span}
+    (room : ByRole.Room sp (visit (d+2) (.pat (.mk (.named p xs other) s))) 1 .pattern) :
+    ByRole.Room sp (add .pattern s >>= fun _ =>
+      (xs.map (fun row => shorthand row.1 row.2)).forM (fun q => visit (d+1) (.pat q))) 1 .pattern := by
+  rw [namedWalk] at room
+  have same (ys : Named) : (ys.map (fun row => shorthand row.1 row.2)).forM
+      (fun q => visit (d+1) (.pat q)) = ys.forM (fieldWalk (d+1)) := by
+    induction ys with
+    | nil => rfl
+    | cons pair ys ih =>
+      obtain ⟨x,o⟩ := pair
+      change (visit (d+1) (.pat (shorthand x o)) >>= fun _ =>
+        (ys.map (fun row => shorthand row.1 row.2)).forM (fun q => visit (d+1) (.pat q))) =
+        (fieldWalk (d+1) (x,o) >>= fun _ => ys.forM (fieldWalk (d+1)))
+      rw [ih]
+      cases o with
+      | none => rw [shorthandWalk]; rfl
+      | some q => rfl
+  rw [same]
+  exact room
+
+/-- At the minimum occurrence depth only shorthand fields fit. The
+scanner emits their roles directly, without a recursive visit. -/
+theorem namedZero {other : Bool} {s : Span}
+    (room : ByRole.Room sp (visit 1 (.pat (.mk (.named p xs other) s))) 1 .pattern) :
+    ∀ row ∈ xs, row.2 = none := by
+  rw [namedWalk] at room
+  have rows := (room.split ByRole.growsAdd (ByRole.growsList (fieldGrow _))).2
+  rintro ⟨x,_|q⟩ mem
+  · rfl
+  obtain ⟨_,_,bad,_⟩ := rows.each (fieldGrow _) (x,some q) mem
+  change (visit 0 (.pat q)).run _ = _ at bad
+  rw [visit] at bad
+  contradiction
+
+theorem raiseNamedRoom {other : Bool} {s : Span}
+    (short : ∀ row ∈ xs, row.2 = none)
+    (room : ByRole.Room sp (visit 1 (.pat (.mk (.named p xs other) s))) 1 .pattern) :
+    ByRole.Room sp (visit 2 (.pat (.mk (.named p xs other) s))) 1 .pattern := by
+  rw [namedWalk] at room ⊢
+  have same (ys : Named) (h : ∀ row ∈ ys, row.2 = none) :
+      ys.forM (fieldWalk 1) = ys.forM (fieldWalk 0) := by
+    induction ys with
+    | nil => rfl
+    | cons pair ys ih =>
+      obtain ⟨x,o⟩ := pair
+      have empty : o = none := h _ (.head _)
+      subst o
+      change (add .pattern x.span >>= fun _ => ys.forM (fieldWalk 1)) =
+        (add .pattern x.span >>= fun _ => ys.forM (fieldWalk 0))
+      rw [ih (fun r mem => h r (.tail _ mem))]
+  rw [same xs short]
+  exact room
+
 theorem namedCharge {s : Span} {other : Bool} (mem : s ∈ sp :: probes (namedSites fs xs)) :
     Charged s (.mk (.named p xs other) sp) := by
   rcases List.mem_cons.mp mem with rfl | probe

@@ -2855,6 +2855,18 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
       BodyLimits.replayPattern (grown .int) 9 t p == some f.span do
     throw <| IO.userError "replay did not distinguish a changed shorthand field type"
   IO.println "Checked retained payload rows through registry growth and rejected a changed field type"
+  let child := Pattern.mk (.path ⟨[f],f.span⟩) f.span
+  let full := Pattern.mk (.named path [(f,some child)] false) p.sp
+  let walk := fun depth q => (BodyLimits.Occurrence.visit depth (.pat q)).run []
+  let some ((),[(.pattern,2305,2309),(.pattern,2302,2310)]) := walk 1 p
+    | throw <| IO.userError "shorthand lost the direct child charge at minimum depth"
+  unless (walk 1 full).isNone && walk 2 full == walk 1 p && walk 2 p == walk 1 p do
+    throw <| IO.userError "explicit named child did not consume exactly one extra visit"
+  for depth in [4,5] do
+    unless (BodyLimits.replayPattern (grown .bool) depth t p).isNone &&
+        BodyLimits.replayPattern (grown .int) depth t p == some f.span do
+      throw <| IO.userError "shorthand replay changed at the occurrence boundary"
+  IO.println "Checked minimum-depth shorthand roles, explicit child exhaustion and replay on both depths"
 
 #eval show IO Unit from do
   let pos : Span := ⟨2312,2324⟩
@@ -3119,6 +3131,13 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.ArmIntervals.payloadCases,
   ``BodyStmt.MatchRhs.ArmIntervals.positionalLookups,
   ``BodyStmt.MatchRhs.PayloadLookups.positional,
+  ``BodyStmt.Guard.Observed.namedChildCharge,
+  ``BodyStmt.Guard.Observed.namedChildRoom,
+  ``BodyStmt.Guard.Observed.namedZero,
+  ``BodyStmt.Guard.Observed.raiseNamedRoom,
+  ``BodyStmt.MatchRhs.ReplayAt.namedDepth,
+  ``BodyStmt.MatchRhs.ArmIntervals.namedLookups,
+  ``BodyStmt.MatchRhs.PayloadLookups.named,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

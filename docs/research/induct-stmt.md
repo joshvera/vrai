@@ -980,6 +980,13 @@ its suffix. It also frames all child visits before the parent write.
 `PayloadLookups.positional` uses the scrutinee declaration to identify
 the payload types, with child checks starting after resolution.
 
+`PayloadLookups.named` uses a successful ordered scan to rule out the
+struct branch. The successful field loop identifies the exact source
+order, including shorthand. At minimum occurrence depth only shorthand
+fits. Its direct charge equals a one-step path visit, and replay of that
+path agrees at both depths. This lets named constructors reuse the
+positional interval argument without a spare-depth assumption.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs

@@ -1004,6 +1004,33 @@ theorem PayloadLookups.positional {cx : Cx} {p : _root_.Surface.Pattern}
   intro k y cs b actual rows
   exact window.positionalLookups run facts site good row (children descent site valid good) actual rows
 
+/-- Success of the ordered scan supplies the variant table for a
+named constructor. A struct pattern never reaches this branch. -/
+theorem PayloadLookups.named {cx : Cx} {p : _root_.Surface.Pattern}
+    {xs : Guard.Named} {path : _root_.Surface.Path} {pos : Span} {other : Bool}
+    (scan : BodyLimits.pattern cx false n t (.mk (.named path xs other) pos) = .ok ())
+    (children : ∀ {j a m i r v},
+      Sibling.Descent t (.mk (.named path xs other) pos) (j+2) a m d p u z →
+      Guard.Observed.NamedVisit (j+1) a path xs pos t i r v m →
+      Index.State (Index.extent a) a → Index.Good (Index.extent a) t →
+      Guard.Each (j+1) (ChildStep cx (j+1)) r
+        (Guard.namedSites (Guard.Observed.selectedFields r t i) xs)) :
+    PayloadLookups cx d u z t p (.mk (.named path xs other) pos) := by
+  intro _ level j a m ip descent facts run valid good row window
+  cases n with
+  | zero => rw [BodyLimits.pattern.eq_def] at scan; contradiction
+  | succ n =>
+    rw [BodyLimits.pattern.eq_def] at scan
+    cases hit : cx.lookupCtor t path with
+    | none => simp [BodyLimits.constructorFields,hit] at scan
+    | some value =>
+      obtain ⟨i,name,fs⟩ := value
+      obtain ⟨_,table,_⟩ := Guard.lookupIndex hit
+      obtain ⟨miss,variant⟩ := Guard.namedMisses good row table
+      obtain ⟨_,_,_,site⟩ := Guard.Observed.namedVisit run miss
+      exact window.namedLookups run facts miss variant site good row
+        (children descent site valid good)
+
 /-- Follow only the route from a reached ordered head. The checker's
 spare step covers bare lookup even at the last translated head. -/
 theorem orderedRoute {level ip k} {p leaf : _root_.Surface.Pattern}
