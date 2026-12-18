@@ -2204,6 +2204,8 @@ end Bindings
     ``ConstantRows.Visit.indices, ``ConstantRows.Visit.later,
     ``ConstantRows.Visits.keep, ``ConstantRows.Visit.prefixMode, ``ConstantRows.Visit.active,
     ``ConstantRows.Visit.ordinary, ``ConstantRows.Visit.saved, ``ConstantRows.Visit.typed,
+    ``ConstantRows.Visit.nonhole, ``ConstantRows.Visit.noDirectBody,
+    ``ConstantRows.Visit.noOrdinaryCharge, ``ConstantRows.Visit.pathWrite,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
