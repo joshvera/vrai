@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 226, quote partial maps without losing entries
+
+The evaluator updates the quoted tail at a strictly smaller key.
+The filter drops no entries and sorting preserves their order.
+`Listed.quotePartialMap` therefore needs only the ordered key
+domain and the two child quotation proofs. `repeatedSetValue`
+re-evaluates two Boolean keys carrying the same set in an extended
+environment. The integration audit verified 163 reports.
+
 ## Checkpoint 225, count partial maps by their exact domain
 
 Each sublist of the ordered keys selects a disjoint group of

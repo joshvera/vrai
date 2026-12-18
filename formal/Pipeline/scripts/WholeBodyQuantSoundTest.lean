@@ -1015,6 +1015,29 @@ private theorem reversedKeys {v : Val} (vs : List Val) :
   have bad := sub.eq_of_length (by rfl)
   contradiction
 
+/-- Both Boolean keys may carry the same set. Re-evaluating the
+quoted map must preserve both entries, including under the new
+variable introduced by map-domain translation. -/
+private theorem repeatedSetValue {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {ys : List Val}
+    (value : Listed.Literal (.set .bool) (.set ys)) :
+    ∃ t : Tm Φ (Γ.extend x (.set .bool)) (.map .bool (.set .bool)),
+      quoteAt (.map .bool (.set .bool)) (.map [(.bool false,.set ys),(.bool true,.set ys)]) =
+        some t ∧ ∀ ρ, evalM elabCfg .empty ρ t.e =
+          .ok (.map [(.bool false,.set ys),(.bool true,.set ys)]) := by
+  have keys : IR.Inc [.bool false,.bool true] := by simp [IR.Inc]; rfl
+  have bools : ∀ b ∈ [Val.bool false,.bool true], Listed.Literal .bool b := by
+    simp only [List.mem_cons,List.not_mem_nil,or_false]
+    rintro _ (rfl | rfl) Φ Γ <;> exact ⟨Tm.boolLit _,by rw [quoteAt],fun _ => rfl⟩
+  have sets : ∀ v ∈ [Val.set ys], Listed.Literal (.set .bool) v := by
+    intro v h
+    cases List.mem_singleton.mp h
+    exact @value
+  have member : Val.map [(.bool false,.set ys),(.bool true,.set ys)] ∈
+      Listed.partialMaps [.bool false,.bool true] [.set ys] := by
+    apply Listed.mem_partialMaps.mpr
+    exact ⟨_,rfl,List.Sublist.refl _,by simp⟩
+  exact Listed.quotePartialMap keys bools sets _ member
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1072,6 +1095,7 @@ private theorem reversedKeys {v : Val} (vs : List Val) :
     ``Listed.powerCount, ``Listed.Enumerates.literalPower, ``Listed.Enumerates.symbolicPower, ``twiceListed,
     ``Listed.Domain.set, ``nestedBooleanSets,
     ``Listed.mem_partialMaps, ``Listed.partialMapsCount, ``noMapValues, ``reversedKeys,
+    ``Listed.quotePartialMap, ``repeatedSetValue,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

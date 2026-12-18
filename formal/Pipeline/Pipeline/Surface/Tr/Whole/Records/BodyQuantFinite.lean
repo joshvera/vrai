@@ -330,5 +330,44 @@ theorem partialMapsCount {ks vs : List Val} (keys : IR.Inc ks) (vals : IR.Inc vs
     (fun _ => mem_canonSet)
   rw [perm.length_eq,List.length_map,selectedRowsCount]
 
+/-- Quotation builds from the tail. Strict key order ensures that
+each update adds a new smallest key and keeps the suffix intact. -/
+private theorem quoteEntries {kt vt : Ty} {es : List (Val × Val)}
+    (ordered : IR.IncK es)
+    (each : ∀ p ∈ es, Literal kt p.1 ∧ Literal vt p.2) :
+    ∃ term : Tm Φ Γ (.map kt vt), quotePairsAt kt vt es = some term ∧
+      ∀ ρ, evalM elabCfg .empty ρ term.e = .ok (.map es) := by
+  induction es with
+  | nil => exact ⟨Tm.mapEmpty kt vt,by rw [quotePairsAt],fun _ => rfl⟩
+  | cons p es ih =>
+    obtain ⟨k,v⟩ := p
+    obtain ⟨fresh,tail⟩ := List.pairwise_cons.mp ordered
+    obtain ⟨m,quoted,run⟩ := ih tail (fun q h => each q (.tail _ h))
+    obtain ⟨key,val⟩ := each (k,v) (.head _)
+    obtain ⟨x,kx,read⟩ := key (Φ := Φ) (Γ := Γ)
+    obtain ⟨y,vy,get⟩ := val (Φ := Φ) (Γ := Γ)
+    refine ⟨Tm.mapUpdate m x y,?_,fun ρ => ?_⟩
+    · rw [quotePairsAt,quoted,kx,vy]; rfl
+    · have keep : es.filter (fun q => decide (q.1 ≠ k)) = es := by
+        apply List.filter_eq_self.mpr
+        intro q mem
+        apply decide_eq_true
+        intro eq
+        have lt : Val.lt k q.1 := fresh q mem
+        exact Val.lt_irrefl k (eq ▸ lt)
+      rw [Tm.mapUpdate,evalM,run,read,get]
+      simp only [updateMapEntries,keep,IR.sortEntries_incK ordered]
+
+theorem quotePartialMap {kt vt : Ty} {ks vs : List Val}
+    (keys : IR.Inc ks) (key : ∀ k ∈ ks, Literal kt k) (val : ∀ v ∈ vs, Literal vt v) :
+    ∀ m ∈ partialMaps ks vs, Literal (.map kt vt) m := by
+  intro m mem Φ Γ
+  obtain ⟨es,rfl,sub,values⟩ := mem_partialMaps.mp mem
+  have ordered : IR.IncK es := List.pairwise_map.mp (keys.sublist sub)
+  have each : ∀ p ∈ es, Literal kt p.1 ∧ Literal vt p.2 :=
+    fun p h => ⟨key _ (sub.subset (List.mem_map.mpr ⟨p,h,rfl⟩)),val _ (values p h)⟩
+  obtain ⟨term,hit,run⟩ := quoteEntries (Φ := Φ) (Γ := Γ) ordered each
+  exact ⟨term,by rw [quoteAt]; exact hit,run⟩
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
