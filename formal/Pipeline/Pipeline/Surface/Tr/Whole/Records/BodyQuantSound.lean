@@ -1,6 +1,8 @@
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantDomainWant
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
 
 /-! F0019, #440. Assemble the quantified action children at the
 statement family's reached tails and draws. -/
@@ -11,6 +13,334 @@ open BodyStmt (Separate)
 open BodyLimits (RequestRoots)
 
 variable {st : St} {rs : RequestRoots st} {S : Ty}
+
+section
+open BodyHistory BodyLayout BodyLayout.NamedDispatch
+
+/-- At either statement depth the checker state and destination
+index follow from the selected entry. The guard need not be
+distinguished from a Boolean-valued return. -/
+theorem statementIndices {d n : Nat} {b mid z : St} {e : SExpr} {c : Cx}
+    {w raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs d b e w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+2)) : BodyStmt.RhsIndices b w := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  exact ((statementBoundary here.path shallow).indices checked here.selected).1
+
+/-- Follow a membership probe to an arbitrary checked descendant. The
+resolution interval and the type snapshot refer to the same visit, even
+when inference probes the right operand first or omits expectedV. -/
+theorem membershipProbeRecording {l r x : SExpr} {sp : Span} {d n : Nat} {c : Cx}
+    {b mid z : St} {w raw result Φ Γ τ}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (path : ChildVisit (.mk (.binary .in_ l r) sp) x) :
+    ∃ i a t u, ValueRun i a x t u ∧ Index.Good (Index.extent a) t ∧
+      NameSlice b z (.mk (.binary .in_ l r) sp) a u x ∧ ∀ source, Saved ⟨c,source⟩ u x.sp := by
+  obtain ⟨_,_,_,checked⟩ := here.continuation
+  have run : ValueRun (d+2) b (.mk (.binary .in_ l r) sp) w z := ⟨_,.inl checked⟩
+  have good : Index.Good (Index.extent b) w := by
+    cases w with
+    | none => exact Index.Good.none
+    | some t =>
+      rw [booleanExpected here.toTrace (BodyExpr.memberRun here.body).1]
+      exact Index.Good.some (Index.Nominal.scalar (by trivial))
+  obtain ⟨_,_,_,_,slice,want,hit⟩ := path.value run valid good
+  have site := hit.choose_spec.elim (fun h => InsideValue.here h) (fun h => InsideValue.intrinsic h)
+  exact ⟨_,_,_,_,hit,want,slice,membershipSavedAtVisit here (slice.inside site)⟩
+
+variable {root e : SExpr} {d n : Nat} {c : Cx} {b mid z a u start : St}
+    {w : Option Check.Ty} {raw result : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {seq : Bool} {bs prior rest : List SBinder} {pat : _root_.Surface.Pattern}
+    {loc sp : Span} {acc : BodyQuant.History} {t : Check.Ty}
+
+/-- Finish a slice at each possible parent exit. In particular, a
+coercion on the parent does not need to be absent or to be replayed
+at the domain. -/
+theorem sliceWrites
+    (here : BodyExpr.ExprReached rs d b root w raw mid result z n Φ Γ c τ)
+    (quiet : ∀ {i a u}, (Check.actionCallAt i root).run a = .ok (none,u) → u = a)
+    (slice : NameSlice b mid root a u e) :
+    a.record = true ∧ WritesInside c a u e := by
+  refine ⟨slice.types.pre.record.trans here.recording,?_⟩
+  intro x post child
+  exact (savedInRuns here quiet (fun run => (slice.finish run here.body).inside child)
+    (Thunk.mk fun _ => none)).stable
+
+theorem domainWrites {xs}
+    (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
+    (quiet : ∀ {i a u}, (Check.actionCallAt i root).run a = .ok (none,u) → u = a)
+    (path : BinderPath.Path d seq bs b mid root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (pre : (bindersFrom d seq ([],[]) prior).run start = .ok (acc,a))
+    (hit : (Check.valueDomainAt d e none seq).run a = .ok (t,u)) :
+    a.record = true ∧ WritesInside c a u e :=
+  sliceWrites here quiet (BinderPath.namesAt (path.along split pre hit))
+
+theorem quantifiedWrites {q : _root_.Surface.Quant} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (pre : (bindersFrom d (BinderPath.sequence q) ([],[]) prior).run start =
+      .ok (acc,a))
+    (hit : (Check.valueDomainAt d e none (BinderPath.sequence q)).run a =
+      .ok (t,u)) :
+    a.record = true ∧ WritesInside c a u e :=
+  domainWrites here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    (BinderPath.quantified valid enter here.body) split pre hit
+
+theorem collectionWrites {value : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (BinderVisit.collect seq value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
+    (enter : Check.enter.run b = .ok ((),start))
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (pre : (bindersFrom d seq ([],[]) prior).run start = .ok (acc,a))
+    (hit : (Check.valueDomainAt d e none seq).run a = .ok (t,u)) :
+    a.record = true ∧ WritesInside c a u e :=
+  domainWrites here (by cases seq <;> rintro (_|i) a u miss <;> cases miss <;> rfl)
+    (BinderPath.collection valid dest enter here.body) split pre hit
+
+/-- This is the write needed by SumChildren.keep. The shape of the
+domain result is still unknown here. In particular the proof can
+justify excluding a sequence without first assuming a set. -/
+theorem singleDomainWrites {q : _root_.Surface.Quant} {body : SBlock}
+    {dom : _root_.Surface.Domain} {i : Nat} {v : Check.V}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant q [.mk pat dom loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (kind : dom = .in_ e) (depth : d = i+1)
+    (run : (Check.exprAt i e none).run start = .ok (v,u)) :
+    start.record = true ∧ WritesInside c start u e := by
+  subst dom d
+  have path := BinderPath.quantified valid enter here.body
+  exact sliceWrites here (by rintro (_|j) a z miss <;> cases miss <;> rfl)
+    (path.atValue (prior := []) (rest := []) (pat := pat) (loc := loc)
+      (acc := ([],[])) rfl rfl run)
+
+variable {items : List SExpr} {pos : Span} {l k budget : Nat} {Δ : TyEnv} {target : Cx}
+  {body : SBlock} {q : _root_.Surface.Quant}
+
+/-- A choose or sum domain is checked as a set for translation.
+Match its expression step with the actual checker mode, which also
+allows sequences for sum. Both uses may change the function environment. -/
+theorem singleLiteralDomain {Ψ : FnTyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk pat (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run start = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos))
+    (scope : BodyStmt.caller target = BodyStmt.caller c) :
+    DomainIH l d k Ψ Δ c target start u (.in_ (.mk (.set items) pos)) t := by
+  obtain ⟨_,_,depth,checked,_⟩ := domainValue domain
+  obtain ⟨active,keep⟩ := singleDomainWrites here valid enter rfl depth checked
+  exact DomainIH.literalSet tree (literalSourceOfCaller scope) active keep
+
+private theorem entryState
+    (here : BodyExpr.ExprReached rs d b root w raw mid result z n Φ Γ c τ)
+    (nested : PendingWrite (d+2) → Index.State (Index.extent b) b) :
+    Index.State (Index.extent b) b :=
+  Classical.byCases nested fun shallow => (statementIndices here shallow).1
+
+theorem literalNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last : St}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (nested : PendingWrite (d+4) → Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
+    NamedDomain l d k Φ Γ c start last x name (.in_ (.mk (.set items) pos)) t := by
+  have valid := entryState here nested
+  intro u m domain _ _
+  exact ⟨singleLiteralDomain here valid enter domain tree rfl,by intro _ bad; contradiction⟩
+
+/-- Select the domain at the checked suffix, including after a
+shadowing binder. Only the scanner's unit must be recovered from
+the translation prefix. The checker supplies the state and key. -/
+theorem literalAtPrefix {xs}
+    (here : BodyExpr.ExprReached rs (d+2) b root w raw mid result z n Φ Γ c τ)
+    (quiet : ∀ {i a u}, (Check.actionCallAt i root).run a = .ok (none,u) → u = a)
+    (path : BinderPath.Path d false bs b mid root start xs)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos))
+    (unit : target.unit = c.unit) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  obtain ⟨prior,split,pre,_⟩ := suffix.prefixRun
+  obtain ⟨active,keep⟩ := domainWrites here quiet path split pre domain
+  have same : literalSource target = literalSource c :=
+    Prod.ext (suffix.sameState.trans here.finalState.symm) (Prod.ext unit suffix.owner)
+  exact DomainIH.literalSet tree same active keep
+
+theorem literalProjectionDomain {value : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (nested : PendingWrite (d+4) → BodyStmt.RhsIndices b w)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have indices : BodyStmt.RhsIndices b w :=
+    Classical.byCases nested (statementIndices here)
+  have path := BinderPath.collection (seq := false) (bs := bs) (g := g) (e := value) (s := sp)
+    indices.1 indices.2 enter here.body
+  have unit := congrArg Cx.unit translation.caller
+  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    path suffix domain tree unit
+
+/-- A later all or exists domain can follow a fresh function name
+selected by quantScope. Its type and bit-width reads still belong
+to the parent's recorded unit. -/
+theorem literalBooleanDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (nested : PendingWrite (d+4) → Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have path := BinderPath.quantified (entryState here nested) enter here.body
+  have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
+  rw [mode] at path
+  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    path suffix domain tree translation.unit
+
+/-- The translation prefix can rename the caller. Read the domain
+at the selected parent's recording key before projecting it. -/
+theorem framedLiteralDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4))
+    (read : DestinationReads c b z
+      (.mk (.quant (if all then .all else .exists_) bs body) sp))
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have valid := (statementIndices here shallow).1
+  have path := BinderPath.quantified valid enter here.body
+  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  have plain := quantifiedDomainPlain here read path split tree
+  have mode : BinderPath.sequence (if all then .all else .exists_) = false := by cases all <;> rfl
+  rw [mode] at path
+  exact literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+    path suffix domain plain translation.unit
+
+/-- A Boolean predicate supplies both entry indices and destination
+absence. The suffix and translation prefix may include earlier binders
+which shadow the caller or rename the function in the lowering. -/
+theorem predicateLiteralDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  exact framedLiteralDomain all here (by unfold PendingWrite; omega)
+    (fun ⦃_ _⦄ => predicatePlainAt here depth) enter suffix translation domain tree
+
+/-- A guard may follow an arbitrary statement prefix, including lets
+and earlier guards. A Boolean model state causes no ambiguity when
+the statement occurrence is given. -/
+theorem guardLiteralDomain (all : Bool) {tail : SExpr} {stmt : Span}
+    {later : List SStmt} {scope : TyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (guard : BodyStmt.StmtPath rs tail true (d+5) b
+      (.require (.mk (.quant (if all then .all else .exists_) bs body) sp) stmt :: later)
+      (n+1) scope c)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have depth := statementDepth guard
+  exact framedLiteralDomain all here (by unfold PendingWrite; omega)
+    (fun ⦃_ _⦄ => guardPlainAt here guard) enter suffix translation domain tree
+
+/-- Both all and exists have dedicated action syntax. Their reached
+Boolean value supplies its own guard or predicate schedule. -/
+theorem statementLiteralDomain (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant (if all then .all else .exists_) bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4))
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    DomainIH l d k Φ Δ c target a u (.in_ (.mk (.set items) pos)) t := by
+  have read := nonReturnReads here shallow (by cases all <;> exact id)
+  exact framedLiteralDomain all here shallow read enter suffix translation domain tree
+
+/-- The reached parent supplies the indices and the destinations at
+both uses of a sum domain. The recursive translation may extend the
+function environment and enter a deeper temporary scope. -/
+theorem expectedSingleDomain {Ψ : FnTyEnv}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk pat (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (domain : (checkDomain d (.in_ (.mk (.set items) pos))).run start = .ok (t,u))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos))
+    (scope : BodyStmt.caller target = BodyStmt.caller c) :
+    DomainIH l d k Ψ Δ c target start u (.in_ (.mk (.set items) pos)) t := by
+  have valid := (statementIndices here shallow).1
+  have read := statementReads here shallow want (by intro _ a miss; cases miss; rfl)
+  have path := BinderPath.quantified valid enter here.body
+  have plain := quantifiedDomainPlain (prior := []) (rest := []) (pat := pat) (loc := loc)
+    here read path rfl tree
+  exact singleLiteralDomain here valid enter domain plain scope
+
+/-- This discharges the named-domain input of choice and sum at
+expected statement sites, including the ordinary return branch. -/
+theorem expectedNamedDomain {x : _root_.Surface.Ident} {path name : Span} {last : St}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.quant q [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
+    NamedDomain l d k Φ Γ c start last x name (.in_ (.mk (.set items) pos)) t := by
+  intro u m domain _ _
+  exact ⟨expectedSingleDomain here shallow want enter domain tree rfl,by intro _ bad; contradiction⟩
+
+end
 
 /-- A domain in the pending queue has no single-visit certificate.
 In particular a zero candidate here does not establish BodyFuel. -/
@@ -26,7 +356,7 @@ structure RandomInputs (d l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (stat
     (ss : List SStmt) (tail : SExpr) (bsp : Span) (τ : Ty) : Prop where
   domain : ∀ i a m t, d = i+1 → (Check.exprAt i set none).run before = .ok (a,m) →
     a.ty = .set t → BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.value set) →
-    BodyStmt.Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
+    ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
       tr k Φ Γ cx set = .ok ⟨.set σ,u⟩
   body : ∀ t σ m s u a y,
     (Check.valueDomainAt d set none false).run before = .ok (t,m) →
@@ -66,10 +396,46 @@ theorem actionChildren (selected : BodyLimits.roots st = .ok rs)
   · have room := (here.site.scannedTail selected).actionRoom
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
     exact scannedRandom (d := checkDepth-2) (l := 999) (k := k)
-      here.site.path.separate step.domain step.body
+      here.site.frame here.site.path.separate step.domain step.body
   · exact step
 
 open BodyStmt (StmtReached)
+
+/-- At a statement occurrence the checked depth determines whether a
+Boolean membership test is a guard or a predicate. Only the action case
+needs the selected state to exclude a Boolean return. Both cases retain
+the fuel of the actual expression visit. -/
+theorem selectedMembership {p : Input} {rs : RequestRoots p.st} {d n : Nat} {c : Cx}
+    {b mid out : St} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {l : SExpr} {xs : List SExpr} {sp setPos : Span}
+    (selected : BodySound.Selected p rs)
+    (here : BodyExpr.BodyUse rs d b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+2))
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
+  have here := statementReached here shallow
+  have top := here.path.depth.1
+  unfold PendingWrite at shallow
+  by_cases depth : d+2 = checkDepth-1
+  · exact reachedPredicateReady here depth lhs rhs
+  have state : rs.state ≠ .bool := by rw [selected.input.state]; nofun
+  obtain ⟨_,_,_,_,path⟩ := guardPath state here.path (by omega) rfl
+  exact reachedGuardReady here path lhs rhs
+
+/-- Specialize to guards at the successor budget of a body use. -/
+theorem selectedGuard {p : Input} {rs : RequestRoots p.st} {i n : Nat} {c : Cx}
+    {b mid out : St} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {l : SExpr} {xs : List SExpr} {sp setPos : Span}
+    (selected : BodySound.Selected p rs)
+    (here : BodyExpr.ExprReached rs (i+1) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+1) Φ Γ c τ)
+    (depth : i+3 = checkDepth-2)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
+  exact selectedMembership selected here.useBody (by unfold PendingWrite; omega) lhs rhs
 
 structure ExpressionInputs (rs : RequestRoots st) : Prop where
   cases : ∀ {step d b ss tail n Γ c}, StmtReached rs step d b ss tail n Γ c → ValueInputs rs c

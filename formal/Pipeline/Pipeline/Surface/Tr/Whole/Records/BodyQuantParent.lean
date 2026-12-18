@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys
@@ -232,6 +233,34 @@ theorem mapDomainValue {e : SExpr} {w : Option Check.Ty}
     obtain ⟨i,v,rfl,expr,ty⟩ := valueDomainRun (w := w) (d := j) (e := e) run
     exact ⟨i,v,rfl,expr,ty⟩
 
+private theorem frameAfterDomain (frame : BodyStmt.Frame s Γ c)
+    (preserved : BodyExpr.Preserves s b) : BodyStmt.Frame b Γ c := by
+  obtain ⟨body,unit,owner,record,_⟩ := preserved
+  refine ⟨unit.trans frame.unit,owner.trans frame.owner,frame.active,
+    record.trans frame.recording,?_⟩
+  constructor
+  · rw [body]; exact frame.scope.receiver
+  · rw [body]; exact frame.scope.visible
+
+/-- A domain check can populate caches and recordings. Its lexical
+body and caller fields are the ones needed for the next pattern. -/
+theorem domainWantFrame {w : Option Check.Ty}
+    (frame : BodyStmt.Frame s Γ c)
+    (run : (Check.domainWantAt d dom w).run s = .ok (t,b)) :
+    BodyStmt.Frame b Γ c := by
+  obtain ⟨body,owner⟩ := ((BodyExpr.Lexical.step d).domainWantAt dom w).run run
+  have eff := ((BodyHistory.Pass.step d).domainWantAt dom w).run (b := true) run
+  exact frameAfterDomain frame ⟨body,eff.cur,owner,eff.record,eff.staticOnly⟩
+
+theorem checkDomainFrame (frame : BodyStmt.Frame s Γ c)
+    (run : (checkDomain d dom).run s = .ok (t,b)) :
+    BodyStmt.Frame b Γ c := by
+  cases dom with
+  | type te => exact domainWantFrame (dom := .type te) (w := none) frame run
+  | in_ e =>
+    obtain ⟨_,_,_,expr,_⟩ := domainValue run
+    exact frameAfterDomain frame (BodyExpr.exprPreserves expr)
+
 private theorem afterNote (frame : BodyStmt.Frame b Γ c)
     (note : (Check.notePat sp t).run b = .ok ((),m)) : BodyStmt.Frame m Γ c := by
   unfold Check.notePat at note
@@ -258,32 +287,6 @@ variable {whole : List SBinder} {budget l : Nat} {block : _root_.Surface.Block}
 expression, but clear the caller's locals and receiver. -/
 def endpointCx (c : Cx) (key : String) (u : Nat) : Cx :=
   { c with unit := u, key := c.st.boundOwner key, locals := [], self := none }
-
-/-- The checker recognizes both an unsuffixed integer and its direct
-negation. Translation consults the outer span in either case. -/
-def PlainEndpoint (c : Cx) (e : SExpr) : Prop :=
-  Check.untypedLiteral e = true ∧ c.wantAtRec c.unit e.sp = none ∧ bvAt c e.sp = none
-
-theorem PlainEndpoint.value {e : SExpr} (literal : PlainEndpoint c e) :
-    ∃ v, tr (k+1) Φ Γ c e = .ok ⟨.int,v⟩ := by
-  obtain ⟨shape,plain,ordinary⟩ := literal
-  rw [Check.untypedLiteral.eq_def] at shape
-  split at shape
-  · exact ⟨_,BodyExpr.intValue _ plain ordinary⟩
-  · rename_i i p pos
-    have value : tr (k+1) Φ Γ c (.mk (.unary .neg (.mk (.int i) p)) pos) =
-        .ok ⟨.int,negIntLit i⟩ := by
-      change c.wantAtRec c.unit pos = none at plain
-      change bvAt c pos = none at ordinary
-      rw [tr,plain]
-      simp only [ordinary] <;> rfl
-    exact ⟨_,value⟩
-  · contradiction
-
-theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
-    ∃ v, trAt (k+2) Φ Γ c .int e = .ok v := by
-  obtain ⟨v,t⟩ := literal.value (k := k) (Φ := Φ) (Γ := Γ)
-  exact ⟨v,BodyExpr.intAt t⟩
 
 open BodyHistory BodyHistory.Pass in
 private theorem drainRecord {xs : List Visit}
@@ -464,7 +467,7 @@ def BinderInputs (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c target : Cx) (s
     (p : _root_.Surface.Pattern) (dom : _root_.Surface.Domain) : Prop :=
   ∀ t b u, (checkDomain d dom).run s = .ok (t,b) →
     (Check.notePat p.sp t).run b = .ok ((),u) → BinderWrite d t u m p →
-    BodyStmt.Frame b Γ c ∧ PatternHistory u c p.sp ∧ DomainIH l d n Φ Γ cx c s b dom t ∧
+    PatternHistory u c p.sp ∧ DomainIH l d n Φ Γ cx c s b dom t ∧
     (∀ ps sp, p = .mk (.tuple ps) sp → TupleTargets target ∧ target.temp "b" ∉ target.live)
 
 /-- Both prefixes are required. A domain may depend on an earlier
@@ -581,9 +584,9 @@ theorem scannedChildren
     BinderChildren rs d s whole budget Γ cx Φ := by
   intro start finish acc result p dom pos rest n Δ c here path head
   obtain ⟨t,b,u,checked,note,write⟩ := binderWrite head
-  obtain ⟨post,hist,domain,slots⟩ := children _ _ _ _ _ _ _ _ _ _ _ here path head
+  obtain ⟨hist,domain,slots⟩ := children _ _ _ _ _ _ _ _ _ _ _ here path head
     t b u checked note write
-  have frame := afterNote post note
+  have frame := afterNote (checkDomainFrame here.frame checked) note
   obtain ⟨a,done,same,entries,child⟩ := scan.entries
   obtain ⟨prior,eq,_,cost⟩ := here.prefixRun
   rw [eq] at entries
@@ -784,14 +787,14 @@ theorem BinderScan.separated
     (site : BinderScan a (domainWalk l) (n+2) (.mk p dom pos))
     (same : a.toCx = cx) (state : c.st = cx.st) (home : c.unit = cx.unit) (key : c.key = cx.key)
     (child : ∀ j e, domainWalk l a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
-    (sep : Separate c)
+    (sep : Separate c) (initial : BodyStmt.Frame s Γ c)
     (head : (bindersFrom d false acc [.mk p dom pos]).run s = .ok (result,z))
     (inputs : BinderInputs l d n Φ Γ cx c c s z p dom) :
     ∃ t σ, DomainChild n Φ Γ c p.sp dom t σ ∧
       ∀ Δ, BodyStmt.Preserves c Γ Δ → SeparatedBinding (n+1) Φ Δ c p t σ z := by
   obtain ⟨t,b,u,checked,note,write⟩ := binderWrite head
-  obtain ⟨post,hist,domain,slots⟩ := inputs t b u checked note write
-  have frame := afterNote post note
+  obtain ⟨hist,domain,slots⟩ := inputs t b u checked note write
+  have frame := afterNote (checkDomainFrame initial checked) note
   obtain ⟨σ,value,layout,pattern⟩ := site.domain same (state.trans (congrArg Cx.st same.symm))
     (home.trans (congrArg Cx.unit same.symm)) (key.trans (congrArg Cx.key same.symm))
     child checked note frame hist domain
@@ -826,14 +829,33 @@ theorem scannedAnyOrdinary {start : St} {Δ : TyEnv} {rest} {done : Bool}
   have site := scanAtPrefix (mode := .set) (left := []) (n := n+1) (bs := [])
     (b := .mk p dom pos) rfl run rfl
   obtain ⟨t,σ,value,bind⟩ := site.separated same (here.sameState.trans parent.symm)
-    (anyUnit (cx := cx) path) here.owner child path.separate head inputs
+    (anyUnit (cx := cx) path) here.owner child path.separate here.frame head inputs
   exact ⟨t,σ,value,bind Δ (fun _ _ => rfl)⟩
+
+/-- Bindings change the local names and temporary depth, while both
+the guard and projection read the scanner's original caller. -/
+theorem UnionPrefix.caller {bs} {Δ : TyEnv}
+    (path : UnionPrefix Φ Γ cx whole budget n Δ c bs) :
+    BodyStmt.caller c = BodyStmt.caller cx := by
+  induction path with
+  | start => rfl
+  | step _ _ _ bind _ _ ih => exact (bindCaller bind).trans ih
+
+theorem FilterRun.frame {filter : Option SExpr}
+    (run : FilterRun d s b filter) (initial : BodyStmt.Frame s Γ c) :
+    BodyStmt.Frame b Γ c := by
+  cases filter with
+  | none =>
+    change b = s at run
+    exact run.symm ▸ initial
+  | some f =>
+    obtain ⟨_,check⟩ := run
+    exact frameAfterDomain initial (BodyExpr.exprPreserves check)
 
 private theorem unionUnit {bs} {Δ : TyEnv}
     (path : UnionPrefix Φ Γ cx whole budget n Δ c bs) : c.unit = cx.unit := by
-  induction path with
-  | start => rfl
-  | step _ _ _ bind _ _ ih => exact (bindUnit bind).trans ih
+  have same := congrArg Cx.unit path.caller
+  exact same
 
 /-- The induction hypotheses at an actual union step. A nonfinal
 binder may install mapDomain before the binding writes. -/
@@ -864,25 +886,13 @@ theorem scannedUnionChildren {done : Bool}
   rw [eq] at entries
   have site := scanAtPrefix (mode := .union) rfl entries cost
   obtain ⟨t,σ,value,bind⟩ := site.separated same (here.sameState.trans parent.symm)
-    (unionUnit path) here.owner child path.separate head inputs
+    (unionUnit path) here.owner child path.separate here.frame head inputs
   obtain ⟨u,typed,read⟩ := value.term
   obtain ⟨paid,keep⟩ := probe t σ typed u read
   exact ⟨t,σ,u,typed,read,paid,bind _ keep⟩
 
 variable {value : SExpr} {filter : Option SExpr} {w : Option Check.Ty}
   {raw v : V} {before after : St} {key : Span}
-
-/-- A recorded type can differ from the effective result after a
-coercion. TypeWrite supplies compatibility, which preserves layout. -/
-theorem reachedLayout {e : SExpr}
-    (here : BodyExpr.ExprReached rs d before e w raw after v z n Φ Γ cx τ)
-    (keep : BodyStmt.TypeWrite.Survives cx z e.sp) : cx.tyAt e.sp = .ok τ := by
-  obtain ⟨_,_,_,expr⟩ := here.toTrace.continuation
-  obtain ⟨t,hit,compatible,_⟩ := BodyStmt.TypeWrite.agreement expr here.recording keep
-  have same : Front.lay st Front.layDepth t = some τ :=
-    (BodyExpr.compatibleLayout compatible).trans here.layout
-  simp only [Cx.tyAt,Cx.checkTy,hit,pure,Except.pure,Bind.bind,Except.bind,Cx.lay,
-    here.finalState,same]
 
 theorem UnionScan.children
     (scan : UnionScan cx (budget+1) l whole value)
@@ -909,18 +919,18 @@ structure ProjectionInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
 
 /-- Filtering precedes checking the value, but both translations use
 the same final binder prefix and the last binder's allowance. -/
-theorem scannedSet
-    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.setOf value whole filter) sp)
+theorem setAtUse
+    (here : BodyExpr.BodyUse rs (d+1) before (.mk (.setOf value whole filter) sp)
       w raw after v z (n+1) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (read : cx.tyAt sp = .ok τ)
     (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.setOf value whole filter) sp)))
     (inputs : ∀ j k, d = j+1 → n = k+1 →
       ProjectionInputs rs l j k Φ Γ cx before after whole value filter w) :
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.setOf value whole filter) sp) τ := by
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
     rintro rfl
-    obtain ⟨_,_,_,_,_,_,_,run,_⟩ := setRun here.body
+    obtain ⟨_,_,_,_,_,_,_,run,_⟩ := setRun here.finish.body
     rw [Check.bindersAt] at run
     contradiction)
   obtain ⟨budget,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show n ≠ 0 by
@@ -929,7 +939,6 @@ theorem scannedSet
   obtain ⟨children,body⟩ := inputs d budget rfl rfl
   obtain ⟨active,noRecs,sep,_⟩ := visitScope Γ here.path
   obtain ⟨nonempty,union,test⟩ := setScan plain scan
-  have read := reachedLayout here keep
   have room : whole.length ≤ budget := Nat.le_of_lt_succ union.room
   cases whole with
   | nil => contradiction
@@ -946,6 +955,38 @@ theorem scannedSet
     · exact test
     · exact union.project
 
+/-- Full visits can supply the read via type-write survival. -/
+theorem scannedSet
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.setOf value whole filter) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.setOf value whole filter) sp)))
+    (inputs : ∀ j k, d = j+1 → n = k+1 →
+      ProjectionInputs rs l j k Φ Γ cx before after whole value filter w) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.setOf value whole filter) sp) τ :=
+  setAtUse here.useBody plain (reachedLayout here keep) scan inputs
+
+/-- The binder scope starts from this exact reached value, before
+checking its first domain. Later domains use the actual prefix frame. -/
+theorem binderEntry {e : SExpr}
+    (here : BodyExpr.BodyUse rs d before e w raw after v z n Φ Γ cx τ)
+    (entry : Check.enter.run before = .ok ((),s)) : BodyStmt.Frame s Γ cx := by
+  have entered := here.toFrame.entered entry
+  exact ⟨entered.unit,entered.owner,(visitScope Γ here.path).1,entered.recording,entered.scope⟩
+
+/-- For a single name ranging over an expression, binderDom reads the
+pattern table but returns the translated set unchanged. Its caller
+already knows the layout from the checked result. -/
+theorem BinderScan.valueDomain {e : SExpr} {a : BodyLimits.ScanCx}
+    {pos : Span} {visit : BodyLimits.ValueVisit} {σ : Ty}
+    (site : BinderScan a visit (k+2) (.mk p (.in_ e) pos)) (same : a.toCx = cx)
+    (child : ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩) :
+    ∃ stored, DomainChild k Φ Γ cx p.sp (.in_ e) stored σ := by
+  obtain ⟨_,_,⟨stored,read,_⟩,_⟩ := site
+  subst cx
+  exact ⟨stored,read,child⟩
+
 structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
     (cx : Cx) (before after : St) (x : _root_.Surface.Ident) (pos : Span)
     (dom : _root_.Surface.Domain) (value : SExpr) (w : Option Check.Ty) : Prop where
@@ -953,31 +994,30 @@ structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) →
       Front.lay st Front.layDepth t = some σ →
-      BodyStmt.Frame b Γ cx ∧ PatternHistory m cx pos ∧
       match dom with
       | .in_ e => ∀ i a, d = i+2 →
           (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,b) →
           a.ty = .set t → BodyLimits.Scanned l cx k (.value e) →
           ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩
-      | .type _ => TypedInputs l k Φ Γ cx cx t σ
+      | .type _ => PatternHistory m cx pos ∧ TypedInputs l k Φ Γ cx cx t σ
   body : ∀ s t b m u a y σ ξ, Check.enter.run before = .ok ((),s) →
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
-      (Check.exprAt d value (mapWants w).2).run u = .ok (a,y) →
-      Check.leave.run y = .ok ((),after) →
-      Front.lay st Front.layDepth t = some σ → Front.lay st Front.layDepth a.ty = some ξ →
+      Check.leave.run y = .ok ((),after) → Front.lay st Front.layDepth t = some σ →
       BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
-      Separate (cx.bind x.text) → BodyLimits.AtTypeScan l cx (k+1) value →
-      ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r
+      Separate (cx.bind x.text) →
+      LiteralOperand d l (k+1) cx u value (mapWants w).2 a y ξ →
+      ArgumentInput l (k+1) Φ (Γ.extend (cx.name x.text) σ) cx (cx.bind x.text) ξ value y
 
 /-- A name-keyed map has one domain check with the expected key
-type and one value under the resulting binding. -/
+type and one value under the resulting binding. The binding changes
+the local environment while the scan uses the original caller. -/
 theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
-    (here : BodyExpr.ExprReached rs (d+2) before
+    (here : BodyExpr.BodyUse rs (d+2) before
       (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) w raw after v z (k+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (read : cx.tyAt sp = .ok τ)
     (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
       (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp)))
@@ -987,23 +1027,27 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
   obtain ⟨domain,body⟩ := inputs
   have sep := (visitScope Γ here.path).2.2.1
   obtain ⟨same,paid,a,base,site,child⟩ := nameMapScan plain scan
-  refine checkedMapName here plain (reachedLayout here keep) same sep ?_ ?_
+  refine checkedMapName here plain read same sep ?_ ?_
   · intro s t b m σ entry run note layout
-    obtain ⟨post,hist,ih⟩ := domain s t b m σ entry run note layout
-    have frame := afterNote post note
-    obtain ⟨read,_,_⟩ := site.checked (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
-      (congrArg Cx.key base.symm) note frame.recording frame.unit frame.owner hist
-    refine ⟨frame,read,?_⟩
+    have ih := domain s t b m σ entry run note layout
+    have frame := afterNote (domainWantFrame (binderEntry here entry) run) note
+    refine ⟨frame,?_⟩
     cases dom with
     | in_ e =>
       obtain ⟨i,u,depth,expr,set⟩ := mapDomainValue run
-      exact ih i u depth expr set (child k e (site.2.2.2.1 e rfl))
+      exact site.valueDomain base (ih i u depth expr set (child k e (site.2.2.2.1 e rfl)))
     | type te =>
+      obtain ⟨hist,ih⟩ := ih
+      obtain ⟨read,_,_⟩ := site.checked (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
+        (congrArg Cx.key base.symm) note frame.recording frame.unit frame.owner hist
+      refine ⟨t,read,?_⟩
       rw [← here.finalState] at layout
       exact typedChild site base (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
         (congrArg Cx.key base.symm) read layout ih
   · intro s t b m u a y σ ξ entry run note write check leave keyTy valTy post separate
-    exact body s t b m u a y σ ξ entry run note write check leave keyTy valTy post separate paid
+    have op : LiteralOperand d l (k+1) cx u value (mapWants w).2 a y ξ :=
+      ⟨check,post.recording,by rwa [here.finalState],paid⟩
+    exact op.atCaller rfl (body s t b m u a y σ ξ entry run note write leave keyTy post separate op)
 
 /-- The key is checked without an expectation. Its recorded type is
 therefore exact, including the component types and their order. -/
@@ -1021,6 +1065,36 @@ theorem tupleRead {keys : List SExpr} {cs : List Check.Ty} {r : History}
   rw [Cx.checkTy,eq]
   rfl
 
+/-- Projecting the key changes the names, environment and temporary
+depth. It leaves the recording caller fixed for the value walk. -/
+theorem KeyPrefix.caller {ts names whole i Δ}
+    (path : KeyPrefix Γ cx ts whole i names Δ c) :
+    BodyStmt.caller c = BodyStmt.caller cx := by
+  induction path with
+  | start => rfl
+  | field _ _ ih => exact ih
+
+/-- The value runs after all key writes, in exactly the context built
+by trBinds. The scan still refers to the original map occurrence. -/
+def KeyOperand (l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (cs : List Check.Ty) (names : List String) (start finish : St)
+    (kt vt : Ty) (value : SExpr) : Prop :=
+  ∀ ts, kt = Front.tupTy ts → cs.mapM cx.lay = .ok ts →
+    ∀ Δ c, KeyPrefix Γ cx ts names names.length [] Δ c →
+      BodyStmt.Frame start Δ c → Separate c → Δ (cx.temp "mapKey") = some kt →
+      ArgumentInput l k Φ Δ cx c vt value finish
+
+theorem KeyOperand.term {cs names start finish kt vt}
+    (child : KeyOperand l k Φ Γ cx cs names start finish kt vt value)
+    (run : (Check.exprAt d value w).run start = .ok (v,finish))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some vt)
+    (paid : BodyLimits.AtTypeScan l cx k value) :
+    KeyValue k Φ Γ cx cs names start kt vt value := by
+  intro ts ty fields Δ c path frame separate read
+  have op : LiteralOperand d l k cx start value w v finish vt :=
+    ⟨run,frame.recording,layout,paid⟩
+  exact op.atCaller path.caller (child ts ty fields Δ c path frame separate read)
+
 structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
     (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before after : St)
     (whole : List SBinder) (keys : List SExpr) (key : Span) (value : SExpr)
@@ -1037,7 +1111,7 @@ structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
       Check.leave.run y = .ok ((),after) →
       Front.lay st Front.layDepth (.tuple cs) = some σ →
       Front.lay st Front.layDepth b.ty = some ξ →
-      BodyStmt.Guard.Lexical s out ∧ BodyStmt.TypeWrite.Survives cx z' key ∧
+      BodyStmt.TypeWrite.Survives cx z' key ∧
       UnionInputs rs l d u whole budget Φ Γ cx ∧
       (∀ k, budget = k + whole.length → 0 < k →
         BodyLimits.AtTypeScan l cx (k+1) (.mk (.tuple keys) key) →
@@ -1045,17 +1119,17 @@ structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
         (∀ Δ c, LocalBinders rs d u whole budget Δ cx m r [] k Φ Δ c →
           UnionPrefix Φ Γ cx whole budget k Δ c [] →
           ∃ t, trAt (k+1) Φ Δ c σ (.mk (.tuple keys) key) = .ok t) ∧
-        KeyValue k Φ Γ cx cs (whole.filterMap mapBinderName) last σ ξ value)
+        KeyOperand l k Φ Γ cx cs (whole.filterMap mapBinderName) last y σ ξ value)
 
 /-- The union checks the tuple one unit above the value. The second
 scope installs the key alias and replays the projections at that
 same arity before the value can use its remaining allowance. -/
 theorem scannedTupleMap {keys : List SExpr}
-    (here : BodyExpr.ExprReached rs (d+3) before
+    (here : BodyExpr.BodyUse rs (d+3) before
       (.mk (.mapOf (.mk (.tuple keys) key) value whole) sp)
       w raw after v z (budget+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (read : cx.tyAt sp = .ok τ)
     (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk
       (.mapOf (.mk (.tuple keys) key) value whole) sp)))
     (inputs : TupleMapInputs rs l d budget Φ Γ cx before after whole keys key value w) :
@@ -1070,14 +1144,15 @@ theorem scannedTupleMap {keys : List SExpr}
   have project := union.project
   rw [first] at project
   rw [last] at paid
-  refine checkedTupleMap here plain (reachedLayout here keep) check active sep free (by simp [noRecs]) ?_
+  refine checkedTupleMap here plain read check active sep free (by simp [noRecs]) ?_
   intro s u r m a z' out cs j endState b y σ ξ entry inner run visit shape exit slot fields
     body leave keyTy valTy
-  obtain ⟨restore,stored,inputs,ih⟩ := children s u r m a z' out cs j endState b y σ ξ
+  obtain ⟨stored,inputs,ih⟩ := children s u r m a z' out cs j endState b y σ ξ
     entry inner run visit shape exit slot fields body leave keyTy valTy
   have record : u.record = true := by cases entry; cases inner; exact here.recording
-  exact ⟨restore,tupleRead record run visit shape stored,union.children here.finalState inputs,
-    ih k rfl pos project paid⟩
+  obtain ⟨keyTerm,child⟩ := ih k rfl pos project paid
+  exact ⟨tupleRead record run visit shape stored,union.children here.finalState inputs,
+    keyTerm,child.term body (by rwa [here.finalState]) paid⟩
 
 /-- The key and binders are the original syntax. The scanner chooses
 the name or tuple rule before the corresponding children are requested. -/
@@ -1092,6 +1167,34 @@ structure MapProjectionInputs (rs : BodyLimits.RequestRoots st) (l d n : Nat)
     BodyLimits.keyMatches (.mk (.tuple keys) key) whole = true →
     TupleMapInputs rs l j k Φ Γ cx before after whole keys key value w
 
+theorem mapProjectionAtUse {e : SExpr}
+    (here : BodyExpr.BodyUse rs (d+1) before (.mk (.mapOf e value whole) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (read : cx.tyAt sp = .ok τ)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.mapOf e value whole) sp)))
+    (inputs : MapProjectionInputs rs l d n Φ Γ cx before after whole e value w) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.mapOf e value whole) sp) τ := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    have check := here.finish.body
+    rw [Check.exprBodyAt.eq_def] at check
+    simp only [_root_.Surface.Expr.k,Check.mapOfAt.eq_1] at check
+    contradiction)
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (mapRoom plain scan))
+  cases mapShape scan with
+  | @name x y kp path key pos binder dom same =>
+    exact scannedMapName here plain read scan
+      (inputs.name d k x y kp path key pos binder dom rfl rfl rfl rfl same)
+  | @tuple keys key whole ok =>
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+      rintro rfl
+      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,run,_⟩ := tupleMapRun ok here.finish.body
+      rw [Check.bindersAt] at run
+      contradiction)
+    exact scannedTupleMap here plain read scan (inputs.tuple j k keys key rfl rfl rfl ok)
+
+/-- Full visits can supply the read via type-write survival. -/
 theorem scannedMapProjection {e : SExpr}
     (here : BodyExpr.ExprReached rs (d+1) before (.mk (.mapOf e value whole) sp)
       w raw after v z (n+1) Φ Γ cx τ)
@@ -1099,25 +1202,8 @@ theorem scannedMapProjection {e : SExpr}
     (keep : BodyStmt.TypeWrite.Survives cx z sp)
     (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.mapOf e value whole) sp)))
     (inputs : MapProjectionInputs rs l d n Φ Γ cx before after whole e value w) :
-    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.mapOf e value whole) sp) τ := by
-  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
-    rintro rfl
-    have check := here.body
-    rw [Check.exprBodyAt.eq_def] at check
-    simp only [_root_.Surface.Expr.k,Check.mapOfAt.eq_1] at check
-    contradiction)
-  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (mapRoom plain scan))
-  cases mapShape scan with
-  | @name x y kp path key pos binder dom same =>
-    exact scannedMapName here plain keep scan
-      (inputs.name d k x y kp path key pos binder dom rfl rfl rfl rfl same)
-  | @tuple keys key whole ok =>
-    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
-      rintro rfl
-      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,run,_⟩ := tupleMapRun ok here.body
-      rw [Check.bindersAt] at run
-      contradiction)
-    exact scannedTupleMap here plain keep scan (inputs.tuple j k keys key rfl rfl rfl ok)
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.mapOf e value whole) sp) τ :=
+  mapProjectionAtUse here.useBody plain (reachedLayout here keep) scan inputs
 
 variable {x : _root_.Surface.Ident} {path binder bsp : Span} {ss : List SStmt} {tail : SExpr}
 
@@ -1129,26 +1215,54 @@ private theorem namedSeparate (sep : Separate cx) (x : String) :
   · exact tupleSeparate (ps := []) (sp := default) cx
   · exact sep
 
-private theorem namedBinding {mode : BodyLimits.Mode} {u : St}
+/-- A named domain uses the element type that the checker bound.
+Only a type domain also translates that type from the pattern table. -/
+def NamedDomain (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (s u : St) (x : _root_.Surface.Ident) (pos : Span) (dom : _root_.Surface.Domain)
+    (t : Check.Ty) : Prop :=
+  ∀ b m, (checkDomain d dom).run s = .ok (t,b) →
+    (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
+    DomainIH l d k Φ Γ cx cx s b dom t ∧
+    (∀ te, dom = .type te → PatternHistory m cx pos)
+
+/-- Both uses of a sum domain read the same pattern entry. For a
+value domain the checked element layout comes from the enclosing
+choice or from the surviving set expression in a sum. -/
+theorem namedBinding {mode : BodyLimits.Mode} {u : St}
+    (initial : BodyStmt.Frame s Γ cx)
     (other : (mode == .sequence) = false)
     (scan : NamedScan mode cx k l [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] block)
     (run : (checkDomain d dom).run s = .ok (t,b))
     (note : (Check.notePat pos t).run b = .ok ((),m))
     (write : (Check.bind x.text t).run m = .ok ((),u))
-    (inputs : BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u
-      (.mk (.path ⟨[x],path⟩) pos) dom) :
-    ∃ σ, DomainChild k Φ Γ cx pos dom t σ ∧ Front.lay cx.st Front.layDepth t = some σ ∧
+    (inputs : NamedDomain l d k Φ Γ cx s u x pos dom t)
+    (element : ∀ e, dom = .in_ e → BodyLimits.Scanned l cx k (.value e) →
+      ∃ σ, Front.lay cx.st Front.layDepth t = some σ) :
+    ∃ σ stored, DomainChild k Φ Γ cx pos dom stored σ ∧
+      (∀ te, dom = .type te → stored = t) ∧ Front.lay cx.st Front.layDepth t = some σ ∧
       BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) := by
-  obtain ⟨post,hist,domain,_⟩ := inputs t b m run note (.name write)
-  have frame := afterNote post note
+  obtain ⟨domain,hist⟩ := inputs b m run note write
+  have frame := afterNote (checkDomainFrame initial run) note
   obtain ⟨a,same,entries,child⟩ := scan.entry
   have site := scanAtPrefix (left := []) (n := k+1) other entries rfl
-  obtain ⟨σ,value,layout,_⟩ := site.domain same (congrArg Cx.st same.symm)
-    (congrArg Cx.unit same.symm) (congrArg Cx.key same.symm) child run note frame hist domain
+  have typed : ∃ σ stored, DomainChild k Φ Γ cx pos dom stored σ ∧
+      (∀ te, dom = .type te → stored = t) ∧ Front.lay cx.st Front.layDepth t = some σ := by
+    cases dom with
+    | in_ e =>
+      have paid := child k e (site.2.2.2.1 e rfl)
+      obtain ⟨σ,layout⟩ := element e rfl paid
+      obtain ⟨i,v,depth,expr,set⟩ := domainValue run
+      obtain ⟨stored,value⟩ := site.valueDomain same (domain σ layout i v depth expr set paid)
+      exact ⟨σ,stored,value,by intros; contradiction,layout⟩
+    | type te =>
+      obtain ⟨σ,value,layout,_⟩ := site.domain same (congrArg Cx.st same.symm)
+        (congrArg Cx.unit same.symm) (congrArg Cx.key same.symm) child run note frame (hist te rfl) domain
+      exact ⟨σ,t,value,fun _ _ => rfl,layout⟩
+  obtain ⟨σ,stored,value,eq,layout⟩ := typed
   obtain ⟨_,_,_,hit,_,scope,_⟩ :=
     quantNameBinding (Φ := Φ) (k := k) (pos := path) (sp := pos) frame write layout
   cases hit
-  exact ⟨_,value,layout,scope⟩
+  exact ⟨σ,stored,value,eq,layout,scope⟩
 
 private theorem chooseRun :
     Check.exprBodyAt (d+1) (.mk (.quant .choose whole block) sp) w =
@@ -1165,7 +1279,7 @@ structure ChooseChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
   domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
         .ok (([t],[]),u) →
-      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom
+      NamedDomain l d k Φ Γ cx s u x pos dom t
   body : ∀ s t u a y, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
         .ok (([t],[]),u) →
@@ -1179,8 +1293,8 @@ structure ChooseChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
 
 /-- A choice returns the sole binder type. The checked predicate runs
 at the fresh target selected by quantVar, including under shadowing. -/
-theorem scannedChoose
-    (here : BodyExpr.ExprReached rs (d+1) before
+theorem chooseAtUse
+    (here : BodyExpr.BodyUse rs (d+1) before
       (.mk (.quant .choose whole (.mk ss tail bsp)) sp)
       w raw after v z (n+1) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
@@ -1192,7 +1306,7 @@ theorem scannedChoose
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ := by
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
     rintro rfl
-    have check := here.body
+    have check := here.finish.body
     rw [chooseRun] at check
     obtain ⟨_,_,_,inner,_⟩ := BodyHistory.scopeRun check
     obtain ⟨_,_,run,_⟩ := bindRun inner
@@ -1202,25 +1316,40 @@ theorem scannedChoose
   obtain ⟨x,path,pos,dom,binder,rfl⟩ := (namedScan false plain scan).form
   obtain ⟨domain,body⟩ := inputs d k x path pos dom binder rfl rfl rfl
   have visits := namedScan false plain scan
-  have check := here.body
+  have check := here.finish.body
   rw [chooseRun] at check
   obtain ⟨s,y,entry,inside,leave⟩ := BodyHistory.scopeRun check
   obtain ⟨⟨ts,parts⟩,u,binders,rest⟩ := bindRun inside
   obtain ⟨a,q,block,ret⟩ := bindRun rest
   obtain ⟨t,b,m,run,note,write,eq⟩ := nameRun (bindersRun ▸ binders)
   cases eq
-  obtain ⟨σ,value,layout,scope⟩ := namedBinding (by rfl) visits run note write
-    (domain s t u entry binders)
   have result : ({ty := t} : V) = raw ∧ q = y := by
     cases ret
     exact ⟨rfl,rfl⟩
   obtain ⟨rfl,rfl⟩ := result
-  have same := here.toTrace.intrinsicLayout.trans here.layout
+  have same := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  obtain ⟨σ,_,value,_,layout,scope⟩ := namedBinding (binderEntry here entry) (by rfl)
+    visits run note write (domain s t u entry binders)
+    (fun _ _ _ => ⟨τ,by rw [here.finalState]; exact same⟩)
   rw [here.finalState] at layout
   cases Option.some.inj (layout.symm.trans same)
   rw [← here.finalState] at layout
   exact choose plain value (body s t u a q entry binders block leave layout scope
     (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body)
+
+/-- Specialize the body translation to a full checker visit. -/
+theorem scannedChoose
+    (here : BodyExpr.ExprReached rs (d+1) before
+      (.mk (.quant .choose whole (.mk ss tail bsp)) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk
+      (.quant .choose whole (.mk ss tail bsp)) sp)))
+    (inputs : ∀ j k x path pos dom binder, d = j+1 → n = k+1 →
+      whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+      ChooseChildren l j k Φ Γ cx before after x path pos dom binder ss tail bsp τ) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ :=
+  chooseAtUse here.useBody plain scan inputs
 
 private theorem sumRun
     (run : (Check.exprBodyAt (d+1) (.mk (.quant .sum whole block) sp) w).run before =
@@ -1241,6 +1370,46 @@ private theorem sumRun
     contradiction
   · cases ret
     exact ⟨_,_,_,_,_,entry,binders,body,num,rfl,leave⟩
+
+/-- A successful quantifier body fixes the result before the expected
+type continuation runs, including for an intrinsic visit. -/
+theorem booleanResult (all : Bool)
+    (run : (Check.exprBodyAt (d+1)
+      (.mk (.quant (if all then .all else .exists_) whole block) sp) w).run before =
+        .ok (raw,after)) : raw.ty = .bool := by
+  rw [booleanRun] at run
+  obtain ⟨_,_,_,inside,_⟩ := BodyHistory.scopeRun run
+  obtain ⟨⟨_,_⟩,_,_,more⟩ := bindRun inside
+  obtain ⟨_,_,_,ret⟩ := bindRun more
+  have eq : ({ty := .bool} : V) = raw := (Prod.mk.inj (Except.ok.inj ret)).1
+  rw [← eq]
+
+theorem sumResult
+    (run : (Check.exprBodyAt (d+1) (.mk (.quant .sum whole block) sp) w).run before =
+      .ok (raw,after)) : raw.ty = .nat ∨ raw.ty = .int := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,result,_⟩ := sumRun run
+  rw [result]
+  split <;> simp
+
+/-- Use the scanned key shape to invert both routes of the map checker.
+Neither route needs the later survival of the comprehension's recording. -/
+theorem mapProjectionResult {e : SExpr}
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.mapOf e value whole) sp)))
+    (run : (Check.exprBodyAt (d+1) (.mk (.mapOf e value whole) sp) w).run before =
+      .ok (raw,after)) : ∃ k t, raw.ty = .map k t := by
+  cases d with
+  | zero =>
+    rw [Check.exprBodyAt.eq_def] at run
+    simp only [_root_.Surface.Expr.k,Check.mapOfAt.eq_1] at run
+    contradiction
+  | succ d =>
+    cases mapShape scan with
+    | name same =>
+      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,result,_⟩ := mapNameRun same run
+      exact ⟨_,_,result⟩
+    | tuple ok =>
+      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,result,_⟩ := tupleMapRun ok run
+      exact ⟨_,_,result⟩
 
 /-- With a non-sequence operand the successful sum run also checks
 as an ordinary set binder. Both runs start with the very same exprAt. -/
@@ -1312,7 +1481,7 @@ structure SumChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
   domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
         .ok (([t],[]),u) →
-      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom
+      NamedDomain l d k Φ Γ cx s u x pos dom t
   body : ∀ s t b m u a y σ, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
         .ok (([t],[]),u) →
@@ -1365,9 +1534,19 @@ theorem scannedSum
     exact sumNotSequence visits hit)
   obtain ⟨t,b,m,run,note,write,rfl⟩ := nameRun (bindersRun ▸ ordinary)
   have inputs := domain s t u entry binders
-  obtain ⟨σ,value,layout,scope⟩ := namedBinding (by rfl) visits run note write inputs
-  obtain ⟨post,_,_,_⟩ := inputs t b m run note (.name write)
-  have recScope := sumFrame free (afterNote post note) write layout
+  have initial := binderEntry here.useBody entry
+  obtain ⟨σ,stored,value,eq,layout,scope⟩ := namedBinding initial (by rfl) visits run note write inputs
+    (by
+      intro e form paid
+      subst dom
+      obtain ⟨i,p,depth,expr,set⟩ := domainValue run
+      obtain ⟨_,hit,_,typed⟩ := BodyStmt.TypeWrite.agreement expr initial.recording
+        (keep s e i p b entry rfl depth expr)
+      rw [typed rfl,set] at hit
+      obtain ⟨_,lay⟩ := scannedLayout paid hit
+      obtain ⟨σ,_,layout⟩ := setLayout lay
+      exact ⟨σ,layout⟩)
+  have recScope := sumFrame free (afterNote (checkDomainFrame initial run) note) write layout
   obtain ⟨simple,step,second⟩ := body s t b m u a y σ entry binders run note write block num
     leave layout scope recScope (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body
   apply sum plain value
@@ -1380,6 +1559,7 @@ theorem scannedSum
     obtain ⟨i,p,depth,expr,set⟩ := domainValue run
     exact second i p depth expr set (child k e (site.2.2.2.1 e rfl))
   | type te =>
+    cases eq te rfl
     exact typedChild (c := cx.deeper) site base (congrArg Cx.st base).symm
       (congrArg Cx.unit base).symm (congrArg Cx.key base).symm value.1 layout second
 
@@ -1389,10 +1569,10 @@ variable {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
 /-- A random step translates a set and a value block, even in an
 action. Both visits use the allowance left after action dispatch. -/
 theorem scannedRandom
-    (sep : Separate cx)
+    (initial : BodyStmt.Frame before Γ cx) (sep : Separate cx)
     (domain : ∀ i a m t, d = i+1 → (Check.exprAt i set none).run before = .ok (a,m) →
       a.ty = .set t → BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.value set) →
-      BodyStmt.Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
+      ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
         tr k Φ Γ cx set = .ok ⟨.set σ,u⟩)
     (body : ∀ t σ m s u a y,
       (Check.valueDomainAt d set none false).run before = .ok (t,m) →
@@ -1417,7 +1597,8 @@ theorem scannedRandom
   obtain ⟨a,y,checked,done⟩ := bindRun block
   cases done
   obtain ⟨i,p,depth,expr,setTy⟩ := domainValue (d := d) (e := set) source
-  obtain ⟨frame,σ,v,layout,read⟩ := domain i p m t depth expr setTy paid
+  obtain ⟨σ,v,layout,read⟩ := domain i p m t depth expr setTy paid
+  have frame := checkDomainFrame (d := d) (dom := .in_ set) initial source
   have entered : BodyStmt.Frame s Γ cx := by
     cases entry
     exact ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
@@ -1622,7 +1803,6 @@ def AnyInputs (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
         BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value keys) →
         BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value vals) →
         ∀ j raw last left mid right x y, DrawCheck i s e none v b keys vals j raw last left mid right x y →
-          BodyStmt.Frame b Δ c ∧
           BodyStmt.TypeWrite.Survives (BodyStmt.scanCx cx) mid keys.sp ∧
           BodyStmt.TypeWrite.Survives (BodyStmt.scanCx cx) last vals.sp ∧
           ∀ kt vt, Front.lay c.st Front.layDepth t = some (.map kt vt) →
@@ -1669,7 +1849,8 @@ theorem scannedAnyChildren {start : St}
       cases shape with
       | draw _ source => exact source
     obtain ⟨j,raw,last,leftArg,mid,rightArg,x,y,draw⟩ := drawCheck maps operand
-    obtain ⟨frame,keyWrite,valueWrite,terms⟩ :=
+    have frame := checkDomainFrame here.frame checked
+    obtain ⟨keyWrite,valueWrite,terms⟩ :=
       children e t b m i v rfl depth operand ty note write visits.left visits.right
         j raw last leftArg mid rightArg x y draw
     obtain ⟨τ,layout⟩ := draw.domainLayout ty here.frame.recording visits.left visits.right

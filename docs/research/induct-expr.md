@@ -272,12 +272,10 @@ case supplies the parsed magnitude under the marker. This proves the
 conditional re-entry result without assuming that the checker writes
 a conversion for a bitvector. There are 15 open obligations.
 
-The shared frame needs a projection update after #440 `1693e3cf6`.
-`Good.takeBinder_mk` now returns pattern protection paired with domain
-support. The domain arguments in `BodyRecordingDomains` and
-`BodyRecordingComprehensions` need the second projection. This
-affects the expression audit through `BodyRecordingSetup` and does
-not require a change to the shared judgment.
+The shared frame now projects domain support from the second
+component of `Good.takeBinder_mk`. The quantifier lane supplied this
+adaptation at `8f9e5e20a` after #440 added pattern protection.
+The shared judgment is unchanged.
 
 ### Checkpoint 251, computed getter receivers
 
