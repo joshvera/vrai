@@ -3285,6 +3285,13 @@ on the literal itself. ValueBranch.atExpected then translates it
 at the scanned budget in either strategy. The control retains an
 inherited marker and supplies no conversion lookup.
 
+## Checkpoint 330
+
+Visit.booleanArms uses the checker's arm permutation to recover each
+source literal. It discharges both queues without requiring a plain
+destination lookup per body. The Boolean wildcard control now supplies
+only the outer and scrutinee lookups.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

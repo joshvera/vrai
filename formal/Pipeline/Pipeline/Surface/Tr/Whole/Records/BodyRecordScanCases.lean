@@ -1327,6 +1327,38 @@ theorem Visit.payloadChildren {caller : Cx} {mark xs}
   exact child expr same names types flat path hit mapped target passed
     row (here.armTrace row) frame back state
 
+/-- Discharge both queues from the source bodies alone. Inference may
+check the arms out of order, and retries may expand the head pattern. -/
+theorem Visit.booleanArms {caller : Cx} {mark xs}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (context : c = {caller with met := mark}) (fits : n-2+2 ≤ fuel)
+    (all : ∀ {i : Nat} {p body pos}, xs[i]? = some (.mk p body pos) →
+      ∃ x q, body = .mk (.bool x) q) :
+    ValuePayloadChildren Φ Γ c st b d e xs w τ depth n ∧
+    OrderedValueChildren Φ Γ c st b d e xs w τ depth n := by
+  have solve : ∀ {t u pat body a m hint Δ cx k},
+      BodyExpr.RowAt d xs t raw.ty u w pat body a m hint → OtherArm m Φ τ Δ cx k body := by
+    intro t u pat body a m hint Δ cx k row _ _ skip
+    obtain ⟨pre,i,post,_,pos,order,_,hit,_⟩ := row.start
+    have lt := List.mem_range.mp (order.perm.mem_iff.mp (show i ∈ pre ++ i :: post by simp))
+    have source : xs[i]? = some (.mk pat body pos) := by
+      rw [← hit]
+      simp [List.getElem?_eq_getElem lt]
+    obtain ⟨x,q,eq⟩ := all source
+    exact False.elim (skip x q eq)
+  constructor
+  · apply here.payloadChildren selected context fits
+    intro v u expr sc same cs pts names types flat env ctor p rest binds body ts pat start m hint
+      path hit fields slot passed row trace x pair Δ frame back state
+    exact solve row
+  intro v u σ expr layout sc same k p body pos rest r path le single passed branch test hit ready
+  obtain ⟨_,_,_,_,_,_,row,frame,_⟩ :=
+    path.orderedRow selected here context (by omega) expr layout test hit
+  apply branch.atExpected passed
+  exact here.closeArm selected context expr row frame
+    ((BodyStmt.patternCaller Φ k).1 c.deeper _ _ _ _ _ hit) same passed (solve row)
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanBranches (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

@@ -4378,8 +4378,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+3+1) b boolWildcard none raw mid result after n Γ c .bool)
     (plain : c.wantAtRec c.unit ⟨0,25⟩ = none)
-    (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
-    (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
+    (px : c.wantAtRec c.unit ⟨6,10⟩ = none) :
     ∃ j m, (n = m ∨ n = m+2) ∧
       BodyLimits.Scanned j (ValueScan.scanCx c) m (.value boolWildcard) ∧
       ∃ y, tr m Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
@@ -4387,7 +4386,8 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
   refine ⟨j+1,m+2,cost,scan,?_⟩
   refine scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
-    (booleanArms ?_).1 (booleanArms ?_).2
+    (here.booleanArms (mark := c.met) selected rfl (by omega) ?_).1
+    (here.booleanArms (mark := c.met) selected rfl (by omega) ?_).2
   · intro _ i p z v u σ depth sub test
     exact (scannedBool sub test px).1
   all_goals
@@ -4395,7 +4395,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     have mem := List.mem_of_getElem? source
     rw [List.mem_singleton] at mem
     cases mem
-    exact ⟨_,_,rfl,py⟩
+    exact ⟨_,_,rfl⟩
 
 -- An ordinary value can resolve a bare global name without an expected
 -- type. The checker's partial read cannot use the default constructor.
@@ -4839,6 +4839,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmTrace.receiver,
     ``Visit.armReceiver,
     ``Visit.armBoolean,
+    ``Visit.booleanArms,
     ``ArmTrace.pending,
     ``armPathScan,
     ``armSelfScan,
