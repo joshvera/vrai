@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyReplayLookup
-import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
+import Pipeline.Surface.Tr.Whole.Records.BodyResultSlot
 
 /-! F0019, #440. Restart a recursive path at the committed visit for
 the callee. A retry may have replaced both the signature and the owner. -/
@@ -11,12 +11,6 @@ open BodyLimits (ScanCx Problem roots directValue)
 variable {g : Graph} {m : String} {st : Check.St} {rs : BodyLimits.RequestRoots st}
   {c : ScanCx} {n i j : Nat} {mode : Bool} {ss : List Stmt} {e : Expr} {sp : Span}
   {leaf : Child} {err : Problem}
-
-/-- The nominal Result loop checks a different expression at a propagating let.
-Keep the actual loop witness and its position for subsequent slot proofs. -/
-def RecordedResult (g : Graph) (m : String) (c : ScanCx) (b : Block) : Prop :=
-  ∃ w : History g m c.st, ∃ i q, At w i q ∧ q.key = c.key ∧ q.start.cur = c.unit ∧
-    q.item.body = b ∧ BodyStmt.ResultTrace q
 
 theorem Requirements.CallTarget.trace
     (target : Requirements.CallTarget st (.job c n (.block mode (.mk ss e sp))))
@@ -80,9 +74,6 @@ theorem StatementSlot.Checked.descend {stmt req child} {selectedRoots : BodyLimi
 key or needs one of the non-value checker rules below. -/
 inductive CallRest (g : Graph) (m : String) (c : ScanCx) (i j : Nat)
     (leaf : Child) : Prop where
-  | result {b fuel k child} (seen : RecordedResult g m c b)
-      (edge : ChildEdge i (.job c fuel (.block false b)) k child)
-      (path : ChildPath k child j leaf) : CallRest g m c i j leaf
   | statement {before p ann x sp after tail site n req k child} {f : FnItem}
       (shape : f.body = Block.mk (before ++ .let_ p ann x sp :: after) tail site)
       (seen : RecordedSuffix g m c f true (before ++ .let_ p ann x sp :: after) tail)
@@ -131,7 +122,10 @@ theorem Requirements.CallTarget.descend {b : Block}
             (Nat.lt_succ_self _) rest)
   · cases path with
     | here => exact False.elim (target.pure hc selected gap)
-    | down edge rest => exact .inl (.result seen edge rest)
+    | down edge rest =>
+      obtain ⟨lt,_,_,val,more⟩ := (seen.interval selected).child edge rest gap
+      obtain ⟨w,idx,q,atQ,key,_⟩ := seen
+      exact .inr ⟨w,idx,q,_,_,_,atQ,key,lt,val,more⟩
 
 namespace ValueRecording
 
