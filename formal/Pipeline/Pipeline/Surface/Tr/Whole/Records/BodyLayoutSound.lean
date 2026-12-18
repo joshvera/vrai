@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantPattern
+import Pipeline.Surface.Tr.Whole.Records.BodyBinderValid
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 

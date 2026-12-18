@@ -115,6 +115,8 @@ private def stateField : Name → Name
   | ``Check.St.types => ``State.types
   | ``Check.St.tyAt => ``State.tyAt
   | ``Check.St.monoTy => ``State.monoTy
+  | ``Check.St.patTy => ``State.patTy
+  | ``Check.St.monoPat => ``State.monoPat
   | ``Check.St.names => ``State.names
   | ``Check.St.ctors => ``State.ctors
   | ``Check.St.atoms => ``State.atoms
