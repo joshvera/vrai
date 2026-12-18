@@ -2461,6 +2461,10 @@ Visit.visibleShort recovers compatibility after the actual preceding fields and 
 
 Visit.shortSource classifies each supplied shorthand from the visible checker binding or the committed nullary constructor. ShortSource.deeper transports these facts across the temporary used for a computed spread. The variable read is still performed in the destination environment.
 
+## Checkpoint 217
+
+RecordScan.orderedRow proves trFields succeeds and its terms have exactly the declared types. It consumes explicit child visits, shorthand lookups and inherited projections in one traversal. orderedRead retains the full tuple index and rules out truncation by zip. The control supplies two shorthands in reverse order.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1720,6 +1720,26 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     (layout : c.lay f.ty = .ok σ) : ShortSource b c.deeper x f σ :=
   (here.shortSource roots scan route rows first found layout).deeper
 
+-- Source order is reversed. No explicit child proof is needed.
+open TypedTLA in
+example {Φ : FnTyEnv} {Γ : TyEnv} {d depth k id c b a m mid} {x y : Ident}
+    {f g : Check.Field} {τ σ : Ty}
+    (left : x.text = f.name) (right : y.text = g.name) (diff : x.text ≠ y.text)
+    (scan : RecordScan depth k c [f,g] [(y,none),(x,none)] none)
+    (layF : c.lay f.ty = .ok τ) (layG : c.lay g.ty = .ok σ)
+    (scope : BodyEntry.Scope b Γ c)
+    (rows : RowChecks d [f,g] a [(y,none),(x,none)] m)
+    (finish : RowFinish d id [f,g] [(y,none),(x,none)] m none mid)
+    (shorts : ShortSources b c [f,g] [(y,none),(x,none)]) :
+    ∃ xs, trFields (k+1) Φ Γ c [f,g] [τ,σ] [(y,none),(x,none)] none = .ok xs ∧
+      xs.map (·.ty) = [τ,σ] := by
+  refine scan.orderedRow ?_ scope rows finish rfl ?_ ?_ shorts
+  · rw [List.mapM_cons,layF,List.mapM_cons,layG]; rfl
+  · intro _ _ _ _ _ site
+    have mem := List.mem_of_find?_eq_some site.found
+    simp at mem
+  · simp [← left,← right,diff]
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3533,6 +3553,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.readVar,
     ``Visit.visibleShort,
     ``Visit.shortSource, ``ShortSource.deeper,
+    ``RecordScan.orderedRow,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

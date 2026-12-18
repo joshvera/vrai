@@ -207,4 +207,118 @@ theorem ShortSource.deeper (source : ShortSource b c x f τ) :
   · exact .inl localHit
   exact .inr ⟨t,i,pts,free,hit,eq,types,index⟩
 
+variable {ts : List Ty}
+
+/-- A successful declaration traversal fixes the length of the zip.
+Carry the original tuple index so an omitted field projects from
+the right base component after any mix of earlier fields. -/
+private theorem orderedRead
+    {run : (Check.Field × Ty) × Nat → E (STm Φ Γ)}
+    (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
+    (step : ∀ i f σ, f ∈ fs → c.lay f.ty = .ok σ → ts[i]? = some σ →
+      ∃ a, run ((f,σ),i) = .ok ⟨σ,a⟩) :
+    ∃ xs, (fs.zip ts).zipIdx.mapM run = .ok xs ∧ xs.map (·.ty) = ts := by
+  suffices ∀ (fields : List Check.Field) us j, fields.mapM (fun f : Check.Field => c.lay f.ty) = .ok us →
+      (∀ f ∈ fields, f ∈ fs) → ts.drop j = us →
+      ∃ xs, ((fields.zip us).zipIdx j).mapM run = .ok xs ∧ xs.map (·.ty) = us from
+    this fs ts 0 mapped (fun _ h => h) rfl
+  intro fields
+  induction fields with
+  | nil => intro us j eq _ _; cases eq; exact ⟨[],rfl,rfl⟩
+  | cons f rest ih =>
+    intro us j eq sub offset
+    rw [List.mapM_cons] at eq
+    cases lay : c.lay f.ty with
+    | error => rw [lay] at eq; contradiction
+    | ok σ =>
+      rw [lay] at eq
+      cases later : rest.mapM (c.lay ·.ty) with
+      | error => rw [later] at eq; contradiction
+      | ok tail =>
+        rw [later] at eq
+        change Except.ok (ε := String) (σ::tail) = .ok us at eq
+        cases eq
+        have index := congrArg (fun xs => xs[0]?) offset
+        rw [List.getElem?_drop,Nat.add_zero] at index
+        obtain ⟨a,hit⟩ := step j f σ (sub f (by simp)) lay index
+        obtain ⟨xs,done,types⟩ := ih tail (j+1) later
+          (fun y mem => sub y (List.mem_cons_of_mem _ mem)) (by
+            rw [← List.drop_drop,offset]; rfl)
+        exact ⟨⟨σ,a⟩ :: xs,by rw [List.zip_cons_cons,List.zipIdx_cons,List.mapM_cons,hit,done]; rfl,
+          by simp [types]⟩
+
+def ShortSources (b : St) (c : Cx) (fs : List Check.Field) (gs : Entries) : Prop :=
+  ∀ {f : Check.Field} {x σ}, fs.find? (·.name == f.name) = some f →
+    gs.find? (·.1.text == f.name) = some (x,none) → c.lay f.ty = .ok σ → ShortSource b c x f σ
+
+private theorem declaredFirst (unique : (fs.map (·.name)).Nodup)
+    (mem : f ∈ fs) : fs.find? (·.name == f.name) = some f := by
+  induction fs with
+  | nil => contradiction
+  | cons g rest ih =>
+    obtain ⟨fresh,more⟩ := List.nodup_cons.mp unique
+    rcases List.mem_cons.mp mem with rfl | later
+    · simp
+    have diff : g.name ≠ f.name := fun eq => fresh (List.mem_map.mpr ⟨f,later,eq.symm⟩)
+    simp [diff,ih more later]
+
+set_option maxHeartbeats 1600000 in
+/-- Translate the actual declaration-ordered row. Explicit values use
+the child induction, shorthand values read the current environment,
+and omissions require an actual base at the declared tuple index. -/
+theorem RecordScan.orderedRow {term : Option (Tm Φ Γ (Front.tupTy ts))}
+    (scan : RecordScan depth k c fs gs base)
+    (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
+    (scope : BodyEntry.Scope b Γ c)
+    (rows : RowChecks d fs a gs m) (finish : RowFinish d id fs gs m base mid)
+    (spread : term.isSome = base.isSome)
+    (children : FieldValues d depth k Φ Γ c a m fs gs)
+    (names : (fs.map (·.name)).Nodup)
+    (shorts : ShortSources b c fs gs) :
+    ∃ xs, trFields (k+1) Φ Γ c fs ts gs term = .ok xs ∧ xs.map (·.ty) = ts := by
+  rw [trFields]
+  apply orderedRead mapped
+  intro i f σ mem layout index
+  dsimp only
+  cases found : gs.find? (·.1.text == f.name) with
+  | none =>
+    obtain ⟨_,_,eq,_⟩ := scan.inherited finish mem found
+    cases term with
+    | none => rw [eq] at spread; contradiction
+    | some value => exact BodyExpr.fieldAt index value
+  | some pair =>
+    obtain ⟨x,_ | e⟩ := pair
+    · have first := declaredFirst names mem
+      have used := List.mem_of_find?_eq_some found
+      rcases shorts first found layout with ⟨t,info,seen,ok,hit⟩ | ⟨t,j,pts,free,hit,rfl,types,slot⟩
+      · obtain ⟨v,υ,which,lay,bound⟩ := scope.visible _ _ _ seen
+        rw [BodyExpr.compatibleLayout ok] at lay
+        have eq : υ = σ := by rw [Cx.lay,lay] at layout; cases layout; rfl
+        subst υ
+        have test := List.find?_some found
+        have name : x.text = f.name := eq_of_beq test
+        rw [← name] at first
+        obtain ⟨value,read⟩ := scan.readVar (Φ := Φ) used first hit layout bound
+        refine ⟨value,?_⟩
+        rcases which with shadow | ⟨miss,self,receiver⟩
+        · simp only [shadow]
+          exact read
+        have recv : c.receiverFor f.name = some v := by simp [Cx.receiverFor,self,receiver]
+        have eq : (some (Check.Res.local_ f.name) == some (Check.Res.local_ f.name)) = true := by
+          change (f.name == f.name) = true
+          simp
+        simp only [miss,hit,eq,↓reduceIte,recv]
+        exact read
+      obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (scan.shortRoom used _ _ hit))
+      obtain ⟨value,read⟩ := constructorPath (Φ := Φ) (Γ := Γ) (k := l)
+        (sp := x.span) (s := x.span) (by rw [Cx.res,hit]; rfl) types slot
+      exact ⟨value,by simp [free,hit,read,Bind.bind,Except.bind,pure,Except.pure,Tm.at?,Tm.cast]⟩
+    obtain ⟨pre,rest,u,v,g,sc,pos,earlier,decl,check,last,same,child,dest⟩ :=
+      scan.written (f := f) rows found
+    cases check with
+    | explicit run =>
+      obtain ⟨value,read⟩ := closeExplicit children (f := f) (g := g) (x := x) (e := e)
+        ⟨mem,found,decl,⟨pre,rest,u,v,_,pos,earlier,run,last⟩,sc,same,child,dest⟩ layout
+      exact ⟨value,by simp only [read]; rfl⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
