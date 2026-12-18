@@ -1357,4 +1357,28 @@ theorem modelLowering (u sp) : ModelCheck u sp 0 (Check.lowerModel false) := by
     exact ModelCheck.bind (checkActions (Good.lookup model v hit) _ _ _ _) io
   exact io hidden
 
+open BodyLimits.Occurrence
+
+variable {g : Graph} {model : String} {st : St} {w : History g model st}
+  {rs : BodyLimits.RequestRoots st} {v : BodyHistory.Visit} {q : BodyHistory.Block}
+
+/-- The late drain and final checker output supply distinctness at the
+model exit. No order or registration assumption is needed from a caller. -/
+theorem modelExit (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (h : ModelInputs u sp p.defined) : State (ordinaryName u sp) p.lowered := by
+  have nd := (Pass.logs p).2.1.unique
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+  exact ((modelLowering u sp).inUnit.preserve p.model nd.order h).initial
+
+/-- After the whole recorded run, only the selected direct block's own
+preservation proof is needed. Queued visits require no ordinary proof. -/
+theorem ordinaryAbsent (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution)
+    (keep : v ∈ p.direct → ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
+      State (ordinaryAt v q (home v.job) sp) q.start →
+      State (ordinaryAt v q (home v.job) sp) z) :
+    st.resAt.get? (home v.job,sp.lo,sp.hi) = none :=
+  afterModel p (modelExit p selected (modelInputs p selected mem hit cost keep))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

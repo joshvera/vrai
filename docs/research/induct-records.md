@@ -2413,6 +2413,10 @@ The predicate collector checks each callable in list order, using the current st
 
 modelLowering now follows Check.lowerModel false directly. It derives settings, spec and behavior from the successful run and uses modelChecks for the property through expectation suffix. All action and predicate checks carry their actual states, including across imported specs. Only ModelInputs on entry and distinctness of the final callable order are needed. This completes the name-resolution counterpart of induct-expr's model lowering result.
 
+## Checkpoint 205
+
+modelExit uses the recorded model run at unit zero and obtains callable-order distinctness from the remaining checker history and selection. ordinaryAbsent joins this to setup, model entry and the late drain. The only local preservation hypothesis concerns the selected block when it is direct. Specialized resolution remains a separate obligation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

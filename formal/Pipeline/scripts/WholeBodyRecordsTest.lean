@@ -1548,6 +1548,23 @@ example {u sp info} {s t : Check.St} (h : ModelInputs u sp s)
   have out := (modelLowering u sp).preserve run nd h
   exact ⟨out.initial.cur,out.initial.protectedSite⟩
 
+-- Follow a direct block to the final resolution table without any
+-- assumptions about the model's settings, formula targets or late jobs.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.direct) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution)
+    (keep : ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
+      State (ordinaryAt v q (home v.job) sp) q.start →
+      State (ordinaryAt v q (home v.job) sp) z) :
+    st.resAt.get? (home v.job,sp.lo,sp.hi) = none := by
+  have full : v ∈ w.visits := by
+    rw [p.visits]
+    exact List.mem_append_left _ (List.mem_append_left _ mem)
+  exact ordinaryAbsent p roots full hit cost (fun _ => keep)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3349,6 +3366,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelBehaviorChoice, ``modelStateType,
     ``modelPredicates,
     ``modelLowering,
+    ``modelExit, ``ordinaryAbsent,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
