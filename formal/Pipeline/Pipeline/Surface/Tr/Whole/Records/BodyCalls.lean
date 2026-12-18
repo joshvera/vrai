@@ -257,6 +257,51 @@ inductive Actual (c : ScanCx) (args : List Arg) : Child → Prop where
   | expected {x : Expr} (hit : Arg.mk name x ∈ args) : Actual c args (.expected c fuel x)
   | argument {x : Expr} (hit : Arg.mk name x ∈ args) : Actual c args (.argument c fuel ty x)
 
+inductive NamedChild (c : ScanCx) (p : _root_.Surface.Path) (args : List Arg) : Child → Prop where
+  | actual (hit : Actual c args child) : NamedChild c p args child
+  | value {x : Expr} (hit : Arg.mk name x ∈ args) : NamedChild c p args (.job c fuel (.value x))
+  | body {a : ScanCx} (read : resolved c p.span = some (.fn a.key))
+      (target : CallTarget c.st (.job a fuel (.block mode block))) :
+      NamedChild c p args (.job a fuel (.block mode block))
+
+private theorem payloadChildren {fs : List Check.Field} :
+    Routes (NamedChild c p args) (do
+      for (.mk _ a,f) in args.zip fs do (source c).ask (.argument c (n-2) f.ty a) rfl) := by
+  refine Routes.bind ?_ (fun _ => Routes.pure)
+  apply Routes.loop
+  rintro ⟨⟨_,_⟩,_⟩ hit _
+  exact Routes.bind (Routes.ask (.actual (.argument (List.of_mem_zip hit).1))) (fun _ => Routes.pure)
+
+theorem callChildren {sp} (enabled : Check.pathText p ≠ "enabled")
+    (steps : Check.pathText p ≠ "steps_to") :
+    Routes (NamedChild c p args) (call (source c) n s (.mk (.path p) sp) args) := by
+  intro child need
+  unfold call at need
+  dsimp only [_root_.Surface.Expr.k] at need
+  rcases need with bad | ⟨_,same,need⟩
+  · contradiction
+  cases same
+  unfold named at need
+  rcases need with bad | ⟨r,hit,more⟩
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  have read := (lookupSource (child := child)).2 hit
+  dsimp only at more
+  split at more
+  · cases invokeChildren more with
+    | receiver hit => contradiction
+    | retry hit => exact .actual (.expected hit)
+    | argument hit => exact .actual (.argument hit)
+    | body owner target => exact .body (by rw [owner]; exact read) target
+  · split at more
+    · exact payloadChildren more
+    contradiction
+  split at more <;> try contradiction
+  · cases more
+    exact .actual (.expected List.mem_cons_self)
+  · rcases more with rfl | ⟨_,_,rfl⟩
+    · exact .value List.mem_cons_self
+    · exact .value (List.mem_cons_of_mem _ List.mem_cons_self)
+
 /-- Range length asks for the two endpoints instead of the receiver.
 For other methods the receiver and all actuals remain in the caller. -/
 inductive MethodChild (c : ScanCx) (x : Expr) (f : Ident) (args : List Arg) : Child → Prop where
