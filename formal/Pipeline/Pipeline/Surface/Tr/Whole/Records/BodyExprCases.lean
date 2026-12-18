@@ -669,20 +669,19 @@ theorem PrefixVacancy.untyped {sp : Span} (vacant : PrefixVacancy c b sp)
 
 /-- The active type slot and the absence of a shadowing instance
 entry follow from the enclosing visit. What remains is the ordinary
-fallback in instance mode and the provenance of coercion entries. -/
+fallback for overlapping queued sources. -/
 def SkippedWrites (rs : RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
     Arithmetic op →
-    (b.inMono = true → QueuedOverlap c.st c.key c.unit sp →
-      c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none) ∧
-    (c.tyAtRec c.unit sp = none → c.wantAtRec c.unit sp = none)
+    b.inMono = true → QueuedOverlap c.st c.key c.unit sp →
+    c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none
 
 theorem flatOfWrites (selected : BodyLimits.roots st = .ok rs)
     (sites : VisitSites rs c) (writes : SkippedWrites rs c) : FlatArithmetic rs c := by
   intro i b op l r sp w n path kind
-  obtain ⟨fallback,coercion⟩ := writes path kind
-  have absent := (VisitSites.arithmetic sites selected path kind).untyped fallback
-  exact ⟨coercion absent,by rw [bvAt,absent]; rfl⟩
+  have vacant := VisitSites.arithmetic sites selected path kind
+  have absent := vacant.untyped (writes path kind)
+  exact ⟨vacant.uncoerced absent,by rw [bvAt,absent]; rfl⟩
 
 /-- Shared facts at actual visits. A left-first comparison visits its
 right operand through the inner check and sibling join. BodyUse keeps

@@ -646,6 +646,7 @@ theorem VisitSite.input {target post}
 /-- A skipped prefix has no type in the active recording mode.
 Direct declarations also rule out an ordinary fallback type. -/
 structure PrefixVacancy (c : Cx) (b : St) (sp : Span) : Prop where
+  uncoerced : c.tyAtRec c.unit sp = none → c.wantAtRec c.unit sp = none
   early : BodyStmt.TypeWrite.slot b c.key sp = none
   keyed : c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) = none
   overlap : b.inMono = true → c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none →
@@ -668,13 +669,15 @@ theorem VisitSite.arithmetic {op l r}
   obtain ⟨_,_,checked⟩ := path.checkedModel
   obtain ⟨h⟩ := BodyHistory.checkedHistory checked
   obtain ⟨state,_,q,_,saved⟩ := root.committed h selected lift
+  have coverage : CoercionsTyped c.st := by rw [state]; exact Coercion.checked checked
   have key := Option.some.inj (path.owner.symm.trans saved.owner)
   have unit := (path.facts selected).caller
   simp only [Address.stored,focus,Mode.owner,Mode.ofState,path.owner] at fresh
   cases mode : (b.inMono || b.synthetic) with
   | true =>
     simp only [mode,↓reduceIte] at fresh
-    refine ⟨by simp only [BodyStmt.TypeWrite.slot,mode,↓reduceIte]; exact fresh.1,?_,?_,?_⟩
+    refine ⟨coverage.absent,?_,?_,?_,?_⟩
+    · simp only [BodyStmt.TypeWrite.slot,mode,↓reduceIte]; exact fresh.1
     · rw [state,← unit,key,(saved.mono mode).2,← key]
       exact fresh.1
     · rw [state,← unit,key]
@@ -684,7 +687,8 @@ theorem VisitSite.arithmetic {op l r}
       exact saved.fallback direct mode
   | false =>
     simp only [mode,Bool.false_eq_true,↓reduceIte] at fresh
-    refine ⟨by simpa only [BodyStmt.TypeWrite.slot,mode,Bool.false_eq_true,↓reduceIte] using fresh,?_,?_,?_⟩
+    refine ⟨coverage.absent,?_,?_,?_,?_⟩
+    · simpa only [BodyStmt.TypeWrite.slot,mode,Bool.false_eq_true,↓reduceIte] using fresh
     · rw [state,← unit,key]; exact (saved.plain mode).1
     · intro queued; simp [queued] at mode
     · intro _

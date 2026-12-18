@@ -297,4 +297,188 @@ theorem step (n : Nat) : Step n := by
       case boundConstAt => apply advance_boundConstAt prev
       all_goals coercion_step
 
+/- Declarations, ordinary bodies and queued instances. -/
+theorem Safe.stepBranch a b : Typed (Check.stepBranch a b) := by
+  exact (step checkDepth).stepBranchAt a b
+
+theorem Safe.names a b : Typed (Check.names a b) := by
+  exact (step checkDepth).namesAt a b
+
+theorem Safe.binders a b : Typed (Check.binders a b) := by
+  exact (step checkDepth).bindersAt a b
+
+theorem Safe.ty a : Typed (Check.ty a) := by
+  exact (step checkDepth).tyAt a
+
+theorem Safe.namedType a : Typed (Check.namedType a) := by
+  exact (step checkDepth).namedTypeAt a
+
+theorem Safe.constTy a b : Typed (Check.constTy a b) := by
+  exact (step checkDepth).constTyAt a b
+
+theorem Safe.expr a b : Typed (Check.expr a b) := by
+  exact (step checkDepth).exprAt a b
+
+theorem Safe.block a b : Typed (Check.block a b) := by
+  exact (step checkDepth).blockAt a b
+
+theorem Safe.stepBlock a b : Typed (Check.stepBlock a b) := by
+  exact (step checkDepth).stepBlockAt a b
+
+theorem Safe.instGeneric a b c : Typed (Check.instGeneric a b c) := by
+  exact (step checkDepth).instGenericAt a b c
+
+theorem Safe.ensureMono a : Typed (Check.ensureMono a) := by
+  exact (step checkDepth).ensureMonoAt a
+
+theorem Safe.collect {f : M Unit} (h : Typed f) : Typed (Check.collect f) := by unfold Check.collect; coercion_effect
+
+theorem Safe.modelHasInductive : Typed (Check.modelHasInductive) := by unfold Check.modelHasInductive; coercion_effect
+
+theorem Safe.declareTypeName a b : Typed (Check.declareTypeName a b) := by unfold Check.declareTypeName; coercion_effect
+
+theorem Safe.pushType a : Typed (Check.pushType a) := by unfold Check.pushType; coercion_effect
+
+theorem Safe.givenType a : Typed (Check.givenType a) := by unfold Check.givenType; coercion_effect
+
+theorem Safe.givenConst a : Typed (Check.givenConst a) := by unfold Check.givenConst; coercion_effect
+
+theorem Safe.declareGeneric a b : Typed (Check.declareGeneric a b) := by unfold Check.declareGeneric; coercion_effect
+
+theorem Safe.declareTypes : Typed (Check.declareTypes) := by unfold Check.declareTypes; coercion_effect
+
+theorem Safe.checkGivens : Typed (Check.checkGivens) := by unfold Check.checkGivens; coercion_effect
+
+theorem Safe.declareSpecs : Typed (Check.declareSpecs) := by unfold Check.declareSpecs; coercion_effect
+
+theorem Safe.fields a : Typed (Check.fields a) := by unfold Check.fields; coercion_effect
+
+theorem Safe.setKind a b : Typed (Check.setKind a b) := by unfold Check.setKind; coercion_effect
+
+theorem Safe.defineTypes : Typed (Check.defineTypes) := by unfold Check.defineTypes; coercion_effect
+
+theorem Safe.declareConsts a : Typed (Check.declareConsts a) := by unfold Check.declareConsts; coercion_effect
+
+theorem Safe.defineConsts : Typed (Check.defineConsts) := by unfold Check.defineConsts; coercion_effect
+
+theorem Safe.builtinHead a : Typed (Check.builtinHead a) := by unfold Check.builtinHead; coercion_effect
+
+theorem Safe.monoImpl a : Typed (Check.monoImpl a) := by unfold Check.monoImpl; coercion_effect
+
+theorem Safe.fnItems : Typed (Check.fnItems) := by unfold Check.fnItems; coercion_effect
+
+theorem Safe.callableKey a b c : Typed (Check.callableKey a b c) := by unfold Check.callableKey; coercion_effect
+
+theorem Safe.declareCallables : Typed (Check.declareCallables) := by unfold Check.declareCallables; coercion_effect
+
+theorem Safe.declareDerived : Typed (Check.declareDerived) := by unfold Check.declareDerived; coercion_effect
+
+theorem Safe.resultParts a : Typed (Check.resultParts a) := by unfold Check.resultParts; coercion_effect
+
+theorem Safe.resultStmt a b : Typed (Check.resultStmt a b) := by
+  have prev := step checkDepth
+  unfold Check.resultStmt; coercion_effect
+
+theorem Safe.resultBlock a b : Typed (Check.resultBlock a b) := by unfold Check.resultBlock; coercion_effect
+
+theorem Safe.fnBlock a b : Typed (Check.fnBlock a b) := by unfold Check.fnBlock; coercion_effect
+
+theorem Safe.defineCallable a b c : Typed (Check.defineCallable a b c) := by unfold Check.defineCallable; coercion_effect
+
+theorem Safe.defineMono a : Typed (Check.defineMono a) := by unfold Check.defineMono; coercion_effect
+
+theorem Safe.drainPending : Typed (Check.drainPending) := by unfold Check.drainPending; coercion_effect
+
+theorem Safe.defineCallables : Typed (Check.defineCallables) := by unfold Check.defineCallables; coercion_effect
+
+theorem Safe.declarations : Typed BodyHistory.declarations := by
+  unfold BodyHistory.declarations; coercion_effect
+
+/- Temporal checks and model lowering. -/
+theorem Safe.stateFormulaAt a b c : Typed (Check.stateFormulaAt a b c) := by
+  induction a generalizing b c <;> rw [Check.stateFormulaAt.eq_def] <;> dsimp only <;> coercion_effect
+
+theorem Safe.stateFormula a b : Typed (Check.stateFormula a b) := by unfold Check.stateFormula; coercion_effect
+
+theorem Safe.historyPredicateAt a b c : Typed (Check.historyPredicateAt a b c) := by
+  induction a generalizing b c <;> rw [Check.historyPredicateAt.eq_def] <;> dsimp only <;> coercion_effect
+
+theorem Safe.historyPredicate a b : Typed (Check.historyPredicate a b) := by unfold Check.historyPredicate; coercion_effect
+
+theorem Safe.branchingOp a b c : Typed (Check.branchingOp a b c) := by unfold Check.branchingOp; coercion_effect
+
+theorem Safe.captures a : Typed (Check.captures a) := by unfold Check.captures; coercion_effect
+
+theorem Safe.liftFn a b c d e : Typed (Check.liftFn a b c d e) := by unfold Check.liftFn; coercion_effect
+
+theorem Safe.liftAction a b c : Typed (Check.liftAction a b c) := by unfold Check.liftAction; coercion_effect
+
+private theorem formulas (n : Nat) :
+    (∀ a b c, Typed (Check.fairnessInAt n a b c)) ∧
+    (∀ a b c d e, Typed (Check.temporalAt n a b c d e)) ∧
+    (∀ a b c, Typed (Check.fairAt n a b c)) := by
+  induction n with
+  | zero =>
+    refine ⟨?_,?_,?_⟩ <;> intros <;> coercion_step
+  | succ n ih =>
+    obtain ⟨fairness,temporal,fair⟩ := ih
+    refine ⟨?_,?_,?_⟩ <;> intros <;> coercion_step
+
+theorem Safe.fairnessIn a b c : Typed (Check.fairnessIn a b c) := by
+  exact (formulas checkDepth).1 a b c
+
+theorem Safe.temporal a b c d e : Typed (Check.temporal a b c d e) := by
+  exact (formulas checkDepth).2.1 a b c d e
+
+theorem Safe.fair a b c : Typed (Check.fair a b c) := by
+  exact (formulas checkDepth).2.2 a b c
+
+theorem Safe.callable a b : Typed (Check.callable a b) := by unfold Check.callable; coercion_effect
+
+theorem Safe.findSpec a : Typed (Check.findSpec a) := by unfold Check.findSpec; coercion_effect
+
+theorem Safe.specSettings a b : Typed (Check.specSettings a b) := by unfold Check.specSettings; coercion_effect
+
+theorem Safe.behavior a b c : Typed (Check.behavior a b c) := by unfold Check.behavior; coercion_effect
+
+theorem Safe.reached a : Typed (Check.reached a) := by unfold Check.reached; coercion_effect
+
+theorem Safe.actionsOf a b c d e : Typed (Check.actionsOf a b c d e) := by unfold Check.actionsOf; coercion_effect
+
+theorem Safe.expectSetting a b c : Typed (Check.expectSetting a b c) := by unfold Check.expectSetting; coercion_effect
+
+theorem Safe.refinement a b : Typed (Check.refinement a b) := by unfold Check.refinement; coercion_effect
+
+theorem Safe.noStates a b : Typed (Check.noStates a b) := by unfold Check.noStates; coercion_effect
+
+theorem Safe.lowerModel a : Typed (Check.lowerModel a) := by unfold Check.lowerModel; coercion_effect
+
+theorem Safe.markRecursion : Typed (Check.markRecursion) := by unfold Check.markRecursion; coercion_effect
+
+open BodyHistory (resolve bindResult)
+
+theorem start {g m s} (src : resolve g m = .ok s) : CoercionsTyped s := by
+  unfold resolve at src
+  split at src <;> try contradiction
+  obtain ⟨_,_,a⟩ := bindResult src
+  obtain ⟨_,_,b⟩ := bindResult a
+  obtain ⟨⟨_,_⟩,_,c⟩ := bindResult b
+  obtain ⟨_,_,d⟩ := bindResult c
+  obtain ⟨_,_,last⟩ := bindResult d
+  cases last
+  simp [CoercionsTyped]
+
+/-- Resolve starts with empty tables. Both queue drains preserve coverage,
+including instances first reached while lowering the model. -/
+theorem checked {g m s} (hc : Check.checkModel g m true = .ok s) : CoercionsTyped s := by
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨p⟩ := BodyHistory.passes w.run
+  have decl := Safe.declarations (start w.input) p.setup
+  have calls := Safe.defineCallables decl p.calls
+  have model := Safe.inUnit (Safe.lowerModel false) calls p.model
+  have pending := Safe.drainPending model p.pending
+  have final := Safe.markRecursion pending p.finish
+  rw [w.output]
+  exact final
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Coercion

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 79
+# F0019 expression induction, #440 checkpoint 80
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 80, coercion coverage from a completed model check
+
+`Coercion.checked` proves that every recorded conversion has a source
+type in the corresponding table. Resolution starts with empty tables.
+The proof follows declarations, ordinary callable checks and their
+pending instances, model lowering, the second drain and recursion
+marking. The final effects update preserves all four tables.
+
+`VisitSite.arithmetic` obtains this fact from the model check on the
+parent path and the final state of the committed visit. The four-operand
+control now concludes that the first skipped prefix has no effective
+conversion without assuming coverage. `SkippedWrites` and the sketch
+ask only for ordinary fallback absence at overlapping queued sources.
+That part of `flatArithmeticRecording` remains among 21 obligations.
 
 ### Checkpoint 79, coverage through recursive checks
 

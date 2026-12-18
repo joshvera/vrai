@@ -110,12 +110,12 @@ private theorem doubleAddPrefix {st b : Check.St} {rs : BodyLimits.RequestRoots 
       (.mk (.binary .add (.mk (.binary .add x y) p) z) q) t) s) w)
     (separated : b.inMono = false ∨ ¬ QueuedOverlap c.st c.key c.unit p) :
     BodyStmt.TypeWrite.slot b c.key p = none ∧ c.tyAtRec c.unit p = none ∧
-    (CoercionsTyped c.st → c.wantAtRec c.unit p = none) := by
+    c.wantAtRec c.unit p = none := by
   have vacant := VisitSite.arithmetic selected path (.inl root.enclosed) .add
     (.left (.here rfl))
   have absent := vacant.untyped fun queued overlap =>
     False.elim ((separated.resolve_left (by simp [queued])) overlap)
-  exact ⟨vacant.early,absent,fun typed => typed.absent absent⟩
+  exact ⟨vacant.early,absent,vacant.uncoerced absent⟩
 
 -- Entering a lazy declaration can reset the owner. Both the plain and
 -- keyed coverage facts survive the scope and the return to the caller.
@@ -294,6 +294,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Coercion.Safe.inDeclaration, ``declarationTrace,
     ``Coercion.step, ``Coercion.Safe.expectedV, ``Coercion.joinedPlain,
     ``Coercion.joinedKeyed,
+    ``Coercion.start, ``Coercion.checked, ``Coercion.Safe.declarations,
+    ``Coercion.Safe.defineCallables, ``Coercion.Safe.lowerModel, ``Coercion.Safe.drainPending,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
