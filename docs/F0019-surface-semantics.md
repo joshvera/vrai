@@ -1402,7 +1402,8 @@ checker, translates its state and checks handle discipline on the steps. Failure
 any stage refuses the model. `accept_iff` characterizes this pass. `check_of_accept`
 recovers the checker state and translation from acceptance, `accept_typed` establishes
 part (A), and `tr_meaning_of_accept` identifies the ordinary model returned by
-`Frontend.meaning`.
+`Frontend.meaning`. [F0028](F0028-translation-completeness-plan.md#the-248-statement)
+proposes a separate completeness theorem starting from the non-recording check.
 
 Whether this acceptance agrees with Rust is a separate empirical question. CI compares
 the corpus (`pipeline trcensus` and `elabdiff.py census`) and spock's check cases

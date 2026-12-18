@@ -8,48 +8,64 @@ Dec 18, 2026 UTC. [Draft issues](research/translation-plan-issues.md).
 
 A translator that refuses every input satisfies
 [`accept_iff`](../formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L24-L54).
-Acceptance includes translation. `accept_typed` proves successful results well typed.
-Neither delivers [F0019's commitments](F0019-surface-semantics.md#translation-proof-commitments)
-or the original S4e part B (F0019:1259–1262, 1398–1406).
+Acceptance includes translation. `accept_typed` guarantees typing only on success, leaving
+[F0019's commitments](F0019-surface-semantics.md#translation-proof-commitments)
+open (S4e part B, F0019:1259–1262, 1398–1406).
 
-The [pinned inventory](../research/translation-gaps/README.md) observed acceptance
-on all 264 models, yet 41 of 151 temporal requests failed translation across
-33 models. Even fairness without a temporal request matters (23 models).
-Conversely, the [record proof](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L11-L40)
-needs layout, init, next and every predicate. Only **2/264** had those
-witnesses in the [#440 baseline](https://github.com/vrai-lang/vrai/issues/440).
-The [separate paired proofs](research/whole-refinement.md#statement-and-count)
-also need `trRefine` because the concrete translation ignores refinement.
+The [inventory](../research/translation-gaps/README.md) observed 264 accepted
+models, 41 untranslated temporal requests and 23 models with fairness but
+no temporal request. Only [2/264](https://github.com/vrai-lang/vrai/issues/440)
+had [record witnesses](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L11-L40)
+for layout, init, next and every predicate. [Refinement witnesses](research/whole-refinement.md#statement-and-count)
+count separately because concrete translation ignores refinement.
 
 ## Decision
 
 Use [#440's revised criterion](https://github.com/vrai-lang/vrai/issues/440#issuecomment-7782350144)
-as the body rule. Prove #248 first for the existing plain record frames,
-then extend one source inventory and one assembly. Start #249 on the first
-scope with constants, bounds and closed assumptions. Specify its observations
-now. Otherwise an apparently adequate step relation could erase an error or
-treat a failed global assumption as an empty initial set.
+as the body rule. Prove #248 for plain records, then extend one inventory
+and assembly. Write the source observations in step 4a now. Start the
+general #249 proof after constants, bounds and assumptions, so global
+safety accounts for failure before initialization from the outset.
+
+**Open question for Josh.** Close #248 when step 1 proves the published
+base scope and track each widening separately, or keep #248 open as the
+umbrella until the agreed language and limits are covered? I recommend
+the umbrella. The base excludes every temporal and fairness request.
 
 **Handoff condition.** At [f7fce1bb](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-bodies.md#statement-for-review)
 `familySound` is conditional. Require `checkedCases` (coverage or a witnessed
 body limit after selection), disjointness, scanner agreement and
 `checkedSound`. Reuse any resulting `checkedComplete` at its actual scope.
-Check these family boundaries before relying on them.
-
-* [Expressions](https://github.com/vrai-lang/vrai/blob/e9d512b0/docs/research/induct-expr.md#what-remains-for-value-paths)
-  must recover effective reads after later writes. [Records](https://github.com/vrai-lang/vrai/blob/6fe96ca0/docs/research/induct-records.md#checkpoint-18)
-  must translate arms in the checked binding order.
-* [Quantifiers](https://github.com/vrai-lang/vrai/blob/c1e2528a/docs/research/induct-quant.md#budgets-and-open-laws)
-  must charge repeated picks. [Statement ICRs 9–11](https://github.com/vrai-lang/vrai/blob/88649cd7/docs/research/induct-stmt.md#L12-L189)
-  explain why. After separating receiver and local lookup (9) and exposing
-  contextual observations (10), the scan still predicted fallback for an
-  exclusive upper endpoint of 2⁶³. Folding exposed 1,000 keys with only
-  998 fuel. Keep the [ICR 11 fix and controls](https://github.com/vrai-lang/vrai/blob/f7fce1bb/formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L60-L152).
+[Expressions](https://github.com/vrai-lang/vrai/blob/e9d512b0/docs/research/induct-expr.md#what-remains-for-value-paths)
+need stable reads, [records](https://github.com/vrai-lang/vrai/blob/6fe96ca0/docs/research/induct-records.md#checkpoint-18)
+ordered bindings and [quantifiers](https://github.com/vrai-lang/vrai/blob/c1e2528a/docs/research/induct-quant.md#budgets-and-open-laws)
+a bound on repeated picks. [ICRs 9–11](https://github.com/vrai-lang/vrai/blob/88649cd7/docs/research/induct-stmt.md?plain=1#L12-L189)
+separated receiver lookup, exposed contextual observations and corrected
+the [folded range count](https://github.com/vrai-lang/vrai/blob/f7fce1bb/formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L60-L152).
+The scan had predicted fallback where 1,000 keys exhausted 998 fuel.
 
 ## The #248 statement
 
-Proposed signatures. Each stage fixes the grammar and limits. The caller
-supplies no body witnesses.
+**Domain.** Classify every graph passing the ordinary non-recording check,
+a superset of checked exports.
+The positive 2⁶³ literal in ICR 11 is graph-only
+([lexer](../spock/crates/spock_syntax/src/lexer.rs#L170-L177),
+[parser](../spock/crates/spock_syntax/src/parser.rs#L1599-L1605)).
+Keep that stress case and source controls for `-(-9223372036854775808)`
+and a block returning that negation. [#524](https://github.com/vrai-lang/vrai/issues/524)
+reports Rust overflow and Lean safety on main despite correct key counting
+on the #440 branch.
+
+**Recording can change acceptance.** [checkModelInfo](../formal/Surface/Surface/Check/Model.lean#L1381-L1418)
+passes `record` into `run` before its early return. With `record := true`,
+[ordinary expressions](../formal/Surface/Surface/Check/Expr.lean#L759-L775)
+at one unit and span with different types raise an error. With it off,
+that check is skipped. [Resolution conflicts](../formal/Surface/Surface/Check/Base.lean#L365-L390)
+instead set flags. Treat `SiteConflict` as an implementation limit. A
+recording error alone never justifies refusal. Whether the parser can
+produce such aliases remains open.
+
+Proposed signatures, with `p` the plain state and `st` the derived recording.
 
 ```lean
 structure Scope where
@@ -58,28 +74,32 @@ structure Scope where
   requests : List RequestForm
   limits : Limits
 
-def SourceValid (g : Graph) (m : String) (st : Check.St) : Prop :=
-  Check.checkModel g m true = .ok st ∧ IdentityAndRoles g m st ∧ HandlesOK g m st
+def SourceValid (g : Graph) (m : String) (p : Check.St) : Prop :=
+  Check.checkModel g m false = .ok p ∧ IdentityAndRoles g m p ∧ HandlesOK g m
 
-theorem classify (s : Stage) (hc : Check.checkModel g m true = .ok st) :
-    (SourceValid g m st ∧ InScope (scope s) g m st) ∨ ∃ r, Refusal (scope s) g m st r
+def InScope (q : Scope) (g : Graph) (m : String) (p : Check.St) : Prop :=
+  SourceValid g m p ∧ Matches q g m p ∧ Within q.limits g m p
 
-theorem complete (s : Stage) (hv : SourceValid g m st)
-    (h : InScope (scope s) g m st) :
-    ∃ t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
-      t.model.M.Typed t.model.S ∧ RetainsAll (scope s) g m st t ∧
-      t.ignored = [] ∧ t.propErrs = []
+theorem classify (s : Stage) (hc : Check.checkModel g m false = .ok p) :
+    (InScope (scope s) g m p ↔ ¬ ∃ r, Refusal (scope s) g m p r) ∧
+    (InScope (scope s) g m p ∨ ∃! r, Refusal (scope s) g m p r)
+
+theorem complete (s : Stage) (h : InScope (scope s) g m p) :
+    ∃ st t, Check.checkModel g m true = .ok st ∧ Front.run g m = .ok st ∧
+      trFull st = .ok t ∧ accept g m = .ok t ∧ t.model.M.Typed t.model.S ∧
+      RetainsAll (scope s) g m st t ∧ t.ignored = [] ∧ t.propErrs = []
 ```
 
-`Stage` ranges only over proved instances, initially `base`. Source validity
-uses the ordinary [recording checker](../formal/Pipeline/Pipeline/Surface/Front.lean#L87-L89)
-for resolution and static typing, plus source identity, role signatures and
-applicable handle rules. Initially [Plain](../formal/Pipeline/Pipeline/Surface/Tr/FragmentNamedTr.lean#L10-L14)
-excludes effects, opaque types and both coercion tables, so derive handle
-discipline trivially. An effects extension needs independent source rules.
-Keep checker errors separate. Define `InScope` positively on source and
-recordings. Exclude target terms, translation, scan success, `Covered` and
-verdicts even inside helper definitions.
+`Stage` is closed, initially `base`. `IdentityAndRoles` matches the listed
+entry, path, span and declarations to resolved names and checks each role's
+signature below. `HandlesOK` requires no source handler bindings here.
+Derive [discipline](../formal/Pipeline/Pipeline/Surface/Tr/Fx.lean#L267-L270)
+and [Plain](../formal/Pipeline/Pipeline/Surface/Tr/FragmentNamedTr.lean#L10-L14)
+from this and the frame exclusions on effects, opaque types and conversions.
+`Matches` checks membership of every entry and reached construct in the
+following lists, with distinct occurrence and declaration keys and
+declaration-scoped resolution. Use plain checker visits to reconstruct
+required observations. No target, translator, scan or verdict in any premise.
 
 * **Frames and requests.** Unique listed, unbased entry model with matching
   path, span and entries. One [named spec](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Layout.lean#L58-L65)
@@ -90,22 +110,35 @@ verdicts even inside helper definitions.
   true), in that order. Use qualified action and predicate paths. Require
   `State → Bool` at every predicate occurrence. Reject every extra entry,
   even empty fairness.
-* **Bodies.** Take the [checker rule list](https://github.com/vrai-lang/vrai/blob/4e7e9f1b/docs/research/whole-body-rules.md)
+* **Bodies.** Take the [checker rule list](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-body-rules.md)
   for layouts and generated checks, literals and operators, paths, records
   and variants, collections and binders, matches, helpers, lets, guards,
-  choices and action calls. Apply the [closed limits](https://github.com/vrai-lang/vrai/blob/4e7e9f1b/docs/research/whole-bodies.md#closed-limits)
+  choices and action calls. Apply the [closed limits](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-bodies.md#closed-limits)
   including recursive layouts, cycles, unsupported patterns and open
-  enumeration. Pin layout and body budgets 1,000, generated checks 400,
-  nested Nat comparison 64 and finite products 4,096. Charge actual probes,
-  retries and continuations. Keep [runtime recursion](../formal/Pipeline/Pipeline/Surface/Limits.lean#L12-L29)
-  separate. No dependency on generalizing limits in #512.
-* **Classification.** Prove exclusivity and a deterministic first refusal
-  using the [frame catalog](research/whole-frames-compose.md#source-selection-and-refusal-catalog)
-  specialized per stage. Distinguish invalid roles from valid inputs outside
-  the grammar. Include preselection `OccurrenceDepth` and
-  `SiteConflict` for aliased sites, declarations or incoherent caches.
-  Give the unit, key, span and offending form or budget. Prove the selector
-  agrees. A missing mandatory write or unexplained failure blocks the proof.
+  enumeration.
+* **Within.** Freeze a cost table per checked source rule before proving
+  translation. Bound occurrence depth by [checkDepth](../formal/Surface/Surface/Syntax.lean#L370),
+  layout paths by 1,000, generated-check paths by 400, nested Nat comparisons
+  by 64 and finite product cardinality by 4,096. Body cost is the maximum
+  weighted path from each root (budget 1,000). Add fixed wrapper and
+  sequential descent costs, take the maximum over siblings and reserve
+  one pick per source key plus the empty tail. For exclusive integer ranges
+  bound picks by `max 0 (hi - lo)` over mathematical endpoints, even if
+  checked evaluation would fault. Bound retries by pattern alternatives,
+  calls by source expansion including the saved suffix. Stop at a recursive
+  reference with an active pure signature. Prove probes, folding and
+  fallback fit the unchanged source bounds.
+* **Refusal.** Give `Refusal` one constructor per source predicate in the
+  [frame catalog](research/whole-frames-compose.md#source-selection-and-refusal-catalog)
+  and [body tags](https://github.com/vrai-lang/vrai/blob/f7fce1bb/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L13-L26),
+  specialized to each stage. Count `SiteConflict` once at selection.
+  Let `r` identify the first failure by tag and location. Require its
+  evidence and success of earlier tests in catalog then source order.
+  `SiteConflict` needs an
+  actual alias, incompatible observations or disagreement with fresh
+  resolution. `BodyFuel` needs an over-budget source path. Prove selector
+  agreement on tag, unit, key and span. Missing mandatory writes block
+  the proof. No catch-all.
 * **Retention.** Align the entire result to the original indexed entries,
   including layout, generated checks, actions, atom indices, names, flags,
   order and duplicates. Extend that relation for each new request. Prove
@@ -113,42 +146,41 @@ verdicts even inside helper definitions.
 
 ## Ordered work
 
-All projections use the [#440 census](https://github.com/vrai-lang/vrai/blob/4e7e9f1b/docs/research/whole-bodies.md#projected-census)
+All projections use the [#440 census](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-bodies.md#projected-census)
 unless linked otherwise. These are upper estimates before frame and body
 checks. The totals exclude named and plain inline models.
 
 ### 1. Prove the base scope
 
-After #440, derive `RequestFrame` and root selection or the earlier refusal.
-Use [fresh resolution and committed visits](https://github.com/vrai-lang/vrai/blob/4e7e9f1b/docs/research/whole-cache-coherence.md#shared-reachability-judgment)
-on that same run. Construct `Records.Valid` and coverage internally, then
-apply the existing frame theorems. The total selection bridge is new.
-Fix the [indexed split](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/JointSplit.lean#L40-L55)
-for inline entries here so added keys never require a filtered checker run.
+After #440, derive recording from the plain run, then `RequestFrame`
+and selection using [committed visits](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-cache-coherence.md#shared-reachability-judgment).
+Construct `Records.Valid` and coverage internally. Reuse frame theorems and
+the [indexed split](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/JointSplit.lean#L40-L55)
+on the original entries. Recording and selection need new proofs.
 
-Project **8 atom candidates**, including both lost-update variants. Recheck
-the [47 named and 6 inline](research/whole-inline-frame.md#regression-gate)
-at record checks without assuming a yield. Require a fresh record shape
-without proof edits. Reject a stale site, a middle Int predicate and a
-dropped duplicate. An always-refusing translator must fail a valid case.
+Project **8 atom candidates**. The [47 named and 6 inline](research/whole-inline-frame.md#regression-gate)
+only reached record checks. Require Lean witnesses of `InScope (scope .base)`
+and instantiate `complete` for [both lost-update declarations](../spock/specs/lost_update.spock#L49-L64).
+Add a fresh layout without proof edits. Test a shared Int/Bool span under
+both recording modes, an Int predicate and a dropped duplicate. Freeze
+a valid boundary witness. An always-refusing translator and one spending
+an extra fuel unit on its tight path must each fail that instance while
+the source witness still holds.
 
 ### 2. Add constants and range bounds
 
 Extend step 1 inline with the [reviewed values](research/whole-constants-frame.md#what-a-read-proves)
 (Boolean, integer, atom, atom set and references). The [existing frame](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean#L45-L69)
-excludes constant-dependent type bounds. Check every binding, even unused
-ones. Derive the full read trace through bodies, helpers, initialized
-constants and both endpoints from source, before deriving target terms.
-Restore the recorded owner and unit, clear locals and receiver, preserve
-the exclusive flag and prove generated checks and binder domains agree.
-An expression range alone misses this route.
+excludes constant-dependent type bounds. Check unused bindings too.
+Trace every read through helpers, initialized constants and both endpoints.
+Restore owner and unit, clear locals and receiver, preserve exclusivity
+and prove generated checks and binder domains agree.
 
-Of **119** candidates, project **up to 6 of 44** without assumptions.
+Of 119 candidates, project **up to 6 of 44** without assumptions.
 Of the other 75, 23 clear request shape and
-[19 then stop at bounds](research/whole-assumptions-frame.md#recount).
-Require different sibling bindings to change the initial field and range,
-exercise both Hanoi bounds and shadowing, and reject stale owners, cycles
-and omitted transitive reads.
+[19 stop at bounds](research/whole-assumptions-frame.md#recount).
+Vary sibling bindings and check initial fields and both Hanoi bounds.
+Test shadowing, stale owners, cycles and omitted reads.
 
 ### 3. Retain closed assumptions
 
@@ -157,62 +189,63 @@ past its [empty bound table](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Record
 Derive nullary Boolean functions from the shared induction. Preserve absent,
 single and list forms after the actions, each declaration, read and term
 by index. Project **up to 11** with constants and **1** with atoms alone,
-making **26** including steps 1–2. Translate true,
-false and faulting assumptions. Reject a swapped or missing occurrence.
+making **26** including steps 1–2. Translate true, false and faulting
+assumptions. Reject a swapped or missing occurrence.
 
-### 4. Start #249 on the same scope
+### 4a. Specify source observations now
 
-After step 3, extend the [assumption results](F0019-surface-semantics.md#experimental-whole-model-composition-248)
-(F0019:250–259) and [action relation](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ModelExtension.lean#L103-L121).
-Earlier assembly fixes assumptions to empty, so starting there would
-require reopening the global safety proof.
-The general correspondence is new. Evaluate original declarations independently
-of translator and caches. Relate source values to typed layouts, first
-non-true assumption, checked arithmetic, initial candidates and successors
-in both directions with the error bit, constraints, invariants and deadlocks.
-Keep [unary entry](https://github.com/vrai-lang/vrai/issues/249#issuecomment-7736589062)
-(`receiver_has_no_extra`) and bind helper arguments at calls. No additional admissions.
+Independent of #440. Extend the [assumption design](research/whole-assumptions-frame.md#preservation-and-verdicts)
+to an executable source relation over original declarations, without
+target terms or checker tables. Specify first non-true assumption, checked
+arithmetic, ordered initial and successor candidates plus error bit,
+constraints, invariants and deadlock. No admissions.
 
-Require [C4 controls](F0019-surface-semantics.md#c4-review-cases). Change
-`<` to `<=` at equality. Distinguish disabled, enabled and faulting guards
-alongside a successful branch. A disabled first match cannot fall through.
-Reverse false and faulting assumptions and check the first failing index.
+Run [C4](F0019-surface-semantics.md#c4-review-cases) against source alone.
+True guards continue, false guards disable, faults survive another success.
+A disabled first match blocks the wildcard. Another constructor reaches
+it. Reverse false and faulting assumptions and check the first failure.
+Both source forms of #524 must overflow.
+
+### 4b. Prove source correspondence
+
+After 3 and 4a, extend [assumption results](F0019-surface-semantics.md#experimental-whole-model-composition-248)
+(F0019:250–259) and the [action relation](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ModelExtension.lean#L103-L121)
+to the full step 3 scope. Relate source values to typed layouts and prove
+agreement in both directions on 4a observations. Keep [unary entry](https://github.com/vrai-lang/vrai/issues/249#issuecomment-7736589062)
+and bind arguments at helper calls. No admissions. Changing `<` to `<=`
+must add a successor at equality. Resolve #524 before claiming coverage.
+As steps 6 and 7 land, extend #249 to compound values, fair runs and
+property outcomes. Closure and trigger witnesses remain separate (#163).
 
 ### 5. Transfer verdicts through IR
 
-After step 4, compose [F0020](F0020-lowering-validation.md#proved-check)
-on validated pairs. Prove `IRSafe → SafeC → SourceSafe` under the stated
-validation and representation hypotheses. Separately prove that each
-reported trace replays from an admitted source initial state to the same
-failed obligation or error. Match global and init failures directly,
-before any trace. Unmatched IR errors stay inconclusive.
-Require preservation evidence for reductions or restrict to unreduced runs.
+After 4b, use [F0020](F0020-lowering-validation.md#proved-check) on
+validated pairs to prove `IRSafe → SafeC → SourceSafe`. Separately prove
+each reported trace replays from an admitted initial state to the same
+failure. Match global and init failures directly. Unmatched IR errors
+stay inconclusive. Exclude reductions until justified.
 
-No additional admissions. The [historical inventory](../research/translation-gaps/README.md#recurring-gaps)
-had 188 passing checks and 76 unproved, including 28 next and 20 init lift
-refusals. Track refused pairs separately. Prove coverage for the claimed
-scope before closing #249. Reject an altered trace and a wrong guard even
-when state counts agree. The reverse witness theorem is new.
+No admissions. The [inventory](../research/translation-gaps/README.md#recurring-gaps)
+had 188 passing checks and 76 unproved, including 28 next and 20 init
+lift refusals. Constraints separately blocked 19 CLI requests across 17
+models. Prove validation coverage before closing #249. The new replay
+theorem must reject altered transitions even with unchanged state counts.
 
 ### 6. Widen constant values
 
-After step 3, alongside steps 4–5, extend the same destination and read
-induction to tuples, variants, nested sets, maps and comprehensions.
-The [joint design](research/whole-frames-compose.md#one-induction-for-open-and-closed-bodies)
-leaves general values open. Project **10 + 23 + 1** beyond the atom eight,
-**42 instead of 26** in the same cohorts. Require a map comprehension
-under shadowing, reject a changed capture and extend step 4 before
-claiming preservation for the wider scope.
+Alongside 4b after step 3, extend the [destination and read induction](research/whole-frames-compose.md#one-induction-for-open-and-closed-bodies)
+to tuples, variants, nested sets, maps and comprehensions. These cases
+remain open. Project **8 + 10 + 23 + 1 = 42** in the same cohorts.
+Test shadowing inside a map comprehension and reject a changed capture.
 
 ### 7. Compose temporal and fairness requests
 
-After step 6, use the [joint design](research/whole-frames-compose.md#landing-order).
+After step 3, use the [joint design](research/whole-frames-compose.md#landing-order).
 [150 of 264 models](research/whole-frames-compose.md#census-and-likely-yield)
 combine at least two of constants, assumptions and temporal requests.
-Prove open environments and continuations if #440 supplies only closed
-roots. Derive `ExtendedCases` for assumptions, helpers, temporal leaves,
-closures and fair actions. Select once, reconstruct all indexed entries,
-and assemble once. Intersecting the separate frames excludes mixed inputs.
+Prove open body rules and `ExtendedCases` for assumptions, helpers,
+temporal leaves, closures and fair actions. Reconstruct indexed entries
+once. Intersecting separate frames excludes mixed inputs.
 Keep [translator replay probes](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/JointBudget.lean#L176-L188)
 out of source validity.
 
@@ -223,14 +256,28 @@ Check repeated goals, captures, empty expansions versus failed clauses,
 stability and leads-to filters and `changes:` refusal even without properties (#255).
 The [six temporal candidates](research/whole-temporal-frame.md#recount-on-the-264-model-identities)
 and [nine mixed survivors](research/whole-frames-compose.md#what-survived-the-next-screens)
-are separate screens. The latter uses narrower values and bounds and allows
-reordered keys. Recount the union. Extend #249 to fair runs and
-property outcomes separately from closure and trigger evidence (#163).
+come from different screens. Recount the union after step 6.
+
+### 8. Track remaining gaps
+
+Start with step 1. Extend [F0023](F0023-property-ledger.md) with a
+source refusal ledger. No new admissions. Reconcile all
+[41 failed requests across 33 models](../research/translation-gaps/README.md#recurring-gaps),
+covering `once`, `almost_surely`, `possibly`, `positively_all`,
+`prev_distinct`, `historically`, `inevitably`, `since`, `always_branch`,
+`positively_exists`, `possibly_fair`, `potentially_always` and
+[other formula shapes](../research/translation-gaps/inventory.jsonl).
+Record separate refusals for `inductive` and `symmetry`. Require a reason,
+owner and exit test for each excluded family below. A missing occurrence
+fails CI.
 
 ## Acceptance across steps
 
 Run hosted `whole-model-refusals` on the [pinned identities](../research/translation-gaps/inventory.jsonl).
-Count each once, with first refusal or full admission. Exercise both sides
+Count each once, with first refusal or full admission. For promotion
+also run the unfiltered current corpus, reporting the [29 Spock 0.18
+additions and history baseline](../formal/Pipeline/justfile#L146-L174)
+separately from the pinned denominator. Exercise both sides
 of every limit, audit statements and axioms under `lean-full` and require
 [rule mutations](research/whole-frames-compose.md#translation-rule-mutations)
 for executable changes. Keep new checks experimental until a breaking
