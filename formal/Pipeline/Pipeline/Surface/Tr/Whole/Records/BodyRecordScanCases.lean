@@ -1256,10 +1256,10 @@ theorem ArmTrace.pending {a : BodyLimits.ScanCx}
     exact fun _ => trace.receiver frame state passed plain
   exact other fun s eq free => self ⟨s,eq,free⟩
 
-/-- Local reads and receivers are handled at their checked rows, including conversions. -/
+/-- Both dispatch strategies handle local reads, receivers and Boolean literals. -/
 def OtherArm (m : St) (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (n : Nat) (body : SExpr) : Prop :=
   (∀ p s, body = .mk (.path p) s → ¬ LocalPath m p) →
-    (∀ s, body ≠ .mk .selfValue s) → PendingArm Φ τ Γ c n body
+    (∀ s, body ≠ .mk .selfValue s) → (∀ x s, body ≠ .mk (.bool x) s) → ArmAt Φ τ Γ c n body
 
 theorem Visit.closeArm {xs v u pat body a m hint Δ cx mark} {parent : Cx} {sc : BodyLimits.ScanCx}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
@@ -1277,7 +1277,18 @@ theorem Visit.closeArm {xs v u pat body a m hint Δ cx mark} {parent : Cx} {sc :
   by_cases self : ∃ s, body = .mk .selfValue s
   · obtain ⟨s,rfl⟩ := self
     exact fun _ => here.armReceiver selected context expr row frame caller same passed
-  exact other (fun p s eq seen => localRead ⟨p,s,eq,seen⟩) (fun s eq => self ⟨s,eq⟩)
+  intro pending
+  apply other (fun p s eq seen => localRead ⟨p,s,eq,seen⟩) (fun s eq => self ⟨s,eq⟩)
+  intro x pos eq
+  subst body
+  obtain ⟨y,out,run,_⟩ := row.body
+  rw [context] at caller same
+  apply pending x pos rfl
+  have regular : BodyLimits.Failure.immediate sc (.mk (.bool x) pos) = false := by
+    simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl
+  exact (here.armBoolean selected expr row run (booleanLiteralResult run)
+    frame.recording caller same passed regular).2
 
 /-- The remaining flat obligation is a body at the selected row, with
 the field lets already installed. -/

@@ -3277,6 +3277,14 @@ arm row and caller. It needs a successful non-immediate expected scan
 and the Boolean checker result. The path control exercises a nonliteral
 body with an enclosing marker and a distinct installed context.
 
+## Checkpoint 329
+
+OtherArm excludes Boolean literals independently of the caller's
+marker. Visit.closeArm uses the selected row to refute a destination
+on the literal itself. ValueBranch.atExpected then translates it
+at the scanned budget in either strategy. The control retains an
+inherited marker and supplies no conversion lookup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

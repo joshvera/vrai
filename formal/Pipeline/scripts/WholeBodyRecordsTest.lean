@@ -3145,6 +3145,25 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
   split <;> first | contradiction | rfl
 
+-- A Boolean arm can inherit a marker without a plain lookup premise.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ v u pat pos a m hint Δ depth k armPos}
+    {parent c cx : Cx} {sc : BodyLimits.ScanCx} {q : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (context : c = {parent with met := some (parent.unit,q.lo,q.hi)})
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk (.bool true) pos) a m hint)
+    (branch : ValueBranch st d b e xs w v.ty τ (.mk pat (.mk (.bool true) pos) armPos))
+    (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
+    (same : sc.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc k (.mk (.bool true) pos) = .ok ()) :
+    ArmAt Φ τ Δ cx k (.mk (.bool true) pos) := by
+  apply branch.atExpected passed
+  apply here.closeArm selected context expr row frame caller same passed
+  exact fun _ _ skip => False.elim (skip true pos rfl)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
