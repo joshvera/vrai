@@ -19,11 +19,11 @@ private def watch (st : St) (key : String) (site : NameSite) : Address :=
 private theorem watched :
     Vacant (some (key,some site)) s ↔ s.monoRes.get? (key,site) = none := by
   constructor
-  · exact fun h => h _ rfl _ (fun _ eq => (Option.some.inj eq).symm)
+  · exact fun h => (h _ rfl _ (fun _ eq => (Option.some.inj eq).symm)).1
   · intro h k same p allowed
     have eq : key = k := Option.some.inj same
     subst k
-    rwa [← allowed site rfl]
+    exact ⟨by rwa [← allowed site rfl],by intro bad; contradiction⟩
 
 /-- An actual transition from absent to present, before the checker
 restores its caller scope. This includes synthetic law copies. -/
