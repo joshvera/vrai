@@ -1514,30 +1514,60 @@ theorem BinaryResult.interval {l r i mid}
     exact ConstantCache.throughResult trace
       ((ConstantCache.step name ty (i+1)).binaryValuesAt _ _ _ _ hit post)
 
-structure PairChecks (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
-    (l r : SExpr) (i : Nat) (wl wr : Option Check.Ty) (lv : V) (a : St) (rv : V) (mid : St) : Prop where
-  levels : d = i+3
-  body : ∃ raw, Trace (i+1) b parent w raw mid v z ∧ OrderedHints l r raw.ty lv.ty parent wl wr
-  left : (Check.exprAt i l wl).run b = .ok (lv,a)
-  right : (Check.exprAt i r wr).run a = .ok (rv,mid)
-
-/-- The state between operands is shared by the two checks. -/
-inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
-    (l r : SExpr) : Nat → St → SExpr → Option Check.Ty → V → St → Prop where
-  | left {i wl wr lv a rv mid} (checks : PairChecks d b parent w v z l r i wl wr lv a rv mid) :
-      PairEdge d b parent w v z l r i b l wl lv a
-  | right {i wl wr lv a rv mid} (checks : PairChecks d b parent w v z l r i wl wr lv a rv mid) :
-      PairEdge d b parent w v z l r i a r wr rv mid
-
 theorem OrderedHints.pair {l r out base parent wl wr}
     (form : OrderedHints l r out base parent wl wr) : BodyLayout.Operand.Pair l r parent := by
   cases form with
   | range => exact .range
   | index => exact .index
 
-/-- The right operand follows the first check in the restored lexical
-scope. A lookup in the left operand survives the right check and both
-operands reach the parent's final recording with the same owner. -/
+/-- Keep the source pair fixed while indexing the two visits by
+checker order. The first result determines the possible second hint. -/
+inductive PairPlan (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
+    (l r : SExpr) (i : Nat) (mid : St) (first : V) :
+    SExpr → SExpr → Option Check.Ty → Option Check.Ty → Prop where
+  | ordered {raw wl wr} (levels : d = i+3) (trace : Trace (i+1) b parent w raw mid v z)
+      (form : OrderedHints l r raw.ty first.ty parent wl wr) :
+      PairPlan d b parent w v z l r i mid first l r wl wr
+  | forward (result : BinaryResult d b w v z l r i mid parent) (order : LeftFirst b l r) :
+      PairPlan d b parent w v z l r i mid first l r none (some (Check.siblingTy first.ty))
+  | reverse {hint} (result : BinaryResult d b w v z l r i mid parent)
+      (order : RightFirst b l r first hint) :
+      PairPlan d b parent w v z l r i mid first r l none hint
+
+theorem PairPlan.interval {l r parent i mid first one two h t}
+    (plan : PairPlan d b parent w v z l r i mid first one two h t) :
+    BodyLayout.Operand.Pair l r parent ∧ Pass.Progress true mid z ∧
+    BodyLayout.PathVisit.owner z = BodyLayout.PathVisit.owner b ∧
+    (∀ {name ty}, ConstantCache.Has name ty mid → ConstantCache.Has name ty z) := by
+  cases plan with
+  | ordered _ trace shape =>
+    have full := trace.continuation.choose_spec.2.2
+    have run : BodyLayout.ValueRun (i+1) b parent w z := ⟨v,.inl full⟩
+    exact ⟨shape.pair,(run.afterBody trace.body).1,BodyLayout.PathVisit.exprOwner full,
+      fun hit => ConstantCache.throughResult trace hit⟩
+  | forward result _ | reverse result _ => exact result.interval
+
+/-- The state between operands is shared by the two checks. -/
+inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
+    (l r : SExpr) : Nat → St → SExpr → Option Check.Ty → V → St → Prop where
+  | first {i mid lv one two h t a rv}
+      (plan : PairPlan d b parent w v z l r i mid lv one two h t)
+      (lhs : (Check.exprAt i one h).run b = .ok (lv,a))
+      (rhs : (Check.exprAt i two t).run a = .ok (rv,mid)) :
+      PairEdge d b parent w v z l r i b one h lv a
+  | second {i mid lv one two h t a rv}
+      (plan : PairPlan d b parent w v z l r i mid lv one two h t)
+      (lhs : (Check.exprAt i one h).run b = .ok (lv,a))
+      (rhs : (Check.exprAt i two t).run a = .ok (rv,mid)) :
+      PairEdge d b parent w v z l r i a two t rv mid
+
+theorem PairEdge.source {l r parent i hint u}
+    (edge : PairEdge d b parent w v z l r i a x hint y u) : x = l ∨ x = r := by
+  cases edge with
+  | first plan _ _ | second plan _ _ => cases plan <;> simp
+
+/-- Transport the lookup through later checker effects, but charge
+the occurrence on the original source side in either visit order. -/
 theorem PairEdge.interval {l r parent i hint u}
     (edge : PairEdge d b parent w v z l r i a x hint y u) :
     a.body = b.body ∧ Pass.Progress true b a ∧ Pass.Progress true u z ∧
@@ -1545,34 +1575,29 @@ theorem PairEdge.interval {l r parent i hint u}
     (∀ {name ty}, ConstantCache.Has name ty u → ConstantCache.Has name ty z) ∧
     ∀ {pos}, (∀ n, ByRole.Cost pos (BodyLimits.Occurrence.visit n (.expr x)) 1 .resolution) →
       ∀ n, ByRole.Cost pos (BodyLimits.Occurrence.visit n (.expr parent)) 1 .resolution := by
+  have cost (pair : BodyLayout.Operand.Pair l r parent) {pos}
+      (paid : ∀ n, ByRole.Cost pos (BodyLimits.Occurrence.visit n (.expr x)) 1 .resolution) :
+      ∀ n, ByRole.Cost pos (BodyLimits.Occurrence.visit n (.expr parent)) 1 .resolution := by
+    intro n
+    cases n with
+    | zero => intro _ _ bad; contradiction
+    | succ n =>
+      rw [pair.walks]
+      refine ByRole.Cost.seq (i := 0) (j := 1) ByRole.growsAdd ?_
+      rcases edge.source with rfl | rfl
+      · exact ByRole.Cost.seq (j := 0) (paid n) ByRole.growsVisit
+      · exact ByRole.Cost.seq (i := 0) ByRole.growsVisit (paid n)
   cases edge with
-  | left checks =>
-    obtain ⟨raw,trace,shape⟩ := checks.body
-    have run : BodyLayout.ValueRun (i+1) a parent w z := ⟨v,.inl trace.continuation.choose_spec.2.2⟩
-    obtain ⟨later,owner⟩ := run.afterBody trace.body
-    have tail := ((Pass.step i).exprAt _ _).progress (b := true) checks.right
-    refine ⟨rfl,.refl _,tail.trans later,owner.trans (BodyLayout.PathVisit.exprOwner checks.right),
-      fun hit => ConstantCache.throughResult trace (ConstantCache.expression checks.right hit),?_⟩
-    intro pos paid n
-    cases n with
-    | zero => intro _ _ bad; contradiction
-    | succ n =>
-      rw [shape.pair.walks]
-      exact ByRole.Cost.seq (i := 0) ByRole.growsAdd
-        (ByRole.Cost.seq (j := 0) (paid n) ByRole.growsVisit)
-  | right checks =>
-    obtain ⟨raw,trace,shape⟩ := checks.body
-    have run : BodyLayout.ValueRun (i+1) b parent w z := ⟨v,.inl trace.continuation.choose_spec.2.2⟩
-    obtain ⟨later,owner⟩ := run.afterBody trace.body
-    refine ⟨(exprPreserves checks.left).1,((Pass.step i).exprAt _ _).progress checks.left,
-      later,owner,fun hit => ConstantCache.throughResult trace hit,?_⟩
-    intro pos paid n
-    cases n with
-    | zero => intro _ _ bad; contradiction
-    | succ n =>
-      rw [shape.pair.walks]
-      exact ByRole.Cost.seq (i := 0) ByRole.growsAdd
-        (ByRole.Cost.seq (i := 0) ByRole.growsVisit (paid n))
+  | first plan lhs rhs =>
+    obtain ⟨shape,later,owner,keep⟩ := plan.interval
+    have tail := ((Pass.step i).exprAt _ _).progress (b := true) rhs
+    exact ⟨rfl,.refl _,tail.trans later,owner.trans (BodyLayout.PathVisit.exprOwner lhs).symm,
+      fun hit => keep (ConstantCache.expression rhs hit),cost shape⟩
+  | second plan lhs rhs =>
+    obtain ⟨shape,later,owner,keep⟩ := plan.interval
+    have same := (BodyLayout.PathVisit.exprOwner rhs).trans (BodyLayout.PathVisit.exprOwner lhs)
+    exact ⟨(exprPreserves lhs).1,((Pass.step i).exprAt _ _).progress lhs,
+      later,owner.trans same.symm,keep,cost shape⟩
 
 def PairChildren (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv)
     (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
@@ -1612,9 +1637,9 @@ theorem PairStep.tree {q : BodyLimits.ScanCx} {l r parent}
   intro d b w v z τ j n mark depth run good reg pairs layout scan
   apply step run good reg pairs layout scan
   intro i a x hint y u σ k m next edge _ check ok region inner ty seen
-  cases edge with
-  | left => exact lhs check ok region inner ty seen
-  | right => exact rhs check ok region inner ty seen
+  rcases edge.source with rfl | rfl
+  · exact lhs check ok region inner ty seen
+  · exact rhs check ok region inner ty seen
 
 /-- Both endpoints have an integer hint. The parent conversion may
 consume one step, so replay at the budget left by the scanner before
@@ -1631,8 +1656,8 @@ theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed} :
     | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
     | succ j =>
       obtain ⟨ty,base,a,arg,left,right⟩ := intervalRun body
-      have checks : PairChecks d b (.mk (.range lo hi closed) s) w v z lo hi i
-          (some .int) (some .int) base a arg mid := ⟨levels,⟨raw,trace,.range⟩,left,right⟩
+      have plan : PairPlan d b (.mk (.range lo hi closed) s) w v z lo hi i mid base lo hi
+          (some .int) (some .int) := .ordered levels trace .range
       have intrinsic := trace.intrinsicLayout.trans layout
       rw [ty] at intrinsic
       obtain rfl := Option.some.inj (show some (Ty.set .int) = some τ from intrinsic)
@@ -1650,8 +1675,8 @@ theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed} :
       apply readyOfValue (by simp [_root_.Surface.Expr.k])
       apply ConstantSource.value (pairs.source reg run) (reg.resultLayout run layout) scan
       intro k next enough skip
-      obtain ⟨_,l⟩ := child.expected (mark := next) (.left checks) left (hint _) lr lp lt.intLayout ls
-      obtain ⟨_,r⟩ := child.expected (mark := next) (.right checks) right (hint _) rr rp rt.intLayout rs
+      obtain ⟨_,l⟩ := child.expected (mark := next) (.first plan left right) left (hint _) lr lp lt.intLayout ls
+      obtain ⟨_,r⟩ := child.expected (mark := next) (.second plan left right) right (hint _) rr rp rt.intLayout rs
       let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
       change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨.set .int,t⟩
       rcases skip with plain | same
@@ -1693,8 +1718,8 @@ theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key} :
     | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
     | succ j =>
       obtain ⟨base,a,t,arg,left,dom,right⟩ := indexRun body
-      have checks : PairChecks d b (.mk (.index x key) s) w v z x key i none (some t) base a arg mid :=
-        ⟨levels,⟨raw,trace,.index dom⟩,left,right⟩
+      have plan : PairPlan d b (.mk (.index x key) s) w v z x key i mid base x key none (some t) :=
+        .ordered levels trace (.index dom)
       have hint := BodyLayout.Operand.indexExpected reg.slots.valid left dom
       obtain ⟨lr,rr⟩ := (reg.body trace).split .index
         (BodyLayout.Operand.interval left Index.Good.none) (BodyLayout.Operand.interval right hint)
@@ -1717,8 +1742,8 @@ theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key} :
           have room := (BodyLimits.Failure.valueSite ls).2
           unfold valueBudget at *
           omega
-        obtain ⟨_,baseTerm⟩ := (child (mark := next) (.left checks) smaller left Index.Good.none lr lp lay ls).1
-        obtain ⟨_,keyTerm⟩ := child.expected (mark := next) (.right checks) right hint rr rp
+        obtain ⟨_,baseTerm⟩ := (child (mark := next) (.first plan left right) smaller left Index.Good.none lr lp lay ls).1
+        obtain ⟨_,keyTerm⟩ := child.expected (mark := next) (.second plan left right) right hint rr rp
           (arg.expectedLayout.trans keyLayout) rs
         let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
         have first := BodyQuant.moreValue enough baseTerm

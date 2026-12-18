@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 462
+# F0019 expression induction, #440 checkpoint 463
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 463, Separate source order from the order of checker visits
+
+`PairPlan` extends the range and index checks to binary operations.
+The context probes fix which operand runs first and the hint used on
+the second. `PairEdge.interval` transports the first lookup through
+the second run but charges the scanner walk in source order.
+The gate checks 1,416 reports. 12 obligations remain.
 
 ### Checkpoint 462, Preserve a cached lookup through the binary result
 
