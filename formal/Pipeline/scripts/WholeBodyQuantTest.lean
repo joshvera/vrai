@@ -430,9 +430,9 @@ theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
       (setDescendantInside here.toTrace hit init loop order prior
         (.fresh diff ⟨read,site⟩) last)⟩
 
-/-- A Boolean key with an integer set value used to require the
-value's saved type, plus the element writes needed for integer scans.
-Both come from the reached map, including when its key guards the value. -/
+/-- This singleton map starts with an empty accumulator, so its only
+entry takes the direct branch. The reached map supplies the set's
+saved type and the element writes needed for integer scans. -/
 theorem nestedStatementMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d l n : Nat} {xs : List SExpr} {q : Bool} {sp key inner : Span}
     {raw v : Check.V} {w : Option Check.Ty}
@@ -501,6 +501,16 @@ theorem receiverChildObligation {c : Cx} {d : Nat} {outer inner : Span} :
     have item := items _ (List.mem_singleton_self _)
     cases item with
     | atom leaf _ => cases leaf
+
+/-- Empty braces can defer the decision through an enclosing set.
+A later nested Boolean supplies a pivot. Without it the search ends
+without choosing any element. Both paths retain the original state. -/
+theorem deferredPivot (b : Check.St) (outer inner leaf : Span) :
+    let empty : SExpr := .mk (.set [.mk (.set []) inner]) outer
+    let ready : SExpr := .mk (.set [.mk (.set [.mk (.bool true) leaf]) inner]) outer
+    (findPivot [empty,ready]).run b = .ok (some 1,b) ∧
+      (findPivot [empty]).run b = .ok (none,b) := by
+  exact ⟨rfl,rfl⟩
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1894,6 +1904,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
     ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,
     ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedStatementMap,
     ``setDescendantInside, ``setInsideAtVisit, ``mapInSetWrite,

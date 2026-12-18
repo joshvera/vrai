@@ -267,6 +267,15 @@ inductive Atomic : SExpr → Prop where
   | boolean {q pos} : Atomic (.mk (.bool q) pos)
   | integer {i pos} : Atomic (.mk (.int i) pos)
 
+/-- A literal tree with a condition on each expression span. Integer
+and Boolean leaves may occur at any depth in either collection. -/
+inductive LiteralTree (plain : Span → Prop) : SExpr → Prop where
+  | atom {e} : Atomic e → plain e.sp → LiteralTree plain e
+  | set {xs pos} : plain pos → (∀ x ∈ xs, LiteralTree plain x) →
+      LiteralTree plain (.mk (.set xs) pos)
+  | map {pairs pos} : plain pos → (∀ p ∈ pairs, LiteralTree plain p.1) →
+      (∀ p ∈ pairs, LiteralTree plain p.2) → LiteralTree plain (.mk (.map pairs) pos)
+
 private theorem intNeutral {i : Int} {m : St}
     (trace : BodyExpr.Trace (d+1) before (.mk (.int i) sp) w raw m v after) :
     m = before ∧ NoDestination raw w := by
@@ -676,6 +685,77 @@ abbrev Pivot := Option (Nat × V)
 
 def findPivot (xs : List SExpr) : Check.M (Option Nat) :=
   (List.range xs.length).findM? fun i => do return !(← Check.needsContext xs[i]!)
+
+theorem pivotInBounds {i : Nat} {b s : St}
+    (run : (findPivot xs).run b = .ok (some i,s)) : i < xs.length := by
+  suffices ∀ is_ : List Nat, ∀ a : St,
+      (is_.findM? fun j => do return !(← Check.needsContext xs[j]!)).run a = .ok (some i,s) →
+      i ∈ is_ from List.mem_range.mp (this _ _ run)
+  intro indices
+  induction indices with
+  | nil => intro a check; rw [List.findM?] at check; cases check
+  | cons j js ih =>
+    intro a check
+    rw [List.findM?] at check
+    obtain ⟨r,u,_,rest⟩ := BodyHistory.bindRun check
+    cases r with
+    | false => exact List.mem_cons_of_mem _ (ih u rest)
+    | true =>
+      cases rest
+      simp
+
+/-- Looking for a context-free element may descend through several
+nested sets before it reaches a leaf. Even a successful short circuit
+leaves the entire checker state unchanged. -/
+theorem LiteralTree.probe {plain : Span → Prop} {x : SExpr} {flag : Bool}
+    (tree : LiteralTree plain x)
+    (run : (Check.needsContextAt d x).run before = .ok (flag,after)) :
+    after = before := by
+  induction d generalizing x before after flag with
+  | zero => rw [Check.needsContextAt] at run; contradiction
+  | succ d ih =>
+    cases tree with
+    | atom leaf _ => cases leaf <;> cases run <;> rfl
+    | map => cases run; rfl
+    | @set xs pos _ items =>
+      rw [Check.needsContextAt.eq_def] at run
+      simp only [_root_.Surface.Expr.k] at run
+      induction xs generalizing before flag with
+      | nil => cases run; rfl
+      | cons x xs tail =>
+        rw [List.allM_cons] at run
+        obtain ⟨test,a,first,rest⟩ := bindRun run
+        cases ih (items x (by simp)) first
+        cases test with
+        | false => cases rest; rfl
+        | true => exact tail (fun y mem => items y (List.mem_cons_of_mem _ mem)) rest
+
+/-- Inference may skip empty sets or exhaust the entire list.
+Neither successful search path changes the input of the next check. -/
+theorem LiteralTree.pivotState {plain : Span → Prop} {found : Option Nat}
+    (items : ∀ x ∈ xs, LiteralTree plain x)
+    (run : (findPivot xs).run before = .ok (found,after)) :
+    after = before := by
+  suffices ∀ is_ : List Nat, (∀ i ∈ is_, i < xs.length) →
+      (is_.findM? fun j => do return !(← Check.needsContext xs[j]!)).run before =
+        .ok (found,after) → after = before from
+    this _ (fun _ h => List.mem_range.mp h) run
+  intro indices
+  induction indices with
+  | nil => intro _ search; rw [List.findM?] at search; cases search; rfl
+  | cons i rest ih =>
+    intro valid search
+    rw [List.findM?] at search
+    obtain ⟨test,s,hit,tail⟩ := bindRun search
+    obtain ⟨flag,u,read,done⟩ := bindRun hit
+    have mem : xs[i]! ∈ xs := by
+      rw [getElem!_pos xs i (valid i (by simp))]
+      exact List.getElem_mem _
+    cases (items _ mem).probe (d := checkDepth) read
+    cases done
+    split at tail
+    · cases tail; rfl
+    · exact ih (fun j h => valid j (List.mem_cons_of_mem _ h)) tail
 
 /-- A context-free element may be checked before the ordinary loop.
 The index, state and result all come from this run. -/
@@ -1105,29 +1185,47 @@ theorem setNoDestination
     rw [known]
     exact sameDestination _
 
-private theorem firstAtomic {x : SExpr} (atom : Atomic x) :
-    (findPivot (x::xs)).run before = .ok (some 0,before) := by
-  unfold findPivot
-  rw [List.length_cons,List.range_succ_eq_map,List.findM?]
-  cases atom <;> rfl
+private abbrev PreservesWants (x : SExpr) : Prop :=
+  ∀ {d : Nat} {before after : St} {w : Option Check.Ty} {v : V},
+    (Check.exprAt d x w).run before = .ok (v,after) →
+      after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant
 
 private theorem loopTables {p : Pivot} {indices : List Nat} {a r : SetHistory}
-    (atoms : ∀ i ∈ indices, Atomic xs[i]!)
+    (each : ∀ i ∈ indices, PreservesWants xs[i]!)
     (loop : (setLoop d xs p indices a).run before = .ok (r,after)) :
     after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
   induction indices generalizing a before with
   | nil => cases loop; exact ⟨rfl,rfl⟩
   | cons i rest ih =>
     obtain ⟨v,u,read,last⟩ := setCons.mp loop
-    obtain ⟨ordinary,instanceEq⟩ := ih (fun j mem => atoms j (List.mem_cons_of_mem _ mem)) last
-    have leaf := atoms i (by simp)
+    obtain ⟨ordinary,instanceEq⟩ := ih (fun j mem => each j (List.mem_cons_of_mem _ mem)) last
     rw [ordinary,instanceEq]
     unfold readElement at read
     split at read
     · split at read
       · cases read; exact ⟨rfl,rfl⟩
-      · exact atomicTables leaf read
-    · exact atomicTables leaf read
+      · exact each i (by simp) read
+    · exact each i (by simp) read
+
+private theorem setTablesOf {plain : Span → Prop} {vs : List V} {t : Check.Ty}
+    (items : ∀ x ∈ xs, LiteralTree plain x)
+    (each : ∀ x ∈ xs, PreservesWants x)
+    (run : (Check.sameTypeAt (d+1) xs w).run before = .ok ((vs,t),after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  obtain ⟨p,s,r,init,loop,_⟩ := setLoopRun run
+  have perIndex (i : Nat) (lt : i < xs.length) : PreservesWants xs[i]! := by
+    rw [getElem!_pos xs i lt]
+    exact each _ (List.getElem_mem _)
+  obtain ⟨ordinary,instanceEq⟩ := loopTables (fun i h => perIndex i (List.mem_range.mp h)) loop
+  rw [ordinary,instanceEq]
+  cases init with
+  | expected => exact ⟨rfl,rfl⟩
+  | absent find =>
+    cases LiteralTree.pivotState items find
+    exact ⟨rfl,rfl⟩
+  | found find check =>
+    cases LiteralTree.pivotState items find
+    exact perIndex _ (pivotInBounds find) check
 
 /-- In an inferred nonempty scalar set the first element supplies
 the pivot. The loop reuses it without changing either table. -/
@@ -1135,36 +1233,8 @@ theorem setTables {vs : List V} {t : Check.Ty}
     (atoms : ∀ x ∈ xs, Atomic x)
     (run : (Check.sameTypeAt (d+1) xs w).run before = .ok ((vs,t),after)) :
     after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
-  obtain ⟨p,s,r,init,loop,_⟩ := setLoopRun run
-  have leaves : ∀ i ∈ List.range xs.length, Atomic xs[i]! := by
-    intro i mem
-    rw [getElem!_pos xs i (List.mem_range.mp mem)]
-    exact atoms _ (List.getElem_mem _)
-  obtain ⟨ordinary,instanceEq⟩ := loopTables leaves loop
-  rw [ordinary,instanceEq]
-  cases init with
-  | expected => exact ⟨rfl,rfl⟩
-  | absent find =>
-    cases xs with
-    | nil =>
-      unfold findPivot at find
-      rw [List.length_nil,List.range_zero,List.findM?] at find
-      cases find
-      exact ⟨rfl,rfl⟩
-    | cons x xs =>
-      rw [firstAtomic (atoms x (by simp))] at find
-      cases find
-  | found find check =>
-    cases xs with
-    | nil =>
-      unfold findPivot at find
-      rw [List.length_nil,List.range_zero,List.findM?] at find
-      cases find
-    | cons x xs =>
-      have atom := atoms x (by simp)
-      rw [firstAtomic atom] at find
-      cases find
-      exact atomicTables atom check
+  exact setTablesOf (plain := fun _ => True) (fun x mem => .atom (atoms x mem) trivial)
+    (fun x mem => atomicTables (atoms x mem)) run
 
 /-- Pointwise preservation for a whole literal includes the
 ordinary fallback and every instance key at every unit. -/

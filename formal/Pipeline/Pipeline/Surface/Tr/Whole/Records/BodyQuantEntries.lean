@@ -311,24 +311,6 @@ theorem elementRoom (hit : xs[i]? = some x) (same : k.key.span = x.sp)
 
 variable {p : Pivot} {is_ : List Nat} {seed final : SetHistory}
 
-private theorem pivotInBounds
-    (run : (findPivot xs).run b = .ok (some i,s)) : i < xs.length := by
-  suffices ∀ is_ : List Nat, ∀ a : St,
-      (is_.findM? fun j => do return !(← Check.needsContext xs[j]!)).run a = .ok (some i,s) →
-      i ∈ is_ from List.mem_range.mp (this _ _ run)
-  intro indices
-  induction indices with
-  | nil => intro a check; rw [List.findM?] at check; cases check
-  | cons j js ih =>
-    intro a check
-    rw [List.findM?] at check
-    obtain ⟨r,u,_,rest⟩ := BodyHistory.bindRun check
-    cases r with
-    | false => exact List.mem_cons_of_mem _ (ih u rest)
-    | true =>
-      cases rest
-      simp
-
 private theorem afterFind {found}
     (start : State k b) (run : (findPivot xs).run b = .ok (found,s)) :
     State k s ∧ s.record = b.record := by
@@ -517,15 +499,6 @@ end SetElements
 
 section Trees
 open TypedTLA
-
-/-- A literal tree with a condition on each expression span. Integer
-and Boolean leaves may occur at any depth in either collection. -/
-inductive LiteralTree (plain : Span → Prop) : SExpr → Prop where
-  | atom {e} : Atomic e → plain e.sp → LiteralTree plain e
-  | set {xs pos} : plain pos → (∀ x ∈ xs, LiteralTree plain x) →
-      LiteralTree plain (.mk (.set xs) pos)
-  | map {pairs pos} : plain pos → (∀ p ∈ pairs, LiteralTree plain p.1) →
-      (∀ p ∈ pairs, LiteralTree plain p.2) → LiteralTree plain (.mk (.map pairs) pos)
 
 /-- The enclosing visit supplies all descendant writes in the scanner
 context. The translation context may have additional entry bindings. -/

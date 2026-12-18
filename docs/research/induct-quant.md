@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 50, nested set pivot selection
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+now houses `LiteralTree` and `pivotInBounds` alongside the checker
+loops. `LiteralTree.probe` and `LiteralTree.pivotState` show that
+looking for a pivot preserves the entire input state. The set loop
+uses the chosen index and a preservation proof for each element.
+This covers the preliminary check, its reuse and fresh checks.
+
+The [pivot control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the second index after nested empty braces and an exhausted
+search. The singleton-map comment now identifies its direct update.
+The audits cover 314 local results and four integration results.
+Preservation for recursive map and set visits is the next step.
+
 ## Checkpoint 49, literal trees in the parent induction
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
