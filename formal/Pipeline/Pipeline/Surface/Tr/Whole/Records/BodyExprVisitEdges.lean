@@ -914,5 +914,62 @@ theorem returnBlock {Γ g model} (h : History g model st)
   exact ⟨z,⟨j,q,ss,pos,start,finish,atQ,act,key,home,body,entered,prev,block,leave⟩,
     prev.rest loop⟩
 
+variable {g : Graph} {model : String} {h : History g model st} {u : St}
+  {recv : Option SExpr} {args : List _root_.Surface.Arg} {k : String}
+
+/-- The signature and the resolution log survive the suffix after the
+return check. This is the statement interval without a pending step. -/
+theorem ReturnBlock.interval (selected : roots st = .ok rs) (final : c.st = st)
+    (block : ReturnBlock h c e b z) : Interval c b z := by
+  obtain ⟨i,q,ss,pos,start,finish,atBlock,action,key,_,_,entered,prev,block,leave⟩ := block
+  obtain ⟨_,run,retain⟩ := Calls.blockSignature selected atBlock action
+  obtain ⟨_,block',after,_⟩ := Log.afterBlock atBlock
+  rw [block] at block'; cases block'
+  have mode := (show Log.Safe (checkBlock q.sig q.item) by unfold checkBlock; check_log).run block
+  rw [checkBlock,ite_eq_left action,run] at block
+  cases block
+  constructor
+  · constructor
+    · rw [final]
+      exact (Log.Safe.leave.run leave).toHistory.trans after
+    · intro plain i
+      rw [final,key]
+      exact Log.noShadow selected atBlock (mode.mode.symm.trans
+        ((Log.Safe.leave.run leave).mode.trans plain)) i
+  · intro a left right k sig found
+    rw [final]
+    have before := Calls.Link.ofEffect ((Pass.Safe.enter.run entered).trans prev.progress.toEffect)
+    exact retain (before.trans left) (right.trans (.ofEffect (Pass.Safe.leave.run leave))) found
+
+/-- If the value check writes its callee, the retained signature is
+a function. Only the checker modes and address are needed here. -/
+theorem ReturnBlock.regular {Γ} (checked : Check.checkModel g model true = .ok st)
+    (selected : roots st = .ok rs) (block : ReturnBlock h c e b z)
+    (path : StmtPath rs e true (i+1) b [] n Γ c)
+    (probe : (Check.actionCallAt i e).run b = .ok (none,u))
+    (site : Calls.CallSite e s recv args)
+    (expr : (Check.exprAt i e (some rs.state)).run u = .ok (y,z))
+    (regular : ¬ Calls.MaySkip i u (some rs.state) e)
+    (clear : Calls.Clear c s) (found : c.resAtRec c.unit s = some (.fn k)) :
+    ∃ ps t, c.st.callables.get? k = some (.fn ps t) := by
+  obtain ⟨final,unit,owner,_⟩ := actionCaller path
+  have interval := block.interval selected final
+  have recFlag := (VisitFacts.statement h selected path).recording.1
+  have mode := BodySound.checkedModes.onPath ⟨_,_,checked⟩ selected path
+  obtain ⟨_,cur,key,record,ordinary⟩ := probePreserves probe
+  have pre := ((Pass.step i).actionCallAt e).run (b := true) probe
+  obtain ⟨i,raw,a,body,⟨_,tag,note,read⟩,after,history⟩ :=
+    Calls.callWrite (ordinary.trans mode) site regular expr
+  have effect := ((Pass.step i).exprBodyAt _ _).run (b := true) body
+  have write := Calls.written note (effect.record.trans (record.trans recFlag))
+    (effect.cur.trans (cur.trans unit)) (fun _ => (exprBodyOwner body).trans (key.trans owner))
+  have target := (interval.log.before history).dispatch write clear
+  rw [found] at target
+  have eq : tag = .fn k := by
+    cases tag <;> try contradiction
+    cases target; rfl
+  obtain ⟨mid,ps,t,first,last,hit⟩ := read k eq
+  exact ⟨ps,t,interval.fn (.ofEffect (pre.trans first)) (.ofEffect (last.trans after)) hit⟩
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

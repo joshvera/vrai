@@ -1234,6 +1234,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitScan.ofDispatch,
     ``VisitScan.actionCaller,
     ``VisitScan.returnBlock,
+    ``VisitScan.ReturnBlock.interval,
+    ``VisitScan.ReturnBlock.regular,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
