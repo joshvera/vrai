@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 296
+# F0019 expression induction, #440 checkpoint 297
 
 ## Interface change request, unmarked nested Nat returns
 
@@ -430,6 +430,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 297, direct bit-vector literals in match arms
+
+`VisitPath.armDigits` establishes the arm case of `DirectLiteralBounds`.
+It lifts the actual row through its scrutinee, checker prefix and
+pattern scope. `Enclosed.immediateLayout` uses the committed address
+and compatibility after the expected-type check to recover the final
+width and sign. `ScanTrace.literalAt` recovers the magnitude check
+even when the expected-type scan ends without visiting the value.
+This covers both positive and negated unsuffixed integer syntax.
+
+The expression audit covers 1,014 declarations. There are 15 open
+obligations. The other four parts of `bitDigits` are argument slots,
+index keys, sequence results and literal set members.
 
 ### Checkpoint 296, all interior projection conversions
 
