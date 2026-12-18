@@ -1,5 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
@@ -204,6 +205,86 @@ example (s : Span) (c : Cx) (e body : SExpr) (depth : Nat)
       (BodyLayout.ArmPlan.plan sc e.sp false (.option .bool) 5 [.mk (.mk .wild s) body s])
       4 body := .here
   exact ⟨sc,same,test,edge.passes arms⟩
+
+-- The same wildcard tests a Boolean once but visits both Option payloads.
+-- The constructor premise of scannedValueDispatch excludes the former.
+example (sc : BodyLimits.ScanCx) (s : Span) (body : SExpr) :
+    let p := _root_.Surface.Pattern.mk .wild s
+    let xs : Arms := [.mk p body s]
+    (∀ cs, sc.toCx.ctorInfo .bool ≠ .ok cs) ∧
+    BodyLayout.ArmPlan.plan sc s false .bool 3 xs = .test 2 p (.arm 2 body .done) ∧
+    sc.toCx.ctorInfo (.option .bool) = .ok [("None",[]),("Some",[⟨"0",.bool⟩])] ∧
+    BodyLayout.ArmPlan.plan sc s false (.option .bool) 3 xs = .arm 2 body (.arm 2 body .done) :=
+  ⟨fun _ h => by contradiction,rfl,rfl,rfl⟩
+
+private def boolWildcard : SExpr :=
+  .mk (.match_ (.mk (.bool true) ⟨6,10⟩)
+    [.mk (.mk .wild ⟨13,14⟩) (.mk (.bool false) ⟨18,23⟩) ⟨13,23⟩]) ⟨0,25⟩
+
+-- Run the checker with recording enabled, then use those tables for both
+-- the scan and translation. Three units leave no fuel for the body literal.
+#eval show IO Unit from do
+  let start : Check.St := {units := #[default], model := default, record := true}
+  let .ok (v,st) := (Check.exprAt 32 boolWildcard none).run start
+    | throw <| IO.userError "checker rejected Boolean wildcard"
+  let c : Cx := {st, unit := 0, fn := "run"}
+  let .bool := v.ty | throw <| IO.userError "wrong match result type"
+  let .ok .bool := c.checkTy ⟨6,10⟩ | throw <| IO.userError "missing Boolean scrutinee"
+  let sc : BodyLimits.ScanCx := { BodyStmt.scanCx c with source := Thunk.mk fun _ => some st }
+  let .ok () := BodyLimits.Failure.visit 32 sc 4 (.value boolWildcard)
+    | throw <| IO.userError "scanner rejected Boolean wildcard"
+  let .error ⟨.limit .bodyFuel,_,_,⟨18,23⟩,_⟩ := BodyLimits.Failure.visit 32 sc 3 (.value boolWildcard)
+    | throw <| IO.userError "expected fuel exhaustion at the wildcard body"
+  let run := fun n => tr n .empty (fun _ => none) c boolWildcard
+  let .ok r := run 4 | throw <| IO.userError "translator rejected Boolean wildcard"
+  let .letIn _ (.boolLit true) (.boolLit false) := r.tm.e
+    | throw <| IO.userError "expected ordered wildcard translation"
+  let .error msg := run 3 | throw <| IO.userError "missing wildcard fuel charge"
+  unless msg == exhausted do throw <| IO.userError msg
+
+-- Apply the shared induction to this visit without supplying a constructor
+-- table. The literal fixes the type and the ordered plan fixes the only body.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d depth : Nat} {raw result : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+3+1) b boolWildcard none raw mid result after 4 Γ c .bool)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) 4 (.value boolWildcard))
+    (valid : BodyHistory.Index.State (BodyHistory.Index.extent b) b)
+    (post : BodyHistory.Pass.Tables mid c.st)
+    (plain : c.wantAtRec c.unit ⟨0,25⟩ = none) (target : c.tyAt ⟨0,25⟩ = .ok .bool)
+    (read : c.checkTy ⟨6,10⟩ = .ok .bool) (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
+    (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
+    ∃ y, tr 4 Φ Γ c boolWildcard = .ok ⟨.bool,y⟩ := by
+  have typed : ∀ {v u}, (Check.exprAt (d+3) (.mk (.bool true) ⟨6,10⟩) none).run b =
+      .ok (v,u) → v.ty = .bool := by
+    intro v u expr
+    obtain ⟨_,_,_,run,_,meet⟩ := BodyExpr.expectedRun (d := d+1) expr
+    cases meet
+    exact (BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := 2) run px).2.1
+  unfold boolWildcard at here scan ⊢
+  refine scannedValueMatch selected here scan valid (by intro _ h; cases h)
+    post plain target ?_ ?_ ?_
+  · intro _ v u expr _ _
+    rw [typed expr]
+    exact ⟨read,.bool,rfl,_,BodyExpr.boolValue (k := 2) true px⟩
+  · intro _ v u expr a same cs pts names
+    rw [typed expr] at names
+    contradiction
+  · intro v u σ expr layout a same k p body pos rest r path _ single _ _ _ hit _
+    have edge := path.reaches (s := ⟨6,10⟩) same single
+    change BodyLayout.ArmPlan.Reaches
+      (.test 2 (.mk .wild ⟨13,14⟩) (.arm 2 (.mk (.bool false) ⟨18,23⟩) .done)) k body at edge
+    cases edge with
+    | test more =>
+      cases more with
+      | arm impossible => cases impossible
+      | here =>
+        have kept := (BodyStmt.patternCaller Φ 2).1 _ _ _ _ _ _ hit
+        have unconverted : r.cx.wantAtRec r.cx.unit ⟨18,23⟩ = none := by
+          change (BodyStmt.caller r.cx).wantAtRec (BodyStmt.caller r.cx).unit _ = none
+          rw [kept]
+          exact py
+        exact ⟨_,BodyExpr.boolAt (BodyExpr.boolValue (k := 0) false unconverted)⟩
 
 -- Even an empty arm list must pay for its scrutinee before
 -- dispatch. One unit cannot suffice for the enclosing expression.

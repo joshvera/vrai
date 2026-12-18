@@ -438,9 +438,11 @@ recover the scrutinee and plan at the recorded type. `stepMatchScan`
 uses the selected statement tail. `valueMatchScan` takes a local value
 scan and a site without a recorded conversion. Clearing target names
 preserves constructor resolution even in nested alternatives.
-`scannedValueDispatch` passes the smaller scans to the scrutinee and
-payload inductions. It derives the fuel check and hands the ordered
-induction a successful run only on ordinary refusal.
+At `6daf8dac`, `scannedValueDispatch` requires the recorded scrutinee
+type, its layout and a successful `ctorInfo` lookup. It passes smaller
+scans to the scrutinee and payload inductions and recovers the ordered
+scan on ordinary refusal. A Boolean scrutinee fails that lookup even
+when the first arm is a wildcard.
 
 At checkpoint 8 the gate audits 148 public results in 23 modules. It
 checks a second constructor after a success, exhaustion inside an
@@ -472,19 +474,28 @@ conditional fallthrough from `None` to a whole-value binder, the inner
 span of a spent alternative, and ordered step retry after translating
 the first constructor.
 
-## Value match induction
+## Shared value match induction at 1c4ba8ea
 
 `valueMatchStart` derives both budgets from the enclosing scan. Even an
 empty arm list requires one unit for the match and one for its scrutinee.
 The gate rules out a successful scan at one unit.
 
-`scannedValueMatch` uses the actual scrutinee call in `valueMatch` and
-extends the checked path with `ValuePath.scrutinee`. The smaller
+[`scannedValueMatch` at 1c4ba8ea](https://github.com/vrai-lang/vrai/blob/1c4ba8ea78407af16498d28bccd1862da426b9d6/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordQueueScan.lean#L281)
+uses the actual scrutinee call in `valueMatch` and extends the checked
+path with `ValuePath.scrutinee`. The smaller
 induction supplies the recorded type, layout and term before arm
 inference reorders the queue. Nonvariants use the ordered proof directly.
 Variants also use that proof when constructor dispatch retries. The
 remaining inputs include the enclosing scan, the type and table facts
 at the visit, and the translations at the smaller budgets.
+
+The [records gate](../../formal/Pipeline/scripts/WholeBodyRecordsTest.lean)
+applies the shared induction to a checked visit for `match true { _ => false }`.
+The Boolean rules out the payload case and the ordered plan reaches the
+body once. With the same wildcard, `Option Bool` visits both payloads.
+The gate also runs the checker, scan and translator on the Boolean
+expression. Four units suffice. At three the scan reports `BodyFuel`
+at `false` and translation exhausts its fuel.
 
 ## Enumeration from the checker
 
