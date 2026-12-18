@@ -25,6 +25,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingChoices
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -1399,7 +1400,8 @@ theorem ordinaryFromBodies (st : Check.St)
     (assign : ∀ u sp j e ty,
       let k := quiet ⟨u,none,sp,none,none⟩ j
       Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt (checkDepth-2) e (some ty)))
-    (blocks : ∀ u sp, Blocks (BodyExpr.Ordinary.policy u sp) ⟨u,none,sp,none,none⟩)
+    (children : ∀ u sp j key, BlockCalls (BodyExpr.Ordinary.policy u sp)
+      ⟨⟨u,none,sp,none,none⟩,localMode j key⟩ checkDepth)
     (model : ∀ u sp, Walks (BodyExpr.Ordinary.policy u sp)
       (quiet ⟨u,none,sp,none,none⟩) (Check.lowerModel false)) :
     BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
@@ -1408,7 +1410,8 @@ theorem ordinaryFromBodies (st : Check.St)
   intro u sp
   exact Rules.ofBodies BodyExpr.Ordinary.passive
     (BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl)
-    (bounds u sp) (assign u sp) (blocks u sp) (model u sp)
+    (bounds u sp) (assign u sp)
+    (Blocks.ofCalls BodyExpr.Ordinary.passive (children u sp)) (model u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -3318,6 +3321,9 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
     ``BodyHistory.RecordingFrame.Blocks.ofStatements, ``propagatingOperand,
+    ``BodyHistory.RecordingFrame.BlockCalls.binding, ``BodyHistory.RecordingFrame.BlockCalls.value,
+    ``BodyHistory.RecordingFrame.BlockCalls.statement, ``BodyHistory.RecordingFrame.BlockCalls.domain,
+    ``BodyHistory.RecordingFrame.BlockCalls.binders, ``BodyHistory.RecordingFrame.Blocks.ofCalls,
     ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
     ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
