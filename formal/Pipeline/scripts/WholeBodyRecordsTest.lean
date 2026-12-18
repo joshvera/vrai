@@ -19,6 +19,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbeSelection
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValuePlan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -242,13 +243,36 @@ private def boolWildcard : SExpr :=
   let .error msg := run 3 | throw <| IO.userError "missing wildcard fuel charge"
   unless msg == exhausted do throw <| IO.userError msg
 
+-- At tuple index one the match needs four units after three for the
+-- tuple. A destination mentioning Nat adds two more at the let.
+#eval show IO Unit from do
+  let start : Check.St := {units := #[default], model := default, record := true}
+  let choice := _root_.Surface.Expr.mk (.match_ (.mk (.bool true) ⟨10,14⟩)
+    [.mk (.mk .wild ⟨17,18⟩) (.mk (.bool false) ⟨22,27⟩) ⟨17,27⟩]) ⟨4,29⟩
+  let pair := _root_.Surface.Expr.mk (.tuple [.mk (.int 0) ⟨1,2⟩,choice]) ⟨0,30⟩
+  let want := some (Check.Ty.tuple [.nat,.bool])
+  let .ok (_,st) := (Check.exprAt 32 pair want).run start
+    | throw <| IO.userError "checker rejected tuple containing Boolean wildcard"
+  let sc : BodyLimits.ScanCx := {st, unit := 0, fn := "run", source := Thunk.mk fun _ => some st}
+  let run := fun n w => BodyLimits.Failure.rhs 32 sc n w pair
+  let .ok () := run 7 none | throw <| IO.userError "unexpected unannotated tuple charge"
+  let .error ⟨.limit .bodyFuel,_,_,⟨22,27⟩,_⟩ := run 6 none
+    | throw <| IO.userError "expected fuel exhaustion at the second tuple element"
+  let .ok () := run 9 want | throw <| IO.userError "unexpected Nat destination charge"
+  let .error ⟨.limit .bodyFuel,_,_,⟨22,27⟩,_⟩ := run 8 want
+    | throw <| IO.userError "expected Nat destination to spend two units before the tuple"
+  let translate := fun n => trDest n .empty (fun _ => none) sc.toCx
+    (.tuple [.nat,.bool]) (Front.tupTy [.int,.bool]) pair
+  let .ok _ := translate 9 | throw <| IO.userError "Nat tuple translation failed at nine"
+  let .error msg := translate 8 | throw <| IO.userError "missing Nat tuple translation charge"
+  unless msg == exhausted do throw <| IO.userError msg
+
 -- Apply the shared induction to this visit without supplying a constructor
 -- table. The literal fixes the type and the ordered plan fixes the only body.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
-    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d depth : Nat} {raw result : Check.V}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {d : Nat} {raw result : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+3+1) b boolWildcard none raw mid result after 4 Γ c .bool)
-    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) 4 (.value boolWildcard))
     (valid : BodyHistory.Index.State (BodyHistory.Index.extent b) b)
     (post : BodyHistory.Pass.Tables mid c.st)
     (plain : c.wantAtRec c.unit ⟨0,25⟩ = none) (target : c.tyAt ⟨0,25⟩ = .ok .bool)
@@ -261,6 +285,21 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     obtain ⟨_,_,_,run,_,meet⟩ := BodyExpr.expectedRun (d := d+1) expr
     cases meet
     exact (BodyExpr.checkedBool (Φ := Φ) (Γ := Γ) (k := 2) run px).2.1
+  have localScan : ∃ depth, BodyLimits.Scanned depth (BodyStmt.scanCx c) 4 (.value boolWildcard) := by
+    unfold boolWildcard at here ⊢
+    obtain ⟨j,k,cost,scan,_⟩ := here.path.matchScan selected plain
+    rcases cost with direct | charged
+    · exact ⟨j+1,direct.symm ▸ scan⟩
+    · have zero : k = 0 := by omega
+      subst k
+      obtain ⟨a,_,_,plan⟩ := valueMatchScan scan plain read
+      have edge : BodyLayout.ArmPlan.Reaches
+          (BodyLayout.ArmPlan.plan a ⟨6,10⟩ false .bool 1
+            [.mk (.mk .wild ⟨13,14⟩) (.mk (.bool false) ⟨18,23⟩) ⟨13,23⟩])
+          0 (.mk (.bool false) ⟨18,23⟩) := .test .here
+      have spent := edge.passes plan
+      contradiction
+  obtain ⟨depth,scan⟩ := localScan
   unfold boolWildcard at here scan ⊢
   refine scannedValueMatch selected here scan valid (by intro _ h; cases h)
     post plain target ?_ ?_ ?_
@@ -505,6 +544,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``scannedStepMatch,
     ``scannedValueMatch,
+    ``ValuePath.scanned, ``ValuePath.matchScan,
     ``ValueChain.member, ``valuePayloads, ``valueChainResult,
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,

@@ -497,6 +497,30 @@ The gate also runs the checker, scan and translator on the Boolean
 expression. Four units suffice. At three the scan reports `BodyFuel`
 at `false` and translation exhausts its fuel.
 
+## Checkpoint 10
+
+[Local scans](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordLocalScan.lean)
+follow all nine constructors of `ValuePath`. The four statement entries
+use the selected block scan. The five child edges follow a scrutinee,
+stored field, tuple projection, explicit first record field or tuple
+element. The tuple index comes from the length of the checked prefix,
+including when the same expression occurs twice.
+
+`ValuePath.scanned` applies when the expected-type visitor does not
+handle the literal immediately and the action probe has no bound key.
+Both conditions hold by construction for a match. A let annotation
+mentioning `Nat` spends two units on the destination and expected type.
+`ValuePath.matchScan` keeps this difference between the checked path
+and scan, including at the scrutinee. Applying the general translation
+induction with a smaller scan budget remains open.
+
+The gate audits 160 results in 25 modules. The Boolean wildcard proof
+now obtains its enclosing scan from the selected path. In a tuple with
+the match second, the scanner needs seven units without a destination
+and nine with a `Nat` first component. One unit less in each case fails
+at the wildcard body. The destination translator also succeeds at nine
+and exhausts its fuel at eight.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
