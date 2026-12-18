@@ -99,6 +99,17 @@ theorem RootAt.request (member : RootAt rs i step r) :
     unfold BodyLimits.BooleanAt at sig
     exact ⟨_,[rs.state],⟨⟨j,q,hit,rfl⟩,rfl⟩,by rw [sig]; rfl⟩
 
+/-- The same suffix evidence serves a selected root and a callee.
+It depends only on the committed declaration and its recording scope. -/
+def RecordedSuffix (g : Graph) (m : String) (c : BodyLimits.ScanCx) (f : FnItem)
+    (step : Bool) (ss : List SStmt) (tail : SExpr) : Prop :=
+    ∃ w : BodyHistory.History g m c.st, ∃ j q b a v z, BodyHistory.At w j q ∧
+      q.key = c.key ∧ q.item = f ∧ q.start.cur = c.unit ∧ q.sig.action = step ∧
+      BodyHistory.Slots.OrdinaryLoop q ∧
+      Check.enter.run q.start = .ok ((),b) ∧
+      Suffixes (checkDepth-1) q.sig.result tail a q.sig.action v b ss ∧
+      Check.leave.run a = .ok ((),z)
+
 include init next in
 theorem RootAt.checkedSuffix {ss}
     (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
@@ -124,6 +135,41 @@ theorem RootAt.checkedSuffix {ss}
   exact ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩
 
 include init next in
+theorem RootAt.recordedSuffix {ss}
+    (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok rs) (body : r.fn.body = .mk ss tail sp) :
+    RecordedSuffix g m (rootCx st r) r.fn step ss tail := by
+  obtain ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩ :=
+    member.checkedSuffix init next hc selected body
+  exact ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,BodyHistory.Slots.ordinaryRoot mode,enter,run,leave⟩
+
+theorem RecordedSuffix.recordedGuard {c : BodyLimits.ScanCx} {f : FnItem} {rs : RequestRoots c.st}
+    (evidence : RecordedSuffix g m c f step (before ++ .requireLet pat e s :: after) tail)
+    (selected : roots c.st = .ok rs)
+    (body : f.body = .mk (before ++ .requireLet pat e s :: after) tail sp) :
+    step = true ∧ ∃ u, ∃ v : Check.V, ∃ ip z,
+      BodyLimits.typed c e.sp = some v.ty ∧
+      (Check.patternAt (checkDepth-2) pat v.ty none).run u = .ok (ip,z) ∧
+      c.unit < c.st.units.size ∧ c.st.opaqueTys = [] ∧
+      BodyStmt.Guard.Prefixes c (checkDepth-2) u pat v.ty ∧
+      PatternKnown c pat v.ty := by
+  obtain ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩ := evidence
+  obtain ⟨action,cur,u,val,ip,last,slot,prev,rhs,checked⟩ := matchingSlot (d := checkDepth-2) run
+  have occ : SlotInBlock q e u := ⟨_,_,_,_,_,_,_,(congrArg (·.body) item).trans body,enter,run,slot,leave⟩
+  obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromOrdinarySlot (BodyStmt.plainAt visit) mode occ
+  have keep := BodyHistory.Slots.committed selected visit cost localRun
+  have stable := keep.survives (c := c.toCx) rfl (keep.unit.trans unit).symm key.symm
+  obtain ⟨depth,_,_,_,record,expr⟩ := keep.typed
+  have recorded := (((BodyHistory.Pass.step depth).exprAt _ _).run (b := true) expr).record.trans record
+  have active := (((BodyHistory.Pass.step _).exprAt _ _).run (b := true) rhs).record.symm.trans recorded
+  obtain ⟨t,read,_,same⟩ := BodyStmt.TypeWrite.agreement rhs active stable
+  rw [same rfl] at read
+  refine ⟨act.symm.trans action,u,val,ip,last,read,checked,?_⟩
+  exact BodyHistory.committedPattern w selected visit action
+    ((congrArg (·.body) item).trans body) enter prev rhs checked
+    (a := c.toCx) rfl unit.symm
+
+include init next in
 theorem RootAt.recordedGuard
     (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs)
@@ -133,23 +179,9 @@ theorem RootAt.recordedGuard
       (Check.patternAt (checkDepth-2) pat v.ty none).run u = .ok (ip,z) ∧
       r.unit < st.units.size ∧ st.opaqueTys = [] ∧
       BodyStmt.Guard.Prefixes (rootCx st r) (checkDepth-2) u pat v.ty ∧
-      PatternKnown (rootCx st r) pat v.ty := by
-  obtain ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩ :=
-    member.checkedSuffix init next hc selected body
-  obtain ⟨action,cur,u,val,ip,last,slot,prev,rhs,checked⟩ := matchingSlot (d := checkDepth-2) run
-  have occ : SlotInBlock q e u := ⟨_,_,_,_,_,_,_,(congrArg (·.body) item).trans body,enter,run,slot,leave⟩
-  obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromSlot (BodyStmt.plainAt visit) mode occ
-  have keep := BodyHistory.Slots.committed selected visit cost localRun
-  have stable := keep.survives (c := (rootCx st r).toCx) rfl (keep.unit.trans unit).symm key.symm
-  obtain ⟨depth,_,_,_,record,expr⟩ := keep.typed
-  have recorded := (((BodyHistory.Pass.step depth).exprAt _ _).run (b := true) expr).record.trans record
-  have active := (((BodyHistory.Pass.step _).exprAt _ _).run (b := true) rhs).record.symm.trans recorded
-  obtain ⟨t,read,_,same⟩ := BodyStmt.TypeWrite.agreement rhs active stable
-  rw [same rfl] at read
-  refine ⟨act.symm.trans action,u,val,ip,last,read,checked,?_⟩
-  exact BodyHistory.committedPattern w selected visit action
-    ((congrArg (·.body) item).trans body) enter prev rhs checked
-    (a := (rootCx st r).toCx) rfl unit.symm
+      PatternKnown (rootCx st r) pat v.ty :=
+  RecordedSuffix.recordedGuard (g := g) (m := m) (c := rootCx st r)
+    (member.recordedSuffix init next hc selected body) selected body
 
 include init next in
 theorem RootAt.knownLet {ann}
@@ -161,23 +193,21 @@ theorem RootAt.knownLet {ann}
     member.checkedSuffix init next hc selected body
   exact suffixKnown (d := checkDepth-2) run
 
-include init next in
-theorem RootAt.typedOrProbe
-    (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
-    (selected : roots st = .ok rs)
-    (body : r.fn.body = .mk (before ++ .let_ pat ann e s :: after) tail sp)
+theorem RecordedSuffix.typedOrProbe {c : BodyLimits.ScanCx} {f : FnItem} {rs : RequestRoots c.st}
+    (evidence : RecordedSuffix g m c f step (before ++ .let_ pat ann e s :: after) tail)
+    (selected : roots c.st = .ok rs)
+    (body : f.body = .mk (before ++ .let_ pat ann e s :: after) tail sp)
     (plain : step = true → draw? e = none) :
-    (∃ t, BodyLimits.typed (rootCx st r) e.sp = some t) ∨
-      (step = true ∧ ∃ call last, ProbeAt (rootCx st r) e call last) := by
-  obtain ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩ :=
-    member.checkedSuffix init next hc selected body
+    (∃ t, BodyLimits.typed c e.sp = some t) ∨
+      (step = true ∧ ∃ call last, ProbeAt c e call last) := by
+  obtain ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩ := evidence
   have eq := (congrArg (·.body) item).trans body
   rcases letSlot (d := checkDepth-2) run (fun h => plain (act.symm.trans h)) with
     ⟨u,slot⟩ | ⟨action,_,_,_,_,_,prev,annRun,probe⟩
   · have occ : SlotInBlock q e u := ⟨_,_,_,_,_,_,_,eq,enter,run,slot,leave⟩
-    obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromSlot (BodyStmt.plainAt visit) mode occ
+    obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromOrdinarySlot (BodyStmt.plainAt visit) mode occ
     have keep := BodyHistory.Slots.committed selected visit cost localRun
-    have stable := keep.survives (c := (rootCx st r).toCx) rfl (keep.unit.trans unit).symm key.symm
+    have stable := keep.survives (c := c.toCx) rfl (keep.unit.trans unit).symm key.symm
     obtain ⟨_,_,_,_,record,expr⟩ := keep.typed
     obtain ⟨_,read,_⟩ := BodyStmt.TypeWrite.agreement expr record stable
     exact .inl ⟨_,read⟩
@@ -185,15 +215,36 @@ theorem RootAt.typedOrProbe
     visit,key,unit,action,eq,enter,prev,annRun,probe⟩
 
 include init next in
+theorem RootAt.typedOrProbe
+    (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok rs)
+    (body : r.fn.body = .mk (before ++ .let_ pat ann e s :: after) tail sp)
+    (plain : step = true → draw? e = none) :
+    (∃ t, BodyLimits.typed (rootCx st r) e.sp = some t) ∨
+      (step = true ∧ ∃ call last, ProbeAt (rootCx st r) e call last) :=
+  RecordedSuffix.typedOrProbe (g := g) (m := m) (c := rootCx st r)
+    (member.recordedSuffix init next hc selected body) selected body plain
+
+
+theorem RecordedSuffix.guardRead {c : BodyLimits.ScanCx} {f : FnItem} {rs : RequestRoots c.st}
+    {x : SStmt} (evidence : RecordedSuffix g m c f step (before ++ x :: after) tail)
+    (selected : roots c.st = .ok rs)
+    (body : f.body = .mk (before ++ x :: after) tail sp) : GuardRead c step x := by
+  cases x with
+  | require => trivial
+  | let_ =>
+    refine ⟨?_,evidence.typedOrProbe selected body⟩
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,run,_⟩ := evidence
+    exact suffixKnown (d := checkDepth-2) run
+  | requireLet =>
+    obtain ⟨_,_,v,_,_,hit,_,_,_,_,known⟩ := evidence.recordedGuard selected body
+    exact ⟨v.ty,hit,known⟩
+
+include init next in
 theorem guardReads (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) : GuardReads rs := by
   intro j b root prior stmt rest y site member body
-  cases stmt with
-  | require => trivial
-  | let_ => exact ⟨member.knownLet init next hc selected body,
-      member.typedOrProbe init next hc selected body⟩
-  | requireLet =>
-    obtain ⟨_,_,v,_,_,read,_,_,_,_,known⟩ := member.recordedGuard init next hc selected body
-    exact ⟨v.ty,read,known⟩
+  exact RecordedSuffix.guardRead (g := g) (m := m) (c := rootCx st root)
+    (member.recordedSuffix init next hc selected body) selected body
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

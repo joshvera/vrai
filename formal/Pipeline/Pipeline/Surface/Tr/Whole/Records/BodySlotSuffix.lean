@@ -115,6 +115,16 @@ private theorem snapshot {mode : Mode} {want v}
   ⟨atExpression h ⟨rfl,rfl⟩ rfl rfl room
     (fun r => (BodyExpr.expectedResult r).1) run, d,want,s,v,active,run⟩
 
+theorem letSnapshot {mode : Mode} {p sp want v} {ann : BodyStmt.Ann}
+    (h : State (focus mode e.sp) s) (active : s.record = true)
+    (room : Room e.sp (suffixSites n (.let_ p ann e sp :: ss) tail) 1)
+    (read : (ann.mapM (Check.tyAt d)).run s = .ok (want,t))
+    (rhs : (Check.exprAt d e want).run t = .ok (v,u)) :
+    Recorded (focus mode e.sp) e u ∧ Apart e.sp (suffixSites n ss tail) := by
+  obtain ⟨good,node,rest⟩ := letRoom (focus mode e.sp) rfl room
+  obtain ⟨before,flag⟩ := afterAnn good h read
+  exact ⟨snapshot before (flag.trans active) node rhs,rest⟩
+
 private theorem afterWrites (ws : List BodyBindings.Write) (h : State k s) :
     State k (ws.foldl BodyBindings.push s) := by
   induction ws generalizing s with
@@ -162,9 +172,7 @@ theorem atSuffix {mode : Mode} (slot : SlotInSuffix e u ret tail act d s ss)
         have after := ((step _).patternAt _ _ _ saved.atNode pat).1
         exact ⟨afterSuffix more (rest.none growsSuffix) (Safe.missing _ _ after missing).1,saved⟩
   | value ann rhs =>
-    obtain ⟨good,node,rest⟩ := letRoom (focus mode e.sp) rfl room
-    obtain ⟨before,flag⟩ := afterAnn good h ann
-    have saved := snapshot before (flag.trans active) node rhs
+    obtain ⟨saved,rest⟩ := letSnapshot h active room ann rhs
     cases trace with
     | cons _ hd more =>
       cases hd with
@@ -199,7 +207,18 @@ theorem atSuffix {mode : Mode} (slot : SlotInSuffix e u ret tail act d s ss)
           exact ⟨afterSuffix more rest (post.symm ▸ afterWrites _ saved.atNode),saved⟩
 
 
-theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = true ∨ q.sig.result = .bool)
+/-- A pure nominal result uses the ordinary loop exactly when the
+body contains no propagating let. Actions always use the step loop. -/
+def OrdinaryLoop (q : Block) : Prop :=
+  ∀ id, q.sig.action = false → q.sig.result = .def_ id →
+    ∀ xs y sp, q.item.body = .mk xs y sp → Check.hasTryLet xs = false
+
+theorem ordinaryRoot (root : q.sig.action = true ∨ q.sig.result = .bool) :
+    OrdinaryLoop q := by
+  intro id pure nominal
+  simp [pure,nominal] at root
+
+theorem fromOrdinarySlot (plain : q.start.structLets = false) (ordinary : OrdinaryLoop q)
     (occurrence : SlotInBlock q e u) :
     Cost e.sp (bodySites q.item) 1 ∧ Local q e u := by
   obtain ⟨xs,tail,sp,b,_,_,_,body,entered,_,slot,_⟩ := occurrence
@@ -225,10 +244,15 @@ theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = tru
   · rename_i value
     obtain ⟨_,_,block,last⟩ := bindRun run
     cases last
-    have result := root.resolve_left value
-    have ordinary : Check.fnBlock (.mk xs tail sp) q.sig.result =
-        Check.block (.mk xs tail sp) (some q.sig.result) := by rw [result]; rfl
-    rw [ordinary,Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at block
+    have loopEq : Check.fnBlock (.mk xs tail sp) q.sig.result =
+        Check.block (.mk xs tail sp) (some q.sig.result) := by
+      unfold Check.fnBlock
+      split
+      · rename_i id nominal
+        have off := ordinary id (Bool.eq_false_iff.mpr value) nominal xs tail sp body
+        simp only [Check.resultBlock,off,Bool.false_eq_true,↓reduceIte]
+      rfl
+    rw [loopEq,Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at block
     obtain ⟨_,_,enter,run,left⟩ := scopeRun block
     rw [entered] at enter
     cases enter
@@ -237,5 +261,10 @@ theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = tru
     rw [Bool.eq_false_iff.mpr value] at slot
     obtain ⟨final,saved⟩ := atSuffix slot (valueSuffixes off loop) initial flag room
     exact ⟨(Safe.leave final left).1,saved⟩
+
+theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = true ∨ q.sig.result = .bool)
+    (occurrence : SlotInBlock q e u) :
+    Cost e.sp (bodySites q.item) 1 ∧ Local q e u :=
+  fromOrdinarySlot plain (ordinaryRoot root) occurrence
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
