@@ -603,6 +603,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.nominalOwner,
     ``Ordinary.namedReceiver,
     ``Ordinary.registeredReceiver,
+    ``GetterOwner.parameter,
+    ``GetterSite.parameterLayout,
     ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,
