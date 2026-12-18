@@ -9,26 +9,30 @@ open BodyLimits.Failure (visit expected rhs ordinary operands operandsRun)
 variable {g : Graph} {m : String} {c : ScanCx} {err : Problem} {n i j d : Nat}
   {x : Expr} {s : Span} {w : Option Check.Ty} {leaf : Child}
 
+/-- A scanner visit cannot skip a site conflict and proceed to a
+missing recording, whether in the expression itself or later. -/
+theorem conflictBeforeMissing (hc : Check.checkModel g m true = .ok c.st)
+    (miss : err.kind = .missingRecord) (conflict : SiteLimit c x.sp 64 .siteConflict)
+    (run : visit d c n (.value x) = .error err ∨ visit d c n (.value x) = .ok ()) : False := by
+  cases d with
+  | zero =>
+    rw [depthZero] at run
+    rcases run with bad | ok
+    · cases bad; contradiction
+    contradiction
+  | succ d =>
+    rcases run with bad | ok
+    · rcases valueFailure hc bad with ⟨_,_,tag,_⟩ | good
+      · rw [miss] at tag; contradiction
+      exact conflict.rejects good.clean
+    exact conflict.rejects (BodyLimits.Failure.valueSite ok).1
+
 private theorem conflictFirst (hc : Check.checkModel g m true = .ok c.st)
     (miss : err.kind = .missingRecord) (conflict : SiteLimit c x.sp 64 .siteConflict)
     (absent : typed c x.sp = none)
     (out : rhs d c n w x = .error err ∨ rhs d c n w x = .ok ()) : False := by
-  have blocked (f : Nat)
-      (run : visit d c f (.value x) = .error err ∨ visit d c f (.value x) = .ok ()) : False := by
-    cases d with
-    | zero =>
-      rw [depthZero] at run
-      rcases run with bad | ok
-      · cases bad; contradiction
-      contradiction
-    | succ d =>
-      rcases run with bad | ok
-      · rcases valueFailure hc bad with ⟨_,_,tag,_⟩ | good
-        · rw [miss] at tag; contradiction
-        exact conflict.rejects good.clean
-      exact conflict.rejects (BodyLimits.Failure.valueSite ok).1
   cases w with
-  | none => exact blocked n out
+  | none => exact conflictBeforeMissing hc miss conflict out
   | some t =>
     simp only [rhs] at out
     split at out
@@ -46,8 +50,8 @@ private theorem conflictFirst (hc : Check.checkModel g m true = .ok c.st)
       | succ k =>
         simp only [BodyLimits.Failure.expectedSucc,BodyLimits.Failure.immediate,absent,
           Bool.false_eq_true,↓reduceIte] at pass
-        exact blocked k pass
-    exact blocked n out
+        exact conflictBeforeMissing hc miss conflict pass
+    exact conflictBeforeMissing hc miss conflict out
 
 theorem Replayed.noUnpackGap {pat ann pos loc req}
     (twice : Replayed c x) (known : BindingKnown pat)
