@@ -343,7 +343,7 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) → FieldWork j i Γ c u e (some f.ty) τ
 
 theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
-    (ms : MatchSpace c) (depth : k+3 ≤ d) (valid : RowIndices a id fs)
+    (ms : MatchSpace c) (support : Quantified.Support c) (depth : k+3 ≤ d) (valid : RowIndices a id fs)
     (frame : BodyExpr.Frame st b Γ c)
     (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
     (slots : FieldSlots c d a m fs gs) (post : RhsTables c b m)
@@ -392,7 +392,7 @@ theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
       have current := valid.after earlier
       have indices : RhsIndices u (some f.ty) :=
         ⟨current.state,Good.some (Good.field (current.fields _ (List.mem_of_find?_eq_some site.decl)))⟩
-      exact fieldTerm space ms (by omega) indices fresh child run keep seen actual tables (fun _ => saved)
+      exact fieldTerm space ms support (by omega) indices fresh child run keep seen actual tables (fun _ => saved)
         (work bools site layout pos earlier child run later suffix keep actual direct converted
           imm pending j cost seen)
     rw [imm,Bool.false_or]
@@ -406,7 +406,7 @@ theorem fieldValues {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
 
 theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupTy ts))}
     (space : EntrySpace c) (fresh : c.met = none)
-    (ms : MatchSpace c) (depth : k+3 ≤ d) (valid : RowIndices a id fs)
+    (ms : MatchSpace c) (support : Quantified.Support c) (depth : k+3 ≤ d) (valid : RowIndices a id fs)
     (scan : RecordScan 999 k c fs gs base)
     (mapped : fs.mapM (c.lay ·.ty) = .ok ts)
     (rows : RowChecks d fs a gs m)
@@ -419,7 +419,7 @@ theorem overrides {a m mid endRow : St} {term : Option (Tm .empty Γ (Front.tupT
     (work : Overrides Γ c k d a m fs gs) :
     Written Γ c (k+1) fs ts gs term := by
   exact scan.orderedRow mapped frame.scope rows finish spread
-    (fieldValues space fresh ms depth valid frame route sources.2.1 sources.2.2 names work)
+    (fieldValues space fresh ms support depth valid frame route sources.2.1 sources.2.2 names work)
     names sources.1
 
 /-- Both rows start from the original checker scope. The base expression
@@ -440,7 +440,7 @@ def SpreadInputs (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.
         Overrides (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k d a m fs gs)
 
 theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
-    (ms : MatchSpace c) (depth : n+5 ≤ d)
+    (ms : MatchSpace c) (support : Quantified.Support c) (depth : n+5 ≤ d)
     (published : BodyRecords.PublishedRows c.st.types)
     (marker : Unmarked c mark d b (.mk (.struct p args gs (some x)) s) w v z)
     (run : (Check.exprAt d (.mk (.struct p args gs (some x)) s) w).run b = .ok (v,z))
@@ -512,12 +512,12 @@ theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
           have valid := rowIndices route indices
           have finish := valid.after rows
           have room : k+3 ≤ i := by omega
-          obtain ⟨t,term⟩ := baseTerm (k := k) space ms room
+          obtain ⟨t,term⟩ := baseTerm (k := k) space ms support room
             ⟨finish.state,Good.some finish.owner⟩ fresh checked baseTables child
             baseSlot (by rw [← sameScan]; exact scan.2 _ rfl) intrinsic baseSlots base
           obtain ⟨direct,bound⟩ := fields t term
           refine update (c := c) (.inl plain) found mappedTy kept mapped ⟨t,term,?_,?_⟩
-          · exact fun var => overrides space fresh ms room valid scan mapped rows (.update child)
+          · exact fun var => overrides space fresh ms support room valid scan mapped rows (.update child)
               rfl caller route names sources (direct var caller)
           · intro other bv _
             have ext := sites.extend (τ := Front.tupTy ts) caller
@@ -525,7 +525,7 @@ theorem rhsSpread {mark} (space : EntrySpace c) (fresh : c.met = none)
             have saved : RhsTables c.deeper b m :=
               ⟨⟨tail.during,⟨tail.retained.toHistory,tail.retained.fallback⟩⟩,
                 tail.visible,tail.methods,tail.globals,tail.registry,tail.ordinary⟩
-            exact overrides (c := c.deeper) space.deeper fresh ms.deeper room valid scan mapped
+            exact overrides (c := c.deeper) space.deeper fresh ms.deeper support.deeper room valid scan mapped
               rows (.update child) rfl ext route names
               ⟨fun first hit lay => (sources.1 first hit lay).deeper,sources.2.1,saved⟩ (bound other ext)
 
@@ -614,7 +614,7 @@ def Inputs (Γ : TyEnv) (c : Cx) (k d : Nat) (b : St) (p : _root_.Surface.Path)
     Overrides Γ c k d a m fs gs
 
 theorem directFields {a m mid : St} (space : EntrySpace c) (fresh : c.met = none)
-    (ms : MatchSpace c) (depth : k+3 ≤ d) (indices : RhsIndices b w)
+    (ms : MatchSpace c) (support : Quantified.Support c) (depth : k+3 ≤ d) (indices : RhsIndices b w)
     (body : (Check.exprBodyAt (d+2) (.mk (.struct p args gs none) s) w).run b =
       .ok ({ty := .def_ id},mid))
     (route : BodyRecords.FieldRoute d b p args gs w id none fs a m mid)
@@ -629,11 +629,11 @@ theorem directFields {a m mid : St} (space : EntrySpace c) (fresh : c.met = none
   | nil => cases mapped; exact writtenEmpty
   | cons =>
     have children := work (by simp) body route rows full scan names mapped
-    exact overrides (id := id) (term := none) space fresh ms depth (rowIndices route indices)
+    exact overrides (id := id) (term := none) space fresh ms support depth (rowIndices route indices)
       scan mapped rows (.whole full) rfl frame route names (reads rfl rfl body route rows scan) children
 
 theorem rhsStruct {mark} (space : EntrySpace c) (fresh : c.met = none)
-    (ms : MatchSpace c) (depth : n+5 ≤ d)
+    (ms : MatchSpace c) (support : Quantified.Support c) (depth : n+5 ≤ d)
     (published : BodyRecords.PublishedRows c.st.types)
     (marker : Unmarked c mark d b (.mk (.struct p args gs none) s) w v z)
     (run : (Check.exprAt d (.mk (.struct p args gs none) s) w).run b = .ok (v,z))
@@ -678,7 +678,7 @@ theorem rhsStruct {mark} (space : EntrySpace c) (fresh : c.met = none)
               ⟨plain,hit,layout,kept,mapped⟩
             obtain ⟨k,rfl,scan⟩ := BodyRecords.structBudget typed rowScan
             apply construct (c := c) (.inl plain) hit layout kept mapped
-            exact directFields space fresh ms (by omega) indices trace.body (.record start decl (.whole full)) rows full scan
+            exact directFields space fresh ms support (by omega) indices trace.body (.record start decl (.whole full)) rows full scan
               frame reads work (published.record kept).names mapped
           · rw [kept] at table; cases table
       | @variant a t j u cs m _ start ctor ctors rows full note =>
@@ -696,7 +696,7 @@ theorem rhsStruct {mark} (space : EntrySpace c) (fresh : c.met = none)
             some (j,(cs.getD [])[j]!.fields) := by rw [recorded]; exact payload
         obtain ⟨k,rfl,scan⟩ := BodyRecords.namedBudget plain hit lookup rowScan
         apply namedTerm (c := c) published tables.visible plain hit layout decl recorded lookup
-        exact directFields space fresh ms (by omega) indices trace.body (.named start ctor ctors full note) rows full scan
+        exact directFields space fresh ms support (by omega) indices trace.body (.named start ctor ctors full note) rows full scan
           frame reads work
 
 

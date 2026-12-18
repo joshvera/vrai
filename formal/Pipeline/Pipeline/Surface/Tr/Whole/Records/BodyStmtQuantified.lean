@@ -57,6 +57,9 @@ structure Support (c : Cx) : Prop where
   active : c.active = [c.key]
   recs : c.recs = []
 
+theorem Support.deeper (support : Support c) : Support c.deeper :=
+  ⟨support.selected,support.scan,support.active,support.recs⟩
+
 /-- The binder lane supplies the prefix induction. Its domain and
 pattern hypotheses are needed only for binders actually checked. -/
 def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St)

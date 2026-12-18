@@ -1,5 +1,4 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtBraces
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtQuantified
 
 /-! F0019, #440. Initializer translations by expression form. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -76,12 +75,12 @@ theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c) (support : Quantified.
   · rename_i p args gs h
     change k = .struct p args gs none at h
     subst k
-    exact Braces.rhsStruct space fresh ms depth published marker run frame tables indices sites
+    exact Braces.rhsStruct space fresh ms support depth published marker run frame tables indices sites
       seen read reads work
   · rename_i p args gs x h
     change k = .struct p args gs (some x) at h
     subst k
-    exact Braces.rhsSpread space fresh ms depth published marker run frame tables indices sites
+    exact Braces.rhsSpread space fresh ms support depth published marker run frame tables indices sites
       seen layout reads work
   · rename_i xs h
     change k = .tuple xs at h

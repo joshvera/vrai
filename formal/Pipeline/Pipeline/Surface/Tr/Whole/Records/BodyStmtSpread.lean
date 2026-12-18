@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtBinaryTerms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtQuantified
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
@@ -264,6 +264,10 @@ still requires the ordinary translation of the whole field. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .quant .all bs block => Parts k Γ c e τ fun mark =>
+      Quantified.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-4) b true bs block e.sp
+  | .quant .exists_ bs block => Parts k Γ c e τ fun mark =>
+      Quantified.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-4) b false bs block e.sp
   | .match_ x arms => Parts k Γ c e τ fun mark =>
       MatchRhs.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-3) b x arms e.sp w τ
   | .path p => Parts k Γ c e τ fun mark =>
@@ -301,7 +305,7 @@ def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
       ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
 
 theorem fieldTerm {k τ} (space : EntrySpace c) (ms : MatchSpace c)
-    (depth : k+3 ≤ d) (indices : RhsIndices m w)
+    (support : Quantified.Support c) (depth : k+3 ≤ d) (indices : RhsIndices m w)
     (fresh : c.met = none) (frame : BodyExpr.Frame c.st m Γ c)
     (run : (Check.exprAt d e w).run m = .ok (v,u))
     (slot : TypeWrite.Survives c u e.sp)
@@ -313,6 +317,20 @@ theorem fieldTerm {k τ} (space : EntrySpace c) (ms : MatchSpace c)
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i bs block eq
+    change kind = .quant .all bs block at eq
+    subst kind
+    cases block
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => Quantified.rhsBoolean true support fresh skip run frame indices seen layout children)
+  · rename_i bs block eq
+    change kind = .quant .exists_ bs block at eq
+    subst kind
+    cases block
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => Quantified.rhsBoolean false support fresh skip run frame indices seen layout children)
   · rename_i x arms eq
     change kind = .match_ x arms at eq
     subst kind
@@ -586,7 +604,7 @@ def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) 
     FieldWork k i Γ c m x (some (.def_ id)) τ
 
 theorem baseTerm {y k τ} (space : EntrySpace c) (ms : MatchSpace c)
-    (depth : k+3 ≤ d) (indices : RhsIndices m (some (.def_ id))) (fresh : c.met = none)
+    (support : Quantified.Support c) (depth : k+3 ≤ d) (indices : RhsIndices m (some (.def_ id))) (fresh : c.met = none)
     (frame : BodyExpr.Frame c.st m Γ c) (tables : RhsTables c m u)
     (run : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,u))
     (slot : TypeWrite.Survives c u x.sp)
@@ -610,7 +628,7 @@ theorem baseTerm {y k τ} (space : EntrySpace c) (ms : MatchSpace c)
   by_cases converted : Converted m c x τ
   · exact (convertedReady converted frame post run slot seen laid).2
   have work := child direct frame post run seen slot read laid converted
-  exact baseAt run (fieldTerm space ms depth indices fresh frame run slot seen laid tables slots work).1
+  exact baseAt run (fieldTerm space ms support depth indices fresh frame run slot seen laid tables slots work).1
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :

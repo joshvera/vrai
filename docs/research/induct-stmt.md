@@ -548,7 +548,10 @@ obligations at those visits. The one-binder fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean
-body.
+body. `fieldTerm` uses the same proof one scanner level deeper.
+The two-binder override on a computed spread evaluates in ordinary
+and instance contexts. Reusing its Boolean tail span for the base
+match's integer scrutinee fails the check.
 
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
