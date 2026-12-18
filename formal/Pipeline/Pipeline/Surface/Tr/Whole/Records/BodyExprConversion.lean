@@ -1500,6 +1500,51 @@ inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v 
   | right {i wl wr lv a rv mid} (checks : PairChecks d b parent w v z l r i wl wr lv a rv mid) :
       PairEdge d b parent w v z l r i a r wr rv mid
 
+theorem OrderedHints.pair {l r out base parent wl wr}
+    (form : OrderedHints l r out base parent wl wr) : BodyLayout.Operand.Pair l r parent := by
+  cases form with
+  | range => exact .range
+  | index => exact .index
+
+/-- The right operand follows the first check in the restored lexical
+scope. A lookup in the left operand survives the right check and both
+operands reach the parent's final recording with the same owner. -/
+theorem PairEdge.interval {l r parent i hint u}
+    (edge : PairEdge d b parent w v z l r i a x hint y u) :
+    a.body = b.body ∧ Pass.Progress true b a ∧ Pass.Progress true u z ∧
+    BodyLayout.PathVisit.owner z = BodyLayout.PathVisit.owner u ∧
+    (∀ {name ty}, ConstantCache.Has name ty u → ConstantCache.Has name ty z) ∧
+    ∀ {pos}, (∀ n, ByRole.Cost pos (BodyLimits.Occurrence.visit n (.expr x)) 1 .resolution) →
+      ∀ n, ByRole.Cost pos (BodyLimits.Occurrence.visit n (.expr parent)) 1 .resolution := by
+  cases edge with
+  | left checks =>
+    obtain ⟨raw,trace,shape⟩ := checks.body
+    have run : BodyLayout.ValueRun (i+1) a parent w z := ⟨v,.inl trace.continuation.choose_spec.2.2⟩
+    obtain ⟨later,owner⟩ := run.afterBody trace.body
+    have tail := ((Pass.step i).exprAt _ _).progress (b := true) checks.right
+    refine ⟨rfl,.refl _,tail.trans later,owner.trans (BodyLayout.PathVisit.exprOwner checks.right),
+      fun hit => ConstantCache.throughResult trace (ConstantCache.expression checks.right hit),?_⟩
+    intro pos paid n
+    cases n with
+    | zero => intro _ _ bad; contradiction
+    | succ n =>
+      rw [shape.pair.walks]
+      exact ByRole.Cost.seq (i := 0) ByRole.growsAdd
+        (ByRole.Cost.seq (j := 0) (paid n) ByRole.growsVisit)
+  | right checks =>
+    obtain ⟨raw,trace,shape⟩ := checks.body
+    have run : BodyLayout.ValueRun (i+1) b parent w z := ⟨v,.inl trace.continuation.choose_spec.2.2⟩
+    obtain ⟨later,owner⟩ := run.afterBody trace.body
+    refine ⟨(exprPreserves checks.left).1,((Pass.step i).exprAt _ _).progress checks.left,
+      later,owner,fun hit => ConstantCache.throughResult trace hit,?_⟩
+    intro pos paid n
+    cases n with
+    | zero => intro _ _ bad; contradiction
+    | succ n =>
+      rw [shape.pair.walks]
+      exact ByRole.Cost.seq (i := 0) ByRole.growsAdd
+        (ByRole.Cost.seq (i := 0) ByRole.growsVisit (paid n))
+
 def PairChildren (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv)
     (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
     (l r : SExpr) (n depth : Nat) : Prop :=
