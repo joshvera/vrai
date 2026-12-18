@@ -200,15 +200,18 @@ theorem During.rangeContainer {lo hi incl p} (full : Bool)
 
 /-- A bit-vector probe ends at its inner write. The literal set is
 checked *after* the probe and under the width supplied by that write. -/
-theorem Nested.bitProbe (literal : Check.literalSet r = true)
+theorem During.bitProbe {post : St} (full : Bool) (literal : Check.literalSet r = true)
     (inner : (Check.exprInnerAt (d+1) l (some .int)).run b = .ok (v,u))
-    (bits : Check.isBv v.ty = true) :
-    Nested (d+5) b (.mk (.binary .in_ l r) sp) w l u := by
-  apply enclose (sites := both l r) (by noAction) (fun _ => rfl)
-    (fun n => Cost.seq (costRoot n l) growsVisit)
+    (bits : Check.isBv v.ty = true)
+    (slot : InnerNested (d+1) b l (some .int) x post) :
+    During b (.mk (.binary .in_ l r) sp)
+      (if full then Check.exprAt (d+5) (.mk (.binary .in_ l r) sp) w
+       else Check.exprInnerAt (d+4) (.mk (.binary .in_ l r) sp) w) x post := by
+  apply encloseEither full (sites := both l r) (by noAction) (fun _ => rfl)
+    (fun n => Cost.seq (slot.cost n) growsVisit)
   intro n m y z h active room body
-  obtain ⟨left,right⟩ := Room.split room (costRoot n l) growsVisit
-  have snap := snapshotInner h active left inner
+  obtain ⟨left,right⟩ := Room.split room (slot.cost n) growsVisit
+  obtain ⟨saved,snap⟩ := slot.keep h active left inner
   rw [Check.exprBodyAt.eq_def] at body
   simp only [_root_.Surface.Expr.k] at body
   rw [Check.binaryAt.eq_def] at body
@@ -222,7 +225,13 @@ theorem Nested.bitProbe (literal : Check.literalSet r = true)
   obtain ⟨_,_,last,done⟩ := bindRun rest
   cases done
   exact ⟨((Slots.step (d+1)).exprAt _ _ (child.expr fun _ => right.none growsVisit)
-    snap.1 last).1,snap⟩
+    saved last).1,snap⟩
+
+theorem Nested.bitProbe (literal : Check.literalSet r = true)
+    (inner : (Check.exprInnerAt (d+1) l (some .int)).run b = .ok (v,u))
+    (bits : Check.isBv v.ty = true) :
+    Nested (d+5) b (.mk (.binary .in_ l r) sp) w l u :=
+  During.bitProbe true literal inner bits (.here inner)
 
 variable {op : BinaryOp}
 
@@ -281,20 +290,29 @@ private theorem siblingEnd {p q}
   rw [StateT.run_bind,inner,okBind] at pair
   exact joinedState pair
 
+theorem During.sibling {post : St} (full : Bool) (kind : UsesPair op l w) (order : LeftFirst b l r)
+    (lhs : (Check.exprAt (d+2) l none).run b = .ok (v,a))
+    (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u))
+    (slot : InnerNested (d+1) a r (some (Check.siblingTy v.ty)) x post) :
+    During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (d+8) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (d+7) (.mk (.binary op l r) sp) w) x post := by
+  apply encloseEither full (sites := both l r) (by noAction) (fun _ => rfl)
+    (fun n => Cost.seq growsVisit (slot.cost n))
+  intro n m val out h active room body
+  obtain ⟨left,right⟩ := Room.split room growsVisit (slot.cost n)
+  have prior := ((Slots.step (d+2)).exprAt _ _ (child.expr fun _ => left.none growsVisit) h lhs).1
+  have flag := (((Pass.step (d+2)).exprAt _ _).run (b := true) lhs).record.trans active
+  obtain ⟨saved,snap⟩ := slot.keep prior flag right inner
+  obtain ⟨_,_,_,pair,last⟩ := pairBody kind body
+  rw [siblingEnd order lhs inner pair] at last
+  exact ⟨((Slots.step (d+3)).binaryValuesAt _ _ _ _ saved last).1,snap⟩
+
 theorem Nested.sibling (kind : UsesPair op l w) (order : LeftFirst b l r)
     (lhs : (Check.exprAt (d+2) l none).run b = .ok (v,a))
     (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u)) :
-    Nested (d+8) b (.mk (.binary op l r) sp) w r u := by
-  apply enclose (sites := both l r) (by noAction) (fun _ => rfl)
-    (fun n => Cost.seq growsVisit (costRoot n r))
-  intro n m val out h active room body
-  obtain ⟨left,right⟩ := Room.split room growsVisit (costRoot n r)
-  have prior := ((Slots.step (d+2)).exprAt _ _ (child.expr fun _ => left.none growsVisit) h lhs).1
-  have flag := (((Pass.step (d+2)).exprAt _ _).run (b := true) lhs).record.trans active
-  have snap := snapshotInner prior flag right inner
-  obtain ⟨_,_,_,pair,last⟩ := pairBody kind body
-  rw [siblingEnd order lhs inner pair] at last
-  exact ⟨((Slots.step (d+3)).binaryValuesAt _ _ _ _ snap.1 last).1,snap⟩
+    Nested (d+8) b (.mk (.binary op l r) sp) w r u :=
+  During.sibling true kind order lhs inner (.here inner)
 
 private theorem spineSame (tree : TypedOp.Spine op d w b l v a) : sameLeft op l = true := by
   cases tree <;> simp [sameLeft,Expr.k] <;> cases op <;> rfl
@@ -337,31 +355,40 @@ private theorem beforeSibling (infer : (w.map Check.isSetOrSeq).getD false ≠ t
       exact ⟨rfl,rfl,((Slots.step d).binaryValuesAt _ _ _ _ pre next).1,
         (((Pass.step d).binaryValuesAt _ _ _ _).run (b := true) next).record.trans flag⟩
 
-theorem Nested.typedSibling {i} (kind : TypedOp op)
+theorem During.typedSibling {post : St} (full : Bool) {i} (kind : TypedOp op)
     (prev : TypedOp.Sibling op w b l r i (d+2) v a)
-    (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u)) :
-    Nested (i+5) b (.mk (.binary op l r) sp) w r u := by
+    (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u))
+    (slot : InnerNested (d+1) a r (some (Check.siblingTy v.ty)) x post) :
+    During b (.mk (.binary op l r) sp)
+      (if full then Check.exprAt (i+5) (.mk (.binary op l r) sp) w
+       else Check.exprInnerAt (i+4) (.mk (.binary op l r) sp) w) x post := by
   cases prev with
   | head atomic infer order lhs =>
-    exact .sibling (.inr (.inr ⟨kind,atomic,infer⟩)) order lhs inner
+    exact During.sibling full (.inr (.inr ⟨kind,atomic,infer⟩)) order lhs inner slot
   | later infer prefixRun =>
-    apply enclose (sites := both l r) (by noAction) (fun _ => rfl)
-      (fun n => Cost.seq growsVisit (costRoot n r))
+    apply encloseEither full (sites := both l r) (by noAction) (fun _ => rfl)
+      (fun n => Cost.seq growsVisit (slot.cost n))
     intro n m val out h active room body
-    obtain ⟨left,right⟩ := Room.split room growsVisit (costRoot n r)
+    obtain ⟨left,right⟩ := Room.split room growsVisit (slot.cost n)
     obtain ⟨i,depth,tree⟩ := TypedOp.recover kind body
     cases depth
     cases tree with
     | start atomic => exact False.elim (atomic (spineSame prefixRun))
     | extend other pair last =>
-      have good : Good (focus m r.sp) l := child.expr fun _ => left.none growsVisit
+      have good : Good (focus m x.sp) l := child.expr fun _ => left.none growsVisit
       obtain ⟨rfl,rfl,prior,flag⟩ := beforeSibling infer prefixRun other good h active
-      have snap := snapshotInner prior flag right inner
+      obtain ⟨saved,snap⟩ := slot.keep prior flag right inner
       rw [TypedOp.next,ite_eq_right infer,Check.pairRhsAt.eq_def] at pair
       dsimp only at pair
       rw [StateT.run_bind,inner,okBind] at pair
       rw [joinedState pair] at last
-      exact ⟨((Slots.step (d+2)).binaryValuesAt _ _ _ _ snap.1 last).1,snap⟩
+      exact ⟨((Slots.step (d+2)).binaryValuesAt _ _ _ _ saved last).1,snap⟩
+
+theorem Nested.typedSibling {i} (kind : TypedOp op)
+    (prev : TypedOp.Sibling op w b l r i (d+2) v a)
+    (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u)) :
+    Nested (i+5) b (.mk (.binary op l r) sp) w r u :=
+  During.typedSibling true kind prev inner (.here inner)
 
 private theorem onLeft {kind : ExprKind}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)

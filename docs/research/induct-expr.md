@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 71
+# F0019 expression induction, #440 checkpoint 72
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,17 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 72, descendant writes at inner exits
+
+`VisitSite.lift` threads a descendant through either parent exit.
+The bit-vector membership probe, the right operand of a left-first
+pair and the right operand after a typed accumulator now carry that
+descendant. Their direct slot proofs specialize the same argument
+to the inner write itself. The gate puts range membership on the
+right of an equality, derives its checker order from `pairRhsAt` and
+recovers the container's final set type without assuming `VisitSites`.
+General coverage remains open. The count stays at 21.
 
 ### Checkpoint 71, range container width
 

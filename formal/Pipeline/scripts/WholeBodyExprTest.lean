@@ -34,6 +34,29 @@ example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     c.tyAtRec c.unit p = some (.set .int) :=
   VisitSite.rangeRead selected path order (.inl root.enclosed)
 
+-- Equality checks its right sibling through pairRhsAt. The range is
+-- one more level down and has no ValuePath of its own.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st start b z : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {i n : Nat} {first member l lo hi : Expr} {incl : Bool} {p s t : Span} {w}
+    {y q r : Check.V} (shape : member = .mk (.binary .in_ l (.mk (.range lo hi incl) p)) t)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (i+4+6) start (.mk (.binary .eq first member) s) w n)
+    (root : Boundary rs c (i+4+6) start (.mk (.binary .eq first member) s) w)
+    (plain : c.wantAtRec c.unit s = none) (order : LeftFirst start first member)
+    (lhs : (Check.exprAt (i+4) first none).run start = .ok (y,b))
+    (rhs : (Check.pairRhsAt (i+4) y member).run b = .ok ((q,r),z)) :
+    c.tyAtRec c.unit p = some (.set .int) := by
+  subst member
+  have child := VisitPath.compared path (.inl .eq) plain (.left order lhs rhs) (.sibling order lhs)
+  rw [Check.pairRhsAt.eq_def] at rhs
+  obtain ⟨_,_,inner,_⟩ := BodyHistory.bindRun rhs
+  obtain ⟨_,body⟩ := innerRun inner
+  obtain ⟨_,_,_,_,_,_,_,depth,checked⟩ := memberRun body
+  cases depth
+  exact VisitSite.rangeRead selected child checked
+    (VisitSite.sibling (.inl root.enclosed) (.inr (.inl (.inl .eq))) order lhs inner)
+
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
 example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
@@ -185,6 +208,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitSite.exit, ``VisitSites.ofNested, ``VisitSites.history,
     ``MemberOrder.rangeRun, ``VisitSite.rangeSlot, ``VisitSite.rangeRead,
     ``VisitSites.ranges,
+    ``During.bitProbe, ``During.sibling, ``During.typedSibling,
+    ``VisitSite.lift, ``VisitSite.bitProbe, ``VisitSite.sibling,
+    ``VisitSite.typedSibling,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

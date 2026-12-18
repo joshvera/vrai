@@ -510,6 +510,40 @@ def VisitSite (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
   Enclosed rs c d b x w ∨
     ∀ {e u}, InnerNested (d-1) b x w e u → InnerSite rs c e u
 
+/-- Push a descendant through either exit of an actual visit. -/
+theorem VisitSite.lift {e post}
+    (site : VisitSite rs c d b x w)
+    (keep : ∀ full : Bool, During b x
+      (if full then Check.exprAt d x w else Check.exprInnerAt (d-1) x w) e post) :
+    InnerSite rs c e post := by
+  rcases site with full | lift
+  · obtain ⟨_,_,_,_,root,up⟩ := full.lift
+    exact ⟨_,_,_,_,root,up (keep true)⟩
+  · exact lift (keep false)
+
+theorem VisitSite.bitProbe {r}
+    (outer : VisitSite rs c (d+5) b (.mk (.binary .in_ x r) sp) w)
+    (literal : Check.literalSet r = true)
+    (inner : (Check.exprInnerAt (d+1) x (some .int)).run b = .ok (v,a))
+    (bits : Check.isBv v.ty = true) :
+    VisitSite rs c (d+2) b x (some .int) :=
+  .inr fun slot => outer.lift fun full => During.bitProbe full literal inner bits slot
+
+theorem VisitSite.sibling {op l start y}
+    (outer : VisitSite rs c (d+8) start (.mk (.binary op l x) sp) w)
+    (kind : UsesPair op l w) (order : LeftFirst start l x)
+    (lhs : (Check.exprAt (d+2) l none).run start = .ok (y,b))
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    VisitSite rs c (d+2) b x (some (Check.siblingTy y.ty)) :=
+  .inr fun slot => outer.lift fun full => During.sibling full kind order lhs inner slot
+
+theorem VisitSite.typedSibling {i op l start y}
+    (outer : VisitSite rs c (i+5) start (.mk (.binary op l x) sp) w)
+    (kind : TypedOp op) (prev : TypedOp.Sibling op w start l x i (d+2) y b)
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    VisitSite rs c (d+2) b x (some (Check.siblingTy y.ty)) :=
+  .inr fun slot => outer.lift fun full => During.typedSibling full kind prev inner slot
+
 theorem VisitSite.exit (selected : BodyLimits.roots st = .ok rs)
     (path : ValuePath rs c (d+2) b x w n)
     (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
@@ -2692,11 +2726,8 @@ theorem MemberOrder.rangeRun {lo hi incl p j a t u hint}
 theorem VisitSite.rangeSlot {lo hi incl p z}
     (site : VisitSite rs cx (i+4) before (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) want)
     (run : (Check.exprAt i (.mk (.range lo hi incl) p) none).run before = .ok (v,z)) :
-    InnerSite rs cx (.mk (.range lo hi incl) p) z := by
-  rcases site with full | lift
-  · obtain ⟨_,_,_,_,root,lift⟩ := full.lift
-    exact ⟨_,_,_,_,root,lift (During.rangeContainer (l := l) (sp := sp) (w := want) true (.here run))⟩
-  · exact lift (During.rangeContainer (l := l) (sp := sp) (w := want) false (.here run))
+    InnerSite rs cx (.mk (.range lo hi incl) p) z :=
+  site.lift fun full => During.rangeContainer full (.here run)
 
 /-- Recover the exact recorded set type before testing the width. The
 range has no scanner site of its own on this translation branch. -/
