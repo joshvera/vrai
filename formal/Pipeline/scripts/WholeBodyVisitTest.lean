@@ -1,8 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyValueDescent
-import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
+import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Check the first failure in a selected root before
 assuming that the remaining body translates. -/
@@ -833,6 +832,24 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
         BodyLimits.typed home ⟨1,5⟩ == some .nat &&
         BodyLimits.resolved home path.span == some (.const "K") do
       throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
+    -- Two pure returns followed by N and K must retain the innermost
+    -- recording owner, even when the missing slot belongs to an ordinary RHS.
+    let callSite : _root_.Surface.Path := ⟨[⟨"read",81,85⟩],⟨81,85⟩⟩
+    let call := Expr.mk (.call (.mk (.path callSite) callSite.span) []) ⟨81,87⟩
+    let outer := {reader with name := ⟨"outer",90,95⟩, body := .mk [] call ⟨80,88⟩}
+    let chain := {both with
+      fnDefs := (both.fnDefs.insert owner (reader,0)).insert "outer" (outer,0)
+      callables := both.callables.insert "outer" (.fn [] .nat)
+      resAt := both.resAt.insert (0,81,85) (.fn owner)}
+    let run := fun st => inlineCall 20 {emptyContext with st, key := "State::test"}
+      30 ⟨96,101⟩ "outer" none []
+    let .ok () := run chain
+      | throw <| IO.userError "pure return chain did not reach both constants"
+    let .error ⟨.missingRecord,0,who,⟨1,5⟩,_⟩ :=
+        run {chain with tyAt := chain.tyAt.erase (0,1,5)}
+      | throw <| IO.userError "return chain lost the missing type of N"
+    unless who == owner do
+      throw <| IO.userError "return chain retained the outer owner at the failed assignment"
     -- Keep the two expression spans distinct. Only the method's name
     -- span moves, first onto the type slot and then onto the name slot.
     for (nested,clash) in [(false,false),(false,true),(true,false),(true,true)] do
@@ -2525,6 +2542,8 @@ end Bindings
     ``Requirements.projectChildren, ``Requirements.mapChildren, ``Requirements.quantChildren,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``PathVisit.Edge.constantChild, ``ValueRecording.constantDescent,
+    ``Requirements.CallTarget.trace, ``Requirements.CallTarget.descend,
+    ``ValueRecording.throughReturns,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
     ``Operand.Region.intrinsic, ``Operand.probe, ``ValueRecording.literalMember,
