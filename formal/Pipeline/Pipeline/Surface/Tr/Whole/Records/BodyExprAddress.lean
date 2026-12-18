@@ -214,6 +214,98 @@ private theorem consumesItem {f : FnItem} {x : Item} {sp : Span} (mem : f ∈ fu
       (consumes (walk := functionSites) (fun _ => growsFunction) mem fn))
     all_goals site_growth
 
+namespace Registry
+variable {sp : Span} {k : Focus}
+
+/-- Registration checks type arguments and signatures of an impl.
+Bodies reached by formula lookup are covered separately by the
+callable-table invariant. -/
+def Signatures (k : Focus) (imp : ImplItem) : Prop :=
+  Good k imp.tyArgs ∧ ∀ f ∈ imp.items, Good k f.params ∧ Good k f.ret
+
+def EntryInputs (k : Focus) : Item → Prop
+  | .impl imp => Signatures k imp
+  | item => Good k item
+
+private theorem fromGood {item : Item} (safe : Good k item) : EntryInputs k item := by
+  cases item <;> try exact safe
+  case impl i =>
+    have h : Good k i := safe
+    exact ⟨h.1,fun f mem => ⟨(h.2 f mem).1,(h.2 f mem).2.1⟩⟩
+
+private theorem allow {w : Collect} {n : Nat} (free : Room sp w 0) : Room sp w n := by
+  obtain ⟨x,y,run,bound⟩ := free
+  exact ⟨x,y,run,by omega⟩
+
+/-- Spending the one occurrence in the selected item leaves every
+other item free, independently of its syntactic classification. -/
+private theorem others {α : Type} {xs : List α} {x y : α} {walk : α → Collect}
+    (base : ∀ a, Grows sp (walk a)) (room : Room sp (xs.forM walk) 1)
+    (mem : x ∈ xs) (one : Cost sp (walk x) 1) (other : y ∈ xs) :
+    y = x ∨ Room sp (walk y) 0 := by
+  induction xs with
+  | nil => contradiction
+  | cons a xs ih =>
+    change Room sp (walk a >>= fun _ => xs.forM walk) 1 at room
+    rcases List.mem_cons.mp mem with rfl | tail
+    · rcases List.mem_cons.mp other with rfl | more
+      · exact .inl rfl
+      · exact .inr ((room.split one (growsList base)).2.each base y more)
+    rcases List.mem_cons.mp other with rfl | more
+    · exact .inr (room.split (base _) (consumes base tail one)).1
+    · exact ih (room.split (base _) (growsList base)).2 tail more
+
+private theorem signatureInputs {f : FnItem}
+    (free : child k (BodyLimits.Occurrence.signature f.params f.ret)) :
+    Good k f.params ∧ Good k f.ret := by
+  unfold BodyLimits.Occurrence.signature at free
+  rw [loop (g := fun p => match p with | .mk _ t _ => typeSites t)
+    (by intro p; cases p; rfl)] at free
+  have pair := free.split (growsList (by intro p; cases p; exact growsVisit)) growsVisit
+  refine ⟨?_,pair.2.ty⟩
+  rintro ⟨name,t,s⟩ mem
+  exact child.ty (pair.1.each (by intro p; cases p; exact growsVisit) _ mem)
+
+private theorem selectedImpl {imp : ImplItem} {f : FnItem}
+    (room : Room k.key.span (itemSites (.impl imp)) 1)
+    (mem : f ∈ imp.items) (one : Cost k.key.span (bodySites f) 1) : Signatures k imp := by
+  have fn : Cost k.key.span (functionSites f) 1 := Cost.seq costSignature one
+  have all := consumes (walk := functionSites) (fun _ => growsFunction) mem fn
+  rw [itemSites] at room
+  have types := (room.split (growsList fun _ => growsVisit)
+    (Cost.seq (growsList fun _ => growsVisit) all)).2
+  have pair := types.split (growsList fun _ => growsVisit) all
+  have args : child k (imp.tyArgs.forM typeSites) :=
+    fun _ => pair.1.none (growsList fun _ => growsVisit)
+  refine ⟨fun _ h => child.ty (args.each (fun _ => growsVisit) _ h),?_⟩
+  intro g gm
+  rcases others (fun _ => growsFunction) pair.2 mem fn gm with rfl | free
+  · apply signatureInputs
+    intro _
+    have bound := pair.2.each (fun _ => growsFunction) _ gm
+    exact (bound.split costSignature one).1.none costSignature
+  · have safe : Good k g := Paid.fn (fun _ => allow free)
+    exact ⟨safe.1,safe.2.1⟩
+
+theorem entryInputs {unit : Nat} {f : FnItem} {imp : ImplItem}
+    (inj : BodyLimits.SpanInjective st) (lt : unit < st.units.size)
+    (source : Item.impl imp ∈ st.units[unit]!.file.items)
+    (method : f ∈ imp.items) (cost : Cost k.key.span (bodySites f) 1)
+    (home : k.key.unit = unit) (j : Nat) (item : Item)
+    (mem : item ∈ st.units[j]!.file.items) : EntryInputs (k.home j) item := by
+  by_cases same : j = unit
+  · subst j
+    have room := fileRoom inj lt k.key.span
+    rcases others (fun _ => growsItem) room source (consumesItem method cost) mem with rfl | free
+    · exact selectedImpl (room.each (fun _ => growsItem) _ source) method cost
+    · exact fromGood (Paid.item (fun _ => allow free))
+  · apply fromGood
+    apply Paid.item
+    intro live
+    exact False.elim (same (live.1.trans home))
+
+end Registry
+
 private theorem sameItem {xs : List Item} {x y : Item} {sp : Span}
     (room : Room sp (xs.forM itemSites) 1) (left : x ∈ xs) (right : y ∈ xs)
     (a : Cost sp (itemSites x) 1) (b : Cost sp (itemSites y) 1) : x = y := by

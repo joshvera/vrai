@@ -861,4 +861,25 @@ theorem FormulaOverlap.beforeModel {key sp} {k : Focus} {g m} {w : History g m s
     (unit : k.key.unit = u) (span : k.key.span = sp) : Good k p.defined.callables :=
   h.calls inj (firstDrain p (registered p)).1 unit span
 
+/-- Registration and instantiation can use the original signature of
+each method, even when the return type spells a formula class. -/
+theorem FormulaOverlap.inputs {key sp} {k : Focus}
+    (h : FormulaOverlap st key u sp) (inj : BodyLimits.SpanInjective st)
+    (unit : k.key.unit = u) (span : k.key.span = sp) :
+    ∀ j x, x ∈ st.units[j]!.file.items → EntryInputs (k.home j) x := by
+  obtain ⟨_,_,_,_,q,_,_,_,_,_,cost,⟨imp,⟨⟨lt,src⟩,_⟩,method⟩,_⟩ := h.source
+  rw [← span] at cost
+  exact entryInputs inj lt src method cost unit
+
+theorem FormulaOverlap.registries {key sp} {k : Focus} (h : FormulaOverlap st key u sp)
+    (inj : BodyLimits.SpanInjective st) (idx : Indexed st s)
+    (unit : k.key.unit = u) (span : k.key.span = sp) :
+    (∀ name xs, s.genericImpls.get? name = some xs →
+      ∀ j i, (j,i) ∈ xs → Signatures (k.home j) i) ∧
+    (∀ j i, (j,i) ∈ s.builtinImpls → Signatures (k.home j) i) := by
+  have good (j i) (src : Stamped st j i) : Signatures (k.home j) i :=
+    h.inputs inj unit span j (.impl i) src.1.2
+  exact ⟨fun name xs hit j i mem => good j i (idx.1 name xs hit j i mem),
+    fun j i mem => good j i (idx.2.1 j i mem)⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Registry

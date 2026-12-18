@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 88
+# F0019 expression induction, #440 checkpoint 89
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 89, separating the impl signatures
+
+`Registry.entryInputs` derives the usual file support for non-impl
+items. For an impl it derives support for the type arguments, method
+parameters and returns. These are the inputs used to instantiate the
+impl. The proof splits the single occurrence first at the containing
+item, then at the containing method, then between signature and body.
+It charges the skipped span to the body even when the return type is
+spelled `Temporal` or `Fairness`.
+
+`FormulaOverlap.registries` supplies these facts at both registry
+lookups. The body of a registered formula is covered by the preceding
+checkpoint. Combining these facts into ordinary slot preservation
+remains open. There are 21 named obligations.
 
 ### Checkpoint 88, tracing a registered formula to its direct header
 
