@@ -828,6 +828,59 @@ theorem siblingNat {d b x w z o p} (run : ValueRun d b x w z)
   · exact same
   exact narrowed.2
 
+open _root_.Surface in
+/-- An empty sequence gets its element type from the right operand.
+Both slots survive the index check and the enclosing range bound. -/
+theorem endpointConcat {c key d b z v rhs idx left s sp}
+    (run : EndpointRun c key
+      (.mk (.index (.mk (.binary .concat (.mk (.seq []) left) rhs) s) idx) sp) d b z v) :
+    CheckedValue c (.mk (.seq []) left) ∧ CheckedValue c rhs := by
+  obtain ⟨xs,ys⟩ := run.value.indexPair.1.direct (by rfl)
+  exact ⟨xs.checked,ys.checked⟩
+
+open _root_.Surface in
+/-- The middle operand is recorded even when the first subtraction
+is only an accumulator and has no expression slot of its own. -/
+theorem endpointMiddle {c key d b z v x y r t s}
+    (run : EndpointRun c key
+      (.mk (.binary .sub (.mk (.binary .sub x y) t) r) s) d b z v) :
+    CheckedValue c y := by
+  obtain ⟨_,_,_,_,_,body,good,reg⟩ := run.value.body
+  obtain ⟨_,chain⟩ := Operand.Chain.checked .sub body
+  exact (reg.typedChain good .sub (.prior trivial .last) chain).checked
+
+open _root_.Surface in
+/-- A membership test inside a bound can skip the range root on the
+scan path. Its lower and upper operands must both have recordings. -/
+theorem endpointMemberRange {c x lo hi closed t s}
+    (seen : EndpointValue c (.mk (.binary .in_ x (.mk (.range lo hi closed) t)) s)) :
+    CheckedValue c x ∧ CheckedValue c lo ∧ CheckedValue c hi := by
+  obtain ⟨elem,domain⟩ := seen.membership
+  obtain ⟨lower,upper⟩ := domain.rangePair
+  exact ⟨elem.checked,lower.checked,upper.checked⟩
+
+open _root_.Surface in
+#eval show IO Unit from do
+  -- ([] ++ [1])[0] + (9 - 2 - 1) exercises right-first concatenation,
+  -- an intrinsic right operand and a flattened subtraction in one bound.
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨10,12⟩
+  let one := _root_.Surface.Expr.mk (.seq [.mk (.int 1) ⟨17,18⟩]) ⟨16,19⟩
+  let xs := _root_.Surface.Expr.mk (.binary .concat empty one) ⟨10,19⟩
+  let lhs := _root_.Surface.Expr.mk (.index xs (.mk (.int 0) ⟨21,22⟩)) ⟨9,23⟩
+  let first := _root_.Surface.Expr.mk
+    (.binary .sub (.mk (.int 9) ⟨27,28⟩) (.mk (.int 2) ⟨31,32⟩)) ⟨27,32⟩
+  let rhs := _root_.Surface.Expr.mk (.binary .sub first (.mk (.int 1) ⟨35,36⟩)) ⟨27,36⟩
+  let bound := _root_.Surface.Expr.mk (.binary .add lhs rhs) ⟨9,37⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let (_,z) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+    for (sp,ty) in [(empty.sp,Check.Ty.seq .int),(one.sp,.seq .int),(lhs.sp,.int),
+        (⟨31,32⟩,.int),(rhs.sp,.int),(bound.sp,.int)] do
+      unless BodyHistory.Index.cells z owner (0,sp.lo,sp.hi) == (some ty,false) do
+        throw <| IO.userError s!"missing or conflicting operand at {sp.lo}..{sp.hi}"
+  IO.println "Checked right-first inference and flattened operands in both endpoint tables"
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -1005,6 +1058,12 @@ theorem siblingNat {d b x w z o p} (run : ValueRun d b x w z)
     ``Operand.Order.trail, ``EndpointRegion.element, ``EndpointRegion.inferred,
     ``EndpointValue.element, ``EndpointValue.collection, ``endpointNestedIndex,
     ``endpointMapRows, ``endpointSeqHead, ``siblingNat,
+    ``EndpointRegion.afterContext, ``EndpointRegion.pairState, ``EndpointRegion.intrinsicRight,
+    ``EndpointRegion.inferredPair, ``EndpointRegion.beforeBinary, ``EndpointRegion.defaultPair,
+    ``EndpointValue.direct, ``EndpointRegion.lastOperand, ``EndpointRegion.spine,
+    ``EndpointRegion.peel, ``EndpointRegion.typedChain, ``EndpointValue.binary,
+    ``EndpointRegion.member, ``EndpointValue.membership, ``EndpointValue.operator,
+    ``endpointConcat, ``endpointMiddle, ``endpointMemberRange,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
