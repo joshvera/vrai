@@ -2666,6 +2666,33 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   exact queuePlan (mark := some (c.unit,s.lo,s.hi)) selected here rfl fits valid expected
     (here.tables selected) recorded rfl .start (by rw [BodyLimits.pattern]; rfl)
 
+-- A destination on the enclosing match reduces the scan budget.
+-- Neither the Boolean scrutinee nor the wildcard needs a constructor table.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x p y q pos s w raw mid result after fuel Γ τ depth n dst} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+3+1) b
+      (.mk (.match_ (.mk (.bool x) p) [.mk (.mk .wild pos) (.mk (.bool y) q) pos]) s)
+      w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel) (hit : c.wantAtRec c.unit s = some dst)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1)
+      (.value (.mk (.match_ (.mk (.bool x) p) [.mk (.mk .wild pos) (.mk (.bool y) q) pos]) s)))
+    (px : c.wantAtRec c.unit p = none) (py : c.wantAtRec c.unit q = none) :
+    BodyExpr.Ready (n+1) Φ Γ c
+      (.mk (.match_ (.mk (.bool x) p) [.mk (.mk .wild pos) (.mk (.bool y) q) pos]) s) τ := by
+  apply here.converted selected trivial hit
+  refine scannedValueMatch selected here (.marked hit) rfl fits scan ?_
+    (booleanArms ?_).1 (booleanArms ?_).2
+  · intro _ i a z v u σ eq sub test
+    exact (scannedBool sub test px).1
+  all_goals
+    intro i pat body sp source
+    have mem := List.mem_of_getElem? source
+    rw [List.mem_singleton] at mem
+    cases mem
+    exact ⟨_,_,rfl,py⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3050,7 +3077,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases i with
     | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
     | succ i =>
-      refine scannedValueMatch selected visit room test free ?_
+      refine scannedValueMatch (c := c) selected visit (.plain free) rfl room test ?_
         (booleanArms arms).1 (booleanArms arms).2
       intro _ j x u r b' ty _ sub passed
       cases j with
@@ -3888,7 +3915,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   unfold boolWildcard at here ⊢
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
   refine ⟨j+1,m+2,cost,scan,?_⟩
-  refine scannedValueMatch selected here (by omega) scan plain ?_
+  refine scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
     (booleanArms ?_).1 (booleanArms ?_).2
   · intro _ i p z v u σ depth sub test
     exact (scannedBool sub test px).1
@@ -3958,7 +3985,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.path p) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
+  refine ⟨_,cost,scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
     (booleanArms arms).1 (booleanArms arms).2⟩
   intro _ i a z v u σ eq sub test
   exact (scannedLocal selected sub seen test base).1
@@ -3978,7 +4005,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.genericPath p args member) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
+  refine ⟨_,cost,scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
     (booleanArms arms).1 (booleanArms arms).2⟩
   intro _ i a z v u σ eq sub test
   cases i with
@@ -4028,7 +4055,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
       (.mk (.match_ (.mk (.field (.mk .selfValue p) f) q) xs) s) = .ok ⟨τ,t⟩ := by
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
-  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
+  refine ⟨_,cost,scannedValueMatch (c := c) selected here (.plain plain) rfl (by omega) scan ?_
     (booleanArms arms).1 (booleanArms arms).2⟩
   intro _ i a z v u σ eq sub test
   cases i with

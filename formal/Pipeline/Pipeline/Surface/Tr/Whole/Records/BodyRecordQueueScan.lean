@@ -330,29 +330,32 @@ def OrderedValueChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : N
 reorders any arms. The selected visit supplies the recorded type.
 The child receives a checked visit and translates at the scan budget.
 The scanner and translator may have paid for a destination at a let. -/
-theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
+theorem scannedValueMatch {caller : Cx} {mark fee} {want : Option Check.Ty} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
-    (fits : n ≤ pathFuel)
-    (scan : BodyLimits.Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)))
-    (plain : c.wantAtRec c.unit s = none)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
+    (entry : ValueEntry caller s mark fee) (context : c = {caller with met := mark})
+    (fits : n+fee ≤ pathFuel)
+    (scan : BodyLimits.Scanned depth (scanCx caller) (n+fee) (.value (.mk (.match_ e xs) s)))
     (child : n-1 < n → ∀ {i p m v u σ}, d = i+2 →
-      Visit rs i b e none p m v u (pathFuel-1) Γ c σ →
+      Visit rs i b e none p m v u (pathFuel-(1+fee)) Γ c σ →
       BodyLimits.Scanned (depth-1) (scanCx c) (n-1) (.value e) →
       ∃ x : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,x⟩)
     (payload : ValuePayloadChildren Φ Γ c st b d e xs want τ depth n)
     (ordered : OrderedValueChildren Φ Γ c st b d e xs want τ depth n) :
     ∃ y, tr n Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,y⟩ := by
-  obtain ⟨j,k,rfl,rfl,test⟩ := (ValueEntry.plain plain).matchStart scan
+  obtain ⟨j,k,rfl,rfl,test⟩ := entry.matchStart scan
   obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
   obtain ⟨valid,expected⟩ := here.path.index selected
   have post := here.tables selected
-  have target : c.tyAt s = .ok τ := here.target selected trivial
-  obtain ⟨read,i,p,m,σ,depth,sub⟩ := here.scrutinee selected (.plain plain) (by omega) expr test
+  have target : c.tyAt s = .ok τ := by rw [context]; exact here.target selected trivial
+  obtain ⟨original,i,p,m,σ,depth,sub⟩ := here.scrutinee selected entry (by omega) expr test
+  have read : c.checkTy e.sp = .ok v.ty := by rw [context]; exact original
   have layout : Front.lay c.st Front.layDepth v.ty = some σ := by
+    rw [context]
+    change Front.lay caller.st Front.layDepth v.ty = some σ
     rw [here.finalState]
     exact sub.layout
-  obtain ⟨x,term⟩ := child (by omega) depth sub test
+  obtain ⟨x,term⟩ := child (by omega) depth (by rw [context]; exact sub) (by rw [context]; exact test)
   have recorded : ∀ {w y}, (Check.exprAt d e none).run b = .ok (w,y) → w.ty = v.ty := by
     intro w y other
     rw [expr] at other
@@ -361,16 +364,17 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
   have queue : ∀ a : ScanCx, a.toCx = scanCx c →
       (ArmPlan.ordered a e.sp v.ty (k+1) xs).run j a false v.ty = .ok () →
       OrderedInput Φ st d b e xs want v.ty τ σ c (k+1) Γ :=
-    fun _ same plan => scannedValueQueue selected here (mark := c.met) rfl fits valid expected post recorded layout same
+    fun _ same plan => scannedValueQueue selected here context (by omega) valid expected post recorded layout same
       plan (ordered expr layout same)
   cases names : c.ctorInfo v.ty with
   | error _ =>
     have miss := notVariant names
-    obtain ⟨a,same,_,plan⟩ := (ValueEntry.plain plain).matchScan (k := k) scan read
+    obtain ⟨a,source,_,plan⟩ := entry.matchScan (k := k) scan original
+    have same : a.toCx = scanCx c := by rw [context]; exact source
     rw [orderedPlan same (.inl miss)] at plan
-    exact sequentialValue here recorded (.plain plain) rfl target read term miss (queue a same plan)
+    exact sequentialValue here recorded entry context target read term miss (queue a same plan)
   | ok cs =>
-    exact scannedValueDispatch (fee := 0) here scan recorded (.plain plain) rfl target read layout names
+    exact scannedValueDispatch (fee := fee) here scan recorded entry context target read layout names
       (fun _ _ _ => ⟨x,term⟩) (fun _ same _ types => payload (by omega) expr same names types) queue
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

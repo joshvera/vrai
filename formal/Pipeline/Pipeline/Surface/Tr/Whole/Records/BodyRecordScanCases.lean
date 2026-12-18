@@ -891,7 +891,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   case match_ =>
     obtain ⟨payload,ordered⟩ := laws.arms visit room test plain
     apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-    refine scannedValueMatch selected visit room test plain ?_
+    refine scannedValueMatch selected visit (.plain plain) rfl room test ?_
       (closePayloadArms payload) (closeOrderedArms ordered)
     intro _ i r m v last τ eq sub child
     exact (go (by omega) sub (by omega) child).1

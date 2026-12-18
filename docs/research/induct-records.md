@@ -3005,6 +3005,14 @@ and `scannedValueQueue` use the caller with its translation marker.
 Only the unit and final tables enter the lookup proof. The control
 checks a Boolean head at the marked context.
 
+## Checkpoint 293
+
+`scannedValueMatch` accepts either recorded entry. It debits conversion
+before locating the scrutinee and hands both dispatch strategies the
+same marked caller. A Boolean wildcard control closes the scrutinee,
+ordered test and body under a recorded destination without a constructor
+lookup hypothesis.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
