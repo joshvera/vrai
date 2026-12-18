@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 415
+# F0019 expression induction, #440 checkpoint 416
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 416, replay both range endpoints
+
+`ComponentReplay.range` recovers the two integer checks and their
+separate recording intervals. The scan pays for both endpoints at
+the remaining value budget, including when the caller already marked
+a conversion. `constantRangeList` covers both forms of range with
+a negative lower bound and a computed upper bound. The gate checks
+1,282 expression reports with 13 obligations remaining.
 
 ### Checkpoint 415, replay explicit map literals in constant trees
 

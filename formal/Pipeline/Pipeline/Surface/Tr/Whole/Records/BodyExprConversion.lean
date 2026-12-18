@@ -1465,6 +1465,58 @@ theorem ComponentReplay.map {q : BodyLimits.ScanCx} {ps}
         simp only [off,Bool.false_eq_true,↓reduceIte,hit,Bind.bind,Except.bind,translated]
         exact ⟨_,rfl⟩
 
+/-- Both endpoints have an integer hint. The parent conversion may
+consume one step, so replay at the budget left by the scanner before
+lifting each endpoint to the actual translation fuel. -/
+theorem ComponentReplay.range {q : BodyLimits.ScanCx} {lo hi closed}
+    (lhs : ComponentReplay q Φ Γ lo) (rhs : ComponentReplay q Φ Γ hi) :
+    ComponentReplay q Φ Γ (.mk (.range lo hi closed) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan
+  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨ty,_,_,_,left,right⟩ := intervalRun body
+      have intrinsic := trace.intrinsicLayout.trans layout
+      rw [ty] at intrinsic
+      obtain rfl := Option.some.inj (show some (Ty.set .int) = some τ from intrinsic)
+      have hint (a : St) : Index.Good (Index.extent a) (some Check.Ty.int) :=
+        Index.Good.some (Index.Nominal.scalar (by trivial))
+      obtain ⟨lr,rr⟩ := (reg.body trace).split .range
+        (BodyLayout.Operand.interval left (hint _)) (BodyLayout.Operand.interval right (hint _))
+      obtain ⟨lp,rp⟩ := pairs.split .range
+      obtain ⟨_,_,_,_,lt⟩ := traceExpr left
+      obtain ⟨_,_,_,_,rt⟩ := traceExpr right
+      have ls : BodyLimits.Failure.expected j q (valueBudget q n s) lo = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes .range .left scan
+      have rs : BodyLimits.Failure.expected j q (valueBudget q n s) hi = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes .range .right scan
+      apply readyOfValue (by simp [_root_.Surface.Expr.k])
+      apply ConstantSource.value (pairs.source reg run) (reg.resultLayout run layout) scan
+      intro k next enough skip
+      obtain ⟨_,l⟩ := lhs.expected (mark := next) (depth := depth) left (hint _) lr lp lt.intLayout ls
+      obtain ⟨_,r⟩ := rhs.expected (mark := next) (depth := depth) right (hint _) rr rp rt.intLayout rs
+      let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
+      change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨.set .int,t⟩
+      rcases skip with plain | same
+      · exact ⟨_,interval closed plain (Fuel.atType enough l) (Fuel.atType enough r)⟩
+      have off : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by
+        change next = some (cx.unit,s.lo,s.hi) at same
+        rw [show cx.met = _ from same]
+        simp
+      have a := Fuel.atType enough l
+      have b := Fuel.atType enough r
+      change trAt k Φ Γ cx .int lo = _ at a
+      change trAt k Φ Γ cx .int hi = _ at b
+      rw [tr.eq_def]
+      simp only [_root_.Surface.Expr.sp]
+      cases cx.wantAtRec cx.unit s <;>
+        simp only [off,Bool.false_eq_true,↓reduceIte,a,b] <;> exact ⟨_,rfl⟩
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
@@ -1831,11 +1883,14 @@ inductive ConstantTree : SExpr → Prop where
   | tuple {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.tuple xs) s)
   | seq {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.seq xs) s)
   | set {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.set xs) s)
+  | range {lo hi closed s} : ConstantTree lo → ConstantTree hi →
+      ConstantTree (.mk (.range lo hi closed) s)
   | map {ps s} : (∀ e ∈ entries ps, ConstantTree e) → ConstantTree (.mk (.map ps) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ x := by
   induction tree generalizing Γ with
+  | range _ _ left right => exact ComponentReplay.range left right
   | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
   | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
   | @seq xs _ _ ih =>
@@ -2370,7 +2425,7 @@ theorem emptyProduct {declared key item j mark} {q : BodyLimits.ScanCx}
         (BodyRecords.emptyTuple (k := k) (Φ := Φ) (Γ := Γ)
           (cx := {q.toCx with met := mark, locals := [], self := none}) body plain).2.2
 
-/-- Paths, scanner leaves and trees of tuples, sequences, sets, maps and
+/-- Paths, scanner leaves and trees of tuples, sequences, sets, maps, ranges and
 covered operators are discharged before reaching this continuation. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) : Prop :=

@@ -25,6 +25,27 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- Both range forms are collection elements. The exclusive upper
+-- endpoint is an arithmetic expression and the other range starts below zero.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantRangeList {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g h i j : Span} :
+    let upper := Expr.mk (.binary .add (.mk (.int 2) a) (.mk (.int 3) b)) c
+    let first := Expr.mk (.range (.mk (.int 1) d) upper false) e
+    let lower := Expr.mk (.unary .neg (.mk (.int 1) f)) g
+    let second := Expr.mk (.range lower (.mk (.int 4) h) true) i
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.seq [first,second]) j) := by
+  intro upper first lower second
+  apply ConstantTree.replay
+  apply ConstantTree.seq
+  intro x mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · exact .range (.number (.digits .pos))
+      (.number (.binary .add (.digits .pos) (.digits .pos)))
+  · exact .range (.number (.digits .neg)) (.number (.digits .pos))
+
 -- A repeated key forces the second value under the guard. Replay
 -- supplies translation even though evaluating this map must fail.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1018,8 +1039,10 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.mapEntries,
     ``constantGuardedMap,
     ``ComponentReplay.map,
+    ``ComponentReplay.range,
     ``ComponentReplay.tuple,
     ``componentDigits,
+    ``constantRangeList,
     ``ConstantTree.replay,
     ``constantNestedTuple,
     ``ConstantPath.replay,
