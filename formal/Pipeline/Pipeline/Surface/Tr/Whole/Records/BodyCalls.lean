@@ -1,0 +1,180 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyInvoke
+
+/-! F0019, #440. Field, call and method dispatch. Resolve at the name
+span and distinguish implicit fields and intrinsics from callable uses. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open BodyLimits (ScanCx Problem typed resolved)
+open BodyLimits.Failure (visit charge valueSite inlineCall inherited resolutionClash)
+
+namespace Requirements
+variable {M : Type → Type} [Monad M] {c : ScanCx} {d n : Nat} {s : Span}
+  {key : String} {recv : Option Expr} {args : List Arg}
+
+
+private def resolve (op : Ops c M) (s : Span) : M (Option Check.Res) := do
+  if resolutionClash c s then op.limit s .siteConflict "conflicting name resolutions"
+  return resolved c s
+
+private def lookup (op : Ops c M) (s : Span) (implicit : Bool) : M (Option Check.Res) := do
+  let r ← resolve op s
+  if r.isSome then
+    if implicit then op.limit s .siteConflict "intrinsic or field inherited a resolution"
+  return r
+
+private def fieldAt (c : ScanCx) (x : Expr) (f : Ident) : Bool :=
+  match typed c x.sp with
+  | some (.def_ i) => match c.st.types[i]? with
+    | some { kind := .struct fs, .. } => fs.any (·.name == f.text)
+    | _ => false
+  | _ => false
+
+def field (op : Ops c M) (n : Nat) (x : Expr) (f : Ident) : M Unit := do
+  if let some (.fn key) := ← lookup op f.span (fieldAt c x f) then
+    op.ask (.job c n (.value x)) rfl
+    invoke op n f.span key (some x) []
+  else op.ask (.expected c n x) rfl
+
+private def named (op : Ops c M) (n : Nat) (s : Span) (callee : Expr)
+    (args : List Arg) (p : _root_.Surface.Path) : M Unit := do
+  match ← lookup op p.span (inherited c (.mk (.call callee args) s)) with
+  | some (.fn k) => invoke op (n-1) p.span k none args
+  | some (.ctor t i) =>
+    let some k := (BodyLimits.ctors c t)[i]? | op.absent s "constructor"
+    for (.mk _ a,f) in args.zip k.fields do op.ask (.argument c (n-2) f.ty a) rfl
+  | _ =>
+    match Check.pathText p, args with
+    | "Option::Some", _ => op.limit p.span .inferredQualifiedSome "Option::Some"
+    | "Some", [.mk _ a] => op.ask (.expected c (n-1) a) rfl
+    | "enabled", [.mk _ a] => op.ask (.job c (n-1) (.action a)) rfl
+    | "steps_to", [.mk _ a,.mk _ target] =>
+      op.ask (.job c n (.action a)) rfl
+      op.ask (.job c (n-1) (.value target)) rfl
+    | "maps", [.mk _ a,.mk _ r] =>
+      op.ask (.job c (n-1) (.value a)) rfl
+      op.ask (.job c (n-1) (.value r)) rfl
+    | _, _ => op.limit p.span .unclassifiedIntrinsic (Check.pathText p)
+
+def call (op : Ops c M) (n : Nat) (s : Span) (callee : Expr) (args : List Arg) : M Unit := do
+  let p ← match callee.k with
+    | .path p | .genericPath p _ (some _) => pure p
+    | _ => op.absent s "callee path"
+  named op n s callee args p
+
+private def receiver (op : Ops c M) (n : Nat) (recv : Expr) (m : Ident)
+    (args : List Arg) (builtin : Bool) (r : Option Check.Res) : M Unit := do
+  op.ask (.job c (n-1) (.value recv)) rfl
+  if let some (.fn key) := r then
+    invoke op (n-1) m.span key (some recv) args
+  else
+    unless builtin do op.limit m.span .unclassifiedIntrinsic m.text
+    for .mk _ x in args do op.ask (.expected c (n-1) x) rfl
+
+def method (op : Ops c M) (n : Nat) (s : Span) (recv : Expr) (m : Ident)
+    (args : List Arg) : M Unit := do
+  let builtin := inherited c (.mk (.method recv m args) s)
+  let r ← lookup op m.span builtin
+  if let .range lo hi _ := recv.k then
+    if m.text == "len" then
+      op.ask (.expected c (n-1) lo) rfl
+      op.ask (.expected c (n-1) hi) rfl
+      return
+  receiver op n recv m args builtin r
+
+def calls (op : Ops c M) (n : Nat) (s : Span) : ExprKind → M Unit
+  | .field x f => field op n x f
+  | .call f args => call op n s f args
+  | .method recv m args => method op n s recv m args
+  | _ => pure ()
+
+variable {x : Expr} {f : Ident} {p : _root_.Surface.Path}
+
+private theorem lookupAccounts {b : Bool} :
+    Accounts d c (lookup (source c) s b) (lookup (actual d c) s b) := by
+  unfold lookup resolve
+  apply Accounts.bind (branch stopped (Accounts.pure _))
+  intro _
+  exact branch (branch stopped (Accounts.pure _)) (Accounts.pure _)
+
+private theorem fieldAccounts :
+    Accounts d c (field (source c) n x f) (field (actual d c) n x f) := by
+  unfold field
+  apply Accounts.bind lookupAccounts
+  intro _
+  split
+  · exact Accounts.bind Accounts.ask (fun _ => invokeAccounts)
+  exact Accounts.ask
+
+private theorem namedAccounts :
+    Accounts d c (named (source c) n s x args p) (named (actual d c) n s x args p) := by
+  unfold named
+  apply Accounts.bind lookupAccounts
+  intro _
+  split
+  · exact invokeAccounts
+  · split
+    · apply Accounts.bind
+      case right => exact fun _ => Accounts.pure _
+      apply Accounts.loop
+      rintro ⟨⟨_,_⟩,_⟩ _
+      exact Accounts.bind Accounts.ask (fun _ => Accounts.pure _)
+    exact Accounts.absent
+  split <;> first | exact Accounts.limit | exact Accounts.ask |
+    exact Accounts.bind Accounts.ask (fun _ => Accounts.ask)
+
+private theorem callAccounts :
+    Accounts d c (call (source c) n s x args) (call (actual d c) n s x args) := by
+  unfold call
+  split
+  case h_3 => exact noRecord
+  all_goals exact Accounts.bind (Accounts.pure _) (fun _ => namedAccounts)
+
+private theorem receiverAccounts {b : Bool} {r : Option Check.Res} :
+    Accounts d c (receiver (source c) n x f args b r) (receiver (actual d c) n x f args b r) := by
+  unfold receiver
+  apply Accounts.bind Accounts.ask
+  intro _
+  split
+  · exact invokeAccounts
+  apply branch
+  case' no => exact stopped
+  apply Accounts.bind
+  case right => exact fun _ => Accounts.pure _
+  apply Accounts.loop
+  rintro ⟨_,_⟩ _
+  exact Accounts.bind Accounts.ask (fun _ => Accounts.pure _)
+
+private theorem methodAccounts :
+    Accounts d c (method (source c) n s x f args) (method (actual d c) n s x f args) := by
+  unfold method
+  apply Accounts.bind lookupAccounts
+  intro _
+  split
+  case' h_1 =>
+    apply branch
+    · exact Accounts.bind Accounts.ask (fun _ => Accounts.bind Accounts.ask (fun _ => Accounts.pure _))
+  all_goals exact receiverAccounts
+
+theorem callsAccounts {k : ExprKind} :
+    Accounts d c (calls (source c) n s k) (calls (actual d c) n s k) := by
+  cases k <;> first | exact Accounts.pure _ | exact fieldAccounts | exact callAccounts | exact methodAccounts
+
+inductive CallForm : ExprKind → Prop where
+  | field : CallForm (.field a name)
+  | call : CallForm (.call a xs)
+  | method : CallForm (.method a name xs)
+
+theorem callsRun {k : ExprKind} (form : CallForm k) :
+    visit (d+1) c n (.value (.mk k s)) = (do
+      BodyLimits.site c s
+      BodyLimits.budget c s (n-charge c s) "expression"
+      calls (actual d c) (valueBudget c n s) s k) := by
+  cases form with
+  | call =>
+    rename_i a _
+    cases a with | mk k _ => cases k <;> rfl
+  | _ => rfl
+
+end Requirements
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
