@@ -295,10 +295,8 @@ theorem directImpl {unit : Nat} {sp : Span} {f : FnItem} {imp : ImplItem}
   subst x
   exact allowed
 
-theorem queuedSource {v : Visit} (p : Phases w) (mem : v ∈ w.visits)
-    (gen : Slots.generated v.job = true) (row : Line st v) (hit : blockAt v = some q) :
-    Pass.HasMethod st.units (home v.job) q.item := by
-  rw [(row.block _ hit).2.1]
+theorem generatedMember {v : Visit} (p : Phases w) (mem : v ∈ w.visits)
+    (gen : Slots.generated v.job = true) : v ∈ p.early ++ p.late := by
   rw [p.visits,List.append_assoc] at mem
   rcases List.mem_append.mp mem with direct | queued
   · have pos := List.mem_map_of_mem (f := Visit.job) direct
@@ -306,7 +304,13 @@ theorem queuedSource {v : Visit} (p : Phases w) (mem : v ∈ w.visits)
     obtain ⟨_,_,job⟩ := List.mem_map.mp pos
     rw [← job] at gen
     contradiction
-  · exact ((queueOrder p).methods _ queued).2
+  · exact queued
+
+theorem queuedSource {v : Visit} (p : Phases w) (mem : v ∈ w.visits)
+    (gen : Slots.generated v.job = true) (row : Line st v) (hit : blockAt v = some q) :
+    Pass.HasMethod st.units (home v.job) q.item := by
+  rw [(row.block _ hit).2.1]
+  exact ((queueOrder p).methods _ (generatedMember p mem gen)).2
 
 /-- A possible collision with a direct header must survive the actual
 checker classification at the declaring unit, for every candidate impl. -/

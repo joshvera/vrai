@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 82
+# F0019 expression induction, #440 checkpoint 83
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,23 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 83, retaining the declaring impl through method dispatch
+
+`Registry.Indexed` records which source impl supplied each pending
+method and that `monoImpl` accepts it at its declaring unit in the final
+state. Given this index and preservation by the recursive calls,
+`Registry.ensure` and `Registry.builtin` follow the actual registry
+lookups. `Registry.stamp` ties each appended job to a method of that
+impl. `Registry.Log.drain` saves the source before popping the job.
+
+`Registry.formulaOnly` rules out the regular direct header branch of
+`QueuedOverlap` **given** that log for the two drains. The remaining
+work is to derive the log from registration and the intervening checker
+runs, then exclude an ordinary write from a formula check. The latter
+needs to distinguish registered formulas from omitted impl methods
+whose return syntax looks like a formula. `flatArithmeticRecording`
+remains one of 21 named obligations.
 
 ### Checkpoint 82, matching a queued method to a direct header
 
