@@ -264,7 +264,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shared endpoint names in nested callable and constant annotations' "$log"
     grep -Fxq 'Checked nested alias and variant bounds and detected an injected dangling constructor' "$log"
     grep -Fxq 'Checked inherited constructor rows through specialized argument allocation and ordinary fallback' "$log"
-    grep -Fxq 'Verified 998 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 999 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

@@ -182,7 +182,7 @@ theorem StatementSlot.Replayed.descend {w : History g m st} {idx q}
       | operand form step => exact next (operandStep twice form step rest gap)
       | member step => exact next (twice.memberPath (.down (.member step) rest) gap)
       | path _ step =>
-        obtain ⟨_,_,_,same,owner,hit,tail⟩ := step.constantChild selected caller rfl key rest gap
+        obtain ⟨_,_,_,same,owner,hit,tail⟩ := step.constantChild selected w rfl key rest gap
         exact hit.afterCalls hc selected caller same owner (Nat.le_of_succ_le le) tail gap bad
       | record step =>
         obtain ⟨_,_,_,hit,tail⟩ := step.input rest gap
