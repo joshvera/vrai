@@ -54,6 +54,36 @@ theorem requestCases (v : Valid frame g m p) (input : InputFor p rs)
   exact .inr ⟨problem,bad,visitFailure v.checked input.initSig selected bad
     (guardReads init next v.checked selected)⟩
 
+/-- A selected request can only fail with a named limit or a missing
+record. Neither missing roots nor predicate signatures can arise here.
+A limit is tied to the exact tag, unit, key and span of this failure. -/
+theorem requestFailure {problem} (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) (bad : BodyLimits.scan p.st = .error problem) :
+    (Named rs problem ↔ ∃ tag, problem.kind = .limit tag) ∧
+    (OpenVisit rs problem ↔ problem.kind = .missingRecord) ∧
+    (Named rs problem ↔ ¬ OpenVisit rs problem) := by
+  have split : Named rs problem ∨ OpenVisit rs problem := by
+    rcases requestCases v input selected with ⟨_,covered⟩ | ⟨_,fail,why⟩
+    · obtain ⟨_,request,_⟩ := covered.layout
+      exact nomatch bad.symm.trans request.scan
+    cases Except.error.inj (fail.symm.trans bad)
+    exact why
+  have named : Named rs problem → ∃ tag, problem.kind = .limit tag := by
+    rintro ⟨_,_,tag,_,kind,_⟩
+    exact ⟨tag,kind⟩
+  have disjoint : Named rs problem → ¬ OpenVisit rs problem := by
+    intro limit more
+    obtain ⟨_,kind⟩ := named limit
+    exact nomatch kind.symm.trans more.missingRecord
+  refine ⟨⟨named,?_⟩,⟨OpenVisit.missingRecord,?_⟩,⟨disjoint,split.resolve_right⟩⟩
+  · rintro ⟨_,kind⟩
+    exact split.resolve_right (fun more => nomatch kind.symm.trans more.missingRecord)
+  intro miss
+  apply split.resolve_left
+  intro limit
+  obtain ⟨_,kind⟩ := named limit
+  exact nomatch kind.symm.trans miss
+
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)
     (remaining : Remaining (stateScope p.st rs.initial.unit) 400 rs.state) :
