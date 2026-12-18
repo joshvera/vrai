@@ -44,6 +44,24 @@ def Replayed (c : ScanCx) (x : Expr) : Prop :=
   ∃ b u a z d i w w', ValueRun d b x w u ∧ ValueRun i a x w' z ∧
     Index.Good (Index.extent b) w ∧ Index.Good (Index.extent a) w' ∧ ReplayRegion c b u a z x
 
+/-- Resolution does not read the type slot. In ordinary mode the
+second visit supplies non-overlap. In specialized mode use the owner
+of the replay even if its result type clashed. -/
+theorem Replayed.resolution {x} (twice : Replayed c x) : ResolutionRoot c x := by
+  obtain ⟨b,u,a,z,_,_,_,_,one,two,_,_,reg⟩ := twice
+  obtain ⟨post,eq⟩ := two.progressOwner
+  obtain ⟨within,flags⟩ := Prod.mk.inj eq
+  refine ⟨_,_,_,_,two,reg.home,reg.tables,?_,fun h => within.trans (reg.owner (flags.symm.trans h)),?_⟩
+  · -- An inactive first pass would make the protection obligation
+    -- vacuous, while preservation still requires an active recording.
+    by_cases active : b.record = true
+    · exact post.record.trans (reg.sameFlag.symm.trans active)
+    exact (reg.keep (y := x) (t := z) ⟨.refl _,fun n => Slots.costRoot n x,
+      fun _ on => False.elim (active on)⟩).active
+  intro ordinary
+  have clean : ¬ Clash z x.sp := fun h => Bool.noConfusion (ordinary.symm.trans h.1)
+  exact (reg.keep (.atValue one two clean)).noShadow ordinary
+
 theorem TwiceAt.replayed (twice : TwiceAt c x w w') : Replayed c x := by
   obtain ⟨_,_,_,_,_,_,_,_,one,two,g,g',reg⟩ := twice
   obtain ⟨_,first⟩ := ValueRun.full one

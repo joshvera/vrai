@@ -1,0 +1,308 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
+
+/-! F0019, #440. Descend through any number of repeated expression
+visits, including those that return to a single committed visit.
+Every change of caller or of range writer retains its own history. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open BodyHistory (History At)
+open BodyLimits (ScanCx Problem roots)
+open StatementSlot
+
+variable {g : Graph} {m : String} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+  {c : ScanCx} {i j k n cap : Nat} {child leaf : Child} {err : Problem} {e : Expr}
+
+/-- The only possible ends after following value children. At a
+block we still have to follow statement and action-specific rules. -/
+inductive ValueEnd (g : Graph) (m : String) (st : Check.St) (pending : ScanCx → Nat → Prop)
+    (cap j : Nat) (leaf : Child) (err : Problem) : Prop where
+  | lookup {w : History g m st} {idx q kind sp n} {a : ScanCx}
+      (caller : At w idx q) (state : a.st = st) (key : a.key = q.key)
+      (same : leaf = .job a n (.value (.mk kind sp)))
+      (recording : CompoundLookup a n kind sp err) : ValueEnd g m st pending cap j leaf err
+  | callee {a : ScanCx} {k} (lt : k < cap) (state : a.st = st)
+      (rest : pending a k) : ValueEnd g m st pending cap j leaf err
+  | bound {w : History g m st} {idx q} {a : ScanCx} {k code u x adj fuel}
+      (caller : At w idx q) (lt : k < cap) (state : a.st = st) (key : a.key = q.key)
+      (stored : st.boundExprs.get? code = some (x,u,adj))
+      (writer : CheckedEndpoint (endpoint a code u) x)
+      (path : ChildPath k (.job (endpoint a code u) fuel (.value x)) j leaf) :
+      ValueEnd g m st pending cap j leaf err
+
+abbrev ValueFrontier (g : Graph) (m : String) (st : Check.St) (cap j : Nat) (leaf : Child) (err : Problem) :=
+  ValueEnd g m st (fun a k => CallRest g m a k j leaf) cap j leaf err
+
+private theorem localIssue {kind sp}
+    (form : CompoundForm kind) (gap : Frontier err j (.job c n (.value (.mk kind sp)))) :
+    ∃ pos, Located c pos err ∧ (Requirements.forValue c n sp kind).issue pos .missingRecord := by
+  cases gap with
+  | compound _ _ loc issue => exact ⟨_,loc,issue⟩
+  | missing _ _ why | path why | nonValue why => cases why <;> cases form
+  | emptyType =>
+    rename_i lit _ _ _
+    cases lit with
+    | values shape => cases shape <;> cases form
+    | pairs => cases form
+  | record => cases form
+
+theorem ValueRecording.afterCalls {w : History g m st} {idx q}
+    (ok : ValueRecording c e)
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (caller : At w idx q) (state : c.st = st) (key : c.key = q.key)
+    (le : i ≤ cap) (path : ChildPath i (.job c n (.value e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueFrontier g m st cap j leaf err := by
+  cases ok.throughReturns hc selected caller state key path gap bad with
+  | lookup atQ home owner hit same len pred form =>
+    subst leaf
+    exact .lookup atQ home owner rfl ⟨hit.rootSlot,form,len,pred,localIssue form gap⟩
+  | callee lt home rest => exact .callee (Nat.lt_of_lt_of_le lt le) home rest
+  | bound atQ lt home owner stored more =>
+    refine .bound atQ (Nat.lt_of_lt_of_le lt le) home owner stored ?_ more
+    rw [← home] at hc stored
+    exact more.boundSource hc stored gap
+
+theorem StatementSlot.BlockTarget.follow (target : BlockTarget st child)
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (lt : i < cap) (path : ChildPath i child j leaf) (gap : Frontier err j leaf)
+    (bad : leaf.run j = .error err) : ValueFrontier g m st cap j leaf err := by
+  cases target with
+  | body target =>
+    obtain ⟨home,stop | ⟨_,_,_,_,_,_,atQ,key,down,ok,rest⟩⟩ := target.descend hc selected path gap
+    · exact .callee lt home stop
+    exact ok.afterCalls hc selected atQ home key.symm (Nat.le_of_lt (Nat.lt_trans down lt)) rest gap bad
+
+private def NextValue (c : ScanCx) (i j : Nat) (leaf : Child) :=
+  ∃ k f x, k < i ∧ Replayed c x ∧ ChildPath k (.job c f (.value x)) j leaf
+
+private theorem branchStep {kind sp} (twice : Replayed c (.mk kind sp))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (step : BranchChild c (valueBudget c n sp) kind child)
+    (rest : ChildPath k child j leaf) (gap : Frontier err j leaf) :
+    NextValue c (k+1) j leaf := by
+  have path : ChildPath (k+1) (.job c n (.value (.mk kind sp))) j leaf :=
+    .down (.branch step) rest
+  cases step with
+  | block => exact twice.branchPath .block hc path gap
+  | test | yes | no => exact twice.branchPath .branch hc path gap
+  | scrutinee => exact ⟨_,_,_,Nat.lt_succ_self _,twice.scrutinee.1,rest⟩
+  | selected _ arm =>
+    obtain ⟨_,_,hit⟩ := arm.source
+    obtain ⟨_,tail⟩ := Operand.expected rest gap
+    exact ⟨_,_,_,Nat.lt_succ_self _,twice.arm hit,tail⟩
+
+private theorem operandStep {kind sp} (twice : Replayed c (.mk kind sp))
+    (form : ValueOperands.Form kind)
+    (step : ValueOperands.Edge c (ValueOperands.plan c (valueBudget c n sp) kind) child)
+    (rest : ChildPath k child j leaf) (gap : Frontier err j leaf) :
+    NextValue c (k+1) j leaf := by
+  have path : ChildPath (k+1) (.job c n (.value (.mk kind sp))) j leaf :=
+    .down (.operand form step) rest
+  cases form with
+  | digits => cases step
+  | unary | projection =>
+    obtain ⟨input,_,_,eq,tail⟩ := twice.singlePath (by constructor) path gap
+    exact ⟨_,_,_,Nat.lt_of_succ_le (Nat.le_of_eq eq.symm),input.replayed,tail⟩
+  | index =>
+    obtain ⟨_,eq,inputs⟩ := twice.indexPath path gap
+    have lt := Nat.lt_of_succ_le (Nat.le_of_eq eq.symm)
+    rcases inputs with ⟨base,_,tail⟩ | ⟨_,_,_,key,tail⟩
+    · exact ⟨_,_,_,lt,base.replayed,tail⟩
+    exact ⟨_,_,_,lt,key.replayed,tail⟩
+  | range => exact twice.rangePath path gap
+  | binary => exact twice.operator path gap
+
+private theorem compoundStep {kind sp} {w : History g m c.st} {idx q}
+    (twice : Replayed c (.mk kind sp))
+    (hc : Check.checkModel g m true = .ok c.st) {roots' : BodyLimits.RequestRoots c.st}
+    (selected : roots c.st = .ok roots') (caller : At w idx q) (key : c.key = q.key)
+    (form : CompoundForm kind) (need : (Requirements.forValue c n sp kind).needs child)
+    (same : child.state = c.st) (lt : k < cap) (rest : ChildPath k child j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    NextValue c (k+1) j leaf ∨ ValueFrontier g m c.st cap j leaf err := by
+  have edge : ChildEdge (k+1) (.job c n (.value (.mk kind sp))) k child := .compound form need same
+  have body : BlockTarget c.st child → ValueFrontier g m c.st cap j leaf err :=
+    fun target => target.follow hc selected lt rest gap bad
+  by_cases field : ∃ x f, kind = .field x f
+  · obtain ⟨_,_,rfl⟩ := field
+    rcases (twice.fieldPath edge rest gap).2 with target | ⟨input,_,tail⟩
+    · exact .inr (body target)
+    exact .inl ⟨_,_,_,Nat.lt_succ_self _,input.replayed,tail⟩
+  by_cases method : ∃ x f args, kind = .method x f args
+  · obtain ⟨_,_,_,rfl⟩ := method
+    rcases (twice.methodPath edge rest gap).2 with target | ⟨_,_,input,tail⟩
+    · exact .inr (body target)
+    exact .inl ⟨_,_,_,Nat.lt_succ_self _,input,tail⟩
+  by_cases call : ∃ x args, kind = .call x args
+  · obtain ⟨x,args,rfl⟩ := call
+    by_cases pred : ActionPredicate.Form (.call x args)
+    · rcases twice.predicatePath selected pred (.down edge rest) gap with input | ⟨_,_,_,_,down,t,tail⟩
+      · exact .inl input
+      exact .inr ((BlockTarget.body t).follow hc selected (Nat.lt_of_lt_of_le down lt) tail gap bad)
+    rcases (twice.namedPath pred edge rest gap).2 with target | ⟨_,_,input,tail⟩
+    · exact .inr (body target)
+    exact .inl ⟨_,_,_,Nat.lt_succ_self _,input,tail⟩
+  have route := Requirements.binderChild form need field method call
+  rcases twice.binderFailure hc route rest gap with ⟨_,_,_,le,input,tail⟩ | ⟨_,_,_,_,_,stored,writer,tail⟩
+  · exact .inl ⟨_,_,_,Nat.lt_succ_of_le le,input,tail⟩
+  exact .inr (.bound caller lt rfl key stored writer tail)
+
+/-- Follow the same failing leaf until the first lookup, range
+declaration or unfinished statement. The depth decreases on values
+even when an expected-type wrapper costs no additional depth. -/
+theorem StatementSlot.Replayed.descend {w : History g m st} {idx q}
+    (twice : Replayed c e)
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (caller : At w idx q) (state : c.st = st) (key : c.key = q.key)
+    (le : i ≤ cap) (path : ChildPath i (.job c n (.value e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueFrontier g m st cap j leaf err := by
+  subst st
+  induction i using Nat.strongRecOn generalizing n e with
+  | ind i ih =>
+    have next : NextValue c i j leaf → ValueFrontier g m c.st cap j leaf err := by
+      rintro ⟨_,_,_,lt,hit,tail⟩
+      exact ih _ lt hit (Nat.le_trans (Nat.le_of_lt lt) le) tail
+    obtain ⟨kind,sp⟩ := e
+    cases path with
+    | here => exact .lookup caller rfl key rfl (twice.lookup hc gap bad)
+    | down edge rest =>
+      cases edge with
+      | branch step => exact next (branchStep twice hc step rest gap)
+      | entry step =>
+        obtain ⟨_,_,input,tail⟩ := twice.item step rest gap
+        exact next ⟨_,_,_,Nat.lt_succ_self _,input,tail⟩
+      | operand form step => exact next (operandStep twice form step rest gap)
+      | member step => exact next (twice.memberPath (.down (.member step) rest) gap)
+      | path _ step =>
+        obtain ⟨_,_,_,same,owner,hit,tail⟩ := step.constantChild selected caller rfl key rest gap
+        exact hit.afterCalls hc selected caller same owner (Nat.le_of_succ_le le) tail gap bad
+      | record step =>
+        obtain ⟨_,_,_,hit,tail⟩ := step.input rest gap
+        exact next ⟨_,_,_,Nat.lt_succ_self _,twice.child (CheckedPiece.recordInput hit),tail⟩
+      | compound form need same =>
+        exact (compoundStep twice hc selected caller key form need same le rest gap bad).elim next id
+
+/-- A negative probe visits a method receiver twice, but it does
+not check the arguments of a specialized call twice. -/
+theorem StatementSlot.ProbedValue.descend {w : History g m st} {idx q}
+    (input : ProbedValue c e) (ordinary : BodyLimits.Failure.boundKey c e = none)
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (caller : At w idx q) (state : c.st = st) (key : c.key = q.key)
+    (le : i ≤ cap) (path : ChildPath i (.job c n (.value e)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueFrontier g m st cap j leaf err := by
+  subst st
+  by_cases repeatVisit : Revisit e
+  · have root := input.rootSlot
+    have pending : StatementSlot.Remaining c e := .inl ⟨repeatVisit,input⟩
+    cases repeatVisit with
+    | @receiver recv f args s =>
+      cases path with
+      | here =>
+        have short : ¬ MethodVisit.Length (.method recv f args) := by
+          intro len
+          cases len with
+          | range name =>
+            obtain ⟨_,_,lt,left | right⟩ := MethodVisit.lengthPath name .here gap
+            · exact Nat.not_lt_of_ge left.depthLE lt
+            exact Nat.not_lt_of_ge right.depthLE lt
+        exact .lookup caller rfl key rfl
+          ⟨root,.method,short,(by intro h; cases h),localIssue .method gap⟩
+      | down edge rest =>
+        obtain ⟨rfl,target | ⟨_,_,tail,hit | hit | hit⟩⟩ := pending.methodPath ordinary edge rest gap
+        · exact target.follow hc selected le rest gap bad
+        · exact hit.afterCalls hc selected caller rfl key (Nat.le_of_succ_le le) tail gap bad
+        · exact hit.replayed.descend hc selected caller rfl key (Nat.le_of_succ_le le) tail gap bad
+        exact hit.replayed.descend hc selected caller rfl key (Nat.le_of_succ_le le) tail gap bad
+    | specialized =>
+      cases path with
+      | here =>
+        exact .lookup caller rfl key rfl
+          ⟨root,.call,(by intro h; cases h),(by intro h; cases h),localIssue .call gap⟩
+      | down edge rest =>
+        obtain ⟨rfl,step⟩ := Specialized.edgeOf root edge
+        cases step with
+        | actual hit =>
+          obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
+          exact (input.genericArgument arg).afterCalls hc selected caller rfl key
+            (Nat.le_of_succ_le le) tail gap bad
+        | value hit =>
+          exact (input.genericArgument hit).afterCalls hc selected caller rfl key
+            (Nat.le_of_succ_le le) rest gap bad
+        | body _ target => exact (BlockTarget.body target).follow hc selected le rest gap bad
+  exact (input.single repeatVisit).afterCalls hc selected caller rfl key le path gap bad
+
+/-- The action let has already passed the checker and been selected
+by the scanner. Only draws and bound actions still need their own
+input rules. The callee may also use the Result loop or an action tail. -/
+inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
+  | result {b fuel k child} (seen : RecordedResult g m c b)
+      (edge : ChildEdge i (.job c fuel (.block false b)) k child)
+      (path : ChildPath k child j leaf) : OpenBlock g m c i j leaf
+  | statement {w : History g m c.st} {idx q p ann x sp n want req k child}
+      (caller : At w idx q) (key : c.key = q.key)
+      (checked : StatementSlot.Checked c true (.let_ p ann x sp))
+      (ready : BodyLimits.Failure.Eligible c true p x)
+      (fit : BodyLimits.Failure.Accepted c x (BodyLimits.Failure.restricted c true x) ann want)
+      (plan : Requirements.OperandPlan c n p want x true req)
+      (special : BodyLimits.Failure.draw? x ≠ none ∨ BodyLimits.Failure.boundKey c x ≠ none)
+      (lt : k < i) (need : req.needs child) (path : ChildPath k child j leaf) :
+      OpenBlock g m c i j leaf
+  | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
+      (seen : RecordedSuffix g m c f true xs tail) (other : BodyLimits.directValue tail.k = false)
+      (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
+      OpenBlock g m c i j leaf
+
+theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (state : c.st = st) (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    OpenBlock g m c i j leaf ∨ ValueFrontier g m st i j leaf err := by
+  subst st
+  cases stop with
+  | result seen edge path => exact .inl (.result seen edge path)
+  | action shape seen other lt path => exact .inl (.action shape seen other lt path)
+  | statement shape seen _ lt plan need path =>
+    have checked := seen.statement selected shape
+    obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
+    cases plan with
+    | rejected => exact False.elim need
+    | let_ ready fit how =>
+      cases how with
+      | plain plain =>
+        obtain ⟨_,tail⟩ := Conditions.assignmentPath need path gap
+        have input := checked.stepLet selected ready (plain rfl)
+        exact .inr (input.descend (plain rfl).2 hc selected caller rfl key.symm
+          (Nat.le_of_lt lt) tail gap bad)
+      | action noDraw hit sig =>
+        exact .inl (.statement caller key.symm checked ready fit (.action noDraw hit sig)
+          (.inr (by rw [hit]; simp)) lt need path)
+      | draw hit single =>
+        exact .inl (.statement caller key.symm checked ready fit (.draw hit single)
+          (.inl (by rw [hit]; simp)) lt need path)
+      | maps hit shape =>
+        exact .inl (.statement caller key.symm checked ready fit (.maps hit shape)
+          (.inl (by rw [hit]; simp)) lt need path)
+
+/-- Alternate ordinary descent and replay at any number of nested
+negative probes. Restarting at a callee strictly lowers the depth. -/
+theorem ValueFrontier.afterProbes (result : ValueFrontier g m st cap j leaf err)
+    (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok rs)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueEnd g m st (fun a k => OpenBlock g m a k j leaf) cap j leaf err := by
+  suffices ∀ bound, cap ≤ bound →
+      ValueEnd g m st (fun a k => OpenBlock g m a k j leaf) bound j leaf err from
+    this cap (Nat.le_refl _)
+  intro bound le
+  induction cap using Nat.strongRecOn with
+  | ind cap ih =>
+    cases result with
+    | lookup caller state key same hit => exact .lookup caller state key same hit
+    | bound caller lt state key stored writer path =>
+      exact .bound caller (Nat.lt_of_lt_of_le lt le) state key stored writer path
+    | callee lt home stop =>
+      rcases stop.afterProbes hc selected home gap bad with rest | next
+      · exact .callee (Nat.lt_of_lt_of_le lt le) home rest
+      exact ih _ lt next (Nat.le_trans (Nat.le_of_lt lt) le)
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

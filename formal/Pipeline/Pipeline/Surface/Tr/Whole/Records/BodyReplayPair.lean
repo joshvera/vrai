@@ -151,6 +151,12 @@ theorem TwiceAt.onPath {source n} (twice : TwiceAt c x w w')
 
 variable {f : Ident} {args : List Arg}
 
+/-- CallTarget alone only constrains a block. Retain the block
+constructor when separating a call from its receiver and arguments. -/
+inductive BlockTarget (st : St) : Child → Prop where
+  | body {a : ScanCx} (target : Requirements.CallTarget st (.job a fuel (.block mode block))) :
+      BlockTarget st (.job a fuel (.block mode block))
+
 /-- Range length visits the two endpoints instead of translating the
 range as a value. Follow each path with the actual two checks of its target. -/
 theorem Remaining.methodPath {n j k child leaf err}
@@ -158,7 +164,7 @@ theorem Remaining.methodPath {n j k child leaf err}
     (plain : BodyLimits.Failure.boundKey c (.mk (.method x f args) s) = none)
     (edge : ChildEdge i (.job c n (.value (.mk (.method x f args) s))) k child)
     (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
-    i = k+1 ∧ (Requirements.CallTarget c.st child ∨
+    i = k+1 ∧ (BlockTarget c.st child ∨
       ∃ y fuel, ChildPath k (.job c fuel (.value y)) j leaf ∧
         (ValueRecording c y ∨ TwiceAt c y none none ∨ TwiceAt c y (some .int) (some .int))) := by
   rcases pending with ⟨_,input⟩ | draw | action
@@ -179,7 +185,7 @@ theorem Remaining.methodPath {n j k child leaf err}
     | actual hit =>
       obtain ⟨_,_,_,arg,tail⟩ := hit.value path gap
       exact .inr ⟨_,_,tail,.inl (input.methodArgument arg)⟩
-    | body _ target => exact .inl target
+    | body _ target => exact .inl (.body target)
   · exact False.elim (draw rfl)
   exact False.elim (action plain)
 
