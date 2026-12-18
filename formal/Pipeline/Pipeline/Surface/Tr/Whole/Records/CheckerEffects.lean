@@ -140,6 +140,34 @@ theorem ClashFrame.same (h : t.monoClash = s.monoClash) : ClashFrame s t :=
 theorem ClashFrame.trans (x : ClashFrame s t) (y : ClashFrame t u) : ClashFrame s u :=
   fun p => y p ∘ x p
 
+/-- Every installed derived field points to a function with the checked
+result type. The table stores no parameter list. -/
+def Getters (s : St) : Prop :=
+  ∀ {owner name key ty}, (owner,name,key,ty) ∈ s.derived →
+    ∃ ps, s.callables.get? key = some (.fn ps ty)
+
+theorem Getters.transfer (h : Getters s) (rows : t.derived = s.derived)
+    (read : ∀ {k c}, s.callables.get? k = some c → t.callables.get? k = some c) :
+    Getters t := by
+  intro o n k ty mem
+  rw [rows] at mem
+  obtain ⟨ps,hit⟩ := h mem
+  exact ⟨ps,read hit⟩
+
+/-- Retain reads from any intermediate state. For registration, use
+the same no-duplicate hypothesis as the callable log. -/
+structure GetterFrame (s t : St) : Prop where
+  keep : s.derived ⊆ t.derived
+  valid : t.callableOrder.Nodup → Getters s → Getters t
+
+theorem GetterFrame.same (rows : t.derived = s.derived) (calls : t.callables = s.callables) :
+    GetterFrame s t :=
+  ⟨by rw [rows]; exact List.Subset.refl _,fun _ h => h.transfer rows (by intros; rwa [calls])⟩
+
+theorem GetterFrame.trans (x : GetterFrame s t) (y : GetterFrame t u)
+    (order : t.callableOrder <:+ u.callableOrder) : GetterFrame s u :=
+  ⟨List.Subset.trans x.keep y.keep,fun nd => y.valid nd ∘ x.valid (order.sublist.nodup nd)⟩
+
 /-- Keep the original effect projection available to callers which only
 need the callable log. Its fields alone do not imply table stability. -/
 structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t where
@@ -151,22 +179,23 @@ structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t w
   resolutions : ResFrame s t
   plan : constantPlan t = constantPlan s
   clashes : ClashFrame s t
+  getters : GetterFrame s t
 
 theorem Progress.constants (h : Progress b s t) : t.consts = s.consts :=
   congrArg Prod.fst h.plan
 
-theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl,.same rfl⟩
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl,.same rfl,.same rfl rfl⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
   ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
     y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds,
-    x.resolutions.trans y.resolutions,y.plan.trans x.plan,x.clashes.trans y.clashes⟩
+    x.resolutions.trans y.resolutions,y.plan.trans x.plan,x.clashes.trans y.clashes,x.getters.trans y.getters y.order⟩
 
 theorem Progress.mark (p : String × NameSite) :
     Progress b s {s with monoClash := s.monoClash.insert p} := by
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
     .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
-    .same rfl rfl,.same rfl rfl rfl,rfl,?_⟩
+    .same rfl rfl,.same rfl rfl rfl,rfl,?_,.same rfl rfl⟩
   intro q hit
   simp [Std.HashSet.contains_insert,hit]
 
@@ -304,7 +333,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan,e.clashes⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan,e.clashes,⟨e.getters.keep,e.getters.valid⟩⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))

@@ -321,26 +321,18 @@ theorem Framed.fieldGetter {n err}
     obtain ⟨_,_,note,done⟩ := bindRun more
     cases done
     have keep := ((Pass.Safe.noteRes _ _).progress (b := true) note).during.trans (after.trans later)
-    unfold Check.derivedField at get
-    obtain ⟨_,_,query,pureGet⟩ := bindRun get
-    cases query
-    rw [StateT.run_pure] at pureGet
-    have get := Prod.mk.inj (Except.ok.inj pureGet)
-    obtain ⟨hit,rfl⟩ := get
-    obtain ⟨l,⟨o,name,key,t⟩,r,rows,found,_⟩ := List.findSome?_eq_some_iff.mp hit
-    dsimp only at found
-    split at found
-    case isFalse => contradiction
-    rename_i test
-    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj found)
-    simp only [Bool.and_eq_true,beq_iff_eq] at test
-    have eq := test.2
-    subst name
-    refine ⟨_,o,key,t,keep,?_,?_⟩
-    · rw [rows]; simp
+    refine ⟨_,_,_,_,keep,Pass.derivedFieldRow get,?_⟩
     rintro ⟨ps,read⟩
     obtain ⟨_,recorded,target⟩ := run.dispatch body home later (save site) clean
       ⟨_,_,note,.function read⟩
     exact target.excludes recorded hc selected gap
+
+theorem Framed.noField {n err}
+    (seen : Framed c (.mk (.field x f) s))
+    (hc : Check.checkModel g model true = .ok c.st) (selected : roots c.st = .ok rs)
+    (lookup : CompoundLookup c n (.field x f) s err) : False := by
+  obtain ⟨_,_,_,_,later,row,missing⟩ := seen.fieldGetter hc selected lookup
+  obtain ⟨hist⟩ := checkedHistory hc
+  exact missing (later.getter hist (BodyLimits.roots_distinctDeclarations selected) row)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch
