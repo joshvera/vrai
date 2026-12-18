@@ -2,12 +2,12 @@ import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
 
-/-! F0019, #440. These five results depend on the whole-model imports.
+/-! F0019, #440. These four results depend on the whole-model imports.
 Keep them in the same gate as the independent collection cases. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 
 #eval show Lean.CoreM Unit from do
-  let names := [``domainInconclusive, ``actionChildren, ``bindingChildren,
+  let names := [``domainInconclusive, ``actionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

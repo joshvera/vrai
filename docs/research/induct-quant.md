@@ -1,5 +1,32 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 20, checked draw operands
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+recovers `DrawCheck` from the enclosing expression check. The operands
+are positional and checked at depth four less than the call. The
+second operand finishes before the enclosing call records its type.
+`DrawCheck.layouts` strips the outer set at one extra layout step so
+the element retains the full layout allowance under an annotation.
+
+An `any` map draw skips scanning the call. `DrawCheck.domainLayout`
+uses the two scanned set arguments to derive the map layout, subject
+to survival of their respective records. `AnyInputs` now passes the
+actual operand checks and layouts to the translation obligations.
+The post-frame, record survival, child terms and pick reads remain
+open.
+
+For `one_of`, [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+applies the same operand proof with the checked annotation and
+element layout. The statement binding proof and its audit moved out
+of the whole-model imports. The local audit covers 213 results and
+four checks remain in the integration audit.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+distinguish the two writes from the enclosing call, accept a matching
+map annotation and reject swapped key and value types. A named
+argument passes the syntactic draw test and fails the checker.
+
 ## Checkpoint 19, shared choice dispatch
 
 [BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)

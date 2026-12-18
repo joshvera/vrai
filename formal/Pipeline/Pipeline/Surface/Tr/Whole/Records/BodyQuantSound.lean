@@ -69,46 +69,7 @@ theorem actionChildren (selected : BodyLimits.roots st = .ok rs)
       here.site.path.separate step.domain step.body
   · exact step
 
-open BodyStmt (StmtReached Draw Probe scanCx InlineChild Maps)
-open BodyLimits (Scanned)
-
-/-- For a statement draw the expression supplies its checked post-frame
-and element layout. A maps call supplies its two operands and pick reads.
-The invocation rule belongs to the action-call induction. -/
-structure BindingInputs (rs : RequestRoots st) (S : Ty) : Prop where
-  invoke : ∀ {d b p ann e s xs tail j Γ c w call z recv args},
-    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
-    ¬ Draw p e → Probe d b ann e w (some call) z →
-    calledAction c e = some (call.key,recv,args) →
-    Scanned 1000 (scanCx c) (j+2) (.action e) →
-    ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ z.within = b.within ∧
-      BodyEntry.Scope z Γ c ∧
-      InlineChild .empty Γ c (j+1) (Alg.act .empty S) call.key recv args σ
-  draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
-    StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
-      (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
-    one.text = "one_of" → (ann.mapM (Check.tyAt d)).run b = .ok (w,z) →
-    (Check.exprAt d arg (w.map Check.Ty.set)).run z = .ok (v,u) → v.ty = .set t →
-    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ BodyStmt.Frame u Γ c ∧
-      ((¬ ∃ keys vals, Maps arg keys vals) → Scanned 1000 (scanCx c) n (.value arg) →
-        ∃ t, tr n .empty Γ c arg = .ok ⟨.set σ,t⟩) ∧
-      (∀ keys vals, Maps arg keys vals →
-        Scanned 1000 (scanCx c) (n-1) (.value keys) →
-        Scanned 1000 (scanCx c) (n-1) (.value vals) →
-        ∃ (kt vt : Ty) (u : Tm .empty Γ (.set kt)) (w : Tm .empty Γ (.set vt)),
-          σ = .map kt vt ∧ tr (n-1) .empty Γ c keys = .ok ⟨.set kt,u⟩ ∧
-          tr (n-1) .empty Γ c vals = .ok ⟨.set vt,w⟩ ∧
-          PickInputs 1000 (n-1) .empty Γ (scanCx c) c vt keys vals u)
-
-theorem bindingChildren (children : BindingInputs rs S) :
-    BodyStmt.ActionLetChildren rs (Alg.act .empty S) where
-  invoke := children.invoke
-  draw := by
-    intro d b ann s xs tail n Γ c w z v u t x one path pat pos fn arg sp here name read expr set
-    obtain ⟨σ,lay,frame,term,draw⟩ := children.draw here name read expr set
-    refine ⟨σ,lay,frame.owner.trans here.frame.owner.symm,frame.scope,term,?_⟩
-    intro keys vals pair scan
-    exact scannedDraw scan (draw keys vals pair)
+open BodyStmt (StmtReached)
 
 structure ExpressionInputs (rs : RequestRoots st) : Prop where
   cases : ∀ {step d b ss tail n Γ c}, StmtReached rs step d b ss tail n Γ c → ValueInputs rs c

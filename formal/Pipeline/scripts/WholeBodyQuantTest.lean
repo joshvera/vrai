@@ -194,6 +194,12 @@ private def actionFits (n : Nat) (bs : List SBinder) (body : _root_.Surface.AnyB
       read last ks == some (.set .bool) && read last vs == some (.set .int) &&
       read last e == none && read out e == some ty do
     throw (IO.userError "the map operands and outer call must record in order")
+  let .ok (annotated,_) := (Check.exprAt 28 e (some ty)).run start
+    | throw (IO.userError "the matching one_of map annotation was rejected")
+  unless annotated.ty == ty do
+    throw (IO.userError "the matching map annotation changed the checked type")
+  let .error _ := (Check.exprAt 28 e (some (.set (.map .int .bool)))).run start
+    | throw (IO.userError "the map draw accepted swapped key and value types")
   let named := call (some ⟨"keys",26,30⟩)
   let .some _ := mapsBinder (.mk (.mk (.path ⟨[x],x.span⟩) x.span) (.in_ named) ⟨10,38⟩)
     | throw (IO.userError "the syntax test should still recognize the named draw")
@@ -849,7 +855,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
-    ``drawCheck, ``DrawCheck.layouts, ``DrawCheck.domainLayout,
+    ``bindingChildren, ``drawCheck, ``DrawCheck.layouts, ``DrawCheck.domainLayout,
     ``LiteralOperand.value, ``ElementCheck.operand, ``ProbeOrder.rightRecord,
     ``joinLayout, ``ElementCheck.layout, ``mapResultLayout, ``pairLayouts,
     ``setElementTerms, ``ProbeOrder.right, ``checkedBitChildren,
