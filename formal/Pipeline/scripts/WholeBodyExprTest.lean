@@ -696,6 +696,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantOfReady,
     ``immediateBits,
     ``immediateDestination,
+    ``BodyUse.constantAssignment,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
     ``BodyUse.checkedMatch,

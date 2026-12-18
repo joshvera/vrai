@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
+import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
@@ -123,15 +124,27 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
     (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
     (same : q.toCx = c) (found : c.st.consts.get? key = some item)
     (assigned : item.value = some value) :
-    BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) value := by
+    ∃ g model, ∃ (h : History g model st) (phase : Phases h)
+        (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
+      BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) value ∧
+      (Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
+        RecordedLayout (BodyLayout.PathVisit.home q key item) value.sp τ) := by
   obtain ⟨_,_,checked⟩ := here.path.checkedModel
   obtain ⟨h⟩ := checkedHistory checked
   obtain ⟨_,_,_,caller,_,_,owner⟩ := here.committedAddress h
   obtain ⟨phase⟩ := phases h
   rw [here.finalState] at found
   obtain ⟨visit⟩ := BodyLayout.ConstantRows.committed phase found assigned
-  exact visit.recording here.selected assigned caller
-    ((congrArg Cx.st same).trans here.finalState) ((congrArg Cx.key same).trans owner) rfl
+  have state := (congrArg Cx.st same).trans here.finalState
+  have callerKey := (congrArg Cx.key same).trans owner
+  refine ⟨_,_,h,phase,visit,visit.recording here.selected assigned caller state callerKey rfl,?_⟩
+  intro layout
+  let home := BodyLayout.PathVisit.home q key item
+  obtain ⟨t,read,ok⟩ := visit.finalTyped (c := home) here.selected assigned caller state callerKey rfl
+  obtain ⟨_,_,_,_,trace⟩ := traceExpr visit.run
+  change (BodyLimits.typed home value.sp >>= Front.lay q.st Front.layDepth) = some τ
+  rw [read,state]
+  exact (compatibleLayout ok).trans (trace.expectedLayout.trans layout)
 
 /-- A non-immediate assignment reaches the ordinary value scan.
 The destination itself may still require a nested Nat conversion.
@@ -178,6 +191,35 @@ theorem constantOfReady {q : BodyLimits.ScanCx} {key item mark t j fuel}
   have parts : BodyRecords.PartsAt own 64 src t τ :=
     BodyRecords.PartsAt.ofScan (c := own) ok layout
   exact BodyRecords.nestedDestination (c := own) nested plain stored ready parts
+
+/-- The assignment is checked in its own declaration pass. Immediate
+literals need only the layout of that check's expected type. All other
+assignments have a smaller value visit at their own source unit. -/
+theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fuel value}
+    (here : BodyUse rs d b x w v z result out n Φ Γ c τ)
+    (same : q.toCx = c) (found : c.st.consts.get? key = some item)
+    (assigned : item.value = some value)
+    (layout : Front.lay c.st Front.layDepth t = some τ)
+    (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
+      fuel t value = .ok ())
+    (work : ∀ {g model} {h : History g model st} {phase : Phases h}
+        (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
+      let home := BodyLayout.PathVisit.home q key item
+      BodyLayout.ValueRecording home value →
+      if BodyLimits.Failure.immediate home value then
+        Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ
+      else
+        ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
+          Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
+    ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
+      t τ value = .ok tm := by
+  obtain ⟨_,_,_,phase,visit,saved,recorded⟩ := here.constantRecording same found assigned
+  have todo := work (phase := phase) visit saved
+  split at todo
+  · refine immediateDestination scan (by assumption) (recorded todo) ?_
+    change Front.lay q.st Front.layDepth t = some τ
+    rwa [same]
+  · exact constantOfReady same saved layout scan (Bool.eq_false_iff.mpr (by assumption)) todo
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/

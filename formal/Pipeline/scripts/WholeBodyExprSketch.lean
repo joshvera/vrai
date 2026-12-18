@@ -51,8 +51,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     subst kind
     apply reached.constantTerm (scans c) read write look
     intro q j item x t same free found assigned slot layout pass
-    have saved := reached.constantRecording same found assigned
-    sorry -- [constReplay] translate the assigned value at its scanned destination in the caller environment
+    apply reached.constantAssignment same found assigned layout pass
+    intro g model h phase visit saved
+    sorry -- [constReplay] align the assignment cache layout for immediate literals or replay the smaller ordinary visit
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain

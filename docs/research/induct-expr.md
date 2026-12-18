@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 335
+# F0019 expression induction, #440 checkpoint 336
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 336, connect both destination routes to constReplay
+
+`BodyUse.constantRecording` now retains the actual assignment visit
+and its expected type. The final recorded type has that layout by
+`Visit.finalTyped`, compatibility and the assignment trace. Both
+ordinary and marked constant paths use `BodyUse.constantAssignment`.
+
+The immediate route still needs agreement between the cached
+assignment type and the layout at the use. The ordinary route needs
+`Ready` for the smaller value scan with the assignment unit, active
+constant stack and caller environment. Neither route asks for a
+destination translation. All 1115 expression reports pass. **13**
+obligations remain.
 
 ### Checkpoint 335, immediate bit-vector destinations
 
