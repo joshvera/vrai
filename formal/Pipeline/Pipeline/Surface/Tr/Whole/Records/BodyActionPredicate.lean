@@ -93,7 +93,7 @@ theorem Probed.recorded {root} (hit : Probed b z root x) (reg : Region c b z roo
   obtain ⟨_,_,_,run,part⟩ := hit
   exact ⟨_,_,_,_,run,part.operand reg⟩
 
-private theorem callBody
+theorem callBody
     (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z)) :
     ∃ m, (Check.callExprAt (m+1) (.mk (.path p) sp) args w s).run b = .ok (v,z) := by
   rw [Check.exprBodyAt.eq_def] at body
