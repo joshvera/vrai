@@ -116,6 +116,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.tables, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.initializers,
+    ``GlobalCtors.statement, ``GlobalCtors.atStatement, ``NameVisit.tables,
     ``GlobalCtors.later, ``GlobalCtors.entry, ``RootSite.globalCtors, ``GlobalCtors.body,
     ``VisitPath.checkedModel, ``ctorSource, ``CtorSource.bound, ``CtorSource.declared, ``BraceCtor.exclude,
     ``ordinaryRun, ``spreadRun, ``recordInitializers, ``recordPreserves, ``BodyUse.spreadTerm,

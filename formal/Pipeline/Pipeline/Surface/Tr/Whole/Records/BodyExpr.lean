@@ -694,6 +694,51 @@ theorem RootSite.globalCtors {g m r b c step d u x w fuel}
   | returned _ _ probe => exact ready.later (((BodyHistory.Pass.step _).actionCallAt _).tables probe)
   | _ => exact ready
 
+private theorem bindingTables {b z : St} {stmt}
+    (head : (BodyStmt.binding d stmt).run b = .ok ((),z)) : BodyHistory.Pass.Tables b z := by
+  have safe : BodyHistory.Pass.Safe (BodyStmt.binding d stmt) := by
+    have _ih := BodyHistory.Pass.step d
+    cases stmt <;> unfold BodyStmt.binding <;> checker_effect
+  exact safe.tables head
+
+/-- Predicate bindings and action steps preserve the registry, including
+when a previous statement allocated new types. -/
+theorem GlobalCtors.statement {g m b tail step xs n Γ c}
+    (h : History g m st) (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : GlobalCtors b st := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
+    obtain ⟨_,found,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage h selected found
+    have hit := (BodySound.dispatch pos).1
+    rw [key] at hit
+    obtain ⟨_,_,visit,_,first⟩ := BodyEntry.committedOfSource h (BodyStmt.replayInput h) hit
+    rw [BodyEntry.entryUnique committed first] at entered
+    exact (GlobalCtors.entry visit).later (BodyHistory.Pass.Safe.enter.tables entered)
+  | @suffix d b m stmt rest j cost Γ c Δ cx parent head move ih =>
+    apply ih.later
+    cases step with
+    | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).tables head
+    | false => exact bindingTables head
+
+theorem GlobalCtors.atStatement {b tail step xs n Γ c}
+    (site : BodyStmt.StmtReached rs step d b xs tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs) : GlobalCtors b st := by
+  obtain ⟨_,_,checked⟩ := site.checked
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  exact GlobalCtors.statement h selected site.path
+
+theorem NameVisit.tables {tail want c b ss fuel cx a y w k}
+    (visit : NameVisit d tail want c b ss fuel cx a y w k) : BodyHistory.Pass.Tables b a := by
+  induction visit with
+  | tailValue => exact .refl _
+  | rhs _ read =>
+    have _ih := BodyHistory.Pass.step d
+    refine BodyHistory.Pass.Safe.tables ?_ read
+    checker_effect
+  | later head _ ih => exact (bindingTables head).trans ih
+
 theorem GlobalCtors.body {b z : St} {x w}
     (start : GlobalCtors b st) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
     z.ctors = st.ctors ∧ ∀ i, GlobalCtor z st v.ty i := by

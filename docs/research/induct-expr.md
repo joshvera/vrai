@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 51
+# F0019 expression induction, #440 checkpoint 52
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,14 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 52 carries the global constructor facts through a
+`StmtPath`. It recovers the committed occurrence using the graph's
+recording input and handles each action step or predicate binding.
+`NameVisit.tables` also covers prior named lets and the type annotation
+of the current right-hand side. The remaining work is to propagate
+these facts through the expression child visits. There are 22 named
+obligations.
 
 Checkpoint 51 derives the global constructor facts at every direct
 `RootSite`. The committed visit supplies both the allocation bound
