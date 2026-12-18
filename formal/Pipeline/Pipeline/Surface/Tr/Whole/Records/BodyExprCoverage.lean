@@ -1713,6 +1713,41 @@ theorem PairOrder.rightRun (pair : PairOrder d b l r p q z) (first : RightFirst 
     rw [rightHint first other,joinedState join]
     exact ⟨_,lhs⟩
 
+variable {op : BinaryOp}
+
+/-- Both exits include the same body check. Keep its actual input
+when recovering operand order, including a nested intrinsic exit. -/
+theorem Anchored.bodyRun (parent : Anchored rs c (d+2) b e w) :
+    ∃ v z, (Check.exprBodyAt d e w).run b = .ok (v,z) := by
+  obtain ⟨full,⟨v,z,check⟩,_⟩ := parent
+  have run : BodyLayout.ValueRun d b e w z := by
+    cases full
+    · exact ⟨_,.inr check⟩
+    · exact ⟨_,.inl check⟩
+  obtain ⟨_,_,body,_⟩ := run.body
+  exact ⟨_,_,body⟩
+
+theorem Anchored.pairChecks
+    (parent : Anchored rs c (d+6) b (.mk (.binary op l r) sp) w)
+    (kind : UsesPair op l w) : ∃ p q z, PairOrder d b l r p q z := by
+  obtain ⟨_,_,body⟩ := parent.bodyRun
+  obtain ⟨_,_,_,pair,_⟩ := kind.body body
+  exact ⟨_,_,_,pairOrder pair⟩
+
+/-- pairRhsAt runs the inner check without the expected-value wrapper. -/
+theorem Anchored.pairSibling
+    (parent : Anchored rs c (d+8) b (.mk (.binary op l r) sp) w)
+    (kind : UsesPair op l w) (order : LeftFirst b l r)
+    (lhs : (Check.exprAt (d+2) l none).run b = .ok (v,a)) :
+    Anchored rs c (d+2) a r (some (Check.siblingTy v.ty)) := by
+  obtain ⟨_,_,_,pair⟩ := parent.pairChecks kind
+  obtain ⟨_,_,left,rhs⟩ := pair.leftRuns order
+  rw [lhs] at left
+  cases left
+  rw [Check.pairRhsAt.eq_def] at rhs
+  obtain ⟨_,_,inner,_⟩ := bindRun rhs
+  exact parent.sibling kind order lhs inner
+
 end BinaryPairs
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by

@@ -453,6 +453,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``afterThenSlot,
     ``Anchored.ifThen,
     ``PairOrder.leftRuns, ``PairOrder.rightRun,
+    ``UsesPair.body, ``Anchored.bodyRun, ``Anchored.pairChecks,
+    ``Anchored.pairSibling,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
