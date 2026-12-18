@@ -2471,24 +2471,25 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
     check (.set []) (.map .bool .int) [] wrap
   IO.println "Checked repeated collection inference, empty literals and key-before-value map order"
 
--- Wrap the whole call in a receiver. A top-level action probe
--- alone would not visit the actuals of a pure call.
-private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (String × Nat))
-    (target : Option (Span × Check.Res) := none) (probe : Option Expr := none) : IO Unit := do
-  let hi := call.sp.hi+1
-  let recv := Expr.mk (.seq [call]) ⟨0,hi⟩
+-- Wrap the expression in a receiver to force both checker passes.
+-- For binders, erase each suffix in scanner order as a group.
+private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String × Nat))
+    (target : Option (Span × Check.Res) := none) (probe : Option Expr := none)
+    (ordered : Bool := false) : IO Unit := do
+  let hi := inner.sp.hi+1
+  let recv := Expr.mk (.seq [inner]) ⟨0,hi⟩
   let root := Expr.mk (.method recv ⟨"len",hi+1,hi+4⟩ []) ⟨0,hi+6⟩
   for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
     let initial := {bound with within := some "caller", inMono, synthetic}
     let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
-      | throw <| IO.userError "negative action probe failed on a nested call"
+      | throw <| IO.userError "negative action probe failed on a nested expression"
     let .ok (_,done) := (Check.exprAt 46 root none).run probed
-      | throw <| IO.userError "nested call failed on its second visit"
+      | throw <| IO.userError "nested expression failed on its second visit"
     let cx := fun st => {emptyContext with st, key := "caller"}
     if let some (pos,expected) := target then
       for st in [probed,done] do
         unless BodyLimits.resolved (cx st) pos == some expected do
-          throw <| IO.userError s!"wrong nested call target at {pos.lo}"
+          throw <| IO.userError s!"wrong nested expression target at {pos.lo}"
         if let some act := probe then
           unless (BodyLimits.typed (cx st) act.sp).isNone do
             throw <| IO.userError "repeated probe acquired a value slot"
@@ -2508,20 +2509,21 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       replayRead probed root name ⟨off,off+1⟩
     for stack in [[]] ++ retry do
       let scan := fun st => visit 32 {emptyContext with st, key := "caller", stack} 64 (.value root)
-      let .ok () := scan done | throw <| IO.userError "repeated call failed to scan"
-      let site := ("caller",0,call.sp.lo,call.sp.hi)
+      let .ok () := scan done | throw <| IO.userError "repeated expression failed to scan"
+      let site := ("caller",0,inner.sp.lo,inner.sp.hi)
       let clash := {done with monoClash := done.monoClash.insert site}
       let .error ⟨.limit .siteConflict,0,"caller",pos,_⟩ := scan clash
-        | throw <| IO.userError "nested call skipped a conflict at its result"
-      unless pos == call.sp do throw <| IO.userError "wrong nested call conflict span"
+        | throw <| IO.userError "nested expression skipped a conflict at its result"
+      unless pos == inner.sp do throw <| IO.userError "wrong nested expression conflict span"
       for (_,off) in reads do
-        let erased := {done with
-          resAt := done.resAt.erase (0,off,off+1)
-          monoRes := done.monoRes.erase ("caller",0,off,off+1)}
+        let missing := if ordered then (reads.map Prod.snd).dropWhile (· != off) else [off]
+        let erased := missing.foldl (fun st i => {st with
+          resAt := st.resAt.erase (0,i,i+1)
+          monoRes := st.monoRes.erase ("caller",0,i,i+1)}) done
         let .error ⟨.missingRecord,0,"caller",pos,_⟩ := scan erased
-          | throw <| IO.userError s!"nested call skipped a deleted input at {off}"
+          | throw <| IO.userError s!"nested expression skipped a deleted input at {off}"
         unless pos == Span.mk off (off+1) do
-          throw <| IO.userError s!"nested call blamed the wrong input at {off}"
+          throw <| IO.userError s!"nested expression blamed the wrong input at {off}"
 
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
@@ -2545,12 +2547,12 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       unless sp == Span.mk off (off+1) do throw <| IO.userError "method blamed the wrong read"
   let push := Expr.mk (.method (read "s" 0) ⟨"push",2,6⟩ [.mk none (read "i" 7)]) ⟨0,9⟩
   check push (.seq .int) [0,7]
-  replayCallInputs b push [("s",0),("i",7)]
+  replayInputs b push [("s",0),("i",7)]
   for closed in [false,true] do
     let range := Expr.mk (.range (read "i" 1) (read "i" 5) closed) ⟨1,6⟩
     let len := Expr.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩
     check len .int [1,5]
-    replayCallInputs b len [("i",1),("i",5)]
+    replayInputs b len [("i",1),("i",5)]
     let pat := Pattern.mk (.path ⟨[⟨"n",14,15⟩],⟨14,15⟩⟩) ⟨14,15⟩
     let body := Block.mk [.let_ pat none len ⟨0,15⟩] (read "n" 17) ⟨0,18⟩
     for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
@@ -2696,7 +2698,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
         | throw <| IO.userError "method argument scan missed a deleted caller resolution"
       unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong method argument blamed"
-  replayCallInputs b root [("r",0),("n",7),("b",10)] (some (⟨2,6⟩,.fn key))
+  replayInputs b root [("r",0),("n",7),("b",10)] (some (⟨2,6⟩,.fn key))
   IO.println "Checked nested method receivers, range endpoints and argument replay through dispatch and retry"
   IO.println "Checked both method arguments through ordinary dispatch and recursive retry"
 
@@ -2732,7 +2734,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       | throw <| IO.userError "named call with two actuals did not check"
     unless recorded.resAt.get? (0,0,hi) == some (.fn key) do
       throw <| IO.userError "named call key missing after argument visits"
-    replayCallInputs b root [("n",15),("b",18)] (some (⟨0,hi⟩,.fn key))
+    replayInputs b root [("n",15),("b",18)] (some (⟨0,hi⟩,.fn key))
     let pat := Pattern.mk (.path ⟨[⟨"x",21,22⟩],⟨21,22⟩⟩) ⟨21,22⟩
     let body := Block.mk [.let_ pat none root ⟨0,22⟩] (read "x" 24) ⟨0,25⟩
     let .ok (none,probed) := (Check.actionCallAt 46 root).run b
@@ -2761,7 +2763,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
         unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong named call argument blamed"
   for (name,inputs) in [("Some", [("n",7)]), ("maps", [("s",7),("s",10)])] do
     let root := Expr.mk (.call (read name 0) (inputs.map fun (x,i) => .mk none (read x i))) ⟨0,12⟩
-    replayCallInputs b root inputs
+    replayInputs b root inputs
     let .ok (_,st) := (Check.exprAt 48 root none).run b
       | throw <| IO.userError s!"{name} failed to check"
     let cx := { emptyContext with st, key := "caller" }
@@ -2795,7 +2797,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       | throw <| IO.userError s!"{name} constructor did not check"
     unless recorded.resAt.get? (0,0,p.span.hi) == some (.ctor (.def_ 0) 0) do
       throw <| IO.userError s!"{name} lost the specialized constructor"
-    replayCallInputs b root [("x",21)] (some (p.span,.ctor (.def_ 0) 0))
+    replayInputs b root [("x",21)] (some (p.span,.ctor (.def_ 0) 0))
     let cx := { emptyContext with st := recorded, key := "caller" }
     let .ok () := visit 32 cx 64 (.value root)
       | throw <| IO.userError s!"{name} took the action predicate path"
@@ -2835,7 +2837,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
     let .ok () := visit 32 cx 64 (.value root)
       | throw <| IO.userError s!"{name} failed to scan"
     let inputs := if two then [("x",12),("y",16)] else [("x",12)]
-    replayCallInputs b root inputs (some (⟨9,11⟩,.fn "go")) (some act)
+    replayInputs b root inputs (some (⟨9,11⟩,.fn "go")) (some act)
     for off in (if two then [12,16] else [12]) do
       let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
@@ -2886,7 +2888,7 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
     let .ok () := visit 32 cx 64 (.value root)
       | throw <| IO.userError s!"steps_to failed to scan (method={method})"
     let inputs := (if method then [("r",9)] else []) ++ [("x",22),("y",26)]
-    replayCallInputs b root inputs (some (⟨site.2.1,site.2.2⟩,.fn key)) (some act)
+    replayInputs b root inputs (some (⟨site.2.1,site.2.2⟩,.fn key)) (some act)
     for off in (if method then [9,22,26] else [22,26]) do
       let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
@@ -3127,17 +3129,23 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
   let val := read "y" 2
   let guard := read "x" 30
   let body := Block.mk [] val ⟨1,4⟩
-  let casesToCheck : List (ExprKind × List Nat) := [
-    (.setOf val [one,two] (some guard),[23,2,30]),
-    (.seqOf (read "x" 2) [seq] (some guard),[2,30]),
-    (.seqOf val [seq,bind "y" 20 (.mk (.seq [read "x" 23]) ⟨22,25⟩)] (some guard),[23,2,30]),
-    (.quant .all [one,two] body,[23,2]),
-    (.quant .exists_ [one,two] body,[23,2]),
-    (.quant .choose [one] (.mk [] guard ⟨29,32⟩),[30]),
+  let localBody := Block.mk [.let_ (.mk (.path (path "z" 27)) ⟨27,28⟩) none
+    (read "y" 31) ⟨26,33⟩] (read "z" 35) ⟨25,37⟩
+  let casesToCheck : List (ExprKind × List (String × Nat)) := [
+    (.setOf val [one,two] (some guard),[("x",23),("y",2),("x",30)]),
+    (.seqOf (read "x" 2) [seq] (some guard),[("x",2),("x",30)]),
+    (.seqOf val [seq,bind "y" 20 (.mk (.seq [read "x" 23]) ⟨22,25⟩)] (some guard),
+      [("x",23),("y",2),("x",30)]),
+    (.quant .all [one,two] body,[("x",23),("y",2)]),
+    (.quant .exists_ [one,two] body,[("x",23),("y",2)]),
+    (.quant .all [one,two] localBody,[("x",23),("y",31),("z",35)]),
+    (.quant .choose [one] (.mk [] guard ⟨29,32⟩),[("x",30)]),
     (.quant .sum [bind "i" 10 (.mk (.set [.mk (.int 1) ⟨13,14⟩]) ⟨12,15⟩)]
-      (.mk [] (read "i" 2) ⟨1,4⟩),[2])]
-  for (kind,order) in casesToCheck do
+      (.mk [] (read "i" 2) ⟨1,4⟩),[("i",2)])]
+  for (kind,reads) in casesToCheck do
     let root := Expr.mk kind ⟨0,40⟩
+    replayInputs emptyContext.st root reads (ordered := true)
+    let order := reads.map Prod.snd
     let .ok (_,z) := (Check.exprAt 64 root none).run emptyContext.st
       | throw <| IO.userError s!"binder fixture failed to check for {order}"
     let run := fun st => visit 48 { emptyContext with st } 80 (.value root)
@@ -3169,12 +3177,15 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
     let .ok () := run z | throw <| IO.userError "map binder scan failed"
     unless (z.tyAt.get? (0,key.sp.lo,key.sp.hi)).isSome == tuple do
       throw <| IO.userError "map key recorded outside its checker scope"
-    for off in (if tuple then [23,2,4,30] else [30]) do
+    let reads := if tuple then [("x",23),("x",2),("y",4),("x",30)] else [("x",30)]
+    replayInputs emptyContext.st root reads (ordered := true)
+    for (_,off) in reads do
       let broken := { z with resAt := z.resAt.erase (0,off,off+1) }
       let .error ⟨.missingRecord,0,_,sp,_⟩ := run broken
         | throw <| IO.userError s!"map key or value read missing at {off}"
       unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong map read span"
   IO.println "Checked single binder map key omission and tuple key inner scope"
+  IO.println "Checked repeated dependent domains, filters, map keys and quantified let inputs"
 
 end Bindings
 
@@ -3502,6 +3513,9 @@ end Bindings
     ``StatementSlot.ReplayedProbe.inputs,
     ``StatementSlot.Replayed.predicate,
     ``StatementSlot.Replayed.predicatePath,
+    ``Requirements.binderChild,
+    ``StatementSlot.Replayed.binderPart,
+    ``StatementSlot.Replayed.binderPath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
@@ -3554,7 +3568,7 @@ end Bindings
     ``BinderVisit.binders, ``BinderVisit.inScope, ``BinderVisit.withBinders, ``BinderVisit.comprehension,
     ``BinderVisit.quantifier, ``BinderVisit.Step.progress, ``BinderVisit.Step.safe, ``BinderVisit.Visits.progress,
     ``BinderVisit.Visits.safe, ``BinderVisit.Visits.select, ``BinderVisit.Step.extract, ``BinderVisit.Uses.cost,
-    ``BinderVisit.Uses.room, ``BinderVisit.Schedule.select, ``BinderVisit.Schedule.value, ``BinderVisit.Schedule.block,
+    ``BinderVisit.Uses.room, ``BinderVisit.Schedule.select, ``BinderVisit.CheckedPart.recorded,
     ``BinderVisit.Schedule.domains, ``BinderVisit.collection, ``BinderVisit.quantified,
     ``BinderVisit.mapOrder, ``BinderVisit.map,
     ``Requirements.domainChildren, ``Requirements.domainRecorded,
