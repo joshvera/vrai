@@ -114,4 +114,25 @@ theorem Walks.exprAt (rules : ValueRules policy k.key) (src : Good k e)
   exact ⟨expectedActive meet recorded,.seq pre (.finish visit inner meet
     (rules.value mid.mode recorded.mode (clearBody src visit.body)))⟩
 
+/-- The extra expected check in literal-set membership targets Int.
+It cannot narrow a literal or record a destination, even if its span
+is the protected address. No separation or policy premise is needed. -/
+theorem Walks.expectedInt : Walks policy k (Check.expectedV e x (some (Check.probeTy .int))) := by
+  intro m v z meet
+  have ok := (BodyExpr.expectedResult meet).1 _ rfl
+  have no : Check.narrowsToNat x.ty (Check.probeTy .int) = false := by
+    unfold Check.narrowsToNat
+    exact Bool.and_false _
+  have same : Check.needsCoerce x.ty (Check.probeTy .int) = false := by
+    rw [Check.needsCoerce,no] <;> simp [Check.probeTy]
+    exact ite_self _
+  have notNat : (Check.probeTy .int == Check.Ty.nat) = false := by decide
+  simp only [Check.expectedV,ok,no,same,notNat,Bool.not_true,Bool.false_and,Bool.false_eq_true,
+    ↓reduceIte,Check.expectTy,pure_bind] at meet
+  repeat' first
+    | simp only [StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at meet
+    | split at meet
+    | cases meet
+  all_goals exact .refl _
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

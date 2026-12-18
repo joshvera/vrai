@@ -1,5 +1,36 @@
 # Quantifiers and sets, #440
 
+## Checkpoints 81 to 85, expression recordings and nested scopes
+
+[Walks.inDeclaration](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)
+checks a declaration in its home unit and restores the caller's
+recording mode. A failed branch contributes no writes to the interval.
+[BodyRecordingNodes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingNodes.lean)
+handles the intrinsic stamp alone and the stamp followed by an expected
+check. The latter uses the actual intermediate mode. A generated Boolean
+can occupy the same unit and span as an ordinary type and destination
+without changing either lookup. The separate Int probe in literal-set
+membership preserves the state outright.
+
+[visitScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+transports receiver separation, tuple aliases and fresh temporaries
+through increased temporary depth, named bindings, ordered patterns
+and flat payloads. Against the extended expression paths the old proof
+left eight cases open, including the held field of a computed spread.
+[visitPosition](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+retains the statement witness once for both the parent and its children.
+Flattened prefixes without a value check cannot use the statement rule.
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+cover 466 local results, with four further integration reports.
+
+The intrinsic body still needs the mutual checker induction. Open
+rules are `initial`, `register`, `derived`, `define`, `named`, `blocks` and
+`lower`. The ordinary frame and `GuardSite.ofVisit` depend on them.
+The generated fallback needs the registry inputs, and nested guard
+children need their own `InsideValue` witnesses. The remaining quantifier
+inputs include nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`,
+pick and frame obligations and the final `checkedSound` composition.
+
 ## Checkpoints 79 and 80, guard intervals
 
 [BodyRecordingScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)

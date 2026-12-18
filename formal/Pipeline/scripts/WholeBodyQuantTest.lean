@@ -1350,6 +1350,17 @@ theorem generatedBool {u : Nat} {sp : Span} {s t : Check.St} {key : String}
   exact ⟨ordinaryFrame ty.2 (fun call allowed => allowed call),wantFrame dest.2⟩
 
 end GeneratedStamp
+
+open BodyHistory.RecordingFrame in
+/-- After the intrinsic probe, a fixed width skips the expected call.
+An Int check on the other branch needs no protected-site premise. -/
+theorem literalProbeInterval {p : Policy} {k : BodyHistory.Slots.Focus}
+    (e : SExpr) (v : Check.V) : Walks p k (literalType e v) := by
+  intro b x z run
+  rcases literalProbe run with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+  · exact .refl _
+  · exact Walks.expectedInt meet
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2884,6 +2895,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.expectedInt, ``literalProbeInterval,
     ``BodyHistory.RecordingFrame.typeValues, ``BodyHistory.RecordingFrame.Walks.exprInnerAt,
     ``BodyHistory.RecordingFrame.Walks.exprAt, ``wantValues, ``generatedBool,
     ``BodyHistory.RecordingFrame.Walks.attempt, ``BodyHistory.RecordingFrame.Walks.withBody,
