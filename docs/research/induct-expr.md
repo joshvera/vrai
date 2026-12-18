@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 317
+# F0019 expression induction, #440 checkpoint 318
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 318, direct receiver precision at the committed visit
+
+`BodyUse.directGetter` now proves exact lookup for the translated
+receiver. It uses the selected resolution for a local path, including
+the receiver fallback. `BodyUse.getterBinding` uses determinism to
+transfer the equality to the term from the induction. The sketch
+passes that proof into `GetterSite.inlineTerm`.
+
+If the ordinary body matches a leaf at the nominal layout but fails
+to match at the actual binding, the remaining proof now knows the
+source was outside `DirectOperand` and the result was a variable
+bound at a different subtype. A computed non-variable cannot cause
+that discrepancy. The gate verifies 1,081 expression axiom reports.
+The 14 named obligations still include other cases of `derivedField`.
 
 ### Checkpoint 317, self returns in both inline paths
 

@@ -425,6 +425,43 @@ theorem GetterSite.parameterLayout {ρ fn home t}
   obtain rfl := GetterOwner.parameter history selected own decl receiver empty
   exact ⟨rfl,site.layout⟩
 
+theorem GetterInline.bindingType.read {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
+    {recv : Tm Φ Γ ρ} {v : Var} (run : Tm.var v = .ok (STm.mk ρ recv)) :
+    bindingType recv = ρ := by
+  unfold Tm.var at run
+  split at run
+  · rename_i t bound
+    cases run
+    simp [bindingType,bound]
+  · contradiction
+
+theorem GetterInline.bindingType.selfValue {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
+    {recv : Tm Φ Γ ρ} (plain : c.wantAtRec c.unit s = none)
+    (run : tr n Φ Γ c (.mk .selfValue s) = .ok ⟨ρ,recv⟩) : bindingType recv = ρ := by
+  cases n with
+  | zero => rw [tr] at run; contradiction
+  | succ n =>
+    rw [tr,plain] at run
+    cases name : c.self with
+    | none => simp [name] at run
+    | some v =>
+      simp only [name] at run
+      exact bindingType.read run
+
+theorem GetterInline.bindingType.localPath {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty}
+    {recv : Tm Φ Γ ρ} {p : _root_.Surface.Path} {name : String}
+    (plain : c.wantAtRec c.unit s = none) (found : c.resAtRec c.unit p.span = some (.local_ name))
+    (run : tr (n+2) Φ Γ c (.mk (.path p) s) = .ok ⟨ρ,recv⟩) : bindingType recv = ρ := by
+  rw [tr,plain] at run
+  change trPath (n+1) Φ Γ c p.span s = _ at run
+  rw [trPath] at run
+  simp only [Cx.res,found,Bind.bind,Except.bind,Pure.pure,Except.pure] at run
+  split at run
+  · exact bindingType.read run
+  split at run
+  · exact bindingType.read run
+  · contradiction
+
 theorem GetterInline.Tail.boolean {Φ : FnTyEnv} {ρ : Ty} {u : Bool}
     (plain : c.wantAtRec c.unit s = none) :
     GetterInline.Tail (n+1) Φ c ρ (.mk (.bool u) s) .bool := by
@@ -491,6 +528,20 @@ theorem GetterInline.LeafBody.retry {home j body} {q : BodyLimits.ScanCx}
   obtain ⟨m,rfl⟩ : ∃ m, n = m+2 := ⟨n-2,by omega⟩
   exact Tail.retry (kind.tail [(key,ρ,τ)])
 
+/-- A discrepancy requires a variable with a strictly different
+lookup type. A translated non-variable always uses the temporary. -/
+theorem GetterInline.bindingType.mismatch {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {recv : Tm Φ Γ ρ}
+    (diff : bindingType recv ≠ ρ) :
+    ∃ v σ, recv.e = .var v ∧ Γ v = some σ ∧ TypedTLA.Subtype σ ρ ∧ σ ≠ ρ := by
+  unfold bindingType at diff
+  split at diff
+  · rename_i v eq
+    have typed := recv.ok
+    rw [eq] at typed
+    obtain ⟨σ,hit,le⟩ := variableBinding typed
+    exact ⟨v,σ,eq,hit,le,by simpa [hit] using diff⟩
+  · contradiction
+
 /-- Reduce a visited field to the callee block and return conversion.
 An already active predicate takes the retry route immediately. An
 inactive getter can also request a retry from within its body. -/
@@ -501,6 +552,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
     (path : ValuePath rs c (i+2) b e hint k) (selected : BodyLimits.roots st = .ok rs)
     (finalState : c.st = st)
     (layout : Front.lay st Front.layDepth v.ty = some τ) (recv : Tm Φ Γ ρ)
+    (direct : BodyRecords.DirectOperand b x → GetterInline.bindingType recv = ρ)
     (retry : ∀ j, BodyLimits.Scanned j c (n-1) (.value x) →
       (¬ ReplayOperand b c x →
         ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) →
@@ -523,6 +575,8 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
           (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
             key fn home) (n-2) (.block false fn.body) = .ok () →
         ¬ GetterInline.LeafBody a (GetterInline.bindingType recv) fn.body τ →
+        (GetterInline.LeafBody a ρ fn.body τ → ¬ BodyRecords.DirectOperand b x ∧
+          ∃ v σ, recv.e = .var v ∧ Γ v = some σ ∧ TypedTLA.Subtype σ ρ ∧ σ ≠ ρ) →
         (GetterInline.once (n-2) c a recv fn.body = .error (recErr key) ∧ done) ∨
           GetterInline.BodyTerm (n-2) a recv fn.body τ)) :
     ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
@@ -556,7 +610,14 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
   by_cases leaf : GetterInline.LeafBody (GetterInline.scope c key home)
       (GetterInline.bindingType recv) fn.body τ
   · exact run (leaf.ordinary seen)
-  exact (rest.2 j off room seen leaf).elim And.right run
+  refine (rest.2 j off room seen leaf ?_).elim And.right run
+  intro nominal
+  have diff : GetterInline.bindingType recv ≠ ρ := by
+    intro same
+    apply leaf
+    rw [same]
+    exact nominal
+  exact ⟨fun shape => diff (direct shape),GetterInline.bindingType.mismatch diff⟩
 
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
@@ -681,7 +742,7 @@ theorem BodyUse.directGetter {Φ Ψ : FnTyEnv} {Γ : TyEnv} {result out j parent
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
     (scan : BodyLimits.Scanned j c n (.value x))
     (direct : BodyRecords.DirectReceiver b c x) :
-    ∃ t, tr n Ψ Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
+    ∃ t, tr n Ψ Γ {c with met := mark} x = .ok ⟨ρ,t⟩ ∧ GetterInline.bindingType t = ρ := by
   cases direct with
   | self plain =>
     cases j with
@@ -690,7 +751,8 @@ theorem BodyUse.directGetter {Φ Ψ : FnTyEnv} {Γ : TyEnv} {result out j parent
       have base : BodyRecords.ProjectionBase c d b (.mk .selfValue _) y a (j+1) n ρ :=
         ⟨child,here.path.fieldBase here.selected child,
           getterSelfScan scan plain (here.path.fieldBase here.selected child) layout,layout⟩
-      exact (base.selfValue (Φ := Ψ) (mark := mark) here.scope plain).1
+      obtain ⟨recv,ok⟩ := (base.selfValue (Φ := Ψ) (mark := mark) here.scope plain).1
+      exact ⟨recv,ok,GetterInline.bindingType.selfValue (c := {c with met := mark}) plain ok⟩
   | @path p pos seen plain =>
     obtain ⟨x,t,info,seg,hit⟩ := seen
     obtain ⟨i,r,m,eq,trace⟩ := traceExpr child
@@ -714,7 +776,26 @@ theorem BodyUse.directGetter {Φ Ψ : FnTyEnv} {Γ : TyEnv} {result out j parent
     obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Ψ) marked plain found hit
     rw [here.finalState,typed,step.1] at layout
     cases lay.symm.trans layout
-    exact translated
+    obtain ⟨recv,ok⟩ := translated
+    exact ⟨recv,ok,GetterInline.bindingType.localPath (c := {c with met := mark}) plain found ok⟩
+
+/-- Uniqueness of the translated term transfers the exact binding
+to the receiver supplied by the expression induction. -/
+theorem BodyUse.getterBinding {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
+    {τ ρ : Ty} {recv : Tm Φ Γ ρ}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
+    (site : GetterSite c d b x f v z n id key ρ)
+    (scan : BodyLimits.Scanned j c n (.value x))
+    (translated : tr n Φ Γ c x = .ok ⟨ρ,recv⟩)
+    (direct : BodyRecords.DirectOperand b x) : GetterInline.bindingType recv = ρ := by
+  obtain ⟨y,a,child,ty,note⟩ := site.child
+  have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
+  obtain ⟨t,ok,exactType⟩ := here.directGetter (Ψ := Φ) (mark := c.met) child note
+    (by rw [ty]; exact site.layout) scan (direct.receiver plain)
+  change tr n Φ Γ c x = _ at ok
+  rw [translated] at ok
+  cases ok
+  exact exactType
 
 /-- The retry reads self or a local under the extended function
 environment. Only computed receivers need another translation proof. -/
@@ -729,7 +810,8 @@ theorem BodyUse.replayGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
   by_cases direct : BodyRecords.DirectOperand b x
   · obtain ⟨y,a,child,ty,note⟩ := site.child
     have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
-    exact here.directGetter child note (by rw [ty]; exact site.layout) scan (direct.receiver plain)
+    exact (here.directGetter child note (by rw [ty]; exact site.layout) scan
+      (direct.receiver plain)).imp fun _ pass => pass.1
   exact rest direct
 
 /-- The field encloses the original receiver check. Its resolution
@@ -772,7 +854,8 @@ theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent
   have rest := rest plain
   have value : ∃ recv, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,recv⟩ := by
     by_cases direct : BodyRecords.DirectOperand b x
-    · exact here.directGetter (mark := mark) child note (by rw [ty]; exact layout) scan (direct.receiver plain)
+    · exact (here.directGetter (mark := mark) child note (by rw [ty]; exact layout) scan
+        (direct.receiver plain)).imp fun _ pass => pass.1
     exact rest.receiver direct
   obtain ⟨recv,term⟩ := value
   exact ⟨recv,term,rest.invoke recv term⟩

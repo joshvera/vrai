@@ -141,6 +141,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       obtain ⟨fn,home,t,decl,receiver,empty⟩ :=
         site.declaration reached.path.checkedModel reached.selected reached.finalState
       refine site.inlineTerm decl receiver empty reached.path reached.selected reached.finalState rawLayout recv
+        (reached.getterBinding site seen translated)
         (fun _ second computed => reached.replayComputed (mark := c.met) site second computed) ?_
       sorry -- [derivedField] replay receivers outside ReplayOperand and translate bodies outside LeafBody or establish a body-triggered retry
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
