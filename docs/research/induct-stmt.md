@@ -1194,6 +1194,12 @@ owner, so the proof uses support at the declaration's home again.
 The control checks both sides of a constant conditional, then repeats
 their syntax under other owners with occupied and empty ordinary slots.
 
+Inside the selected block, `LocalChecks.remaining` follows the checked
+suffix after the let, given a disjoint pattern scan. `beforeMatch` checks
+the annotation and derives that a match cannot dispatch as an action.
+`installed` carries the observation through the actual binding writes.
+The split at the selected let still needs the occurrence budget.
+
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
 and exhaustiveness check follow the pattern. `ArmIntervals.ofSchedule`

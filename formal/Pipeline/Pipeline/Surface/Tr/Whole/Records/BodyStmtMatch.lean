@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleAction
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleSuffix
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleNested
