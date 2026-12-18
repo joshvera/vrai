@@ -193,4 +193,88 @@ theorem BodyUse.orderedFields {Δ : TyEnv} {cx : Cx} {ts : List Ty}
   exact deeper.orderedRow mapped (here.toFrame.temporary here.path.baseSpace).scope
     rows done spread children names (fun first found lay => (shorts first found lay).deeper)
 
+open BodyRecords (ReflectsLocals)
+
+/-- Follow the actual statement prefix, including a require-let
+scrutinee. Any action move that could introduce a target-only name
+would be a local conflict at this prefix. -/
+theorem statementLocals {g model act tail ss}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ())
+    (path : BodyStmt.StmtPath rs tail act d b ss n Γ c) :
+    b.structLets = false ∧ ReflectsLocals b c := by
+  induction path with
+  | root entry _ =>
+    refine ⟨?_,.root hc selected entry⟩
+    obtain ⟨_,hit,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨_,_,_,visit,_,_,_,_,_,_,enter⟩ := BodyRecords.committedVisit hc selected entry hit
+    cases enter
+    exact BodyStmt.plainAt visit
+  | @suffix d b z stmt rest j cost Γ c Δ next parent head move ih =>
+    refine ⟨(BodyStmt.headEffect head).structLets.trans ih.1,?_⟩
+    cases act with
+    | false => exact ih.2.valueMove ih.1 head move
+    | true =>
+      change (Check.stepStmtAt d stmt).run b = .ok ((),z) at head
+      cases d with
+      | zero => rw [Check.stepStmtAt] at head; contradiction
+      | succ d =>
+        intro name absent
+        apply Classical.byContradiction
+        intro hit
+        apply BodyRecords.noLocalConflict hc selected passed (name := name)
+        refine ⟨_,_,_,_,_,_,_,_,_,_,_,_,parent,head,move,ih.2 name,absent,hit,?_⟩
+        cases stmt with
+        | requireLet => trivial
+        | require =>
+          cases move
+          obtain ⟨_,run⟩ := BodyStmt.guardRun head
+          exact hit (ih.2.restore (exprPreserves run).1 name absent)
+        | let_ =>
+          obtain ⟨old,same | alias⟩ := BodyRecords.actionLetLocal ih.1 head move absent
+          · exact (hit (same.trans (ih.2 name old))).elim
+          exact alias
+
+theorem Boundary.locals {g model e} (root : Boundary rs c d b e w)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    b.structLets = false ∧ ReflectsLocals b c := by
+  cases root with
+  | predicate path | binding path | matching path => exact statementLocals hc selected passed path
+  | action site =>
+    cases site with
+    | guard path => exact statementLocals hc selected passed path
+    | returned path _ probe =>
+      obtain ⟨plain,prev⟩ := statementLocals hc selected passed path
+      exact ⟨(((step d).actionCallAt _).progress (b := true) probe).structLets.trans plain,
+        prev.restore (probePreserves probe).1⟩
+
+/-- A later initializer sees the preceding targets. Its own name
+is added only after its annotation and RHS have been checked. -/
+theorem NameVisit.locals {tail ss cx e t}
+    (pos : NameVisit d tail w c b ss n cx u e t k)
+    (plain : b.structLets = false) (prev : ReflectsLocals b c) :
+    u.structLets = false ∧ ReflectsLocals u cx := by
+  induction pos with
+  | tailValue => exact ⟨plain,prev⟩
+  | rhs _ read =>
+    exact ⟨(BodyBindings.annotationPass read).structLets.trans plain,prev.annotation read⟩
+  | @later c b n x q p ann e s ss m cx a y hint k head _ ih =>
+    apply ih ((BodyStmt.headEffect (step := false) (d := d)
+      (stmt := .let_ (.mk (.path ⟨[x],q⟩) p) ann e s) (b := b) (u := m) head).structLets.trans plain)
+    obtain ⟨_,_,⟨_,_,_,read,rhs,_,pat⟩⟩ := BodyStmt.rhsRun head
+    have start := (prev.annotation read).restore (exprPreserves rhs).1
+    have mode := (((step d).exprAt _ _).run (b := true) rhs).structLets.trans
+      ((BodyBindings.annotationPass read).structLets.trans plain)
+    intro name absent
+    rw [BodyBindings.patternVisible mode pat] at absent
+    cases d with
+    | zero => rw [Check.letPatternAt] at pat; contradiction
+    | succ =>
+      by_cases same : name = x.text
+      · simp [BodyBindings.writes,BindingOrigin.name,Check.pathText,same] at absent
+      simp [BodyBindings.writes,BindingOrigin.name,Check.pathText,Ne.symm same] at absent
+      simp only [Cx.bind,Cx.bindVar,List.lookup_cons,beq_eq_false_iff_ne.mpr same]
+      exact start _ absent
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

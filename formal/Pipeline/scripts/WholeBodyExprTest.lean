@@ -517,6 +517,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``FieldsBuilt.published, ``BodyUse.rowWork,
     ``BodyUse.nameWrite, ``rowSuffix, ``BodyUse.shortWrite,
     ``BodyUse.entryRegistry, ``BodyUse.shortSources, ``BodyUse.orderedFields,
+    ``statementLocals, ``Boundary.locals, ``NameVisit.locals,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
