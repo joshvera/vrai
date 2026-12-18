@@ -1651,6 +1651,70 @@ theorem Anchored.ifThen {test other hint y}
 
 end NamedBlocks
 
+section BinaryPairs
+open BodyHistory BodyHistory.Slots
+variable {l r : SExpr} {p q y : V} {z : St}
+
+private theorem oppositePair (left : LeftFirst b l r) (right : RightFirst b l r y w) :
+    False := by
+  obtain ⟨_,_,lhs,rhs,no,first⟩ := left
+  cases right with
+  | literal test yes =>
+    rw [rhs] at test
+    cases test
+    exact no yes
+  | context x y _ yes =>
+    rw [lhs] at x
+    rw [rhs] at y
+    cases x
+    cases y
+    exact first yes
+
+private theorem rightHint {t} (first : RightFirst b l r y w)
+    (second : RightFirst b l r y t) : w = t := by
+  cases first with
+  | literal probe yes hint =>
+    cases second with
+    | literal _ _ other => exact hint.trans other.symm
+    | context _ check no =>
+      rw [probe] at check
+      cases check
+      exact (no yes).elim
+  | context _ probe no =>
+    cases second with
+    | context => rfl
+    | literal check yes =>
+      rw [probe] at check
+      cases check
+      exact (no yes).elim
+
+theorem PairOrder.leftRuns (pair : PairOrder d b l r p q z) (first : LeftFirst b l r) :
+    ∃ v a, (Check.exprAt d l none).run b = .ok (v,a) ∧
+      (Check.pairRhsAt d v r).run a = .ok ((p,q),z) := by
+  cases pair with
+  | left _ lhs rhs => exact ⟨_,_,lhs,rhs⟩
+  | inferred other | literal other => exact (oppositePair first other).elim
+
+/-- A literal may get a bit-vector hint from the right. The saved
+state is the exit of the left check even when the pair is joined. -/
+theorem PairOrder.rightRun (pair : PairOrder d b l r p q z) (first : RightFirst b l r y w)
+    (rhs : (Check.exprAt d r none).run b = .ok (y,a)) :
+    ∃ v, (Check.exprAt d l w).run a = .ok (v,z) := by
+  cases pair with
+  | left other => exact (oppositePair other first).elim
+  | inferred other check lhs =>
+    rw [rhs] at check
+    cases check
+    rw [rightHint first other]
+    exact ⟨_,lhs⟩
+  | literal other check lhs join =>
+    rw [rhs] at check
+    cases check
+    rw [rightHint first other,joinedState join]
+    exact ⟨_,lhs⟩
+
+end BinaryPairs
+
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
   cases edge with
