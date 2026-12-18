@@ -2062,6 +2062,14 @@ the exact statement prefix, the annotation and the negative probe.
 whose recording and action scan were recovered earlier. The ordinary
 probe projects to the shared `ProbedValue` unchanged.
 
+## Checkpoint 149
+
+`builtinArity` recovers the actual argument count from the successful
+checker call. `Recognized` states the scanner’s inherited-resolution
+test for that count, the receiver’s recorded type and the member text.
+The first cases cover bitvector modifiers, conversion to Int and numeric
+casts, without exporting or changing the scanner’s private test.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

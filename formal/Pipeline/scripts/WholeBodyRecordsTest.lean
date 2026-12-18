@@ -34,6 +34,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNegative
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -837,6 +838,12 @@ example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoo
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,input,_⟩ := bad.ordinaryDispatch hc selected passed
   obtain ⟨_,_,_,_,_,_,test,expr,mode,_⟩ := input
   exact ⟨_,_,_,_,_,_,_,test,expr,mode⟩
+
+-- The scanner must veto an inherited action at a unary modifier.
+example {c : Cx} {x : SExpr} {f : Ident} {arg : _root_.Surface.Arg} {s : Span}
+    (typed : BodyLimits.typed c x.sp = some (.bv false 8)) (name : f.text = "wrapping_add") :
+    BodyLimits.Failure.inherited c (.mk (.method x f [arg]) s) = true :=
+  Recognized.modifier (name := "wrapping_add") (by decide +kernel) typed name rfl
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -2583,6 +2590,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``LocalConflict.special,
     ``methodReceiverLayout,
     ``OrdinaryProbe.value, ``ordinaryInput, ``LocalConflict.ordinaryDispatch,
+    ``builtinArity, ``Recognized.modifier, ``Recognized.cast, ``Recognized.toInt,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
