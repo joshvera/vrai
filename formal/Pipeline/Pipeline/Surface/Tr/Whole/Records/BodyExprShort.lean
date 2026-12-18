@@ -277,4 +277,93 @@ theorem NameVisit.locals {tail ss cx e t}
       simp only [Cx.bind,Cx.bindVar,List.lookup_cons,beq_eq_false_iff_ne.mpr same]
       exact start _ absent
 
+/-- Record a first disagreement at an arm, with its original
+checker row and the target scope chosen for the same expression. -/
+def ArmLocalConflict (rs : BodyLimits.RequestRoots st) : Prop :=
+  ∃ c i b w n x arms s y a v z t σ original e u m hint cx k,
+    ValuePath rs c (i+3) b (.mk (.match_ x arms) s) w (n+1) ∧
+    (Check.exprAt i x none).run b = .ok (y,a) ∧ ArmSchedule i arms y.ty s a w v z ∧
+    c.checkTy x.sp = .ok t ∧ Front.lay c.st Front.layDepth t = some σ ∧
+    RowAt i arms y.ty v.ty a w original e u m hint ∧
+    ArmContext c t σ arms original e (k+1) cx ∧
+    ValuePath rs cx i m e hint k ∧ ReflectsLocals b c ∧ ¬ ReflectsLocals m cx
+
+private theorem entryLocals (prev : ReflectsLocals b c) (enter : Check.enter.run b = .ok ((),a)) :
+    ReflectsLocals a c := by
+  cases enter
+  exact prev
+
+private theorem restoreLocals (prev : ReflectsLocals b c) (eq : lexicalState a = lexicalState b) :
+    ReflectsLocals a c := prev.restore (Prod.mk.inj eq).1
+
+private theorem namedLocals {tail ss cx e t}
+    (pos : NameVisit d tail w c b ss n cx u e t k) (prev : ReflectsLocals b c)
+    (plain : u.structLets = false) : ReflectsLocals u cx :=
+  (pos.locals (pos.progress.structLets.symm.trans plain) prev).2
+
+/-- All expression edges except pattern binding preserve absence
+directly. A failure must include a transition at a checked arm. -/
+theorem VisitPath.localsOrArm {actual e} (path : VisitPath rs c actual d b e w n)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ReflectsLocals b c ∨ ArmLocalConflict rs := by
+  by_cases noConflict : ArmLocalConflict rs
+  · exact .inr noConflict
+  left
+  have plain : ∀ {cx actual i u y t k}, VisitPath rs cx actual i u y t k → u.structLets = false :=
+    fun p => congrArg (fun bits => bits.2.2) (p.facts selected).modes
+  induction path with
+  | root hc entry pos => exact ((pos.boundary hc entry).locals hc selected passed).2
+  | predicate site | guard site | guardLet site =>
+    obtain ⟨_,_,hc⟩ := site.checked
+    exact (statementLocals hc selected passed site.path).2
+  | returned site _ probe =>
+    obtain ⟨_,_,hc⟩ := site.checked
+    exact (statementLocals hc selected passed site.path).2.restore (probePreserves probe).1
+  | seqFilter _ _ enter ih => exact entryLocals ih enter
+  | seqValue _ _ enter guard _ _ _ ih =>
+    have start := entryLocals ih enter
+    cases guard with
+    | absent => exact start
+    | present checked => exact start.restore (exprPreserves checked).1
+  | ifGuard _ _ start _ ih => exact ih.restore start.preserves.1
+  | ifElseTail _ _ _ first pos ih => exact ih.restore (pos.preserves first).1
+  | ifThen parent direct depth first enter pos ih =>
+    exact namedLocals pos (entryLocals (ih.restore first.preserves.1) enter)
+      (plain (.ifThen parent direct depth first enter pos))
+  | blockChild parent direct enter pos ih =>
+    exact namedLocals pos (entryLocals ih enter) (plain (.blockChild parent direct enter pos))
+  | item _ _ pos ih => exact restoreLocals ih pos.lexicalEq
+  | argument _ _ pos _ _ _ ih => exact restoreLocals ih pos.lexicalEq
+  | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
+  | indexKey _ _ run _ _ _ ih => exact ih.restore (exprPreserves run).1
+  | endpoint _ _ child ih =>
+    rcases child with ⟨_,rfl⟩ | ⟨_,_,run⟩
+    · exact ih
+    · exact ih.restore (exprPreserves run).1
+  | operand _ _ _ _ pos ih | compared _ _ _ _ pos ih
+  | subset _ _ _ pos _ _ ih | typedOrder _ _ _ _ _ _ pos ih => exact restoreLocals ih pos.lexicalEq
+  | probe _ _ order ih => exact restoreLocals ih order.lexicalStates.1
+  | container _ _ order _ _ ih => exact restoreLocals ih order.lexicalStates.2
+  | memberBound _ _ order pos ih =>
+    have start := restoreLocals ih order.lexicalStates.2
+    rcases pos with ⟨_,rfl⟩ | ⟨_,_,run⟩
+    · exact start
+    · exact start.restore (exprPreserves run).1
+  | typedRight _ _ _ _ prev ih =>
+    rcases prev with ⟨_,run⟩ | tree
+    · exact ih.restore (exprPreserves run).1
+    · exact restoreLocals ih tree.lexicalEq
+  | typedSibling _ _ _ prev ih =>
+    cases prev with
+    | head _ _ _ run => exact ih.restore (exprPreserves run).1
+    | later _ tree => exact restoreLocals ih tree.lexicalEq
+  | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => exact restoreLocals ih tree.lexicalEq
+  | arm parent direct child schedule recorded input row scope scan run layout visit ih =>
+    apply Classical.byContradiction
+    intro bad
+    exact noConflict ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
+      parent,child,schedule,recorded,input,row,scope,
+      .arm parent direct child schedule recorded input row scope scan run layout visit,ih,bad⟩
+  | _ => assumption
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

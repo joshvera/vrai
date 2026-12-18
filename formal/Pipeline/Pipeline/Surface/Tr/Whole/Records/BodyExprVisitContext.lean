@@ -60,97 +60,111 @@ private theorem NameVisit.callerEq {tail w ss cx y t k}
     unfold callerState
     rw [ctx,owner,(exprPreserves checked).2.2.1,(annotationPreserves read).2.2.1]
 
-private theorem Element.callerEq {xs ws e t m} (pos : Element d b xs ws n a e t m) :
-    callerState a = callerState b := by
+/-- Sibling checks restore the whole lexical body. The caller test
+uses the context and owner, and shorthand also needs the scopes. -/
+def lexicalState (s : St) := (s.body,s.within)
+
+private theorem sameLexical {s t : St} (keep : t.body = s.body ∧ t.within = s.within) :
+    lexicalState t = lexicalState s := Prod.ext keep.1 keep.2
+
+private theorem Preserves.lexicalEq {s t : St} (keep : Preserves s t) :
+    lexicalState t = lexicalState s :=
+  sameLexical ⟨keep.1,keep.2.2.1⟩
+
+private theorem callerOfLexical {s t : St} (eq : lexicalState t = lexicalState s) :
+    callerState t = callerState s := lexicalCaller (Prod.mk.inj eq)
+
+theorem Element.lexicalEq {xs ws e t m} (pos : Element d b xs ws n a e t m) :
+    lexicalState a = lexicalState b := by
   induction pos with
   | here => rfl
-  | later run _ ih => exact ih.trans (exprPreserves run).callerEq
+  | later run _ ih => exact ih.trans (exprPreserves run).lexicalEq
 
-private theorem RowPosition.callerEq {xs kw vw j e t} (pos : RowPosition d b xs kw vw j a e t) :
-    callerState a = callerState b := by
+private theorem RowPosition.lexicalEq {xs kw vw j e t} (pos : RowPosition d b xs kw vw j a e t) :
+    lexicalState a = lexicalState b := by
   induction pos with
   | key => rfl
-  | value run => exact (exprPreserves run).callerEq
+  | value run => exact (exprPreserves run).lexicalEq
   | later key value _ ih =>
-    exact (ih.trans (exprPreserves value).callerEq).trans (exprPreserves key).callerEq
+    exact (ih.trans (exprPreserves value).lexicalEq).trans (exprPreserves key).lexicalEq
 
-private theorem StepPosition.callerEq {xs pre is w j t} (pos : StepPosition d xs pre b is w j a t) :
-    callerState a = callerState b := by
+private theorem StepPosition.lexicalEq {xs pre is w j t} (pos : StepPosition d xs pre b is w j a t) :
+    lexicalState a = lexicalState b := by
   induction pos with
   | here => rfl
-  | next _ run _ ih => exact ih.trans (exprPreserves run).callerEq
+  | next _ run _ ih => exact ih.trans (exprPreserves run).lexicalEq
   | skip _ _ ih => exact ih
 
-private theorem ListPosition.callerEq {xs w j t} (pos : ListPosition d xs b w j a t) :
-    callerState a = callerState b := by
+private theorem ListPosition.lexicalEq {xs w j t} (pos : ListPosition d xs b w j a t) :
+    lexicalState a = lexicalState b := by
   cases pos with
   | first => rfl
-  | direct _ seen => exact seen.callerEq
-  | later _ run seen => exact seen.callerEq.trans (exprPreserves run).callerEq
+  | direct _ seen => exact seen.lexicalEq
+  | later _ run seen => exact seen.lexicalEq.trans (exprPreserves run).lexicalEq
 
-private theorem PairPosition.callerEq {l r left e t} (pos : PairPosition d b l r left a e t) :
-    callerState a = callerState b := by
+theorem PairPosition.lexicalEq {l r left e t} (pos : PairPosition d b l r left a e t) :
+    lexicalState a = lexicalState b := by
   cases pos with
   | lhs | rhs => rfl
-  | inferred _ run | sibling _ run => exact (exprPreserves run).callerEq
+  | inferred _ run | sibling _ run => exact (exprPreserves run).lexicalEq
 
-private theorem MemberOrder.contexts {l r j t u w} (order : MemberOrder d b l r j a t u w) :
-    callerState a = callerState b ∧ callerState u = callerState b := by
+theorem MemberOrder.lexicalStates {l r j t u w} (order : MemberOrder d b l r j a t u w) :
+    lexicalState a = lexicalState b ∧ lexicalState u = lexicalState b := by
   cases order with
-  | bits _ run _ _ => exact ⟨rfl,(innerPreserves run).callerEq⟩
-  | ints _ run _ | context _ _ run _ => exact ⟨rfl,(exprPreserves run).callerEq⟩
-  | container _ _ run _ _ => exact ⟨(exprPreserves run).callerEq,rfl⟩
+  | bits _ run _ _ => exact ⟨rfl,(innerPreserves run).lexicalEq⟩
+  | ints _ run _ | context _ _ run _ => exact ⟨rfl,(exprPreserves run).lexicalEq⟩
+  | container _ _ run _ _ => exact ⟨(exprPreserves run).lexicalEq,rfl⟩
 
-private theorem Slot.callerEq {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
-    callerState a = callerState b := by
+theorem Slot.lexicalEq {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
+    lexicalState a = lexicalState b := by
   cases pos with
   | initializer run _ term _ found checked rest =>
-    exact ((Initializers.cons found checked rest).before (recordPreserves run term)).callerEq
-  | spread run _ term => exact (recordPreserves run ⟨_,term⟩).callerEq
-  | fallback first _ pos => exact (pos.preserves first).callerEq
-  | entry seen => exact seen.callerEq
-  | seq seen | set seen _ => exact seen.callerEq
-  | member order _ seen => exact seen.callerEq.trans order.contexts.2
+    exact ((Initializers.cons found checked rest).before (recordPreserves run term)).lexicalEq
+  | spread run _ term => exact (recordPreserves run ⟨_,term⟩).lexicalEq
+  | fallback first _ pos => exact (pos.preserves first).lexicalEq
+  | entry seen => exact seen.lexicalEq
+  | seq seen | set seen _ => exact seen.lexicalEq
+  | member order _ seen => exact seen.lexicalEq.trans order.lexicalStates.2
 
-private theorem Spine.callerEq {op j e} (tree : Spine op d j b e a) :
-    callerState a = callerState b := by
+theorem Spine.lexicalEq {op j e} (tree : Spine op d j b e a) :
+    lexicalState a = lexicalState b := by
   induction tree with
-  | leaf _ run => exact (exprPreserves run).callerEq
-  | branch _ _ run ih => exact (exprPreserves run).callerEq.trans ih
+  | leaf _ run => exact (exprPreserves run).lexicalEq
+  | branch _ _ run ih => exact (exprPreserves run).lexicalEq.trans ih
 
-private theorem ArithSpine.callerEq {op t j e v} (tree : ArithSpine op d t j b e v a) :
-    callerState a = callerState b := by
+theorem ArithSpine.lexicalEq {op t j e v} (tree : ArithSpine op d t j b e v a) :
+    lexicalState a = lexicalState b := by
   induction tree with
-  | leaf _ run _ => exact (exprPreserves run).callerEq
-  | branch _ run _ _ ih => exact (exprPreserves run).callerEq.trans ih
+  | leaf _ run _ => exact (exprPreserves run).lexicalEq
+  | branch _ run _ _ ih => exact (exprPreserves run).lexicalEq.trans ih
 
 private theorem TypedOp.firstContext {op w l r v}
-    (run : (TypedOp.first op d w l r).run b = .ok (v,a)) : callerState a = callerState b := by
+    (run : (TypedOp.first op d w l r).run b = .ok (v,a)) : lexicalState a = lexicalState b := by
   unfold TypedOp.first at run
   split at run
   · obtain ⟨_,_,left,rest⟩ := bindRun run
     obtain ⟨_,_,right,last⟩ := bindRun rest
     cases last
-    exact (exprPreserves right).callerEq.trans (exprPreserves left).callerEq
-  · exact lexicalCaller (((Lexical.step d).pairAt l r).run run)
+    exact (exprPreserves right).lexicalEq.trans (exprPreserves left).lexicalEq
+  · exact sameLexical (((Lexical.step d).pairAt l r).run run)
 
 private theorem TypedOp.nextContext {op w v r y}
-    (run : (TypedOp.next op d w v r).run b = .ok (y,a)) : callerState a = callerState b := by
+    (run : (TypedOp.next op d w v r).run b = .ok (y,a)) : lexicalState a = lexicalState b := by
   unfold TypedOp.next at run
   split at run
   · obtain ⟨_,_,right,last⟩ := bindRun run
     cases last
-    exact (exprPreserves right).callerEq
-  · exact lexicalCaller (((Lexical.step d).pairRhsAt v r).run run)
+    exact (exprPreserves right).lexicalEq
+  · exact sameLexical (((Lexical.step d).pairRhsAt v r).run run)
 
-private theorem TypedOp.Spine.callerEq {op w e v} (tree : TypedOp.Spine op d w b e v a) :
-    callerState a = callerState b := by
+theorem TypedOp.Spine.lexicalEq {op w e v} (tree : TypedOp.Spine op d w b e v a) :
+    lexicalState a = lexicalState b := by
   induction tree with
   | start _ pair combine =>
-    rw [lexicalCaller (((Lexical.step d).binaryValuesAt _ _ _ _).run combine)]
+    rw [sameLexical (((Lexical.step d).binaryValuesAt _ _ _ _).run combine)]
     exact TypedOp.firstContext pair
   | extend _ pair combine ih =>
-    rw [lexicalCaller (((Lexical.step d).binaryValuesAt _ _ _ _).run combine)]
+    rw [sameLexical (((Lexical.step d).binaryValuesAt _ _ _ _).run combine)]
     exact (TypedOp.nextContext pair).trans ih
 
 private theorem RowAt.callerEq {arms input target w p e u hint}
@@ -191,8 +205,8 @@ private theorem VisitPath.callSite {actual e w} (path : VisitPath rs c actual d 
     rw [pos.callerEq,pos.caller.2]
     exact first.preserves.callerEq.trans ih
   | blockChild _ _ enter pos ih => cases enter; rwa [pos.callerEq,pos.caller.2]
-  | item _ _ pos ih => rwa [pos.callerEq]
-  | argument _ _ pos _ _ _ ih => rwa [pos.callerEq]
+  | item _ _ pos ih => rwa [callerOfLexical pos.lexicalEq]
+  | argument _ _ pos _ _ _ ih => rwa [callerOfLexical pos.lexicalEq]
   | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
   | indexKey _ _ run _ _ _ ih => rwa [(exprPreserves run).callerEq]
   | endpoint _ _ child ih =>
@@ -200,22 +214,22 @@ private theorem VisitPath.callSite {actual e w} (path : VisitPath rs c actual d 
     · exact ih
     · rwa [(exprPreserves run).callerEq]
   | operand _ _ _ _ pos ih | compared _ _ _ _ pos ih
-  | subset _ _ _ pos _ _ ih | typedOrder _ _ _ _ _ _ pos ih => rwa [pos.callerEq]
-  | probe _ _ order ih => rwa [order.contexts.1]
-  | container _ _ order _ _ ih => rwa [order.contexts.2]
+  | subset _ _ _ pos _ _ ih | typedOrder _ _ _ _ _ _ pos ih => rwa [callerOfLexical pos.lexicalEq]
+  | probe _ _ order ih => rwa [callerOfLexical order.lexicalStates.1]
+  | container _ _ order _ _ ih => rwa [callerOfLexical order.lexicalStates.2]
   | memberBound _ _ order pos ih =>
     rcases pos with ⟨_,rfl⟩ | ⟨_,_,run⟩
-    · rwa [order.contexts.2]
-    · rwa [(exprPreserves run).callerEq,order.contexts.2]
+    · rwa [callerOfLexical order.lexicalStates.2]
+    · rwa [(exprPreserves run).callerEq,callerOfLexical order.lexicalStates.2]
   | typedRight _ _ _ _ prev ih =>
     rcases prev with ⟨_,run⟩ | tree
     · rwa [(exprPreserves run).callerEq]
-    · rwa [tree.callerEq]
+    · rwa [callerOfLexical tree.lexicalEq]
   | typedSibling _ _ _ prev ih =>
     cases prev with
     | head _ _ _ run => rwa [(exprPreserves run).callerEq]
-    | later _ tree => rwa [tree.callerEq]
-  | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => rwa [tree.callerEq]
+    | later _ tree => rwa [callerOfLexical tree.lexicalEq]
+  | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => rwa [callerOfLexical tree.lexicalEq]
   | arm _ _ child _ _ _ row scope _ _ _ _ ih =>
     rwa [row.callerEq,(exprPreserves child).callerEq,scope.caller.2]
   | _ => assumption
