@@ -1198,6 +1198,28 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       let .ok () := sites expr | throw <| IO.userError "tuple alternative sites overlap"
       checkTyped expr none (.bool result)
   IO.println "Checked ordered alternatives binding ms from different tuple positions"
+  let left := Pattern.mk (.tuple [.mk (.bool true) ⟨2111,2115⟩,
+    pat "a" ⟨2117,2118⟩,pat "b" ⟨2120,2121⟩]) ⟨2110,2122⟩
+  let right := fun last => Pattern.mk (.tuple [.mk (.bool false) ⟨2126,2131⟩,
+    pat "b" ⟨2133,2134⟩,last]) ⟨2125,2138⟩
+  let choices := fun last => Pattern.mk (.or [left,right last]) ⟨2110,2138⟩
+  let last := pat "a" ⟨2136,2137⟩
+  for bit in [true,false] do
+    let arg : SExpr := .mk (.tuple [.mk (.bool bit) ⟨2081,2086⟩,
+      .mk (.bool false) ⟨2088,2093⟩,.mk (.bool true) ⟨2095,2099⟩]) ⟨2080,2100⟩
+    let expr : SExpr := .mk (.match_ arg [
+      .mk (choices last) (read "a" ⟨2142,2143⟩) ⟨2110,2143⟩]) ⟨2074,2145⟩
+    let .ok () := sites expr | throw <| IO.userError "sibling export sites overlap"
+    checkTyped expr none (.bool (!bit))
+  let .error missing := (Check.patternAt 32 (choices (.mk .wild ⟨2136,2137⟩))
+      (.tuple [.bool,.bool,.bool]) none).run seed
+    | throw <| IO.userError "later sibling omitted a and inherited the first binding"
+  let .error changed := (Check.patternAt 32 (choices last) (.tuple [.bool,.bool,.int]) none).run seed
+    | throw <| IO.userError "later sibling changed an exported type"
+  unless missing.msg == "every alternative must bind a, with one type" &&
+      changed.msg == "every alternative must bind b, with one type" do
+    throw <| IO.userError s!"unexpected sibling rejection {missing.msg}, {changed.msg}"
+  IO.println "Checked reordered sibling bindings and rejected missing or mistyped exports"
   let q : BodyLimits.ScanCx := ⟨BodyStmt.scanCx (Cx.forCall seed 0 "test" "test"),
     Thunk.mk fun _ => some seed⟩
   let ctor : Check.Ctor := ⟨"C",[⟨"x",.bool⟩,⟨"x",.option .bool⟩,⟨"None",.option .bool⟩]⟩
@@ -1482,6 +1504,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.FlatAt.source,
   ``BodyStmt.MatchRhs.UsesOrdered.excludesCovered,
   ``BodyStmt.MatchRhs.Leading.checked,
+  ``BodyStmt.MatchRhs.Sibling.types, ``BodyStmt.MatchRhs.Sibling.agreement, ``BodyStmt.MatchRhs.Sibling.visits,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

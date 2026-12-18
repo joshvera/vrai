@@ -626,6 +626,14 @@ completed refusal on this scrutinee term. `UsesOrdered.excludesCovered`
 rules out the ordered obligation on a fully covered flat chain even
 if the ordered scan would independently succeed.
 
+[`Sibling.visits`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmExports.lean)
+retains the checker input and output inside each temporary scope.
+`Sibling.types` proves that every write to this scope agrees with
+the first alternative's name and type. The checker's count test
+supplies the converse. Together they give equality of lookup for
+every name, including absent names. The gate swaps two bindings and
+checks both reads, then rejects an omitted name and a type change.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
