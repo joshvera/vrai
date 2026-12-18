@@ -233,6 +233,75 @@ theorem GetterSite.checks {ρ fn home t}
     simp only [foreign,↓reduceIte,inactive,Bool.false_eq_true,List.length_nil,count] at body
     exact body
 
+/-- Lexical extensions keep the caller's identity. At an expression
+visit there is no installed recursive signature, and a pure caller
+must be one of the selected predicate declarations. -/
+theorem VisitPath.pureCaller (path : ValuePath rs c (d+2) b x w n) :
+    c.recs = [] ∧ ∀ ps r, st.callables.get? c.key = some (.fn ps r) →
+      ps = [rs.state] ∧ r = .bool := by
+  have root : ∀ {tail step i a xs k Γ cx}, BodyStmt.StmtPath rs tail step i a xs k Γ cx →
+      cx.recs = [] ∧ ∀ ps r, st.callables.get? cx.key = some (.fn ps r) →
+        ps = [rs.state] ∧ r = .bool := by
+    intro tail step i a xs k Γ cx pos
+    induction pos with
+    | root entry _ =>
+      have req := entry.requested
+      have keyEq := (requestedCaller req).2.2
+      rw [keyEq]
+      unfold BodyEntry.Requested at req
+      split at req
+      · rcases req with ⟨_,hit,rfl⟩ | ⟨_,hit,rfl⟩
+        · exact ⟨rfl,by rw [hit]; intro _ _ eq; cases eq⟩
+        · exact ⟨by unfold Cx.bindState; split <;> rfl,by rw [hit]; intro _ _ eq; cases eq⟩
+      · obtain ⟨⟨_,test,_,rfl⟩,rfl⟩ := req
+        refine ⟨by unfold Cx.bindState; split <;> rfl,?_⟩
+        have hit := test.property
+        unfold BodyLimits.BooleanAt at hit
+        rw [hit]
+        intro ps r eq
+        cases eq
+        exact ⟨rfl,rfl⟩
+    | suffix _ _ move ih =>
+      have same := BodyStmt.moveCaller move
+      exact ⟨(congrArg Cx.recs same).trans ih.1,
+        fun ps r lookup => ih.2 ps r
+          ((congrArg (fun c => st.callables.get? c.key) same.symm).trans lookup)⟩
+  obtain ⟨_,_,_,_,_,_,⟨outer,same,boundary⟩,_⟩ := path.anchored
+  change (BodyStmt.caller c).recs = [] ∧ ∀ ps r,
+    st.callables.get? (BodyStmt.caller c).key = some (.fn ps r) → _
+  rw [same]
+  change outer.recs = [] ∧ ∀ ps r, st.callables.get? outer.key = some (.fn ps r) → _
+  cases boundary with
+  | predicate pos | binding pos | matching pos => exact root pos
+  | action site =>
+    cases site with
+    | returned pos _ _ | guard pos => exact root pos
+
+theorem GetterSite.routes {ρ fn home t} {i e hint k}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
+    (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
+    (body : GetterBodyScan c key fn home n) :
+    (home = c.unit ∧ key = c.key ∧ t = rs.state ∧ v.ty = .bool) ∨
+      ∃ j, BodyLimits.Failure.visit j
+        (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
+          key fn home) (n-2) (.block false fn.body) = .ok () := by
+  obtain ⟨empty,pure⟩ := path.pureCaller
+  by_cases foreign : (home != c.unit) = true
+  · exact .inr (body (by rw [ite_eq_left foreign]; rfl))
+  by_cases localKey : key = c.key
+  · obtain ⟨ps,sig⟩ := site.signature
+    have same := decl.callable
+    rw [sig] at same
+    cases same
+    rw [finalState,localKey] at sig
+    obtain ⟨params,ret⟩ := pure _ _ sig
+    exact .inl ⟨by simpa using foreign,localKey,(List.cons.inj params).1,ret⟩
+  right
+  apply body
+  rw [ite_eq_right foreign,empty,path.matchScope.active]
+  simp [localKey]
+
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
 theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}

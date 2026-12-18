@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 264
+# F0019 expression induction, #440 checkpoint 265
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 265, getter dispatch at a selected caller
+
+`VisitPath.pureCaller` recovers the empty recursive signature table
+and the signature of a pure root through lexical extensions.
+`GetterSite.routes` uses these facts and the active key to obtain
+the ordinary body scan or identify a same-unit call to the selected
+predicate itself. Only that latter dispatch starts with the getter
+already active. An ordinary call can still discover recursion inside
+its body. The remaining `derivedField` proof must handle translation
+and retry. There are 15 named obligations.
 
 ### Checkpoint 264, ordinary getter scans
 
