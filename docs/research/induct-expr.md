@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 388
+# F0019 expression induction, #440 checkpoint 389
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 389, committed atom table at a value visit
+
+`AtomTable.atHeaders` starts at the successful declaration pass and
+preserves its table through type definitions and callable registration.
+`AtomTable.atVisit` follows both constant loops and uses input stability
+to identify the same declaration run on the final recording input.
+To use `ConstantPath.atomReady`, it remains to relate a table member
+to its allocated type row and exclude overwrites of its kind. The 13
+named obligations include `constReplay`.
 
 ### Checkpoint 388, atom tables through the constant loops
 

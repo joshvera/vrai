@@ -131,4 +131,44 @@ theorem throughValues {s t keys} (steps : BodyLayout.ConstantRows.Visits checkVa
   | nil => exact pre
   | cons one _ ih => exact ih (each _ _ pre one)
 
+open BodyHistory.Pass (Safe)
+
+/-- Seed the invariant at the one action that builds the label
+table. The rest of the headers may allocate generic type rows. -/
+theorem atHeaders {st t : St} (run : headers.run (BodyEntry.recordingStart st) = .ok ((),t)) :
+    Declared t := by
+  unfold headers at run
+  obtain ⟨⟨⟩,a,types,rest⟩ := bindRun run
+  have init := Safe.declareTypes _ (.refl _) types
+  have pre : Declared a := ⟨a,by rw [BodyHistory.Index.sameInput init.input]; exact types,rfl⟩
+  have after : Stable (do
+      Check.declareConsts false
+      Check.checkGivens
+      Check.defineTypes
+      Check.declareCallables
+      Check.declareDerived
+      Check.declareSpecs) := by
+    have checks := expressions checkDepth
+    keep_atoms
+  exact after pre rest
+
+open BodyHistory (History Phases recordingStartOfStable resolvedInputStability)
+
+/-- Recover the actual declared table even for a value reached
+via a chain of references from a different assignment unit. -/
+theorem atVisit {st g model key item x} {h : History g model st} {p : Phases h}
+    (visit : Visit st p.declared key item x) :
+    ∃ a, Check.declareTypes.run (BodyEntry.recordingStart st) = .ok ((),a) ∧
+      (entering visit.before item).atoms = a.atoms := by
+  obtain ⟨a,types,same⟩ :=
+    throughValues visit.prefixChecks (throughTypes visit.types (atHeaders visit.setup))
+  have start := (BodyHistory.Pass.setupRun p.setup).1
+  rw [recordingStartOfStable (w := h) (resolvedInputStability h)] at start
+  have check := ((Safe.expr _ _).progress (b := true) visit.run).input
+  have suffix := (visit.suffixChecks.progress valueSafe).input
+  have stable : BodyHistory.Stable st visit.before :=
+    Eq.trans (Eq.symm check) (Eq.trans (Eq.symm suffix) start)
+  rw [BodyHistory.Index.sameInput stable] at types
+  exact ⟨a,types,same⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.AtomTable

@@ -898,6 +898,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.constantAssignment,
     ``ConstantPath.ready,
     ``ConstantSource.nominal,
+    ``AtomTable.atHeaders,
+    ``AtomTable.atVisit,
     ``AtomTable.throughTypes,
     ``AtomTable.throughValues,
     ``ConstantPath.atomRead,
