@@ -12,9 +12,7 @@ open BodyExpr.Registry (Indexed Listed)
 
 namespace Lower
 
-variable {st s t : St} {k : FocusAt true} {key : String} {j u n : Nat}
-  {e : Expr} {α : Type} {work : M α}
-local notation "Tracks" => Keeps (Context st key k j)
+variable {st s t : St} {α : Type} {work : M α}
 
 open NamedDispatch.HeaderName
 

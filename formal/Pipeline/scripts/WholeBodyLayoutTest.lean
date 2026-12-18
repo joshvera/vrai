@@ -2966,7 +2966,7 @@ theorem modelGenericHead {s t : Check.St} {key ts m sp what result e adj depth}
   apply modelGenericReference entry _ run hit paid
   by_cases same : s.cur = err.unit
   · rw [same]
-    exact (Direct.arguments (err := err) (.generic rfl head) room).atKind rfl
+    exact Direct.arguments (err := err) (.generic rfl head) room _ .here
   exact Operand.other (x := .genericPath p ts (some m)) same
 
 open _root_.Surface BodyHistory.Slots BodyLimits.Occurrence BoundOrigin.Flow.Lower in
@@ -3009,6 +3009,19 @@ theorem modelSettingsApart {g m st} (h : History g m st)
   have src : Root st err.unit x := unit.symm ▸ Root.model one
   have free := paid.exterior h (BodyLimits.roots_spanInjective selected) src
   exact fun same => free _ _ (.model two) unit.symm ⟨_,.here,.generic head same⟩
+
+open _root_.Surface BodyHistory BoundOrigin.Flow.Lower NamedDispatch.HeaderName in
+/-- The inner endpoint of a named formula can itself call a function.
+Allow that resolution and demand its actual final signature. -/
+theorem formulaEndpointSignature {g m st} {h : History g m st} (p : Phases h)
+    {rs : BodyLimits.RequestRoots st} (selected : BodyLimits.roots st = .ok rs)
+    {err : BodyLimits.Problem} {f : _root_.Surface.FnItem} {name}
+    (listed : BodyExpr.Registry.Listed st err.unit f)
+    (paid : Spent err (Check.blockTail f.body))
+    (hit : st.resAt.get? (err.unit,err.span.lo,err.span.hi) = some (.fn name)) :
+    Lookup.Signed st name :=
+  (paid.exterior h (BodyLimits.roots_spanInjective selected) (.formula listed)).signed
+    p selected hit
 
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
@@ -3432,6 +3445,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.Lower.Root.apart, ``BoundOrigin.Flow.Lower.Spent.exterior,
     ``BoundOrigin.Flow.Lower.Exterior.free, ``BoundDispatch.exterior,
     ``importedFairnessApart, ``modelSettingsApart,
+    ``BoundOrigin.Flow.Lower.SignedAt.ordinary, ``BoundOrigin.Flow.Lower.SignedAt.noteRes,
+    ``BoundOrigin.Flow.Lower.SignedAt.callable, ``BoundOrigin.Flow.Lower.Interior.region,
+    ``BoundOrigin.Flow.Lower.Exterior.region, ``BoundOrigin.Flow.Lower.Exterior.signed,
+    ``formulaEndpointSignature, ``BoundDispatch.impossible,
     ``BoundDispatch.operand, ``BoundOrigin.Flow.Lower.Direct.arguments,
     ``BoundOrigin.Flow.Lower.Reference.used, ``BoundOrigin.Flow.Lower.Spent.used,
     ``BoundOrigin.Flow.Lower.charged, ``modelGenericHead,

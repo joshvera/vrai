@@ -11,28 +11,32 @@ open BodyExpr.Registry (Indexed Listed)
 
 namespace Lower
 
-variable {st s t : St} {k : FocusAt true} {key : String} {j u n : Nat}
+variable {st s t : St} {w : Watch} {j u n : Nat}
   {e : Expr} {α : Type} {work : M α}
-local notation "Tracks" => Keeps (Context st key k j)
+local notation "Tracks" => Keeps (Context st w j)
 
-local notation "Both" => Keeps (fun s => Context st key k j s ∧ Imports st s)
+local notation "Both" => Keeps (fun s => Context st w j s ∧ Imports st s)
 
 
-def SpecSources (st : St) (k : FocusAt true) : Prop :=
+def SpecSources (st : St) (w : Watch) : Prop :=
   ∀ i (item : SpecItem), Item.spec item ∈ st.units[i]!.file.items →
-    ∀ id x sp, ModelEntry.set id x sp ∈ item.entries → Interior (k.home i) x
+    ∀ id x sp, ModelEntry.set id x sp ∈ item.entries → Region w i x
 
 theorem both (a : Tracks work) (b : Keeps (Imports st) work) : Both work :=
   fun _ h _ _ run => ⟨a h.1 run,b h.2 run⟩
 
-theorem Context.refined (h : Context st key k j s) (r) :
-    Context st key k j {s with refined := s.refined.push r} :=
-  ⟨h.frame.move rfl rfl rfl rfl rfl rfl rfl rfl,h.index,h.bodies⟩
+theorem Context.refined (h : Context st w j s) (r) :
+    Context st w j {s with refined := s.refined.push r} := by
+  refine ⟨?_,h.index,h.bodies⟩
+  cases w with
+  | bound key k => exact Frame.move h.frame rfl rfl rfl rfl rfl rfl rfl rfl
+  | reference u sp => exact h.frame
 
 theorem Rule.showQ a : Tracks (Check.showQ a) :=
-  Rule.leaf (Leaf.showQ _) (BodyExpr.Registry.Safe.showQ _)
+  Rule.leaf (fun _ _ => Leaf.showQ _) (BodyExpr.Registry.Safe.showQ _)
+    (Pass.Safe.showQ _) (fun _ => NamedDispatch.HeaderName.Lookup.Safe.showQ _)
 
-theorem refinement (src : SpecSources st k) (r ty) : Both (Check.refinement r ty) := by
+theorem refinement (src : SpecSources st w) (r ty) : Both (Check.refinement r ty) := by
   intro s h v t run
   refine ⟨?_,Imports.refinement _ _ h.2 run⟩
   unfold Check.refinement at run
@@ -60,7 +64,7 @@ theorem refinement (src : SpecSources st k) (r ty) : Both (Check.refinement r ty
     intro nf
     formula_frame
 
-theorem refinements (src : SpecSources st k) (rs ty info) :
+theorem refinements (src : SpecSources st w) (rs ty info) :
     Both (BodyRecords.refinementLoop rs ty info) := by
   unfold BodyRecords.refinementLoop
   apply BodyExpr.Registry.members

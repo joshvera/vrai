@@ -36,26 +36,28 @@ theorem origin (p : Phases hist) (model : ModelWrite p err)
     apply interiorOf
     rintro rfl paid
     exact no ⟨x,src,paid⟩
-  have specs : SpecSources st focus :=
-    fun _ _ item _ _ _ entry => free (.spec item entry)
+  let watch := Watch.bound key focus
+  have specs : SpecSources st watch :=
+    fun _ _ item _ _ _ entry => (free (.spec item entry)).region
   have env := ((Pass.model p).trail.trans (Pass.logs p).2.1).env
   have same : st.model = p.defined.model := congrArg BodyLimits.Cache.Source.model env.input
   have entry : ∀ id x sp, ModelEntry.set id x sp ∈ p.defined.model.entries →
-      Interior (focus.home 0) x := by
+      Region watch 0 x := by
     rw [← same]
-    exact fun _ _ _ mem => free (.model mem)
+    exact fun _ _ _ mem => (free (.model mem)).region
   have ready := modelStart p
   have frame := (ready.inputs model selected outside).start hit.absent
   have index := (BodyExpr.Registry.firstDrain p (BodyExpr.Registry.registered p)).1
-  have context : Context st key focus 0 {p.defined with cur := 0} :=
-    ⟨frame.switch 0,index,fun _ _ listed => free (.formula listed)⟩
+  have context : Context st watch 0 {p.defined with cur := 0} :=
+    ⟨frame.switch 0,index,fun _ _ listed => (free (.formula listed)).region⟩
   have imports : Imports st {p.defined with cur := 0} :=
     ⟨((Lookup.beforeModel p selected).sound (Lookup.declared p selected)).2,
       (installed p selected).2⟩
   obtain ⟨z,run,last⟩ := Pass.inUnitEffect p.model
   have out := (lowering (s := {p.defined with cur := 0}) entry specs ready.units ⟨context,imports⟩ run).1
   apply used
-  apply out.frame.payload
+  have held : Frame key (focus.home 0) z := out.frame
+  apply held.payload
   have found := hit.present
   rw [last] at found
   exact found
