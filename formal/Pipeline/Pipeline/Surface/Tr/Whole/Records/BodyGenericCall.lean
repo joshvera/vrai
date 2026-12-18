@@ -83,14 +83,13 @@ variable {s sp : Span} {p : _root_.Surface.Path}
   {ts : List TypeExpr} {mem : Ident} {args : List Arg} {c : ScanCx}
 
 theorem committed
-    (ok : ValueRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
     ∃ r, resolved c p.span = some r ∧ Target r := by
-  obtain ⟨d,b,w,z,run,_,_,unit,later,keep⟩ := ok.visit
+  obtain ⟨d,b,w,z,run,_,_,unit,later,saved⟩ := ok.visit
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
-  obtain ⟨active,stable,free⟩ := keep (u := z)
-    (run.choose_spec.elim (fun h => .here h) (fun h => .intrinsic h))
+  obtain ⟨active,stable,free⟩ := saved
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
@@ -113,18 +112,19 @@ theorem committed
       · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
           (post.during.trans later).resolutions
 
-theorem argument {name : Option Ident} {e : Expr}
-    (ok : ValueRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
-    (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
-  obtain ⟨d,_,_,_,_,body,_,reg⟩ := Operand.Region.body ok
+theorem entered {name : Option Ident} {e : Expr} {w v}
+    (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.genericPath p ts (some mem)) sp)
+      args) s) w).run b = .ok (v,z))
+    (valid : Index.State (Index.extent b) b) (hit : Arg.mk name e ∈ args) :
+    Conditions.Entered b z (.expr (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s)) e := by
   rw [Check.exprBodyAt.eq_def] at body
   dsimp only [Expr.k] at body
   cases d with
   | zero => rw [Check.callExprAt] at body; contradiction
   | succ d =>
-    obtain ⟨_,pre,protect,trace⟩ := Arguments.generic body reg.valid
-    refine Arguments.recorded (head := fun m => BodyLimits.Occurrence.visit m
-      (.expr (.mk (.genericPath p ts (some mem)) sp))) reg ?_
+    obtain ⟨_,pre,protect,trace⟩ := Arguments.generic body valid
+    refine Arguments.entered (head := fun m => BodyLimits.Occurrence.visit m
+      (.expr (.mk (.genericPath p ts (some mem)) sp))) ?_
       (fun _ => Slots.growsVisit) pre ?_ trace hit
     · intro m
       rw [BodyLimits.Occurrence.visit]
@@ -134,8 +134,14 @@ theorem argument {name : Option Ident} {e : Expr}
     intro k m away
     exact protect away.expr.ofExpr.2
 
-theorem edgeOf {i k n child}
+theorem argument {name : Option Ident} {e : Expr}
     (ok : ValueRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
+    (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,body,_,reg⟩ := Operand.Region.body ok
+  exact (entered body reg.valid hit).fromBody reg
+
+theorem edgeOf {i k n child}
+    (ok : RootRecording c (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s))
     (edge : ChildEdge i (.job c n (.value (.mk (.call (.mk (.genericPath p ts (some mem)) sp)
       args) s))) k child) : i = k+1 ∧ Requirements.NamedChild c p args child := by
   generalize eq : ExprKind.call (.mk (.genericPath p ts (some mem)) sp) args = kind at edge

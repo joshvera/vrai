@@ -137,30 +137,34 @@ theorem Named.children {kind sp k child} (named : Named kind)
     obtain ⟨lt,need⟩ := Arguments.edgeOf enabled steps edge
     exact ⟨_,_,lt,need,fun hit => Arguments.namedArgument ok enabled steps hit⟩
   | specialized =>
-    obtain ⟨lt,need⟩ := Specialized.edgeOf ok edge
+    obtain ⟨lt,need⟩ := Specialized.edgeOf ok.rootSlot edge
     exact ⟨_,_,lt,need,fun hit => Specialized.argument ok hit⟩
 
-theorem namedOrPredicate {f args s} (ok : ValueRecording c (.mk (.call f args) s))
+theorem namedOrPredicate {f args s} (ok : RootRecording c (.mk (.call f args) s))
     (plain : ¬ ActionPredicate.Form (.call f args)) : Named (.call f args) := by
-  obtain ⟨d,_,_,_,_,body,_,_⟩ := Operand.Region.body ok
-  rw [Check.exprBodyAt.eq_def] at body
-  dsimp only [Expr.k] at body
+  obtain ⟨d,_,_,_,run,_⟩ := ok.visit
+  obtain ⟨_,_,body,_⟩ := run.body
   cases d with
-  | zero => rw [Check.callExprAt] at body; contradiction
+  | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
-    rw [Check.callExprAt.eq_def] at body
-    dsimp only at body
-    split at body
-    · rename_i eq
-      cases f
-      cases eq
-      exact .specialized
-    split at body
-    · rename_i eq
-      cases f
-      cases eq
-      exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
-    contradiction
+    rw [Check.exprBodyAt.eq_def] at body
+    dsimp only [Expr.k] at body
+    cases d with
+    | zero => rw [Check.callExprAt] at body; contradiction
+    | succ d =>
+      rw [Check.callExprAt.eq_def] at body
+      dsimp only at body
+      split at body
+      · rename_i eq
+        cases f
+        cases eq
+        exact .specialized
+      split at body
+      · rename_i eq
+        cases f
+        cases eq
+        exact .ordinary (fun h => plain (.predicate (.inl h))) (fun h => plain (.predicate (.inr h)))
+      contradiction
 
 /-- Keep the actual unresolved suffix, including the child's exact
 context. Only a compound form can still fail locally.
@@ -314,7 +318,7 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       by_cases call : ∃ f args, kind = .call f args
       · obtain ⟨_,_,rfl⟩ := call
-        obtain ⟨_,_,rfl,step,recorded⟩ := (namedOrPredicate ok predicate).children ok edge
+        obtain ⟨_,_,rfl,step,recorded⟩ := (namedOrPredicate ok.rootSlot predicate).children ok edge
         cases step with
         | actual hit =>
           obtain ⟨_,_,_,arg,tail⟩ := hit.value rest gap
