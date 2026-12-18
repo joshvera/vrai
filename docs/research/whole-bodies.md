@@ -522,6 +522,16 @@ recording survives the remaining statements and scope exit, even if
 another let propagates. Failures within operands and nested blocks still
 require their own checker visits.
 
+[OpenVisit.pending](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCallPath.lean)
+starts at a bound, a selected statement operand or a root tail. Each
+recursive step preserves the checked state. The last edge into a block
+distinguishes a nested source block from a call through a field, method,
+function or action. A call recovers the declaration, unit and signature
+even on recursive retry. This excludes local failures in pure callees
+and leaves only a destructuring probe in action callees. The selected
+root can also stop at its own probe. `requestPending` gives this
+classification for the exact missing-record diagnostic.
+
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
 Boolean pattern switches the enabled input from 1 to 2. The outer guard

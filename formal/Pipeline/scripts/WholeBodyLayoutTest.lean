@@ -362,7 +362,7 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``ValueLimit.rejects, ``valueFailure, ``TailLimit.rejects, ``tailFailure,
     ``splitSuffix, ``suffixTail, ``RootFailure.first, ``RootAt.scanned, ``RootAt.tail,
     ``Stops.notCleared, ``ValueRest.nonliteral, ``RequestLimit.rejects, ``visitFailure,
-    ``requestCases, ``requestFailure,
+    ``requestCases, ``requestFailure, ``requestPending,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
     ``PatternFields.run, ``PatternIssue.rejects, ``patternFailure, ``PatternIssue.kinds,
