@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 444
+# F0019 expression induction, #440 checkpoint 445
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 445, membership scans
+
+`VisitScan.memberBound` uses the direct range endpoint jobs.
+`container` excludes a bit-vector layout for the recorded set, so
+the probe alone determines the container budget. For a fixed-width
+probe, `probe` gets room from the container, the lower endpoint, or
+the first indexed set entry. All 1,386 expression reports pass.
+The 13 open obligations still include `scanVisits` pending the root
+dispatch proof and visit induction.
 
 ### Checkpoint 444, typed accumulator visits
 

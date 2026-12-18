@@ -593,5 +593,164 @@ theorem typedChain {l r : SExpr} {op : _root_.Surface.BinaryOp} {actual}
         exact fromOrder selected history order
           (fun pos => ⟨_,.typedOrder parent kind plain infer atomic order pos⟩) lhs rhs
 
+section Membership
+open BodyLayout.MemberVisit (right Right)
+variable {l r : SExpr} {j : Nat} {t hint : Option Check.Ty}
+
+theorem memberInputs (seen : VisitScan c n (.mk (.binary .in_ l r) s))
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ q : ScanCx, q.toCx = c ∧ ∃ k, AtTypeScan k c (n-2) l ∧
+      (right q l r).run k q (n-2) = .ok () ∧
+      (∀ m x, Failure.expected k q m x = .ok () → AtTypeScan k c m x) ∧
+      (∀ m x, Failure.visit k q m (.value x) = .ok () → Scanned k c m (.value x)) := by
+  obtain ⟨k,scan⟩ := seen.composite (by intro lit; cases lit)
+  obtain ⟨q,same,job,expected,_⟩ := BodyRecords.contextOf c
+  have ok := (job _ _ _).mpr scan
+  obtain ⟨clean,room⟩ := Failure.valueSite ok
+  rw [BodyLayout.MemberVisit.valueRun (s := s) clean room,BodyLayout.MemberVisit.run,
+    show valueBudget q n s - 1 = n-2 by simp [valueBudget,Failure.charge,same,plain]; omega] at ok
+  obtain ⟨_,lhs,rhs⟩ := splitRun ok
+  exact ⟨q,same,k,(expected _ _ _).mp lhs,rhs,fun _ _ => (expected _ _ _).mp,
+    fun _ _ => (job _ _ _).mp⟩
+
+theorem memberBound {lo hi incl p u} (selected : roots st = .ok rs)
+    (parent : ValuePath rs c (i+3+4) b
+      (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) s) w n)
+    (seen : VisitScan c n (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) s))
+    (plain : c.wantAtRec c.unit s = none)
+    (order : MemberOrder (i+3) b l (.mk (.range lo hi incl) p) j a t u hint)
+    (pos : (x = lo ∧ z = u) ∨
+      (x = hi ∧ ∃ v, (Check.exprAt i lo (some .int)).run u = .ok (v,z))) :
+    VisitScan c (n-3) x := by
+  obtain ⟨q,_,k,_,rhs,expected,_⟩ := memberInputs seen plain
+  change (Right.range lo hi).run k q (n-2) = .ok () at rhs
+  rw [Right.run] at rhs
+  obtain ⟨_,low,high⟩ := splitRun rhs
+  rw [show n-3 = n-2-1 by omega]
+  refine intChild (n := n-2) (d := k) selected (.memberBound parent plain order pos)
+    (parent.anchored.memberBound order pos) (expected _ _ ?_)
+  rcases pos with ⟨rfl,_⟩ | ⟨rfl,_⟩
+  · exact low
+  · exact high
+
+private theorem setWidth {u}
+    (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (path : ValuePath rs c i u r hint m) (order : MemberOrder i b l r j a t u hint)
+    (ok : BodyLimits.site c r.sp = .ok ()) : bvAt c r.sp = none := by
+  have checked : ∃ v out elem, (Check.exprAt i r hint).run u = .ok (v,out) ∧
+      (hint = some (.set elem) ∨ (hint = none ∧ v.ty = .set elem)) := by
+    cases order with
+    | bits _ _ _ run | ints _ _ run | context _ _ _ run => exact ⟨_,_,_,run,.inl rfl⟩
+    | container _ _ run ty _ => exact ⟨_,_,_,run,.inr ⟨rfl,ty⟩⟩
+  obtain ⟨v,out,elem,run,ty⟩ := checked
+  obtain ⟨_,raw,_,rfl,trace⟩ := traceExpr run
+  obtain ⟨_,inner,_⟩ := trace.continuation
+  obtain ⟨_,read,layout⟩ := (history path inner).layout (st := c.st)
+    (path.innerRecording selected inner) ok (innerSlot inner)
+  have eq : Front.lay c.st Front.layDepth raw.ty = Front.lay c.st Front.layDepth (.set elem) := by
+    rcases ty with someTy | ⟨rfl,ty⟩
+    · exact compatibleLayout (trace.accepts _ someTy)
+    rw [trace.resultEq] at ty
+    exact congrArg _ ty
+  simp only [bvAt,read,Bind.bind,Option.bind,layout,eq]
+  split
+  · rename_i hit
+    obtain ⟨_,bad,_⟩ := setLayout hit
+    contradiction
+  rfl
+
+theorem container {u} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : ValuePath rs c (i+4) b (.mk (.binary .in_ l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary .in_ l r) s))
+    (plain : c.wantAtRec c.unit s = none) (order : MemberOrder i b l r j a t u hint)
+    (interval : ∀ lo hi incl, r.k ≠ .range lo hi incl)
+    (list : bvAt c l.sp ≠ none → ∀ x xs, r.k ≠ .set (x::xs)) :
+    VisitScan c (if (bvAt c l.sp).isSome then n-3 else n-2) r := by
+  obtain ⟨q,same,k,_,rhs,expected,value⟩ := memberInputs seen plain
+  have path := VisitPath.container parent plain order interval list
+  unfold right at rhs
+  split at rhs
+  · exact False.elim (interval _ _ _ (by assumption))
+  split at rhs
+  · rename_i bits
+    rw [widthTest,same] at bits
+    split at rhs
+    · rename_i shape
+      have miss : bvAt c l.sp = none := by
+        exact Classical.byContradiction fun h => list h _ _ shape
+      rw [miss] at bits
+      rw [Right.run] at rhs
+      obtain ⟨_,_,tail⟩ := splitRun rhs
+      obtain ⟨⟨⟩,site,_⟩ := splitRun tail
+      rw [same] at site
+      rw [setWidth selected history path order site] at bits
+      contradiction
+    have scan := expected (n-2) r rhs
+    have miss := setWidth selected history path order (expectedSlot scan)
+    rw [miss] at bits
+    cases h : bvAt c l.sp <;> rw [h] at bits
+    · contradiction
+    rw [show n-3 = n-2-1 by omega]
+    exact regular scan (noShortcut scan miss)
+  · rename_i no
+    rw [widthTest,same] at no
+    cases h : bvAt c l.sp <;> rw [h] at no
+    · exact .value (value (n-2) r rhs)
+    contradiction
+
+theorem positive (seen : VisitScan c n x) : 0 < n := by
+  by_cases lit : ScanLiteral x.k
+  · cases seen with
+    | value ok => exact (BodyRecords.valueRoom ok).2
+    | expected _ room => exact room lit
+  obtain ⟨_,ok⟩ := seen.composite lit
+  exact (BodyRecords.valueRoom ok).2
+
+/-- With a fixed-width probe the sibling's walk supplies room.
+A range pays for its lower endpoint, and a nonempty set pays for
+the first indexed entry even if that entry is an immediate literal. -/
+theorem probe {u} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : ValuePath rs c (i+4) b (.mk (.binary .in_ l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary .in_ l r) s))
+    (plain : c.wantAtRec c.unit s = none) (order : MemberOrder i b l r j a t u hint) :
+    VisitScan c (n-3) l := by
+  obtain ⟨_,_,_,lhs,_⟩ := memberInputs seen plain
+  rw [show n-3 = n-2-1 by omega]
+  by_cases miss : bvAt c l.sp = none
+  · exact regular lhs (noShortcut lhs miss)
+  apply withRoom lhs
+  suffices 0 < n-3 by omega
+  by_cases interval : ∀ lo hi incl, r.k ≠ .range lo hi incl
+  · by_cases list : ∀ x xs, r.k ≠ .set (x::xs)
+    · have room := (container selected history parent seen plain order interval (fun _ => list)).positive
+      cases h : bvAt c l.sp with
+      | none => exact False.elim (miss h)
+      | some => rw [h] at room; exact room
+    simp only [Classical.not_forall] at list
+    obtain ⟨x,xs,bad⟩ := list
+    have eq := Classical.byContradiction bad
+    obtain ⟨kind,p⟩ := r
+    change kind = _ at eq
+    subst kind
+    obtain ⟨k,scan⟩ := seen.composite (by intro lit; cases lit)
+    obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt seen.positive)
+    have entry := membershipExpected (i := 0) (e := x) scan plain miss (by simp [List.zipIdx])
+    have := ScanTrace.atTypeRoom entry
+    omega
+  simp only [Classical.not_forall] at interval
+  obtain ⟨lo,hi,incl,bad⟩ := interval
+  have eq := Classical.byContradiction bad
+  obtain ⟨kind,p⟩ := r
+  change kind = _ at eq
+  subst kind
+  obtain ⟨_,_,run⟩ := order.rangeRun
+  obtain ⟨depth,_,_,rfl,trace⟩ := traceExpr run
+  cases depth with
+  | zero => have bad := trace.body; rw [Check.exprBodyAt] at bad; contradiction
+  | succ d =>
+    exact (memberBound (x := lo) (z := u) selected parent seen plain order (.inl ⟨rfl,rfl⟩)).positive
+
+end Membership
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
