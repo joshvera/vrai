@@ -226,4 +226,44 @@ theorem scannedExplicit
   exact BodyExpr.rowTerm layout (pass.explicitRow rows finish explicit
     (children start.scope.1 start.scope.2)) p args
 
+/-- The direct first-field path supports Self and a resolved ordinary
+owner. Both the checker run and the path use the same declaration. -/
+def FirstEntry (b : St) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (gs : Entries) (f : Check.Field) (e : SExpr) : Prop :=
+  args = [] ∧ ∃ x rest id name fields, gs = (x,some e)::rest ∧
+    b.types[id]? = some ⟨name,.struct fields⟩ ∧
+    ((∃ y, p.segments = [y] ∧ y.text = "Self" ∧ b.body.owner = some (.def_ id)) ∨
+     (∃ u y, (Check.scopedPath p).run b = .ok ((u,[y]),b) ∧
+       y.text ≠ "Self" ∧ b.genericStructs.contains (b.units[u]!.pre ++ y.text) = false ∧
+       b.names.get? (b.units[u]!.pre ++ y.text) = some (.def_ id))) ∧
+    fields.find? (·.name == x.text) = some f
+
+/-- Recover the visit with the declaration's expected layout. The
+selected path and the local scan can differ in fuel at an annotated
+let. Subtract four from each, independently. -/
+theorem Visit.firstEntry {σ : Ty}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (entry : FirstEntry b p args gs f e)
+    (layout : c.lay f.ty = .ok σ) (room : k+4 ≤ fuel)
+    (scan : Scanned depth (scanCx c) k (.value e)) :
+    ∃ i r u v z, d = i+2 ∧ Visit rs i b e (some f.ty) r u v z (fuel-4) Γ c σ := by
+  obtain ⟨rfl,x,rest,id,name,fields,rfl,record,resolved,lookup⟩ := entry
+  obtain ⟨v,z,_,expr,_⟩ := firstFieldRun record resolved lookup here.body
+  have path : ValuePath rs Γ c d b e (some f.ty) (fuel-4) := by
+    refine .firstField (fs := rest) (s := s) (w := w) ?_ plain record resolved lookup
+    rw [Nat.sub_add_cancel (by omega : 4 ≤ fuel)]
+    exact here.path
+  obtain ⟨i,r,u,rfl,trace⟩ := BodyExpr.traceExpr expr
+  obtain ⟨q,inner,expected,_⟩ := trace.continuation
+  have opened : ∃ sc : ScanCx, sc.toCx = scanCx c ∧
+      visit depth sc k (.value e) = .ok () := ⟨_,rfl,scan⟩
+  obtain ⟨sc,same,passed⟩ := opened
+  refine ⟨i,r,u,v,z,rfl,here.checked,here.clear,path,here.frame,here.finalState,
+    scannedValueSite same passed,trace.body,⟨q,inner,expected⟩,expr,?_⟩
+  rw [trace.expectedLayout,← here.finalState]
+  rw [Cx.lay] at layout
+  split at layout <;> cases layout
+  assumption
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -1051,6 +1051,20 @@ The update control inverts the checker and leaves just the base
 translation for arbitrary unconverted Boolean overrides when the
 declaration names are unique. The audit covers 266 results.
 
+## Checkpoint 44
+
+`Visit.firstEntry` obtains the first explicit field's visit from
+the actual owner resolution, field lookup and checker run. The path
+fuel and the local budget each drop by four units. `closeFirstEntry`
+uses the smaller value induction for such entries when they need
+ordinary translation, including ranges. It applies only to a
+construction without a spread or explicit type arguments.
+
+The control translates a `Self` row with an arbitrary ordinary
+expression in its sole range field. Both endpoints are retained.
+The only child proof supplied is the smaller induction hypothesis.
+The audit covers 268 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

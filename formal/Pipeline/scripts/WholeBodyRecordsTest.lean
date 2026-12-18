@@ -689,6 +689,42 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     have deeper : BooleanFields c.deeper gs := values
     exact ⟨term,base,fun _ => values.children names,fun _ => deeper.children names⟩
 
+-- A first range field of Self uses the induction at its own
+-- expectation. The value need not be a literal or a path.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel id : Nat} {raw result : Check.V} {s w} {p : _root_.Surface.Path}
+    {x y : Ident} {e : SExpr} {name lo hi : String}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p [] [(x,some e)] none) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p [] [(x,some e)] none) s)))
+    (regular : BodyLimits.Failure.immediate c e = false)
+    (path : p.segments = [y]) (self : y.text = "Self") (owner : b.body.owner = some (.def_ id))
+    (record : b.types[id]? = some ⟨name,.struct [⟨x.text,.range lo hi⟩]⟩)
+    (ty : raw.ty = .def_ id)
+    (rows : RowChecks d [⟨x.text,.range lo hi⟩] b [(x,some e)] mid)
+    (smaller : SmallerValues rs Φ Γ c (d+1)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p [] [(x,some e)] none) s) τ := by
+  have decl : b.types[id]!.kind = .struct [⟨x.text,.range lo hi⟩] := by
+    rw [getElem!_def,record]
+  refine scannedExplicit here selected plain scan ty (.inl rfl) decl rows
+    (.whole (by simp [CompleteRow])) (by simp [AllExplicit]) ?_
+  intro _ _
+  refine closeFirstEntry (id := id) here plain fits smaller ?_
+  intro f g key value σ site _ missing
+  have member := site.member
+  simp at member
+  subst f
+  have hit := site.found
+  simp at hit
+  obtain ⟨rfl,rfl⟩ := hit
+  apply False.elim
+  apply missing
+  exact ⟨⟨rfl,_,[],id,name,_,rfl,record,.inl ⟨_,path,self,owner⟩,by simp⟩,by rw [regular]; rfl⟩
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1249,6 +1285,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.value, ``RecordScan.explicitFields,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
     ``RecordScan.explicitRow, ``scannedExplicit,
+    ``Visit.firstEntry, ``closeFirstEntry,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

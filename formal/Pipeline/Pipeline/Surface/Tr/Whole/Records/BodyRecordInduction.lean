@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
@@ -28,6 +29,45 @@ def SmallerValues (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv) 
   ∀ {i b x w r m v z f τ depth n}, i ≤ d →
     Visit rs i b x w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value x) → BodyExpr.Ready n Φ Γ c x τ
+
+open Families.Records (Entries)
+open BodyLimits.Failure (immediate)
+
+variable {p : _root_.Surface.Path} {args : List TypeExpr} {gs : Entries}
+  {a m : St} {fs : List Check.Field} {base : Option SExpr} {id : Nat}
+
+/-- The smaller value induction already covers a direct first entry.
+Keep the cases that bypass the value scan or need a nested conversion. -/
+def ViaFirst (b : St) (c : Cx) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (gs : Entries) (f : Check.Field) (e : SExpr) : Prop :=
+  FirstEntry b p args gs f e ∧
+    (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false
+
+def RemainingRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+    (b a m mid : St) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (fs : List Check.Field) (gs : Entries) : Option SExpr → Prop
+  | none => ExplicitChildren d depth k c a m fs gs fun f g σ e =>
+      ¬ViaFirst b c p args gs f e → PendingField Φ Γ c depth k f g σ e
+  | some e => ExplicitRow d depth k id Φ Γ c τ a m mid fs gs (some e)
+
+theorem closeFirstEntry
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (other : RemainingRow d depth (n-2) id Φ Γ c τ b a m mid p args fs gs base) :
+    ExplicitRow d depth (n-2) id Φ Γ c τ a m mid fs gs base := by
+  cases base with
+  | some => exact other
+  | none =>
+    intro f g x e σ site layout
+    by_cases first : ViaFirst b c p args gs f e
+    case neg => exact other site layout first
+    intro _
+    rw [first.2]
+    simp only [Bool.false_eq_true,↓reduceIte]
+    intro j cost scan
+    obtain ⟨i,r,u,v,z,eq,sub⟩ := here.firstEntry plain first.1 layout (by omega) scan
+    exact smaller (by omega) sub (by omega) scan
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
