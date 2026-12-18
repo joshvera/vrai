@@ -1456,6 +1456,20 @@ example {u j sp r ty result} {s t : Check.St} (h : ModelInputs u sp s j)
   have out := (modelRefinement r ty).preserve run nd h
   exact ⟨out.initial.cur,out.initial.protectedSite⟩
 
+-- The expectation check uses the labels accumulated from both refinements.
+example {u j sp a b ty v out} {info : Check.ModelInfo} {s t : Check.St}
+    (h : ModelInputs u sp s j)
+    (run : (do
+      let mut acc := info
+      for r in [a,b] do
+        let (props, steps) ← Check.refinement r ty
+        acc := { acc with properties := acc.properties ++ props, stepProperties := acc.stepProperties ++ [steps] }
+      let x ← Check.expectSetting v acc false
+      modify fun s => { s with expect := x }
+      pure acc : Check.M Check.ModelInfo).run s = .ok (out,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  ((modelFinish [a,b] ty info [("expect",v)] false).preserve run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3250,6 +3264,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ModelCheck.inUnit, ``modelSpecFairness,
     ``modelFindSpec, ``modelSpecSettings,
     ``modelRefinement,
+    ``modelRefinements, ``modelFinish,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

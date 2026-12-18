@@ -2385,6 +2385,10 @@ A successful findSpec reads the current import table and selects a supported spe
 
 modelRefinement obtains the spec and settings from the successful calls. It checks behavior in that unit, follows the optional recording update to the refined array and checks counted fairness in the same unit. It then validates the map in the caller. The effect and slot proofs for recording explicitly account for the one changed field.
 
+## Checkpoint 198
+
+Each successful refinement appends the generated property and step labels to the current model information. The optional expectation check sees that accumulated result. The refinement and expectation writes share a local proof that their updates preserve registration and resolution fields by definition. The control expands the checker loop before applying the result.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

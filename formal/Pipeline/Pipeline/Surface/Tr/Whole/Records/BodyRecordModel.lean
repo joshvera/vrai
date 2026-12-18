@@ -950,6 +950,20 @@ private theorem checkContinuation (run : work.run s = .ok (x,t))
     (checked : ModelCheck u sp j work) : ModelInputs u sp t j :=
   checked.preserve run nd h
 
+-- Saving a refinement and setting the expected result leave all
+-- registration, source and recording fields definitionally unchanged.
+local macro "model_update" : tactic => `(tactic| (
+  apply modelValidation
+  · intro bit base
+    apply Pass.changeState
+    intro b
+    exact ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
+      .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
+      .same rfl rfl,.same rfl rfl rfl,rfl,.same rfl⟩
+  · apply Slots.modifyState
+    intro b held
+    apply held.plain <;> rfl))
+
 /-- Both the behavior and the counted fairness loop run in the spec's unit.
 The refinement map is qualified in the caller's unit, including when
 the checker saves the refinement for translation. -/
@@ -973,16 +987,7 @@ theorem modelRefinement (r : Refinement) (ty) :
     apply ModelCheck.bind (modelQualify r.map)
     intro key
     apply ModelCheck.bind
-    · apply modelValidation
-      · intro bit base
-        apply Pass.changeState
-        intro b
-        exact ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
-          .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
-          .same rfl rfl,.same rfl rfl rfl,rfl,.same rfl⟩
-      · apply Slots.modifyState
-        intro b held
-        apply held.plain <;> rfl
+    · model_update
     intro _
   all_goals
     apply ModelCheck.bind (ModelCheck.inUnit (refinementFairnessList values high))
@@ -996,5 +1001,38 @@ theorem modelRefinement (r : Refinement) (ty) :
     dsimp only at done
     repeat' first | split at done | (cases done; exact before)
                   | (obtain ⟨_,_,_,bad⟩ := bindRun done; contradiction)
+
+def refinementLoop (rs : List Refinement) (ty : Check.Ty) (info : Check.ModelInfo) :=
+  forIn rs info fun r acc => do
+    let (props, steps) ← Check.refinement r ty
+    pure (.yield { acc with
+      properties := acc.properties ++ props
+      stepProperties := acc.stepProperties ++ [steps] })
+
+theorem modelRefinements (rs ty info) : ModelCheck u sp j (refinementLoop rs ty info) := by
+  unfold refinementLoop
+  apply ModelCheck.members
+  intro r _ acc
+  apply ModelCheck.bind (modelRefinement r ty)
+  rintro ⟨props,steps⟩
+  exact modelPure _
+
+theorem modelFinish (rs ty info) (settings : List (String × SExpr)) (noSt) :
+    ModelCheck u sp j (do
+      let out ← refinementLoop rs ty info
+      if let some v := settings.lookup "expect" then
+        let x ← Check.expectSetting v out noSt
+        modify fun s => { s with expect := x }
+      pure out) := by
+  apply ModelCheck.bind (modelRefinements rs ty info)
+  intro out
+  split
+  · apply ModelCheck.bind (modelValidation (Pass.Safe.expectSetting _ _ _) (modelExpectation _ _ _))
+    intro x
+    apply ModelCheck.bind
+    · model_update
+    intro _
+    exact modelPure _
+  exact modelPure _
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
