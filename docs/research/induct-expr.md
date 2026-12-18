@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 193
+# F0019 expression induction, #440 checkpoint 195
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,24 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 195, paired visits in type history
+
+`VisitGap.noDirect` now excludes paired arithmetic, comparisons,
+subset under its temporary, and inferred typed operands with a direct
+value parent. Caller agreement transfers the boundary for either exit.
+The replay proof at `8d73e117` uses the same occurrence split and
+checker intervals. Its existential operand does not identify the
+input required by `PairPosition`, so we keep that position throughout.
+Flattened typed prefixes still need their own descent. There are
+19 open obligations.
+
+### Checkpoint 194, all paired positions
+
+`Anchored.pairRight` keeps a right-first write through the left check.
+`Anchored.paired` covers all four `PairPosition` constructors. The
+successful left run supplies the sibling depth, so this requires
+no added fuel premise. There are 19 open obligations.
 
 ### Checkpoint 193, left operand slot preservation
 
