@@ -601,14 +601,14 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
     do
       let v ← withBody (freshBody (.const false)) (expr e (some .int))
       let text ← canon e
-      let key := if minusOne then
-          match v.lit with
-          | some n => toString (n - 1)
-          | none => s!"({text} - 1)"
-        else text
-      let name ← match v.lit, minusOne with
-        | some n, true => pure (toString (n - 1))
-        | _, _ => boundText e minusOne
+      -- The first expression recorded for a key wins. A failing endpoint
+      -- must never reuse the key of a valid literal.
+      let pred := if minusOne then v.lit.bind boundPred? else none
+      let (key, name) ← match pred with
+        | some n => pure (toString n, toString n)
+        | none => do
+          let key := if minusOne then s!"({text} - 1)" else text
+          pure (key, ← boundText e minusOne)
       modify fun s => { s with boundNames := if s.boundNames.contains key then s.boundNames
                                               else s.boundNames.insert key name,
                                boundExprs := if s.boundExprs.contains key then s.boundExprs

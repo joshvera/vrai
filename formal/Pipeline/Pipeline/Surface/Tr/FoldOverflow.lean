@@ -46,6 +46,19 @@ private def bounds (lo hi : Int) : EvalRes :=
 #guard bounds (top - 1) top == .err
 #guard bounds top (-top) == .err
 
+-- The checker interns both bounds before tyDom reads them. If MAX+1 is
+-- keyed as MAX, the lower bound wins and the domain becomes a singleton.
+private def recordedDomain (lo : Int) (hi : SExpr) : Option EvalRes := do
+  let (ty, st) ← (_root_.Surface.Check.ty
+    (.mk (.range (lit lo) hi false) default)).run cx.st |>.toOption
+  let d ← (tyDom 32 .empty (fun _ => none) { cx with st } ty).toOption
+  return evalM elabCfg .empty (fun _ => none) d.tm.e
+
+#guard recordedDomain (top - 1) (lit top) == some .err
+#guard recordedDomain (top - 1) (.mk (.block (.mk [] (lit top) default)) default) == some .err
+#guard recordedDomain (top - 2) (lit (top - 1)) == some (.ok (.set [.int (top - 2)]))
+#guard recordedDomain (-top) (lit (-top)) == some (.ok (.set []))
+
 private def fixed (e : SExpr) (signed : Bool := true) (width : Nat := 8) :=
   let st := { cx.st with tyAt := cx.st.tyAt.insert (0, 0, 0) (.bv signed width) }
   tr 32 .empty (fun _ => none) { cx with st } e
@@ -59,6 +72,10 @@ private def bv (raw : String) : SExpr := .mk (.bitVec raw) default
 #guard !(fixed (bv "1u8")).isOk
 #guard !(fixed (bv "1i8junk")).isOk
 #guard !(fixed (bv "256u8") false).isOk
+#guard (fixed (bv "1_2u8") false).isOk
+#guard !(fixed (bv "1__2u8") false).isOk
+#guard !(fixed (bv "_12u8") false).isOk
+#guard !(fixed (bv "12_u8") false).isOk
 #guard show Bool from Id.run do
   let .ok t := fixed (neg (bv "-128i8")) | return false
   return evalM elabCfg .empty (fun _ => none) t.tm.e == .err

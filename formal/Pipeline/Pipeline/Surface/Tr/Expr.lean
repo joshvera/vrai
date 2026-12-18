@@ -125,7 +125,9 @@ def castMethod {Φ : FnTyEnv} {Γ : TyEnv} (r : STm Φ Γ) (name : String) : Opt
 signed value at its own width before any enclosing unary operation. -/
 def bvLitValue (s : Signedness) (w : IntWidth) (raw : String) : E Int := do
   let (neg, body) := if raw.startsWith "-" then (true, raw.drop 1) else (false, raw)
-  let digits := body.takeWhile fun c => c.isDigit || c == '_'
+  let digits := (body.takeWhile fun c => c.isDigit || c == '_').toString
+  if digits.startsWith "_" || digits.endsWith "_" || digits.contains "__" then
+    throw s!"translator: invalid digit separator in {raw}"
   let some n := (digits.replace "_" "").toNat? | throw s!"translator: the literal {raw}"
   unless castTy (body.dropWhile (fun c => c.isDigit || c == '_')).toString = some (s, w) do
     throw s!"translator: fixed-width literal type mismatch: {raw}"
