@@ -23,8 +23,12 @@ instance : Support FnItem := ⟨fun k f => Good k f.params ∧ Good k f.ret ∧
   (Pass.formulaClass f ≠ none → Good k f.body)⟩
 instance : Support StructItem := ⟨fun k t => Good k t.fields ∧ Good k t.derived⟩
 instance : Support ImplItem := ⟨fun k i => Good k i.tyArgs ∧ Good k i.items⟩
+/-- A constant RHS is visited by the scheduled value pass only. Its
+support is checked at that visit, independently of the reusable type
+declarations. Retaining the RHS here would require a saved assignment
+slot to be disjoint from its own source forever. -/
 instance : Support ModelEntry := ⟨fun k e => match e with
-  | .set _ v _ | .const _ v _ => Good k v
+  | .set _ v _ => Good k v
   | _ => True⟩
 instance : Support SpecItem := ⟨fun k t => Good k t.entries⟩
 instance : Support Check.ResolvedModel := ⟨fun k m => Good (k.home 0) m.entries⟩
@@ -34,17 +38,16 @@ instance : Support Check.Callable := ⟨fun k c => match c with
 instance : Support Check.TypeName := ⟨fun k t => match t with
   | .alias term u => Good (k.home u) term
   | _ => True⟩
-instance : Support Check.ConstDef := ⟨fun k c => Good (k.home c.unit) c.item.ty ∧
-  Good (k.home c.valueUnit) c.value⟩
+instance : Support Check.ConstDef := ⟨fun k c => Good (k.home c.unit) c.item.ty⟩
 instance : Support (StructItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 instance : Support (TypeItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 instance : Support (Nat × ImplItem) := ⟨fun k i => Good (k.home i.1) i.2⟩
 instance : Support (SpecItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 
-instance : Support ConstItem := ⟨fun k c => Good k c.ty ∧ Good k c.value⟩
+instance : Support ConstItem := ⟨fun k c => Good k c.ty⟩
 instance : Support Given := ⟨fun k g => match g with
   | .type _ t _ => Good k t
-  | .const _ e _ => Good k e⟩
+  | .const .. => True⟩
 instance : Support UseItem := ⟨fun k u => Good k u.givens⟩
 instance : Support (UseItem × Nat) := ⟨fun k p => Good (k.home p.2) p.1⟩
 instance : Support ModelItem := ⟨fun k m => Good k m.entries⟩

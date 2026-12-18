@@ -72,22 +72,23 @@ private theorem used {a : Collect} (pos : ¬ Room sp a 0) : Cost sp a 1 := by
   intro l r h
   exact Nat.lt_of_not_ge fun le => pos ⟨l,r,h,le⟩
 
-private theorem separate {items : List Item} {j : Item}
-    (room : Room sp (items.forM itemSites) 1) (mem : i ∈ items)
-    (paid : ¬ Room sp (itemSites i) 0) (other : j ∈ items) (diff : i ≠ j) :
-    Room sp (itemSites j) 0 := by
+theorem separate {α : Type} {items : List α} {i j : α} {f : α → Collect}
+    (grow : ∀ a, Grows sp (f a))
+    (room : Room sp (items.forM f) 1) (mem : i ∈ items)
+    (paid : ¬ Room sp (f i) 0) (other : j ∈ items) (diff : i ≠ j) :
+    Room sp (f j) 0 := by
   induction items with
   | nil => contradiction
   | cons a rest ih =>
-    change Room sp (itemSites a >>= fun _ => rest.forM itemSites) 1 at room
+    change Room sp (f a >>= fun _ => rest.forM f) 1 at room
     rcases List.mem_cons.mp mem with rfl | inTail
-    · have tail := (room.split (used paid) (growsList fun _ => growsItem)).2
-      exact tail.each (fun _ => growsItem) j ((List.mem_cons.mp other).resolve_left (Ne.symm diff))
+    · have tail := (room.split (used paid) (growsList grow)).2
+      exact tail.each grow j ((List.mem_cons.mp other).resolve_left (Ne.symm diff))
     rcases List.mem_cons.mp other with rfl | next
-    · have spent : ¬ Room sp (rest.forM itemSites) 0 :=
-        fun h => paid (h.each (fun _ => growsItem) i inTail)
-      exact (room.split growsItem (used spent)).1
-    exact ih (room.split growsItem (growsList fun _ => growsItem)).2 inTail next
+    · have spent : ¬ Room sp (rest.forM f) 0 :=
+        fun h => paid (h.each grow i inTail)
+      exact (room.split (grow _) (used spent)).1
+    exact ih (room.split (grow a) (growsList grow)).2 inTail next
 
 theorem Visit.location (v : Visit st p.declared k row x) (value : row.value = some x) :
     row.valueUnit < st.units.size ∧ ∃ i ∈ st.units[row.valueUnit]!.file.items, Assignment x i := by
@@ -115,6 +116,6 @@ theorem Visit.sourceRoom (v : Visit st p.declared k row x)
   have paid : ¬ Room sp (itemSites i) 0 := fun zero => by
     have bad := (whereAt.room zero).bound cost
     contradiction
-  exact (itemRoom (separate room mem paid other diff) f decl).none growsVisit
+  exact (itemRoom (separate (fun _ => growsItem) room mem paid other diff) f decl).none growsVisit
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows
