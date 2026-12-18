@@ -74,18 +74,15 @@ private theorem pathResolution {kind : ExprKind} {pos : Span} {a₀ : St} {r : C
     rw [empty] at paid
     contradiction
 
-/-- A selected path reads the resolution written during this check,
-including any work before the write and the expected-value check after it. -/
-theorem Visit.pathRead {kind : ExprKind} {pos : Span}
+private theorem Visit.pathWrite {kind : ExprKind} {pos : Span} {a u : St} {r : Check.Res}
     (here : Visit rs d b (.mk kind s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs) (form : BodyLayout.PathVisit.Form kind pos)
-    (scan : Scanned depth (scanCx c) n (.value (.mk kind s))) :
-    1 < n ∧ ∃ a r u, BodyHistory.Pass.Progress true b a ∧ (∀ key, r ≠ Check.Res.fn key) ∧
-      BodyLayout.PathVisit.Present c.st r ∧ (Check.noteRes pos r).run a = .ok ((),u) ∧
-      BodyHistory.Pass.Progress true u after ∧ c.resAtRec c.unit pos = some r := by
+    (scan : Scanned depth (scanCx c) n (.value (.mk kind s)))
+    (pre : BodyHistory.Pass.Progress true b a)
+    (note : (Check.noteRes pos r).run a = .ok ((),u))
+    (later : During u c.st) (mode : owner after = owner a) :
+    1 < n ∧ c.resAtRec c.unit pos = some r := by
   have enc : Enclosing kind := by cases form <;> trivial
-  obtain ⟨a,r,u,pre,val,defined,note,post,mode⟩ := form.writes here.effective
-  have later := post.during.trans (here.following selected)
   have active := pre.record.trans here.frame.recording
   have unit := pre.cur.trans here.frame.unit
   have same := Prod.mk.inj mode
@@ -97,8 +94,32 @@ theorem Visit.pathRead {kind : ExprKind} {pos : Span}
       have within := same.1.symm.trans ((here.survives selected enc).1 (same.2.trans mono)).1
       exact (ResFrame.specialized note active mono within).later later.resolutions
     exact (ResFrame.ordinary note active (Bool.eq_false_iff.mpr (by assumption))).later later.resolutions
-  obtain ⟨room,hit⟩ := pathResolution form wrote
-    (fun off => here.noShadow selected enc (same.2.trans off)) scan
+  exact pathResolution form wrote (fun off => here.noShadow selected enc (same.2.trans off)) scan
+
+/-- Specialize to a path whose last checker action writes its resolution. -/
+theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.Res}
+    (here : Visit rs d b (.mk kind s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (form : BodyLayout.PathVisit.Form kind pos)
+    (scan : Scanned depth (scanCx c) n (.value (.mk kind s)))
+    (pre : BodyHistory.Pass.Progress true b a)
+    (note : (Check.noteRes pos r).run a = .ok ((),mid)) :
+    1 < n ∧ c.resAtRec c.unit pos = some r := by
+  obtain ⟨_,inner,meet⟩ := here.recorded
+  exact here.pathWrite selected form scan pre note (here.during selected)
+    ((expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note)))
+
+/-- A selected path reads the resolution written during this check,
+including any work before the write and the expected-value check after it. -/
+theorem Visit.pathRead {kind : ExprKind} {pos : Span}
+    (here : Visit rs d b (.mk kind s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (form : BodyLayout.PathVisit.Form kind pos)
+    (scan : Scanned depth (scanCx c) n (.value (.mk kind s))) :
+    1 < n ∧ ∃ a r u, BodyHistory.Pass.Progress true b a ∧ (∀ key, r ≠ Check.Res.fn key) ∧
+      BodyLayout.PathVisit.Present c.st r ∧ (Check.noteRes pos r).run a = .ok ((),u) ∧
+      BodyHistory.Pass.Progress true u after ∧ c.resAtRec c.unit pos = some r := by
+  obtain ⟨a,r,u,pre,val,defined,note,post,mode⟩ := form.writes here.effective
+  have later := post.during.trans (here.following selected)
+  obtain ⟨room,hit⟩ := here.pathWrite selected form scan pre note later mode
   refine ⟨room,a,r,u,pre,val,?_,note,post,hit⟩
   unfold BodyLayout.PathVisit.Present
   rw [later.constants,((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).constants]

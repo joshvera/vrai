@@ -791,6 +791,22 @@ covers 218 results in 35 modules.
 Identifying the nullary constructor and its slot from the successful
 checker branch remains separate from reading that resolution.
 
+## Checkpoint 25
+
+The unconverted generic value case now closes in `ScanCases.translate`.
+`scannedGeneric` inverts qualification, instantiation, the constructor
+search and the empty field check. The selected index is in bounds
+because the name search succeeded. Subsequent specializations preserve
+the row used by that search. `Visit.finalPathWrite` reads the actual
+constructor resolution and `flatLayouts` gives the Boolean payload at
+that index, even when siblings take fields.
+
+The gate translates a match on a generic path with Boolean literal arms
+at the local budget. The caller supplies no member existence, resolution,
+layout or index premise. The audit covers 220 results in 36 modules.
+Ordinary constructor paths still need the successful `resolveCtorAt`
+branch and its index bound.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

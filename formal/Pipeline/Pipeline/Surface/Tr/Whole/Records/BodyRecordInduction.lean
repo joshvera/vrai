@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 
 /-! F0019, #440. The induction decreases the checker's body depth.
@@ -19,6 +19,7 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
 their own obligation, and guarded matches fail the scan outright. -/
 def OtherValue (b : St) : ExprKind → Prop
   | .path p => ¬ LocalPath b p
+  | .genericPath .. => False
   | .bool .. | .selfValue | .field .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
   | _ => True
 
@@ -77,6 +78,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain
   case selfValue => exact scannedSelf visit test plain
+  case genericPath => exact scannedGeneric selected visit test plain
   case path p =>
     by_cases seen : LocalPath a p
     · exact scannedLocal selected visit seen test plain
