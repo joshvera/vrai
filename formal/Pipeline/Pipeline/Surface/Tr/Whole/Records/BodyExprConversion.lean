@@ -222,6 +222,15 @@ theorem ConstantPairs.single {q : BodyLimits.ScanCx} {kind}
   intro y src dst cost
   exact pairs (y := y) (form.enclose (y := y) cost).1
 
+theorem ConstantPairs.split {q : BodyLimits.ScanCx} {l r}
+    (pairs : ConstantPairs q x) (pair : BodyLayout.Operand.Pair l r x) :
+    ConstantPairs q l ∧ ConstantPairs q r := by
+  constructor
+  · intro y src dst cost
+    exact pairs (y := y) (pair.enclose (x := y) fun n => Cost.seq (cost n) growsVisit).1
+  · intro y src dst cost
+    exact pairs (y := y) (pair.enclose (x := y) fun n => Cost.seq growsVisit (cost n)).1
+
 theorem ConstantPairs.plain {q : BodyLimits.ScanCx}
     (pairs : ConstantPairs q x) (shape : NoMeetLayout τ)
     (layout : RecordedLayout q x.sp τ) (site : BodyLimits.site q x.sp = .ok ()) :

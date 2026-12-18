@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 347
+# F0019 expression induction, #440 checkpoint 348
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 348, split constant operands at the checker boundary
+
+`ConstantRegion.body` excludes the parent writes when protecting a
+proper descendant. `split` carries the proof across the other operand
+at the actual intermediate state. For a flattened left accumulator,
+`skipped` combines the empty-slot rule with `ArithPrefix.boolean`.
+Both the type and conversion lookups are absent there.
+
+`logicalScan` recovers both value visits at three units less fuel
+when neither operand takes the immediate shortcut. The expression
+induction still needs to combine the two visits. The 13 named
+obligations include `constReplay`.
 
 ### Checkpoint 347, unwritten slots in constant assignments
 
