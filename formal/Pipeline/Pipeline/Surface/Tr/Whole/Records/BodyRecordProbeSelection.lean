@@ -281,6 +281,17 @@ theorem ArmLeaf.replayed {step : Bool} {n depth : Nat} {arm : _root_.Surface.Arm
 
 /-- Compare the final lookup to the recorded decision at the pattern
 span. A binding is distinct from every constructor index. -/
+theorem replayPathRole {c : Cx} {p : _root_.Surface.Path}
+    (pass : BodyLimits.replayPattern c k t (.mk (.path p) s) = none) :
+    BodyLimits.roleAgrees c s t (match c.lookupCtor t p with
+      | some (i,_,_) => .ctor t i
+      | none => .binding) = true := by
+  cases k with
+  | zero => rw [BodyLimits.replayPattern] at pass; contradiction
+  | succ k =>
+    rw [BodyLimits.replayPattern] at pass
+    split <;> rename_i eq <;> rw [eq] at pass <;> simpa using pass
+
 theorem ArmLeaf.pathRole {step : Bool} {n depth : Nat} {p : _root_.Surface.Path} {loc pos}
     (leaf : ArmLeaf xs (.mk (.mk (.path p) loc) body pos))
     (ok : (ArmPlan.plan sc s step t n xs).run depth sc step t = .ok ()) :
@@ -288,8 +299,35 @@ theorem ArmLeaf.pathRole {step : Bool} {n depth : Nat} {p : _root_.Surface.Path}
       | some (i,_,_) => .ctor t i
       | none => .binding) = true := by
   obtain ⟨_,_,pass⟩ := leaf.replayed ok
-  rw [headPattern,BodyLimits.replayPattern] at pass
-  split <;> rename_i eq <;> rw [eq] at pass <;> simpa using pass
+  exact replayPathRole pass
+
+/-- A struct has no constructor role, but all supplied fields still
+require replay. A named variant also checks its own constructor index. -/
+theorem replayNamed {c : Cx} {path : _root_.Surface.Path} {ps rest}
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk (.named path ps rest) s) = none) :
+    ∃ fs, (c.structFields t = .ok fs ∨
+      ∃ msg i name, c.structFields t = .error msg ∧ c.lookupCtor t path = some (i,name,fs) ∧
+        BodyLimits.roleAgrees c s t (.ctor t i) = true) ∧
+      ∀ x v, (x,v) ∈ ps → ∃ f, fs.find? (·.name == x.text) = some f ∧
+        BodyLimits.replayPattern c k f.ty (BodyStmt.Guard.shorthand x v) = none := by
+  rw [BodyLimits.replayPattern] at ok
+  dsimp only at ok
+  split at ok
+  case' h_1 fs hit => refine ⟨fs,.inl hit,?_⟩
+  case' h_2 msg miss =>
+    split at ok
+    · contradiction
+    split at ok
+    case isFalse => contradiction
+    rename_i i name fs found agree
+    refine ⟨fs,.inr ⟨msg,i,name,miss,found,agree⟩,?_⟩
+  all_goals
+    intro x v mem
+    have child := List.findSome?_eq_none_iff.mp ok (x,v) mem
+    dsimp only at child
+    split at child
+    · contradiction
+    exact ⟨_,by assumption,child⟩
 
 /-- Flat value probes run one unit below the retry budget. Step probes
 use the full budget. Both retain each earlier selected expression. -/

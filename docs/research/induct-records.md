@@ -3401,6 +3401,13 @@ single induction. The same evidence gives role agreement for the
 constructor at any reached path head, with the original plan budget
 independent of the current queue budget.
 
+## Checkpoint 343
+
+`replayNamed` splits the actual struct lookup from the named variant
+case, preserving each supplied field's type and pattern. The shorthand
+control uses `replayPathRole` at the synthesized identifier span. It
+starts at replay, before the separate struct pattern limit.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

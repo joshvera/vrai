@@ -3215,6 +3215,27 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {input : Open Φ σ}
     BodyLimits.roleAgrees sc.toCx loc t (.ctor t i) = true := by
   simpa only [hit] using (path.leaf _ (.head _)).pathRole ok
 
+-- A struct records no constructor at its outer span. Its shorthand
+-- still replays a binding at the field span, before StructPattern.
+example {c : Cx} {k : Nat} {t : Check.Ty} {s : Span} {p : _root_.Surface.Path}
+    {x : Ident} {fs : List Check.Field} {f : Check.Field} {ps : BodyStmt.Guard.Named}
+    (row : c.structFields t = .ok fs)
+    (field : fs.find? (·.name == x.text) = some f)
+    (miss : c.lookupCtor f.ty ⟨[x],x.span⟩ = none)
+    (ok : BodyLimits.replayPattern c (k+1) t (.mk (.named p ((x,none)::ps) true) s) = none) :
+    BodyLimits.roleAgrees c x.span f.ty .binding = true := by
+  obtain ⟨fields,source,children⟩ := replayNamed ok
+  rcases source with hit | ⟨_,_,_,bad,_⟩
+  · rw [row] at hit
+    cases hit
+    obtain ⟨_,found,child⟩ := children x none (.head _)
+    rw [field] at found
+    cases found
+    change BodyLimits.replayPattern c k f.ty (.mk (.path ⟨[x],x.span⟩) x.span) = none at child
+    simpa only [miss] using replayPathRole child
+  rw [row] at bad
+  contradiction
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4839,6 +4860,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedReplay,
     ``ArmLeaf.replayed, ``ArmLeaf.pathRole,
     ``QueueAt.leaf,
+    ``replayNamed, ``replayPathRole,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,
