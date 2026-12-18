@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyProbeRecorded
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtInterval
-import Pipeline.Surface.Tr.Whole.Records.BodyActionFailure
+import Pipeline.Surface.Tr.Whole.Records.BodyActionChild
 import Pipeline.Surface.Tr.Whole.Records.BodyBindingKnown
 
 /-! F0019, #440. Isolate a failed visit in the selected request. The
@@ -83,7 +83,7 @@ inductive TailRest (depth : Nat) (a : ScanCx) (x : Expr) (err : Problem) : Bool 
   | predicate (more : ValueRest a k x) : TailRest depth a x err false k
   | returned (plain : directValue x.k = true) (more : ValueRest a k x) :
       TailRest depth a x err true (k+1)
-  | dispatch (call : IsCall x) (more : DispatchRest (depth-1) a k x err) :
+  | dispatch (edge : DispatchChild a k x child) (bad : Child.run (depth-1) child = .error err) :
       TailRest depth a x err true (k+1)
   | action (other : directValue x.k = false) (plain : ¬ IsCall x) : TailRest depth a x err true (k+1)
 
@@ -110,7 +110,8 @@ theorem tailFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.st)
         · obtain ⟨_,_,_,form⟩ := call
           rcases dispatchFailure (d := d+1) hc selected form bad with ⟨_,_,loc,eq,why⟩ | more
           · exact .inl ⟨_,_,loc,eq,.dispatch why⟩
-          exact .inr (.dispatch ⟨_,_,_,form⟩ more)
+          obtain ⟨_,edge,fail⟩ := more.child form
+          exact .inr (.dispatch edge fail)
         exact .inr (.action plain call)
       | true =>
         rw [ite_eq_left rfl,BodyLimits.Failure.direct plain] at bad

@@ -205,6 +205,30 @@ positional constructor at the same child cannot pass the checker. -/
     | throw <| IO.userError "fresh action should visit its body"
   IO.println "Checked action lookup, inline budgets, signature limits and active calls"
 
+#eval show IO Unit from do
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",32,34⟩,none,
+    [.mk ⟨"x",35,36⟩ (boolTy 38) ⟨35,42⟩,.mk ⟨"y",44,45⟩ (boolTy 47) ⟨44,51⟩],
+    boolTy 55,.mk [] (.mk (.bool true) ⟨62,66⟩) ⟨61,67⟩,⟨25,67⟩,[]⟩
+  let path : _root_.Surface.Path := ⟨[⟨"go",1,3⟩],⟨1,3⟩⟩
+  let call := Expr.mk (.call (.mk (.path path) path.span)
+    [.mk none (.mk (.bool true) ⟨4,8⟩),.mk none (.mk (.bool false) ⟨10,15⟩)]) ⟨1,16⟩
+  let start := emptyContext.st
+  let st := { start with
+    fnDefs := start.fnDefs.insert "go" (fn,0)
+    callables := start.callables.insert "go" (.action [.bool,.bool] .bool)
+    resAt := start.resAt.insert (0,1,3) (.fn "go") }
+  let run := fun n => visit 1000 { emptyContext with st, key := "caller" } n (.action call)
+  let .error ⟨.limit .bodyFuel,0,"caller",⟨4,8⟩,_⟩ := run 5
+    | throw <| IO.userError "first actual did not run in caller scope"
+  let .error ⟨.limit .bodyFuel,0,"caller",⟨10,15⟩,_⟩ := run 6
+    | throw <| IO.userError "second actual did not spend the index offset"
+  let .error ⟨.limit .bodyFuel,0,"go",⟨62,66⟩,_⟩ := run 7
+    | throw <| IO.userError "action tail did not run in callee scope"
+  let .ok () := run 8
+    | throw <| IO.userError "action tail should fit at eight units"
+  IO.println "Checked indexed actuals and the transition to callee scope"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -237,6 +261,7 @@ end Bindings
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
+    ``InlineRest.child, ``InlineChild.passes, ``DispatchRest.child, ``DispatchChild.passes, ``DispatchChild.state,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do

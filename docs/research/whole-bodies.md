@@ -352,6 +352,13 @@ allocated, so layout failure gives a named limit. Receiver shape, a
 Nat result and a repeated active key give separate limits. The proof
 keeps any earlier receiver failure ahead of a cycle.
 
+[DispatchRest.child](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyActionChild.lean)
+locates a failing receiver, indexed argument, callee block or fallback
+value. `DispatchChild.passes` proves the converse needed to rule out a
+successful parent when that child must fail. In the two-argument control,
+five and six units fail at successive actuals in the caller. Seven units
+reach the callee tail and eight cover it.
+
 `OpenVisit` still carries recursive expressions and actions, and a
 possible `DispatchGap` at the recorded path or method span. This case
 requires a conflict-free final lookup that disagrees with the checker's
