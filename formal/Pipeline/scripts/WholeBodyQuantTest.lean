@@ -1415,6 +1415,20 @@ theorem guardFromSuffix {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.Requ
     BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ :=
   reachedGuardReady here site.path lhs rhs
 
+/-- A full expression occurrence suffices at guard depth. The model
+state condition separates it from a Boolean action return. -/
+theorem guardAtActionDepth {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv} {raw v : Check.V}
+    {l : SExpr} {xs : List SExpr} {sp setPos : Span}
+    (state : rs.state ≠ .bool)
+    (here : BodyExpr.ExprReached rs (checkDepth-4) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
+  obtain ⟨_,_,_,_,path⟩ := guardPath state here.path rfl rfl
+  exact reachedGuardReady here path lhs rhs
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3699,7 +3713,7 @@ theorem tupleValueContexts :
     ``GuardSite.ofVisit, ``generatedOrdinaryEmpty, ``scheduledGuardPlain,
     ``scheduledGuardReadyAfter, ``scheduledGuardReady, ``guardWithFollowingStatement,
     ``LiteralScan.member, ``membershipGuardScan, ``membershipRoom,
-    ``pathGuardReady, ``reachedGuardReady, ``guardFromSuffix,
+    ``pathGuardReady, ``reachedGuardReady, ``guardFromSuffix, ``guardPath, ``guardAtActionDepth,
     ``LiteralScan.restoreSite, ``LiteralScan.Restores.expectedAt, ``LiteralScan.restoreSet,
     ``LiteralScan.tree, ``LiteralTree.scan, ``LiteralTree.expectedScan, ``nestedMapScan,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,

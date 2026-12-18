@@ -28,28 +28,28 @@ def PendingWrite (d : Nat) : Prop := d < checkDepth-2
 /-- Keep exactly the statement witnesses used to protect a value
 and its descendants. A nested path can change the target scope. -/
 private inductive StatementVisit (rs : RequestRoots st) (c : Cx) :
-    Nat → St → SExpr → Option Check.Ty → Prop where
+    Nat → St → SExpr → Option Check.Ty → Nat → Prop where
   | root {g m step r b d u x w fuel}
       (checked : Check.checkModel g m true = .ok st)
       (entry : BodyEntry.Entry rs step r b c (.graph g m))
       (pos : BodyExpr.RootSite rs r b step d u x w fuel) :
-      StatementVisit rs c d u x w
+      StatementVisit rs c d u x w fuel
   | predicate {i b x n Γ} (site : BodyStmt.StmtReached rs false i b [] x n Γ c) :
-      StatementVisit rs c i b x (some .bool)
+      StatementVisit rs c i b x (some .bool) n
   | returned {i b z x n Γ} (site : BodyStmt.StmtReached rs true (i+1) b [] x (n+1) Γ c)
       (ordinary : BodyExpr.Ordinary x) (probe : (Check.actionCallAt i x).run b = .ok (none,z)) :
-      StatementVisit rs c i z x (some rs.state)
+      StatementVisit rs c i z x (some rs.state) n
   | guard {i b x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.require x s :: ss) tail (n+1) Γ c) :
-      StatementVisit rs c i b x (some .bool)
+      StatementVisit rs c i b x (some .bool) n
   | guardLet {i b p x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
-      StatementVisit rs c i b x none
+      StatementVisit rs c i b x none n
 
 set_option maxHeartbeats 1000000 in
 private theorem visitPosition {actual}
     (path : BodyExpr.VisitPath rs c actual d b e w n) :
-    d ≤ checkDepth-1 ∧ (actual = true → PendingWrite d ∨ StatementVisit rs c d b e w) := by
+    d ≤ checkDepth-1 ∧ (actual = true → PendingWrite d ∨ StatementVisit rs c d b e w n) := by
   unfold PendingWrite
   induction path
   case root checked entry pos =>
@@ -80,6 +80,32 @@ private theorem visitPosition {actual}
           exact ⟨by omega,fun _ => .inl (by omega)⟩
       | rename_i order _
         cases order <;> exact ⟨by omega,fun _ => .inl (by omega)⟩
+
+/-- At action depth a Boolean expectation identifies a guard. The
+selected action returns the model state, and predicate tails and
+nested expression visits have different checker depths. Keep the
+actual translator fuel of both root and suffix guards. -/
+theorem guardPath (state : rs.state ≠ .bool) (path : BodyExpr.ValuePath rs c d b e w n)
+    (depth : d = checkDepth-2) (want : w = some .bool) :
+    ∃ tail s rest Δ, BodyStmt.StmtPath rs tail true (d+1) b (.require e s :: rest) (n+1) Δ c := by
+  have other : some rs.state ≠ some Check.Ty.bool := fun h => state (Option.some.inj h)
+  have levels : checkDepth-1 ≠ checkDepth-2 := by decide
+  have shallow : ¬ PendingWrite d := by unfold PendingWrite; omega
+  cases ((visitPosition path).2 rfl).resolve_left shallow with
+  | root checked entry pos =>
+    cases pos with
+    | predicate => exact (levels depth).elim
+    | firstLet => contradiction
+    | returned => exact (other want).elim
+    | guard body =>
+      obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+      have replay := BodyStmt.stateEntry history
+        (BodyHistory.recordingStartOfStable (w := history) (BodyHistory.resolvedInputStability history)) entry
+      exact ⟨_,_,_,fun _ => none,.root replay body⟩
+  | predicate site => exact (levels ((statementDepth site.path).symm.trans depth)).elim
+  | returned => exact (other want).elim
+  | guard site => exact ⟨_,_,_,_,site.path⟩
+  | guardLet => contradiction
 
 private theorem rootSlot {g : Graph} {model : String} {r : BodyLimits.Root}
     {ss tail s}

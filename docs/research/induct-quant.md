@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 133, identifying guards by their reached occurrence
+
+[guardPath](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+retains translator fuel in the private statement classification.
+A Boolean expectation at action depth cannot be a predicate tail
+or nested expression. Excluding a Boolean model state also rules
+out action returns. This condition follows from `InputFor.state`.
+The gate's `guardAtActionDepth` now takes only an expression witness,
+the state distinction and the two literal shapes. Both root and
+suffix paths keep the actual fuel. The focused audit covers 610
+declarations.
+
 ## Checkpoint 132, fuel and result at the original guard indices
 
 [membershipRoom](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
