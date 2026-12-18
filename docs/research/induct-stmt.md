@@ -1511,6 +1511,8 @@ seven. The checker normally narrows a nonnegative Nat literal in place.
 `ImmediateDefinition.term` uses the assignment's expected-type visit
 for a signed or unsigned bit-vector literal at the recorded layout.
 The signed byte fixtures for 127 and −128 need five fuel each.
+An ordinary negative integer and a suffixed `255u8` still visit the
+value expression. Both controls need six fuel.
 
 `DefinitionWork` retains the expected-type translation of other
 definitions in the value unit on the extended stack. `MatchRhs.Inputs`

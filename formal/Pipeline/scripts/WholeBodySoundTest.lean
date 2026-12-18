@@ -2005,16 +2005,20 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     checkTyped (matched nameN) none (.int 300) 7 (start := marked)
   let magnitude : SExpr := .mk (.int 128) ⟨1871,1874⟩
   let minimum : SExpr := .mk (.unary .neg magnitude) ⟨1870,1874⟩
-  for (value,bits) in [(_root_.Surface.Expr.mk (.int 127) ⟨1871,1874⟩,127),(minimum,128)] do
-    let ty := Check.Ty.bv true 8
+  let samples : List (SExpr × Check.Ty × TypedTLA.Val × Nat) := [
+    (.mk (.int 127) ⟨1871,1874⟩,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 127),5),
+    (minimum,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 128),5),
+    (minimum,.int,.int (-128),6),
+    (.mk (.bitVec "255u8") ⟨1871,1876⟩,.bv false 8,.bv .unsigned .w8 (BitVec.ofNat 8 255),6)]
+  for (value,ty,answer,fuel) in samples do
     let start := { warm with
       consts := warm.consts.insert "N" ⟨default,0,some value,0,false⟩
       constTys := warm.constTys.insert "N" ty
       inMono := false, within := none }
     let .ok (_,stamped) := (Check.exprAt 32 value (some ty)).run start
-      | throw <| IO.userError "signed constant assignment failed to check"
+      | throw <| IO.userError "numeric constant assignment failed to check"
     let back := { stamped with inMono := warm.inMono, within := warm.within }
-    checkTyped (matched nameN) none (.bv .signed .w8 (BitVec.ofNat 8 bits)) 5 (start := back)
+    checkTyped (matched nameN) none answer fuel (start := back)
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"

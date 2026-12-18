@@ -80,6 +80,12 @@ inductive DirectDefinition (c : Cx) : SExpr → Ty → Prop where
   | integer {s i} (target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some .int)
       (ordinary : BodyExpr.NumericRead c s .int) :
       DirectDefinition c (.mk (.int i) s) .int
+  | negative {s i pos} (plain : c.wantAtRec c.unit s = none)
+      (ordinary : BodyExpr.NumericRead c s .int) :
+      DirectDefinition c (.mk (.unary .neg (.mk (.int i) pos)) s) .int
+  | suffixed {s raw sign width} (plain : c.wantAtRec c.unit s = none)
+      (digits : BodyExpr.NumericRead c s (.bv sign width)) :
+      DirectDefinition c (.mk (.bitVec raw) s) (.bv sign width)
 
 theorem DirectDefinition.term (direct : DirectDefinition c e σ)
     {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer })
@@ -88,17 +94,16 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
   have regular : BodyLimits.Failure.immediate q e = false := by
     rw [same]
     cases direct with
-    | boolean => simp only [BodyLimits.Failure.immediate,Expr.k]; split <;> first | rfl | contradiction
-    | @integer s i _ ordinary =>
+    | boolean | suffixed =>
+      simp only [BodyLimits.Failure.immediate,Expr.k]; split <;> first | rfl | contradiction
+    | @integer s i _ ordinary | @negative s i _ _ ordinary =>
       simp only [BodyLimits.Failure.immediate,Expr.k,Expr.sp]
-      split
+      split <;> first | rfl | contradiction | skip
       · rename_i hit _
         change c.tyAtRec c.unit s = some _ at hit
         obtain ⟨t,read,ly⟩ := Option.bind_eq_some_iff.mp ordinary
         obtain ⟨_,_,impossible⟩ := BodyExpr.bitsLayout ly (Option.some.inj (read.symm.trans hit))
         contradiction
-      · contradiction
-      · rfl
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
   cases depth with
   | zero => contradiction
@@ -110,7 +115,7 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
     · cases direct <;> simp [Expr.k]
     · refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read ?_ ?_
       · cases direct with
-        | boolean plain => intro dst hit; exact nomatch plain.symm.trans hit
+        | boolean plain | negative plain _ | suffixed plain _ => intro dst hit; exact nomatch plain.symm.trans hit
         | integer target _ => exact target
       intro j m enough _ skip
       change n - BodyLimits.Failure.charge c e.sp ≤ j at enough
@@ -121,6 +126,29 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
       | boolean plain =>
         have off : ({ c with met := m } : Cx).wantAtRec c.unit _ = none := plain
         simp [tr,off,pure,Except.pure]
+      | @negative s mag pos plain ordinary =>
+        let inner := { c with met := m }
+        have off : inner.wantAtRec inner.unit s = none := plain
+        have digits : bvAt inner s = none := by
+          change bvAt c s = none
+          unfold BodyExpr.NumericRead at ordinary
+          rw [bvAt,ordinary]
+        change ∃ a, tr (i+1) .empty Γ inner (.mk (.unary .neg (.mk (.int mag) pos)) s) = .ok ⟨.int,a⟩
+        simp only [tr,off,digits,pure,Except.pure]
+        exact ⟨_,rfl⟩
+      | @suffixed s raw sign width plain numeric =>
+        let inner := { c with met := m }
+        have off : inner.wantAtRec inner.unit s = none := plain
+        have digits : bvAt inner s = some (sign,width) := by
+          change bvAt c s = _
+          unfold BodyExpr.NumericRead at numeric
+          rw [bvAt,numeric]
+        have leaf : RhsLeaf (.mk (.bitVec raw) s) := .inr ⟨_,rfl⟩
+        have valid := (leaf.visited (depth := depth) same pass).2.2
+        obtain ⟨_,parsed⟩ := BodyExpr.parsedMagnitude (c := inner) digits valid
+        change ∃ a, tr (i+1) .empty Γ inner (.mk (.bitVec raw) s) = .ok ⟨.bv sign width,a⟩
+        simp only [tr,off,digits,parsed,pure,Except.pure,Bind.bind,Except.bind]
+        exact ⟨_,rfl⟩
       | @integer s v _ ordinary =>
         let inner := { c with met := m }
         have digits : bvAt inner s = none := by
