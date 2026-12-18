@@ -1047,6 +1047,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``NumericChecks.spine,
     ``NumericChecks.typed,
     ``ConstantNumber.spine,
+    ``CheckedPair.atExit,
     ``ConstantNumber.paired,
     ``TypedOp.Spine.interval,
     ``ConstantRegion.typedSkip,

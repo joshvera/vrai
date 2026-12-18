@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 460
+# F0019 expression induction, #440 checkpoint 461
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 461, Keep scalar results in source order at the actual pair exit
+
+`CheckedPair.atExit` returns `PairRuns` for either checker order.
+The sibling wrapper and join share an exit on the left-first path.
+The arithmetic, typed, bitwise and comparison proofs consume this
+evidence before splitting the recording region. Recursive binary jobs
+still need the interval through the operator result. The gate checks
+1,413 reports. 12 obligations remain.
 
 ### Checkpoint 460, Bound all nested assignment visits by the original budget
 

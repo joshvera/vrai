@@ -297,19 +297,28 @@ theorem ScalarOperand.number (operand : ScalarOperand q x t)
   have read := reg.resultLayout run ((scalarLayout ty _).trans lay)
   exact ⟨.actual run good reg read,read⟩
 
+/-- Preserve the checker order and exit while keeping the results in
+source order. The sibling may have a reconstructed full check provided
+it ends at the actual exit of the pair. -/
+inductive PairRuns (d : Nat) (b : St) (l r : SExpr) (lv rv : V) (z : St) : Prop where
+  | left {a : St} (order : LeftFirst b l r)
+      (lhs : (Check.exprAt d l none).run b = .ok (lv,a))
+      (rhs : (Check.exprAt d r (some (Check.siblingTy lv.ty))).run a = .ok (rv,z))
+  | right {a : St} {w : Option Check.Ty} (order : RightFirst b l r rv w)
+      (rhs : (Check.exprAt d r none).run b = .ok (rv,a))
+      (lhs : (Check.exprAt d l w).run a = .ok (lv,z))
+
 /-- Reconcile the scalar operand checks with the real exit state.
 On the left-first path the inner RHS check has no additional writes
 from the reconstructed expected-value wrapper or the pair join. -/
-theorem ConstantNumber.paired {p y full}
-    (order : PairOrder d b l r p y z) (check : CheckedPair d b l r t)
-    (reg : ConstantRegion q b z (.mk (.binary op l r) s) full) :
-    ScalarOperand q l t ∧ ScalarOperand q r t := by
+theorem CheckedPair.atExit {p y}
+    (check : CheckedPair d b l r t) (order : PairOrder d b l r p y z) :
+    ∃ lv rv, PairRuns d b l r lv rv z ∧ scalar lv.ty = some t ∧ scalar rv.ty = some t := by
   cases check with
   | left first lhs inner rhs lt rt =>
     obtain ⟨_,_,left,tail⟩ := order.leftRuns first
     rw [lhs] at left
     cases left
-    have good := (PairPosition.sibling first lhs).indices reg.slots.valid
     cases d with
     | zero => rw [Check.pairRhsAt] at tail; contradiction
     | succ d =>
@@ -319,13 +328,24 @@ theorem ConstantNumber.paired {p y full}
       rw [inner] at run
       cases run
       cases joinedState post
-      obtain ⟨one,two⟩ := reg.split .binary (BodyLayout.Operand.interval lhs Index.Good.none)
-        (BodyLayout.Operand.interval rhs good.2)
-      exact ⟨⟨_,_,_,_,_,lhs,Index.Good.none,one,lt⟩,⟨_,_,_,_,_,rhs,good.2,two,rt⟩⟩
+      exact ⟨_,_,.left first lhs rhs,lt,rt⟩
   | right first rhs lhs lt rt =>
     obtain ⟨_,left⟩ := order.rightRun first rhs
     rw [lhs] at left
     cases left
+    exact ⟨_,_,.right first rhs lhs,lt,rt⟩
+
+theorem ConstantNumber.paired {lv rv full}
+    (runs : PairRuns d b l r lv rv z) (lt : scalar lv.ty = some t) (rt : scalar rv.ty = some t)
+    (reg : ConstantRegion q b z (.mk (.binary op l r) s) full) :
+    ScalarOperand q l t ∧ ScalarOperand q r t := by
+  cases runs with
+  | left first lhs rhs =>
+    have good := (PairPosition.sibling first lhs).indices reg.slots.valid
+    obtain ⟨one,two⟩ := reg.split .binary (BodyLayout.Operand.interval lhs Index.Good.none)
+      (BodyLayout.Operand.interval rhs good.2)
+    exact ⟨⟨_,_,_,_,_,lhs,Index.Good.none,one,lt⟩,⟨_,_,_,_,_,rhs,good.2,two,rt⟩⟩
+  | right first rhs lhs =>
     have good := (PairPosition.inferred first rhs).indices reg.slots.valid
     obtain ⟨one,two⟩ := reg.reverse .binary (BodyLayout.Operand.interval rhs Index.Good.none)
       (BodyLayout.Operand.interval lhs good.2)
@@ -404,7 +424,8 @@ theorem ConstantNumber.binary (step : ConstantNumber q (.mk (.binary op l r) s) 
       rcases checks with ⟨single,j,rfl,pair⟩ | ⟨_,_,_,tree⟩
       · obtain ⟨_,_,_,both,post⟩ := UsesPair.body (.inl (.inr ⟨kind,single⟩)) body
         cases (arithmeticValues kind post).1
-        obtain ⟨lhs,rhs⟩ := paired (pairOrder both) pair (reg.body trace)
+        obtain ⟨_,_,runs,lt,rt⟩ := pair.atExit (pairOrder both)
+        obtain ⟨lhs,rhs⟩ := paired runs lt rt (reg.body trace)
         exact ⟨(lhs.number layout).1,rhs.number layout⟩
       · exact (spine kind tree (reg.body trace) layout).2
 
@@ -427,7 +448,8 @@ theorem ConstantNumber.typedSpine {full} (kind : TypedOp op)
     cases d with
     | zero => rw [Check.pairAt] at pair; contradiction
     | succ d =>
-      obtain ⟨lhs,rhs⟩ := paired (pairOrder pair) (pairRun pair ty) reg
+      obtain ⟨_,_,runs,lt,rt⟩ := (pairRun pair ty).atExit (pairOrder pair)
+      obtain ⟨lhs,rhs⟩ := paired runs lt rt reg
       have lay := (scalarLayout ty _).symm.trans layout
       exact ⟨form _ _ layout,(lhs.number lay).1,rhs.number lay⟩
   | extend prev pair combine =>
@@ -592,7 +614,8 @@ theorem ConstantNumber.bitwise (step : ConstantNumber q (.mk (.binary op l r) s)
     | succ i =>
       obtain ⟨_,rfl,⟨_,_,ty⟩,checked⟩ := kind.bitsRun body
       obtain ⟨_,_,_,pair,post⟩ := UsesPair.body (.inl (.inl ⟨_,kind⟩)) body
-      obtain ⟨lhs,rhs⟩ := paired (pairOrder pair) checked ((reg.body trace).beforeBinary post)
+      obtain ⟨_,_,runs,lt,rt⟩ := checked.atExit (pairOrder pair)
+      obtain ⟨lhs,rhs⟩ := paired runs lt rt ((reg.body trace).beforeBinary post)
       obtain ⟨src,hit,ok⟩ := reg.read run
       have layout : Front.lay q.st Front.layDepth raw.ty = some τ := by
         unfold RecordedLayout at read
@@ -694,7 +717,8 @@ theorem ConstantBoolRun.comparison
       cases (Option.some.inj (show some Ty.bool = some τ from layout))
       have order := pairOrder pair
       obtain ⟨_,ty⟩ := order.scalarLeft (fun run => numeric.numeric run)
-      exact ⟨rfl,read,_,⟨_,ty⟩,ConstantNumber.paired order (pairRun pair ty)
+      obtain ⟨_,_,runs,lt,rt⟩ := (pairRun pair ty).atExit order
+      exact ⟨rfl,read,_,⟨_,ty⟩,ConstantNumber.paired runs lt rt
         ((reg.body trace).beforeBinary post)⟩
 
 theorem NumericComparison.scan (kind : NumericComparison op)
