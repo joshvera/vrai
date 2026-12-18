@@ -534,6 +534,12 @@ the checked positions. It uses the sibling probe from induct-expr
 `a0ae89d9` and the collection and literal schedule proofs from
 `5c6ee99f`. For `[{}, {1}]`, inference checks the second set first.
 Both inferred and declared lists still charge it at index one.
+[`rhsMap`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMaps.lean)
+uses the key and value checks in row order at a shared index budget.
+`StmtPath.entryFresh` justifies extending the target scope for a guarded
+value. The key and value translations remain children. The distinct
+and duplicate controls evaluate the translated terms. They do not
+prove the duplicate-key semantics for all maps.
 Other non-leaves still need their value translation. When a recorded
 target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under

@@ -198,6 +198,32 @@ destination takes two steps, then the conversion and receiver one each. -/
         throw <| IO.userError "collection translation lost the inferred layout"
   IO.println "Checked direct and later sibling inference for sets and sequences"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for key in [1,2] do
+    let e : SExpr := .mk (.map [(.mk (.int 1) ⟨41,42⟩,.mk (.bool true) ⟨43,47⟩),
+        (.mk (.int key) ⟨48,49⟩,.mk (.bool false) ⟨50,55⟩)]) ⟨40,56⟩
+    for want in [none,some (Check.Ty.map .int .bool)] do
+      let .ok (_,st) := (Check.exprAt 20 e want).run start
+        | throw <| IO.userError "map rows failed to check"
+      let c := Cx.forCall st 0 "test" "test"
+      let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 4 (.value e)
+        | throw <| IO.userError "second map row escaped its charge"
+      let .ok () := BodyLimits.Failure.visit 1000 a 5 (.value e)
+        | throw <| IO.userError "key and value did not share the row budget"
+      let .ok ⟨.map .int .bool,term⟩ := tr 5 .empty (fun _ => none) c e
+        | throw <| IO.userError "map translation failed at its scanned type"
+      match key, TypedTLA.evalM elabCfg .empty (fun _ => none) term.e with
+      | 1, .err => pure ()
+      | 2, .ok (.map rows) =>
+        unless rows.length == 2 && rows.contains (.int 1,.bool true) &&
+            rows.contains (.int 2,.bool false) do
+          throw <| IO.userError "distinct map entries lost their values"
+      | _, _ => throw <| IO.userError "duplicate and distinct map keys were confused"
+  IO.println "Checked guarded and direct map initializers at five fuel"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -211,6 +237,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.rhsEmpty,
   ``BodyStmt.tupleScan, ``BodyStmt.rhsTuple, ``BodyStmt.rhsRaw,
   ``BodyStmt.literalVisits, ``BodyStmt.listFrame, ``BodyStmt.listTerms, ``BodyStmt.rhsList,
+  ``BodyStmt.StmtPath.entryFresh, ``BodyStmt.EntrySpace.extend, ``BodyStmt.rowTerms, ``BodyStmt.rhsMap,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

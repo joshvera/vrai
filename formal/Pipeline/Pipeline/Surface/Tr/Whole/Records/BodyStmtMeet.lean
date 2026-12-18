@@ -83,7 +83,8 @@ def RhsWork (F : Want.Frame) (n : Nat) (Γ : TyEnv) (c : Cx) (d : Nat) (z : St) 
     (lay c.st layDepth dst = some σ → ¬ RhsLeaf e → ¬ EmptyRhs e.k →
       RhsRaw (n-1) Γ c (some (c.unit,e.sp.lo,e.sp.hi)) d z e w σ)
 
-theorem rhsValue {F : Want.Frame} {e : SExpr} {z u : St} {v w} (fresh : c.met = none)
+theorem rhsValue {F : Want.Frame} {e : SExpr} {z u : St} {v w}
+    (space : EntrySpace c) (fresh : c.met = none)
     (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (seen : BodyLimits.Scanned 1000 (scanCx c) n (.value e))
@@ -100,7 +101,7 @@ theorem rhsValue {F : Want.Frame} {e : SExpr} {z u : St} {v w} (fresh : c.met = 
     · simpa only [BodyLimits.Failure.charge,want,Option.isSome_none,Bool.false_eq_true,
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
     have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
-    have raw := rhsRaw (mark := c.met) (.inl want) run frame seen layout read (by rw [paid]; exact work leaf empty)
+    have raw := rhsRaw (mark := c.met) space fresh (.inl want) run frame seen layout read (by rw [paid]; exact work leaf empty)
     rw [paid] at raw
     exact raw
   | some dst =>
@@ -121,7 +122,7 @@ theorem rhsValue {F : Want.Frame} {e : SExpr} {z u : St} {v w} (fresh : c.met = 
       · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
-      have raw := rhsRaw (.inr rfl) run frame seen layout read (by rw [paid]; exact child target leaf empty)
+      have raw := rhsRaw space fresh (.inr rfl) run frame seen layout read (by rw [paid]; exact child target leaf empty)
       rw [paid] at raw
       exact raw
     obtain ⟨k,sp⟩ := e
