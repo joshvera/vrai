@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 100
+# F0019 expression induction, #440 checkpoint 101
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 101, recording mode at the intrinsic stamp
+
+`intrinsicMode` proves that every successful `exprBodyAt` restores
+the caller's unit, owner, instance flag and synthetic flag. The
+lexical induction now tracks the three recording fields together.
+For an alias loop it follows the checker directly, including the
+temporary reset and restoration in `inDeclaration`. The existing
+pass effect supplies the unit. The `Keeps` predicate and the public
+lexical projections retain their previous statements.
+
+A traversal can therefore supply address support at body entry and
+transport it to the actual state used by the stamp. The body may
+still write other slots while running. There are 21 open obligations.
 
 ### Checkpoint 100, intrinsic stamps and sibling joins
 

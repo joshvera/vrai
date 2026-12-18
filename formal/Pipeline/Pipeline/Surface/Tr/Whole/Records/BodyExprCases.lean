@@ -732,6 +732,16 @@ def OrdinaryFrame (read : St → Nat → Span → Option Check.Ty) (st : St) : P
 def ordinaryType (s : St) (j : Nat) (sp : Span) := s.tyAt.get? (j,sp.lo,sp.hi)
 def ordinaryWant (s : St) (j : Nat) (sp : Span) := s.wantAt.get? (j,sp.lo,sp.hi)
 
+/-- Even a nested declaration which switches recording tables must
+restore the caller's mode before the intrinsic result is stamped. -/
+theorem intrinsicMode (body : (Check.exprBodyAt i e w).run b = .ok (r,u)) :
+    Mode.ofState u = Mode.ofState b := by
+  have saved := ((Lexical.step i).exprBodyAt e w false b ⟨rfl,rfl⟩ body).2
+  have cur := (((Pass.step i).exprBodyAt e w).run (b := true) body).cur
+  obtain ⟨owner,flags⟩ := Prod.mk.inj saved
+  obtain ⟨mono,syn⟩ := Prod.mk.inj flags
+  simp only [Mode.ofState,cur,owner,mono,syn]
+
 set_option maxHeartbeats 1000000 in
 /-- Intrinsic recording preserves the recording mode and destination
 table. Only an ordinary stamp can change the ordinary type table. -/

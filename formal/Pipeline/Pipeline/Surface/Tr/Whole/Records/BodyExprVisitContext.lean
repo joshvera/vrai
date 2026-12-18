@@ -55,7 +55,7 @@ private theorem NameVisit.callerEq {tail w ss cx y t k}
     simp only [BodyStmt.binding] at head
     obtain ⟨_,_,read,rest⟩ := bindRun head
     obtain ⟨_,_,checked,pat⟩ := bindRun rest
-    have owner := ((Lexical.step d).letPatternAt _ _ _ _ ⟨rfl,rfl⟩ pat).2
+    have owner := ((Lexical.step d).letPatternAt _ _ _ _ ⟨rfl,rfl⟩ pat).owner
     apply ih.trans
     unfold callerState
     rw [ctx,owner,(exprPreserves checked).2.2.1,(annotationPreserves read).2.2.1]
@@ -157,7 +157,7 @@ private theorem RowAt.callerEq {arms input target w p e u hint}
     (row : RowAt d arms input target b w p e u a hint) : callerState a = callerState b := by
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   obtain ⟨_,run⟩ := row.pattern
-  have owner := ((Lexical.step d).patternAt _ _ _ _ ⟨rfl,rfl⟩ run).2
+  have owner := ((Lexical.step d).patternAt _ _ _ _ ⟨rfl,rfl⟩ run).owner
   unfold callerState
   rw [patternContext run,owner]
   cases entered

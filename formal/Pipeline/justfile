@@ -220,7 +220,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shadowing and retained writes across tuple lets, match arms and an action probe' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprIf Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprNat Pipeline.Surface.Tr.Whole.Records.BodyExprSequence Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 502 expression axiom reports' "$log"
+    grep -Fxq 'Verified 503 expression axiom reports' "$log"
     grep -Fxq 'Checked a Nat then block joined with an Int else at the fuel boundary' "$log"
     grep -Fxq 'Checked a direct else after leaving the then scope and rejected a leaked local' "$log"
     grep -Fxq 'Checked an annotated shadowing then block at the conditional fuel boundary' "$log"
