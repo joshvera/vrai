@@ -255,6 +255,52 @@ theorem MemberOrder.stages (order : MemberOrder d b l r j a t u hint) :
     simp only [↓reduceIte,StateT.run_bind,okBind,Bool.false_eq_true,rhs,elem,lhs] at body
     cases body; rfl
 
+open BodyHistory.Slots BodyLayout.Operand
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- A full probe runs first for a contextual domain and last when the
+domain supplies its type. The bit-vector probe uses the inner rule. -/
+theorem During.memberProbe {y z post} (full : Bool)
+    (rhs : (Check.exprAt d r hint).run u = .ok (y,z))
+    (steps : (a = b ∧ MemberEnd d b l r z ∧
+        ∃ p, (Check.exprAt j l t).run b = .ok (p,u)) ∨
+      (u = b ∧ a = z ∧ ∃ p last, (Check.exprAt j l t).run z = .ok (p,last) ∧
+        MemberEnd d b l r last))
+    (slot : Nested j a l t x post) :
+    During b (.mk (.binary .in_ l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary .in_ l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary .in_ l r) sp) w) x post := by
+  have pair : Pair l r (.mk (.binary .in_ l r) sp) := .binary
+  apply encloseEither full (sites := fun n => walk n (.expr l) >>= fun _ => walk n (.expr r))
+    (by rintro (_|i) s z miss <;> cases miss <;> rfl) (fun _ => pair.walks)
+    (fun n => Cost.seq (slot.cost n) growsVisit)
+  intro n m v out h active room body
+  obtain ⟨left,right⟩ := room.split (slot.cost n) growsVisit
+  have apart : ∀ {q : Focus}, q.key.span = x.sp → Good q r :=
+    fun eq => child.expr (d := n) fun _ => by rw [eq]; exact right.none growsVisit
+  rcases steps with ⟨rfl,finish,_,lhs⟩ | ⟨rfl,rfl,_,_,lhs,finish⟩
+  · rw [finish body]
+    obtain ⟨saved,snap⟩ := slot.keep h active left lhs
+    exact ⟨((Slots.step d).exprAt _ _ (apart rfl) saved rhs).1,snap⟩
+  · rw [finish body]
+    have pre := ((Slots.step d).exprAt _ _ (apart rfl) h rhs).1
+    exact slot.keep pre ((((Pass.step d).exprAt _ _).run (b := true) rhs).record.trans active) left lhs
+
+theorem Anchored.memberProbe
+    (parent : Anchored rs c (d+4) b (.mk (.binary .in_ l r) sp) w)
+    (order : MemberOrder d b l r j a t u hint) :
+    Anchored rs c j a l t := by
+  obtain ⟨_,_,rhs,steps⟩ := order.stages
+  rcases steps with ⟨rfl,finish,⟨_,lhs⟩ | ⟨rfl,rfl,literal,_,inner,bits⟩⟩ |
+    ⟨rfl,rfl,_,_,lhs,finish⟩
+  · exact (parent.descend (fun _ => ⟨_,_,lhs⟩) fun full {_ _} slot =>
+      During.memberProbe full rhs (.inl ⟨rfl,finish,_,lhs⟩) slot).anchored
+  · cases d with
+    | zero => rw [Check.exprInnerAt] at inner; contradiction
+    | succ d => exact parent.bitProbe literal inner bits
+  · exact (parent.descend (fun _ => ⟨_,_,lhs⟩) fun full {_ _} slot =>
+      During.memberProbe full rhs (.inr ⟨rfl,rfl,_,_,lhs,finish⟩) slot).anchored
+
 end Membership
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
