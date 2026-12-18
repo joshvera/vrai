@@ -1208,8 +1208,26 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
+-- With no impl owner or generic structs, the recorded checker run
+-- suffices for the final row, with no publication premise.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
+    {d fuel : Nat} {raw result : Check.V} {p args s w gs spread id name fs}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (outside : b.body.owner = none)
+    (ordinary : b.genericStructs = {})
+    (tag : raw.ty = .def_ id) (row : c.st.types[id]? = some ⟨name,.struct fs⟩) :
+    (fs.map (·.name)).Nodup := by
+  refine here.updateNames selected tag row ?_
+  intro reuse
+  cases reuse with
+  | owner _ self => simp [outside] at self
+  | inferred generic _ _ _ | cached generic _ _ _ _ => simp [GenericHead,ordinary] at generic
+
 -- Interleaved local shorthands and overrides, including nested Nat,
--- need only the smaller induction, whichever base term it produces.
+-- need no earlier publication evidence for an ordinary scoped head.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
     {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
@@ -1220,13 +1238,13 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (origin : ∀ {id}, raw.ty = .def_ id → FieldOrigin c.st id)
+    (named : ¬ SelfHead p) (ordinary : ∀ key, ¬ GenericHead b p key)
     (locals : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
         gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ :=
   scannedStruct here selected plain fits scan smaller
-    (here.updateInputs selected plain fits scan smaller origin locals)
+    (here.ordinaryUpdateInputs selected plain fits scan smaller named ordinary locals)
 
 -- The general struct case can never send an update to a variant
 -- obligation. The empty row needs no translation premises.
@@ -1912,6 +1930,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``instStructOrigin, ``instGenericOrigin,
     ``Visit.updateInputs,
     ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
+    ``updateOwner, ``updateSource, ``Visit.updateNames,
+    ``Visit.ordinaryUpdateInputs,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

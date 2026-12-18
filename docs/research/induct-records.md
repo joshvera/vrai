@@ -1516,6 +1516,29 @@ through the remaining declarations and visits. The control excludes
 two fields with the same name and arbitrary types in that final row.
 A cached generic specialization need not have an ordinary name lookup.
 
+## Checkpoint 88
+
+`updateOwner` follows the exact `structExprAt` run for a spread. Its
+result index comes from the impl owner for `Self`, an ordinary name,
+a successful explicit specialization, or the expected type with a
+matching generic origin. A constructor fallback rejects the spread.
+
+## Checkpoint 89
+
+`updateSource` and `Visit.updateNames` discharge ordinary and fresh
+generic rows. Earlier publication evidence remains for `ReusedRow`,
+which identifies an impl owner, an inferred instance or a cache hit
+after lowering the actual type arguments. The control with no owner
+or generic declarations needs no such evidence.
+
+## Checkpoint 90
+
+`Visit.ordinaryUpdateInputs` removes that premise for the particular
+scoped head. It excludes the spelling `Self` and a generic lookup at
+the resolved key. Other generic declarations and an enclosing impl
+are allowed. The mixed shorthand and explicit update control now uses
+this result with the smaller value induction and local shorthands.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

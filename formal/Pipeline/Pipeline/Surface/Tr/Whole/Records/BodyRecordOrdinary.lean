@@ -233,4 +233,185 @@ theorem ordinaryNames {g model st key id name fs}
   obtain ⟨_,slot,_⟩ := Option.map_eq_some_iff.mp (owners.named _ _ hit)
   exact (written.later after).2 (Array.getElem?_eq_some_iff.mp slot).choose row
 
+def SelfHead (p : _root_.Surface.Path) : Prop :=
+  ∃ n, p.segments = [n] ∧ n.text = "Self"
+
+def GenericHead (b : St) (p : _root_.Surface.Path) (key : String) : Prop :=
+  ∃ u n, Check.scopedPath.go b b.cur p.segments = (u,[n]) ∧
+    key = b.units[u]!.pre ++ n.text ∧ b.genericStructs.contains key = true
+
+set_option maxHeartbeats 1500000 in
+/-- An update never falls through to a variant. Its result index is
+the owner, an ordinary lookup, or the exact generic specialization
+chosen by the checker. -/
+theorem updateOwner {d p args gs base w sp v id}
+    (run : (Check.structExprAt (d+1) p args gs (some base) w sp).run b = .ok (v,z))
+    (tag : v.ty = .def_ id) :
+    (SelfHead p ∧ b.body.owner = some (.def_ id)) ∨ (∃ key, b.names.get? key = some (.def_ id)) ∨
+    ∃ key, GenericHead b p key ∧
+      ((args.isEmpty = false ∧ ∃ a,
+          (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,a) ∧ Tables a z) ∨
+        (args.isEmpty = true ∧ w = some (.def_ id) ∧
+          (b.monoOrigin.get? id).map Prod.fst = some key)) := by
+  rw [Check.structExprAt.eq_def] at run
+  dsimp -zeta only at run
+  extract_lets -underBinder +onlyGivenNames expr path resolve valueOf selfName go at run
+  have selfPath : ∀ x, selfName = some x → SelfHead p := by
+    intro x eq
+    dsimp only [selfName] at eq
+    split at eq
+    · rename_i n seg
+      split at eq
+      · exact ⟨n,seg,eq_of_beq (by assumption)⟩
+      · contradiction
+    · contradiction
+  clear_value selfName
+  have self : ∃ this, (∀ j x, this = some (j,x) → SelfHead p ∧ b.body.owner = some (.def_ j)) ∧
+      (go this).run b = .ok (v,z) := by
+    clear_value go
+    split at run
+    · rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+      split at run
+      · rw [pure_bind] at run
+        refine ⟨_,?_,run⟩
+        intro j x eq; cases eq; exact ⟨selfPath _ rfl,by assumption⟩
+      · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
+    · rw [pure_bind] at run; exact ⟨_,by intros; contradiction,run⟩
+  clear run
+  obtain ⟨this,owner,run⟩ := self
+  dsimp -zeta only [go] at run
+  extract_lets -underBinder +onlyGivenNames build at run
+  clear go selfPath selfName
+  have later : ∀ {a choice}, (build choice).run a = .ok (v,z) → Tables a z := by
+    intro a choice checked
+    refine (show BodyHistory.Pass.Safe (build choice) from ?_).tables checked
+    dsimp only [build,expr,path,resolve,valueOf]
+    have _steps := BodyHistory.Pass.step d
+    checker_effect
+  have chose : ∀ {a choice}, (build choice).run a = .ok (v,z) → ∃ x, choice = some (id,x) := by
+    clear run later
+    intro a choice step
+    dsimp -zeta only [build] at step
+    extract_lets -underBinder +onlyGivenNames variant at step
+    clear build
+    have fallback (h : (variant ()).run a = .ok (v,z)) : False := by
+      dsimp only [variant,resolve] at h
+      obtain ⟨_,_,_,rest⟩ := bindRun h
+      split at rest
+      · obtain ⟨_,_,bad,_⟩ := bindRun rest; contradiction
+      · contradiction
+    split at step
+    · obtain ⟨_,_,read,tail⟩ := bindRun step
+      cases read
+      split at tail
+      · obtain ⟨_,_,_,rest⟩ := bindRun tail
+        obtain ⟨_,_,_,last⟩ := bindRun rest
+        cases last
+        cases tag
+        exact ⟨_,rfl⟩
+      · exact (fallback tail).elim
+    · exact (fallback step).elim
+  clear_value build
+  dsimp only at run
+  split at run
+  · rw [pure_bind] at run
+    obtain ⟨x,eq⟩ := chose run
+    exact .inl (owner _ _ eq)
+  obtain ⟨_,_,loc,rest⟩ := bindRun run
+  cases loc
+  clear run
+  simp only [pure_bind] at rest
+  split at rest
+  · rename_i u x loc
+    rw [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_bind,StateT.run_get,pure_bind] at rest
+    split at rest
+    · rename_i generic
+      refine .inr (.inr ⟨_,⟨u,x,loc,rfl,generic⟩,?_⟩)
+      split at rest
+      · rename_i explicit
+        obtain ⟨t,y,inst,finish⟩ := bindRun rest
+        split at finish
+        · obtain ⟨_,eq⟩ := chose finish
+          cases eq
+          exact .inl ⟨by simpa using explicit,_,inst,later finish⟩
+        · obtain ⟨_,eq⟩ := chose finish; contradiction
+      · rename_i inferred
+        right
+        refine ⟨by simpa using inferred,?_⟩
+        split at rest
+        · rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+          split at rest
+          · obtain ⟨_,eq⟩ := chose rest
+            cases eq
+            rename_i origin
+            split at origin
+            · cases origin; exact ⟨rfl,eq_of_beq (by assumption)⟩
+            · contradiction
+          · contradiction
+        · contradiction
+    · split at rest
+      case isFalse => obtain ⟨_,_,bad,_⟩ := bindRun rest; contradiction
+      rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+      split at rest
+      · obtain ⟨_,eq⟩ := chose rest
+        cases eq
+        exact .inr (.inl ⟨_,by assumption⟩)
+      · obtain ⟨_,eq⟩ := chose rest; contradiction
+  · obtain ⟨_,eq⟩ := chose rest; contradiction
+
+/-- These branches reuse an existing type. In the explicit case
+the hit is at the cache reached after lowering the written arguments. -/
+inductive ReusedRow (d : Nat) (b : St) (p : _root_.Surface.Path)
+    (args : List TypeExpr) (w : Option Check.Ty) (id : Nat) : Prop where
+  | owner (path : SelfHead p) (self : b.body.owner = some (.def_ id))
+  | inferred {key} (generic : GenericHead b p key)
+      (implicitArgs : args.isEmpty = true) (want : w = some (.def_ id))
+      (origin : (b.monoOrigin.get? id).map Prod.fst = some key)
+  | cached {key a m tys} (generic : GenericHead b p key)
+      (explicitArgs : args.isEmpty = false)
+      (inst : (Check.instGenericAt d key args p.span).run b = .ok (.def_ id,a))
+      (lower : (args.mapM (Check.tyAt (d-1))).run b = .ok (tys,m))
+      (hit : m.monoTypes.lookup (key,tys) = some (.def_ id))
+
+theorem updateSource {d p args gs base w sp v id}
+    (run : (Check.structExprAt (d+1) p args gs (some base) w sp).run b = .ok (v,z))
+    (tag : v.ty = .def_ id) :
+    (∃ key, b.names.get? key = some (.def_ id)) ∨ FieldOrigin z id ∨
+      ReusedRow d b p args w id := by
+  rcases updateOwner run tag with self | named | ⟨key,generic,explicit | ⟨empty,want,origin⟩⟩
+  · exact .inr (.inr (.owner self.1 self.2))
+  · exact .inl named
+  · right
+    by_cases old : ReusedRow d b p args w id
+    · exact .inr old
+    obtain ⟨written,a,inst,later⟩ := explicit
+    have registered : b.genericStructs.contains key = true := by
+      obtain ⟨_,_,_,_,h⟩ := generic
+      exact h
+    have present := Std.HashMap.contains_iff_mem.mp registered
+    have found := Std.HashMap.getElem?_eq_some_getElem present
+    rw [← Std.HashMap.get?_eq_getElem?] at found
+    generalize b.genericStructs[key]'present = entry at found
+    obtain ⟨item,unit⟩ := entry
+    cases d with
+    | zero => rw [Check.instGenericAt] at inst; contradiction
+    | succ d =>
+      cases d with
+      | zero =>
+        rw [Check.instGenericAt.eq_def] at inst
+        dsimp only at inst
+        obtain ⟨_,_,get,rest⟩ := bindRun inst
+        cases get
+        simp only [found,pure_bind] at rest
+        split at rest
+        · contradiction
+        obtain ⟨_,_,_,bad⟩ := bindRun rest
+        rw [Check.instTysAt] at bad
+        contradiction
+      | succ d =>
+        refine .inl ((instGenericOrigin found inst ?_).later later)
+        intro tys m lower hit
+        exact (old (.cached generic written inst lower hit)).elim
+  · exact .inr (.inr (.inferred generic empty want origin))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

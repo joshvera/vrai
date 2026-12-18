@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordDeclarations
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdinary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
@@ -495,6 +495,28 @@ theorem scannedStruct
   | variant start ctor ctors rows complete note =>
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note
 
+/-- Ordinary and freshly instantiated updates get distinct names from
+the checker. Only a reused row needs earlier publication evidence. -/
+theorem Visit.updateNames {spread : SExpr} {name}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (tag : raw.ty = .def_ id)
+    (row : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (reuse : ReusedRow d b p args w id → FieldOrigin c.st id) :
+    (fs.map (·.name)).Nodup := by
+  have run := here.body
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  rcases updateSource run tag with ⟨key,hit⟩ | fresh | old
+  · obtain ⟨_,_,checked⟩ := here.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    have later := ((BodyHistory.Pass.step (d+1)).structExprAt _ _ _ _ _ _).tables run
+    have same := (later.trans (here.tables selected)).names
+    rw [here.finalState] at row same
+    exact ordinaryNames history (key := key) (by rwa [same]) row
+  · exact (fresh.later (here.tables selected)).names (by rw [getElem!_def,row])
+  · exact (reuse old).names (by rw [getElem!_def,row])
+
 /-- The final declaration is the one used to lay out the update.
 Its publication supplies uniqueness even if the checker allocated
 additional rows while checking the overrides or the base. -/
@@ -505,7 +527,7 @@ theorem Visit.updateInputs {spread : SExpr}
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (origin : ∀ {id}, raw.ty = .def_ id → FieldOrigin c.st id)
+    (origin : ∀ {id}, raw.ty = .def_ id → ReusedRow d b p args w id → FieldOrigin c.st id)
     (locals : ∀ {id name fs}, raw.ty = .def_ id →
       c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
         gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
@@ -515,11 +537,32 @@ theorem Visit.updateInputs {spread : SExpr}
     have tag : raw.ty = .def_ id := congrArg Check.V.ty ty
     obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain tag decl rows finish
     have names : (fs.map (·.name)).Nodup :=
-      (origin tag).names (by rw [getElem!_def,layout.decl])
+      here.updateNames selected tag layout.decl (origin tag)
     exact ⟨fun _ => here.indexedFields selected plain fits scan smaller tag start decl
       rows finish names,fun bad => False.elim (bad (.inr ⟨names,locals tag layout.decl⟩))⟩
   · intro _ _ _ _ _ _ absent
     contradiction
+
+/-- An ordinary update can appear inside an impl or in a unit with
+generic structs. Only the spelling and scoped lookup of this head
+matter for excluding reuse. -/
+theorem Visit.ordinaryUpdateInputs {spread : SExpr}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (named : ¬ SelfHead p) (ordinary : ∀ key, ¬ GenericHead b p key)
+    (locals : ∀ {id name fs}, raw.ty = .def_ id →
+      c.st.types[id]? = some ⟨name,.struct fs⟩ → ∀ {f : Check.Field} {x}, f ∈ fs →
+        gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    StructInputs d depth n Φ Γ c τ b p args gs (some spread) s w raw mid := by
+  refine here.updateInputs selected plain fits scan smaller ?_ locals
+  intro id _ reuse
+  cases reuse with
+  | owner path _ => exact (named path).elim
+  | inferred generic _ _ _ | cached generic _ _ _ _ => exact (ordinary _ generic).elim
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
