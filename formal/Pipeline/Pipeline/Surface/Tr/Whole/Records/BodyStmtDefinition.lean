@@ -729,8 +729,9 @@ inductive ProductDefinition : SExpr → Prop where
   | chain {op l r pos} : ((op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op) →
       BodyExpr.sameLeft op l = true → (∀ x, Want.ChainLeaf op l x → ProductDefinition x) →
       ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
-  | typed {op l r pos} : BodyLayout.Operand.Chain.Typed op → BodyExpr.sameLeft op l ≠ true →
-      ProductDefinition l → ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
+  | typed {op l r pos} : BodyLayout.Operand.Chain.Typed op →
+      (∀ x, Want.ChainLeaf op l x → ProductDefinition x) → ProductDefinition r →
+      ProductDefinition (.mk (.binary op l r) pos)
   | comparison {op l r pos} : (Binary.Equality op ∨ op = .le) →
       ProductDefinition l → ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
   | paired {op l r pos} : BodyExpr.Paired op l → ProductDefinition l → ProductDefinition r →
@@ -972,15 +973,77 @@ theorem ChainSites.term {outer op z} (tree : ChainSites q op d t b e z)
         exact (BodyExpr.readyOfValue (by simp [Expr.k])
           (Binary.wrap (.inl plain) room (combineChain kind layout lhs rhs))).2
 
+open BodyLayout BodyLayout.ValueOperands BodyLimits.Failure Binary.Fold in
+/-- The checker only visits the initial pair and the later right
+operands. At a skipped prefix dispatch can still read the right width. -/
+theorem typedSpine {outer z v w op mid} (kind : Operand.Chain.Typed op)
+    (tree : Spine d op w b e v mid) (active : b.record = true)
+    (sites : DefinitionSites q b z e) (exit : Finish e mid z)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : visit depth q n (.value e) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (skip : c.wantAtRec c.unit e.sp = none ∨ c.met = some (c.unit,e.sp.lo,e.sp.hi))
+    (child : ∀ x, Want.ChainLeaf op e x → ∀ {i}, LeafReady q c Γ i x) :
+    ∃ a, tr (n - charge q e.sp) .empty Γ c e = .ok ⟨σ,a⟩ := by
+  have flat : op ≠ .implies := by cases kind <;> decide
+  have scanner : ({ q with met := none } : ScanCx).toCx = scanCx { c with met := none } := by
+    change { q.toCx with met := none } = _
+    rw [same]
+    rfl
+  induction tree generalizing depth n z with
+  | @first l r s v mid single run =>
+    cases depth with
+    | zero => contradiction
+    | succ i =>
+      obtain ⟨room,left,right⟩ := Binary.inferredScan (i := i) (Binary.inferred kind) pass
+      obtain ⟨_,_,_,pair,next⟩ := Binary.firstRun kind run
+      cases d with
+      | zero => rw [Check.binaryValuesAt] at next; contradiction
+      | succ d =>
+        obtain ⟨rfl,result⟩ := Binary.typedResult kind next
+        obtain ⟨ly,allowed⟩ := result layout
+        obtain ⟨_,ls,rs⟩ := DefinitionSites.initial sites exit active pair
+        obtain ⟨_,ty,rl,rr,lhs,rhs⟩ := ls.inferred rs (c := c) (Γ := Γ)
+          same left right (child _ (.left flat (.first (.inr single)))) (child _ (.right flat))
+        cases Option.some.inj (ty.symm.trans ly)
+        exact Binary.wrap (c := c) skip room (Binary.typedTerms allowed scanner (.inl rl) rr lhs rhs)
+  | @step l r s y a p h u v mid tree next last ih =>
+    cases depth with
+    | zero => contradiction
+    | succ i =>
+      obtain ⟨room,left,right⟩ := Binary.inferredScan (i := i) (Binary.inferred kind) pass
+      cases d with
+      | zero => rw [Check.binaryValuesAt] at last; contradiction
+      | succ d =>
+        obtain ⟨rfl,result⟩ := Binary.typedResult kind last
+        obtain ⟨ly,allowed⟩ := result layout
+        obtain ⟨ls,empty,plain,previous,rs⟩ := sites.typedStep exit active kind tree next
+        have free : charge q l.sp = 0 := by simp [charge,plain]
+        rw [same] at empty plain
+        have noBits : bvAt c l.sp = none := by
+          change c.tyAtRec c.unit l.sp = none at empty
+          unfold bvAt
+          rw [empty]
+          rfl
+        obtain ⟨_,ty,rr,rhs⟩ := rs.term (atType := true) (depth := i) (n := n - charge q s - 2)
+          same right (child _ (.right flat))
+        cases Option.some.inj (ty.symm.trans ly)
+        have term := ih ls ⟨fun _ h => h⟩ (prefixScan tree left)
+          ((previous _ _).trans ly) (.inl plain) (fun x leaf => child x (.left flat leaf))
+        rw [free,Nat.sub_zero] at term
+        exact Binary.wrap (c := c) skip room (Binary.typedTerms allowed scanner (.inr noBits) rr
+          (prefixTerm tree left term) rhs)
+
 open BodyLayout BodyLayout.ValueOperands BodyLimits.Failure in
 theorem typedValue {outer z v w op l r}
-    (kind : Operand.Chain.Typed op) (single : BodyExpr.sameLeft op l ≠ true)
+    (kind : Operand.Chain.Typed op)
     (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z (.mk (.binary op l r) s))
     (same : q.toCx = scanCx { c with met := outer })
     (pass : visit depth q n (.value (.mk (.binary op l r) s)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (lf : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i l)
+    (lf : ∀ x, Want.ChainLeaf op l x → ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } →
+      LeafReady q a Δ i x)
     (rf : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i r) :
     ∃ x, tr n .empty Γ c (.mk (.binary op l r) s) = .ok ⟨σ,x⟩ := by
   cases depth with
@@ -994,32 +1057,27 @@ theorem typedValue {outer z v w op l r}
     | zero => rw [Check.exprBodyAt] at body; contradiction
     | succ i =>
       have intrinsic := trace.intrinsicLayout.trans layout
-      obtain ⟨room,left,right⟩ := Binary.inferredScan (i := depth) (Binary.inferred kind) pass
       obtain ⟨j,rfl,step⟩ := Binary.typedRun kind body
-      rw [ite_eq_right single] at step
-      obtain ⟨p,h,a,pair,next⟩ := Binary.firstRun kind step
-      cases j with
-      | zero => rw [Check.binaryValuesAt] at next; contradiction
-      | succ j =>
-        obtain ⟨rfl,result⟩ := Binary.typedResult kind next
-        obtain ⟨ly,allowed⟩ := result intrinsic
-        obtain ⟨_,ls,rs⟩ := DefinitionSites.initial sites (.full ⟨_,.inl run⟩ body) active pair
-        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
-        intro k m enough _ skip
-        let cx := { c with met := m }
-        have le : n - charge q s ≤ k := by rw [same]; exact enough
-        obtain ⟨_,ty,rl,rr,lhs,rhs⟩ := ls.inferred rs (c := cx) (Γ := Γ)
-          same left right (lf same) (rf same)
-        cases Option.some.inj (ty.symm.trans ly)
-        have scanner : ({ q with met := none } : ScanCx).toCx = scanCx { cx with met := none } := by
-          change { q.toCx with met := none } = _
-          rw [same]
-          rfl
-        have bare : ∃ x, tr (n - charge q s) .empty Γ cx (.mk (.binary op l r) s) = .ok ⟨σ,x⟩ :=
-          Binary.wrap (c := cx) skip room (Binary.typedTerms allowed scanner (.inl rl) rr lhs rhs)
-        obtain ⟨_,term⟩ := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
-        exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
-          (Fuel.atType (Nat.succ_le_succ le) term)
+      have tree : Binary.Fold.Spine j op w b (.mk (.binary op l r) s) raw mid := by
+        split at step
+        · exact Binary.Fold.spine kind step
+        · exact .first (by assumption) step
+      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+      intro k m enough _ skip
+      have le : n - charge q s ≤ k := by rw [same]; exact enough
+      have bare := typedSpine (c := { c with met := m }) (Γ := Γ) kind tree active sites
+        (.full ⟨_,.inl run⟩ body) same pass intrinsic skip (by
+          intro x leaf i
+          cases leaf with
+          | first stop =>
+            rcases stop with rfl | bad
+            · cases kind
+            exact (bad (by cases kind <;> rfl)).elim
+          | left _ prev => exact lf x prev same
+          | right => exact rf same)
+      obtain ⟨_,term⟩ := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+      exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
+        (Fuel.atType (Nat.succ_le_succ le) term)
 
 open BodyLayout BodyLayout.ValueOperands BodyLimits.Failure in
 theorem comparisonValue {outer z v w op l r}
@@ -1172,10 +1230,10 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
           ⟨rf,fun check flag sub seen ty => ir check flag sub same seen ty⟩
         exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
           (combineChain mode ly ⟨rl,_,Fuel.atType cost lt⟩ ⟨rr,_,Fuel.atType cost rt⟩)
-  | typed kind single lf rf il ir =>
+  | typed kind lf rf il ir =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
-      (typedValue kind single run active sites same pass layout
-        (fun eq => ⟨lf,fun check flag sub seen ty => il check flag sub eq seen ty⟩)
+      (typedValue kind run active sites same pass layout
+        (fun x leaf {_ _ _} eq => ⟨lf x leaf,fun check flag sub seen ty => il x leaf check flag sub eq seen ty⟩)
         (fun eq => ⟨rf,fun check flag sub seen ty => ir check flag sub eq seen ty⟩))
   | comparison kind lf rf il ir =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])

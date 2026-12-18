@@ -1692,6 +1692,16 @@ vectors, union and intersection on sets and bit vectors, and sequence
 concatenation. Controls include two empty sets that need the declared
 type and concatenation with distinguishable elements.
 
+The same case handles left-associated chains. `typedInterval` and
+`DefinitionSites.typedStep` show that a skipped prefix has no type
+or destination write, while the next operand keeps its layout.
+`typedSpine` uses the right operand for width dispatch there and
+pays the expected-type scan cost for a fixed-width prefix. Six
+four-operand controls check both skipped prefixes, every operand
+and the final result. For these fixtures the scanner and translator
+both require 13 fuel for integer subtraction, 15 for bit vectors
+and 16 for set difference or sequence concatenation.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple

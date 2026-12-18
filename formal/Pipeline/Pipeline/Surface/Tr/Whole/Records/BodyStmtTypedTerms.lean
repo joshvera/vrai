@@ -61,7 +61,7 @@ theorem nextTerm (kind : Typed op) (run : (nextPair d op w v r).run b = .ok ((p,
 
 def budget (k : Bool) (n : Nat) := if k then n-1 else n
 
-private theorem prefixScan (tree : Spine d op w b x v z)
+theorem prefixScan (tree : Spine d op w b x v z)
     (scan : (input q k n x).run i = .ok ()) :
     visit i q (budget k n) (.value x) = .ok () := by
   cases k with
@@ -78,7 +78,7 @@ private theorem prefixScan (tree : Spine d op w b x v z)
       rw [slow] at scan
       exact scan
 
-private theorem prefixTerm (tree : Spine d op w b x v z)
+theorem prefixTerm (tree : Spine d op w b x v z)
     (scan : (input q k n x).run i = .ok ())
     (term : ∃ a, tr (budget k n) .empty Γ c x = .ok ⟨σ,a⟩) : OperandTerm k c Γ n x σ := by
   cases k with

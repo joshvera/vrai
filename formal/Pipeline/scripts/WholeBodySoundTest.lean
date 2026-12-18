@@ -2580,6 +2580,57 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
     checkTyped (matched nameN) none answer (start := back)
   IO.println "Checked constant subtraction, union, intersection and concatenation with typed operands"
+  let ab : SExpr := .mk (.binary .sub lbyte rbyte) ⟨1880,1893⟩
+  let dec : SExpr := .mk (.int 1) ⟨1896,1897⟩
+  have _typedPrefix : BodyStmt.Paths.ProductDefinition (.mk (.binary .sub ab dec) ⟨1880,1897⟩) := by
+    refine .typed .sub ?_ (.scalar .integer)
+    intro x leaf
+    dsimp only [ab,lbyte] at leaf
+    cases leaf with
+    | first stop => exact (stop.resolve_left (by decide) rfl).elim
+    | right => exact .scalar .digits
+    | left _ prior =>
+      cases prior with
+      | first => exact .scalar .digits
+  for (op,ty,answer) in
+      [(_root_.Surface.BinaryOp.sub,Check.Ty.int,TypedTLA.Val.int 7),
+       (.sub,.bv false 8,u8 7),(.union,.bv false 8,u8 15),
+       (.intersect,.bv false 8,u8 0),(.sub,.set .int,.set [.int 15]),
+       (.concat,.seq .int,.seq [.int 15,.int 5,.int 2,.int 1])] do
+    let elt := fun (i k : Nat) =>
+      let num : SExpr := .mk (.int k) ⟨i+1,i+3⟩
+      match ty with
+      | .bv .. => _root_.Surface.Expr.mk (.bitVec (toString k ++ "u8")) ⟨i,i+4⟩
+      | .set .. => .mk (.set [num]) ⟨i,i+4⟩
+      | .seq .. => .mk (.seq [num]) ⟨i,i+4⟩
+      | _ => num
+    let a := elt 1870 (if op == .union then 8 else 15)
+    let b := elt 1880 5
+    let c := elt 1890 2
+    let d := elt 1900 1
+    let ab : SExpr := .mk (.binary op a b) ⟨1870,1884⟩
+    let abc : SExpr := .mk (.binary op ab c) ⟨1870,1894⟩
+    let value : SExpr := .mk (.binary op abc d) ⟨1870,1904⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some ty)).run setup
+      | throw <| IO.userError "typed constant chain failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for x in [ab,abc] do
+      unless (cx.tyAtRec 0 x.sp).isNone && (cx.wantAtRec 0 x.sp).isNone do
+        throw <| IO.userError "typed constant chain recorded an intermediate prefix"
+    for x in [a,b,c,d,value] do
+      unless cx.tyAtRec 0 x.sp == some ty do
+        throw <| IO.userError "typed constant chain lost a checked operand or its result"
+    let minimum := match ty with
+      | .int => 13
+      | .bv .. => 15
+      | _ => 16
+    checkTyped (matched nameN) none answer minimum (start := back)
+  IO.println "Checked skipped prefixes and right-side width dispatch in typed constant chains"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5834,6 +5885,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.initial,
   ``BodyStmt.Paths.SiblingSite.inferred,
   ``BodyStmt.Paths.typedValue,
+  ``BodyStmt.Paths.typedInterval,
+  ``BodyStmt.Paths.DefinitionSites.typedStep,
+  ``BodyStmt.Paths.typedSpine,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
