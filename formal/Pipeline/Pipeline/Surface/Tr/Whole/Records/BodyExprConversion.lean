@@ -1160,6 +1160,77 @@ theorem ConstantSource.value {q : BodyLimits.ScanCx} {kind j mark result}
       BodyRecords.PartsAt.ofSite (sc := q.toCx) (c := cx) (s := s) site stored want dest
     exact parts.convert stored want dest (by simpa [cx] using same) inner
 
+/-- A context-dependent empty literal may precede its seed. The
+scanner enforces both the spare list step and the recorded layout,
+including the map interpretation of empty braces. -/
+theorem ComponentReplay.emptyCollection {q : BodyLimits.ScanCx} {kind}
+    (shape : kind = .seq [] ∨ kind = .set []) : ComponentReplay q Φ Γ (.mk kind s) := by
+  intro d b w v z τ j n mark run _ reg pairs layout scan
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    have read := reg.resultLayout run layout
+    obtain ⟨ty,stored,_⟩ := reg.read run
+    have typed : BodyLimits.typed q s = some ty := stored
+    have lay : Front.lay q.st Front.layDepth ty = some τ := by
+      unfold RecordedLayout at read
+      rw [stored] at read
+      exact read
+    have header (a : CollectionLiteral) (seq : Bool) (form : a.kind = kind)
+        (empty : a.requiresType = some seq) :
+        0 < valueBudget q n s ∧
+        (match seq, some τ with
+         | true, some (.seq _) | false, some (.set _) | false, some (.map ..) => true
+         | _, _ => false) = true := by
+      rw [← form] at scan
+      have room : a.count < valueBudget q n s := Nat.lt_of_not_ge fun h =>
+        (CollectionLiteral.Issue.spent (a := a) h).rejects (d := j) scan
+      have fits : CollectionLiteral.fits seq q ty = true := by
+        cases test : CollectionLiteral.fits seq q ty with
+        | true => rfl
+        | false => exact ((CollectionLiteral.Issue.wrongType (a := a)
+            empty typed test).rejects (d := j) scan).elim
+      unfold CollectionLiteral.fits at fits
+      rw [lay] at fits
+      exact ⟨by omega,by cases seq <;> cases τ <;> exact fits⟩
+    have value : ∃ t, tr n Φ Γ {q.toCx with met := mark, locals := [], self := none}
+        (.mk kind s) = .ok ⟨τ,t⟩ := by
+      apply ConstantSource.value (pairs.source reg run) read scan
+      intro k next enough skip
+      change valueBudget q n s ≤ k at enough
+      let cx := {q.toCx with met := next, locals := [], self := none}
+      have hit : cx.tyAt s = .ok τ := collectionRead (cx := cx) read
+      change ∃ t, tr (k+1) Φ Γ cx _ = .ok ⟨τ,t⟩
+      have forms : 0 < valueBudget q n s ∧
+          ((kind = .seq [] ∧ ∃ t, τ = .seq t) ∨
+           (kind = .set [] ∧ ((∃ t, τ = .set t) ∨ ∃ k v, τ = .map k v))) := by
+        rcases shape with rfl | rfl
+        · obtain ⟨room,ok⟩ := header (.values .seq []) true rfl rfl
+          refine ⟨room,.inl ⟨rfl,?_⟩⟩
+          cases τ <;> first | contradiction | exact ⟨_,rfl⟩
+        · obtain ⟨room,ok⟩ := header (.values .set []) false rfl rfl
+          refine ⟨room,.inr ⟨rfl,?_⟩⟩
+          cases τ <;> first | contradiction | exact .inl ⟨_,rfl⟩ | exact .inr ⟨_,_,rfl⟩
+      obtain ⟨room,forms⟩ := forms
+      obtain ⟨m,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show k ≠ 0 by omega)
+      rw [tr.eq_def]
+      simp only [_root_.Surface.Expr.sp]
+      cases want : cx.wantAtRec cx.unit s with
+      | none =>
+        rcases forms with ⟨rfl,_,rfl⟩ | ⟨rfl,⟨_,rfl⟩ | ⟨_,_,rfl⟩⟩ <;>
+          simp only [hit,Bind.bind,Except.bind,Pure.pure,Except.pure,trListAt] <;> exact ⟨_,rfl⟩
+      | some dst =>
+        have off : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by
+          change cx.wantAtRec cx.unit s = none ∨ next = some (cx.unit,s.lo,s.hi) at skip
+          rw [show cx.met = _ from skip.resolve_left (by simp [want])]
+          simp
+        rcases forms with ⟨rfl,_,rfl⟩ | ⟨rfl,⟨_,rfl⟩ | ⟨_,_,rfl⟩⟩ <;>
+          simp only [off,Bool.false_eq_true,↓reduceIte,hit,Bind.bind,Except.bind,Pure.pure,
+            Except.pure,trListAt] <;> exact ⟨_,rfl⟩
+    rcases shape with rfl | rfl
+    · exact readyOfValue (by simp [_root_.Surface.Expr.k]) value
+    exact setReady value (fun _ _ _ ne => (ne rfl).elim)
+
 /-- Nonempty sequences and sets both use the inferred element layout.
 Only a set of bit vectors also needs the direct list path in trAt. -/
 theorem ComponentReplay.collection {q : BodyLimits.ScanCx} {kind x xs}
@@ -1580,16 +1651,26 @@ theorem componentDigits {q : BodyLimits.ScanCx} {j mark}
       simp only [plain,bvAt,read]
       simp [bvLitAt,checkedBvLit,fits.1,fits.2,Bind.bind,Except.bind,pure,Except.pure]
 
-/-- Products may nest and mix both classes of operator trees. -/
+/-- Tuples, sequences and sets can mix both classes of operator trees. -/
 inductive ConstantTree : SExpr → Prop where
   | boolean {e} : ConstantBoolChain e → ConstantTree e
   | number {e} : ConstantArithmeticChain e → ConstantTree e
   | tuple {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.tuple xs) s)
+  | seq {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.seq xs) s)
+  | set {xs s} : (∀ e ∈ xs, ConstantTree e) → ConstantTree (.mk (.set xs) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
     ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ x := by
   induction tree with
   | tuple _ ih => exact ComponentReplay.tuple ih
+  | @seq xs _ _ ih =>
+    cases xs with
+    | nil => exact ComponentReplay.emptyCollection (.inl rfl)
+    | cons => exact ComponentReplay.collection (.inl rfl) ih
+  | @set xs _ _ ih =>
+    cases xs with
+    | nil => exact ComponentReplay.emptyCollection (.inr rfl)
+    | cons => exact ComponentReplay.collection (.inr rfl) ih
   | boolean chain =>
     intro d b w v z τ j n mark run good reg pairs lay scan
     exact chain.ready (q := q) (key := key) (item := item) (mark := mark) rfl
@@ -2114,8 +2195,8 @@ theorem emptyProduct {declared key item j mark} {q : BodyLimits.ScanCx}
         (BodyRecords.emptyTuple (k := k) (Φ := Φ) (Γ := Γ)
           (cx := {q.toCx with met := mark, locals := [], self := none}) body plain).2.2
 
-/-- Paths, scanner leaves and nested tuples of the covered operator
-trees are discharged before reaching this continuation. -/
+/-- Paths, scanner leaves and trees of tuples, sequences, sets and
+covered operators are discharged before reaching this continuation. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) : Prop :=
   ∀ {q : BodyLimits.ScanCx} {key item value fuel j mark t}

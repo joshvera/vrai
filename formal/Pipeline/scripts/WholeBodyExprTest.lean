@@ -25,6 +25,31 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- An empty set needs its sibling's type. The probe selects index one
+-- before the list translator starts at index zero.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantLaterSeed {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d : Span} (st : Surface.Check.St) :
+    let empty := Expr.mk (.set []) a
+    let seed := Expr.mk (.set [.mk (.bool true) b]) c
+    let xs := [empty,seed]
+    (seedIndex xs (List.range xs.length)).run st = .ok (some 1,st) ∧
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ (.mk (.seq xs) d) := by
+  intro empty seed xs
+  constructor
+  · rfl
+  apply ConstantTree.replay
+  apply ConstantTree.seq
+  intro e mem
+  simp only [xs,List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · apply ConstantTree.set
+    simp
+  apply ConstantTree.set
+  intro y member
+  obtain rfl := List.mem_singleton.mp member
+  exact .boolean .literal
+
 -- A flattened arithmetic component lies between a Boolean and a
 -- singleton tuple whose signed literal can narrow at its own span.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -956,6 +981,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ComponentReplay.expected,
     ``ConstantRegion.collectionList,
     ``ConstantSource.value,
+    ``ComponentReplay.emptyCollection,
+    ``constantLaterSeed,
     ``ComponentReplay.collection,
     ``ComponentReplay.tuple,
     ``componentDigits,

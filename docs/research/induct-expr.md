@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 409
+# F0019 expression induction, #440 checkpoint 410
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 410, replay nested sequence and set trees
+
+`ConstantTree.replay` now covers sequences and sets at any depth.
+For empty syntax the scanner establishes list fuel and distinguishes
+sequences, sets and the map layout of empty braces. The
+`constantLaterSeed` control proves that the probe selects index one
+for a sequence containing an empty set followed by a Boolean singleton,
+then derives component replay for the sequence. The gate checks 1,273
+expression reports. The 13 open obligations include `constReplay`
+for assignments outside these trees, including explicit map literals.
 
 ### Checkpoint 409, replay nonempty sequence and set values
 
