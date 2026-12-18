@@ -205,6 +205,15 @@ example (s : Span) (c : Cx) (e body : SExpr) (depth : Nat)
       4 body := .here
   exact ⟨sc,same,test,edge.passes arms⟩
 
+-- Even an empty arm list must pay for its scrutinee before
+-- dispatch. One unit cannot suffice for the enclosing expression.
+example (s : Span) (c : Cx) (e : SExpr) (depth : Nat)
+    (plain : c.wantAtRec c.unit s = none)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) 1
+      (.value (.mk (.match_ e []) s))) : False := by
+  obtain ⟨_,_,_,fuel,_⟩ := valueMatchStart scan plain
+  omega
+
 -- A step first translates None in the original target environment.
 -- Some(None) then needs the ordered queue in the scanner's context.
 example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type}
@@ -409,6 +418,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``valueMatchScan, ``stepMatchScan,
+    ``valueMatchStart,
     ``scanFlatNames, ``scannedValueDispatch,
     ``QueueAt.reaches, ``QueueLimit.issue,
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,

@@ -15,8 +15,9 @@ variable {c : Cx} {sc : ScanCx} {k depth : Nat} {xs : Arms}
 
 private theorem openScan {job : BodyLimits.Job}
     (scan : BodyLimits.Scanned depth c k job) :
-    ∃ a : ScanCx, a.toCx = c ∧ visit depth a k job = .ok () := by
-  refine ⟨_,?_,scan⟩
+    ∃ a : ScanCx, a.toCx = c ∧ visit depth a k job = .ok () ∧
+      ∀ d n j, visit d a n j = .ok () → BodyLimits.Scanned d c n j := by
+  refine ⟨_,?_,scan,fun _ _ _ h => h⟩
   rfl
 
 private theorem matchPlan {step : Bool} (same : sc.toCx = scanCx c)
@@ -31,17 +32,17 @@ private theorem matchPlan {step : Bool} (same : sc.toCx = scanCx c)
   cases read
   exact ⟨child,arms⟩
 
-theorem valueMatchScan
-    (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)))
-    (plain : c.wantAtRec c.unit s = none) (read : c.checkTy e.sp = .ok t) :
-    ∃ a : ScanCx, a.toCx = scanCx c ∧ visit depth a (k+1) (.value e) = .ok () ∧
-      (ArmPlan.plan a e.sp false t (k+1) xs).run depth a false t = .ok () := by
-  obtain ⟨a,same,ok⟩ := openScan scan
-  have eq : visit (depth+1) a (k+2) (.value (.mk (.match_ e xs) s)) = (do
+private theorem valueMatchRun
+    (scan : BodyLimits.Scanned (depth+1) (scanCx c) k (.value (.mk (.match_ e xs) s)))
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ a : ScanCx, a.toCx = scanCx c ∧
+      BodyLimits.matching (visit depth) a (k-1) false e xs = .ok () ∧
+      BodyLimits.Scanned depth (scanCx c) (k-1) (.value e) := by
+  obtain ⟨a,same,ok,close⟩ := openScan scan
+  have eq : visit (depth+1) a k (.value (.mk (.match_ e xs) s)) = (do
       BodyLimits.site a s
-      BodyLimits.budget a s (k+2 - BodyLimits.Failure.charge a s) "expression"
-      BodyLimits.matching (visit depth) a (k+2 - BodyLimits.Failure.charge a s - 1)
-        false e xs) := rfl
+      BodyLimits.budget a s (k - BodyLimits.Failure.charge a s) "expression"
+      BodyLimits.matching (visit depth) a (k - BodyLimits.Failure.charge a s - 1) false e xs) := rfl
   have free : BodyLimits.Failure.charge a s = 0 := by
     rw [same]
     change BodyLimits.Failure.charge c s = 0
@@ -49,6 +50,36 @@ theorem valueMatchScan
   rw [eq,free] at ok
   obtain ⟨_,_,rest⟩ := BodyLimits.splitRun ok
   obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
+  exact ⟨a,same,passed,close _ _ _ (ArmPlan.passed passed).1⟩
+
+private theorem valueRoom (scan : BodyLimits.Scanned depth c k (.value e)) :
+    0 < depth ∧ 0 < k := by
+  obtain ⟨a,_,ok,_⟩ := openScan scan
+  cases depth with
+  | zero =>
+    change BodyLimits.stop a e.sp .bodyFuel "body depth" = Except.ok () at ok
+    contradiction
+  | succ d =>
+    exact ⟨Nat.succ_pos _,Nat.lt_of_le_of_lt (Nat.zero_le _) (BodyLimits.Failure.valueSite ok).2⟩
+
+/-- The scrutinee pays an expression budget of its own, even when
+there are no arms. Its induction uses the original callable scan. -/
+theorem valueMatchStart
+    (scan : BodyLimits.Scanned depth (scanCx c) k (.value (.mk (.match_ e xs) s)))
+    (plain : c.wantAtRec c.unit s = none) :
+    ∃ d m, depth = d+1 ∧ k = m+2 ∧ BodyLimits.Scanned d (scanCx c) (m+1) (.value e) := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).1)
+  obtain ⟨_,_,_,child⟩ := valueMatchRun scan plain
+  have fuel := (valueRoom child).2
+  refine ⟨d,k-2,rfl,by omega,?_⟩
+  rwa [show k - 2 + 1 = k - 1 by omega]
+
+theorem valueMatchScan
+    (scan : BodyLimits.Scanned (depth+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)))
+    (plain : c.wantAtRec c.unit s = none) (read : c.checkTy e.sp = .ok t) :
+    ∃ a : ScanCx, a.toCx = scanCx c ∧ visit depth a (k+1) (.value e) = .ok () ∧
+      (ArmPlan.plan a e.sp false t (k+1) xs).run depth a false t = .ok () := by
+  obtain ⟨a,same,passed,_⟩ := valueMatchRun scan plain
   exact ⟨a,same,matchPlan same passed read⟩
 
 theorem stepMatchScan {st b : Check.St} {rs : BodyLimits.RequestRoots st} {d : Nat} {Γ : TyEnv}
@@ -57,7 +88,7 @@ theorem stepMatchScan {st b : Check.St} {rs : BodyLimits.RequestRoots st} {d : N
     (read : c.checkTy e.sp = .ok t) :
     ∃ a : ScanCx, a.toCx = scanCx c ∧ visit 999 a k (.value e) = .ok () ∧
       (ArmPlan.plan a e.sp true t k xs).run 999 a true t = .ok () := by
-  obtain ⟨a,same,ok⟩ := openScan (here.scannedTail selected)
+  obtain ⟨a,same,ok,_⟩ := openScan (here.scannedTail selected)
   change BodyLimits.matching (visit 999) a k true e xs = .ok () at ok
   exact ⟨a,same,matchPlan same ok read⟩
 
