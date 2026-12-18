@@ -183,7 +183,7 @@ theorem Safe.resultTy a b (va : Good k a) (vb : Good k b) : Safe k (Check.result
     old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
     old.self,old.subst,Good.cons (Good.makePair args fresh) old.monoTypes,
     Good.insert old.origin args,old.pending,old.homes.push,old.entries,
-      old.tyAt,old.monoTy,old.patTy,old.monoPat⟩
+      old.tyAt,old.monoTy,old.patTy,old.monoPat,old.owned⟩
 
 theorem Safe.heads a : Safe k (Check.heads a) := by
   intro s h hs v t run
@@ -230,8 +230,30 @@ theorem Safe.derivedField a b : Safe k (Check.derivedField a b) := by
   checker_index
 
 theorem Safe.expectedV a b c (_b : Good k b) (_c : Good k c) : Safe k (Check.expectedV a b c) := by
-  unfold Check.expectedV
-  checker_index
+  intro s small valid y z run
+  have agree := PreservesTypes.expected run
+  obtain ⟨compatible,returned⟩ := BodyExpr.expectedResult run
+  have result : Good (extent s) y := by
+    rw [returned]
+    cases c with
+    | none => exact Bound.more small _b
+    | some ty => exact Good.coerce (Bound.more small _b) (Bound.more small (Good.unsome _c))
+  cases c with
+  | none => cases run; exact ⟨small,valid,result⟩
+  | some ty =>
+    have ok := compatible ty rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at run
+    split at run <;> split at run <;> (try split at run)
+    all_goals try solve | cases run
+    all_goals
+      obtain ⟨_,_,get,final⟩ := bindRun run
+      cases get
+      clear run
+      repeat' first | cases final | split at final
+    all_goals refine ⟨small,?_,result⟩
+    all_goals change State (extent s) _
+    all_goals checker_index
 
 theorem Safe.pairCheckedV a b c (_a : Good k a) (_b : Good k b) : Safe k (Check.pairCheckedV a b c) := by
   unfold Check.pairCheckedV

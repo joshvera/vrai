@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.CheckerIndexModel
+import Pipeline.Surface.Tr.Whole.Records.CheckerIndexOrdinary
 /-! Every visit inherits the allocation bound from its actual predecessor,
 including instances enqueued by another body or by model lowering. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
@@ -11,42 +11,17 @@ set_option maxRecDepth 4096
 
 variable {k : Extent}
 
-def JobOK (k : Extent) : Job → Prop
-  | .ordinary .. => True
-  | .instanceOf mb => Good k mb
-
-def Snapshot (v : Visit) : Prop :=
-  State (extent v.before) v.before ∧ JobOK (extent v.before) v.job
-
-instance : Bound Visit := ⟨fun _ => Snapshot, fun _ a => a⟩
-
-theorem Safe.visit (j : Job) (good : JobOK k j) : Safe k (visit j) := by
+theorem Safe.instanceVisit (mb : Check.Pending) (good : Good k mb) :
+    Safe k (visit (.instanceOf mb)) := by
   intro s h hs v t run
   unfold BodyHistory.visit at run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨⟨⟩,z,check,last⟩ := bindRun run
   cases last
-  have ok : Safe k j.check := by
-    cases j with
-    | ordinary u hd => obtain ⟨o,i,f⟩ := hd; simp only [Job.check]; checker_index
-    | instanceOf mb =>
-      change Good k mb at good
-      simp only [Job.check]; checker_index
+  have ok : Safe k (Job.instanceOf mb).check := by
+    simp only [Job.check]; checker_index
   obtain ⟨le,valid,_⟩ := ok h hs check
-  refine ⟨le,valid,hs,?_⟩
-  cases j with
-  | ordinary => trivial
-  | instanceOf mb => exact Bound.more h (show Good k mb from good)
-
-theorem Safe.headers u hs : Safe k (headers u hs) := by
-  unfold BodyHistory.headers
-  apply listMap
-  · exact allList fun _ => ⟨fun _ _ => trivial,fun _ _ => trivial,trivial⟩
-  intro a m _ _
-  exact Safe.visit (k := m) (.ordinary u a) True.intro
-
-theorem Safe.ordinary us : Safe k (ordinary us) := by
-  induction us generalizing k <;> rw [ordinary] <;> checker_index
+  exact ⟨le,valid,hs,Bound.more h good⟩
 
 theorem Safe.queue d : Safe k (queue d) := by
   induction d generalizing k with
@@ -61,7 +36,7 @@ theorem Safe.queue d : Safe k (queue d) := by
       apply seqUnit
       · checker_index
       intro _
-      apply seq (Safe.visit (k := extent s) (.instanceOf mb) head)
+      apply seq (Safe.instanceVisit (k := extent s) mb head)
       intro v m le ok
       exact seq ih (fun vs j l more => ret (Good.cons (Bound.more l ok) more))
     · checker_index
@@ -70,18 +45,6 @@ theorem Safe.declarations : Safe k declarations := by
   unfold BodyHistory.declarations
   checker_index
 
-theorem recordingInitial (st : St) :
-    State (extent (BodyEntry.recordingStart st)) (BodyEntry.recordingStart st) := by
-  constructor
-  all_goals first
-    | rfl
-    | exact Good.nil
-    | exact Good.none
-    | exact Good.fresh
-    | exact Good.toArray Good.nil
-    | (intro k; simp only [BodyEntry.recordingStart,Std.HashMap.get?_empty]; exact Good.none)
-    | (intro k v hit; simp [BodyEntry.recordingStart] at hit)
-
 private theorem checkedIndices {g m st} (w : History g m st) :
     State (extent st) st ∧ ∀ v ∈ w.visits, Snapshot v := by
   obtain ⟨p⟩ := phases w
@@ -89,7 +52,7 @@ private theorem checkedIndices {g m st} (w : History g m st) :
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
     exact recordingInitial st
   obtain ⟨_,hs,_⟩ := Safe.declarations (Extent.refl _) start p.setup
-  obtain ⟨_,ht,jobs⟩ := Safe.ordinary _ (Extent.refl _) hs p.calls
+  obtain ⟨ht,jobs⟩ := directIndices p.calls (fun _ h => List.mem_range.mp h) hs (initialMode p)
   obtain ⟨_,hu,early⟩ := Safe.queue _ (Extent.refl _) ht p.first
   have model : Safe (extent p.defined) (Check.inUnit 0 (Check.lowerModel false)) := by
     checker_index
@@ -116,20 +79,6 @@ theorem typeHome {g m st} {i : Nat} {d : Check.TypeDef} (w : History g m st) (sl
   have inRange : i < st.types.size := (Array.getElem?_eq_some_iff.mp slot).choose
   rw [size] at inRange
   exact ⟨_,Array.getElem?_eq_getElem inRange⟩
-
-private theorem signatureTypes {v : Option Check.Callable} {sig : Signature}
-    (valid : Good k v) (h : signature v = some sig) : Good k sig.params ∧ Good k sig.result := by
-  unfold signature at h
-  split at h <;> try contradiction
-  · cases h; exact (Good.fn (Good.unsome valid))
-  · cases h; exact (Good.action (Good.unsome valid))
-
-private theorem bodyParams {sig : Signature} {o} (ps : Good k sig.params)
-    (own : Good k o) (f : FnItem) : Safe k (parameters f sig o) := by
-  obtain ⟨params,a,r⟩ := sig
-  dsimp only at ps
-  unfold parameters
-  checker_index
 
 theorem signatureAt {g model st} {w : History g model st} {i p} (atBlock : At w i p) :
     State (extent p.start) p.start ∧ Good (extent p.start) p.sig.result := by

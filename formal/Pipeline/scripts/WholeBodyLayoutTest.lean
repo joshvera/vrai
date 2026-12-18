@@ -665,9 +665,7 @@ recording itself still exists after both pending queues. -/
 theorem ordinaryEndpointSlot {c key e d b z v}
     (run : EndpointRun c key e d b z v) (ordinary : (z.inMono || z.synthetic) = false) :
     CheckedValue c e ∧ c.st.tyAt.get? (c.unit,e.sp.lo,e.sp.hi) ≠ none := by
-  have stored := run.occupied fun on => nomatch ordinary.symm.trans on
-  rw [ordinary] at stored
-  exact ⟨run.ordinary ordinary,stored⟩
+  exact ⟨run.checkedValue,run.ordinary ordinary⟩
 
 open _root_.Surface in
 /-- A named writer cannot be satisfied by an ordinary slot at the
@@ -680,11 +678,82 @@ theorem specializedEndpointSlot {c : BodyLimits.ScanCx} {g m key u adj e}
     CheckedValue (endpoint c key u) e ∧
       c.st.monoTy.get? (c.st.boundOwner key,u,e.sp.lo,e.sp.hi) ≠ none := by
   obtain ⟨_,_,_,_,run⟩ := endpointRun hc hit nonlit
-  have eq := Prod.mk.inj (PathVisit.exprOwner run.checked)
-  obtain ⟨on,owner⟩ := run.specialized named
-  have stored := run.occupied fun _ => eq.1.trans owner
-  rw [eq.2,on] at stored
-  exact ⟨run.named named,stored⟩
+  exact ⟨run.checkedValue,run.named named⟩
+
+/-- The default text cannot turn an absent owner into an installed
+empty-string key. Check the specialized table directly. -/
+theorem emptyEndpointOwner {c key e d b z v}
+    (run : EndpointRun c key e d b z v)
+    (on : (z.inMono || z.synthetic) = true) (empty : c.key = "") :
+    z.within = some "" ∧ c.st.monoTy.get? ("",c.unit,e.sp.lo,e.sp.hi) ≠ none := by
+  have stored := run.occupied
+  rw [on,empty] at stored
+  exact ⟨(run.owned on).trans (congrArg some empty),stored⟩
+
+open _root_.Surface in
+/-- Selection need not supply a caller key or a separate mode witness
+to enter a failed endpoint. -/
+theorem failedEndpointValue {c : BodyLimits.ScanCx} {g m u adj key i n j leaf err e}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adj))
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j leaf)
+    (gap : Frontier err j leaf) : CheckedValue (endpoint c key u) e := by
+  obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc hit gap
+  exact run.checkedValue
+
+/-- A named endpoint cannot revert from Nat to an earlier integer
+observation or satisfy its read from an unrelated ordinary entry. -/
+theorem stableNatEndpoint {c key e d b z v}
+    (run : EndpointRun c key e d b z v) (ok : BodyLimits.site c.toCx e.sp = .ok ())
+    (named : c.key ≠ "") (nat : v.ty = .nat) : BodyLimits.typed c.toCx e.sp = some .nat := by
+  have on := PathVisit.exprOwner run.checked
+  have mode := (Prod.mk.inj on).2.trans (run.specialized named).1
+  rcases run.specializedAgreement ok mode with same | ⟨bad,_⟩
+  · rw [nat] at same; exact same
+  rw [nat] at bad
+  contradiction
+
+open _root_.Surface in
+#eval show IO Unit from do
+  let x := _root_.Surface.Expr.mk (.int 7) ⟨18,19⟩
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    let st : Check.St := { units := #[default], model := default, record := true,
+                           inMono := owner.isSome, within := owner }
+    let (v,first) ← IO.ofExcept (((Check.exprAt 12 x (some .int)).run st).mapError (·.msg))
+    let cell := fun state => BodyHistory.Index.cells state owner (0,18,19)
+    unless cell first == (some .int,false) do
+      throw <| IO.userError "missing clean initial Int observation"
+    let (_,next) ← IO.ofExcept (((Check.expectedV x v (some .nat)).run first).mapError (·.msg))
+    unless cell next == (some .nat,false) do
+      throw <| IO.userError "valid literal narrowing lost its clean Nat slot"
+    let (_,last) ← IO.ofExcept (((Check.expectedV x v (some .nat)).run next).mapError (·.msg))
+    unless cell last == (some .nat,true) do
+      throw <| IO.userError "stale Int predecessor did not conflict with the narrowed Nat"
+  IO.println "Checked clean narrowing and stale predecessor conflicts in both endpoint tables"
+
+open _root_.Surface in
+/-- A specialized endpoint with an empty owner would occupy a slot
+which no committed visit could have written. -/
+theorem noEmptyWriter {c : BodyLimits.ScanCx} {g m key e d b z v}
+    (hc : Check.checkModel g m true = .ok c.st) (run : EndpointRun c key e d b z v)
+    (empty : c.key = "") : (z.inMono || z.synthetic) = false := by
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  apply Bool.eq_false_iff.mpr
+  intro on
+  exact (emptyEndpointOwner run on empty).2 (BodyHistory.Slots.emptyKey w c.unit e.sp).1
+
+open _root_.Surface in
+/-- Under the default key a failed visit and its children use ordinary
+slots even when their expression, path and pattern spans differ. -/
+theorem ordinaryEndpointReads {c : BodyLimits.ScanCx} {g m key e d b z v}
+    (hc : Check.checkModel g m true = .ok c.st) (run : EndpointRun c key e d b z v)
+    (empty : c.key = "") (clean : BodyLimits.site c.toCx e.sp = .ok ()) (p q : Span) :
+    BodyHistory.Index.Agrees v.ty (c.st.tyAt.get? (c.unit,e.sp.lo,e.sp.hi)) ∧
+    c.toCx.resAtRec c.unit p = c.st.resAt.get? (c.unit,p.lo,p.hi) ∧
+    c.toCx.patTyRec c.unit q = c.st.patTy.get? (c.unit,q.lo,q.hi) := by
+  have read := run.ordinaryReads hc (noEmptyWriter hc run empty)
+  rw [← (read e.sp).1]
+  exact ⟨run.agreement hc clean,(read p).2.1,(read q).2.2⟩
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -838,6 +907,17 @@ theorem specializedEndpointSlot {c : BodyLimits.ScanCx} {g m key u adj e}
     ``BodyExpr.ActiveType.expected, ``BodyHistory.Slots.Write.occupied, ``EndpointRun.occupied,
     ``EndpointRun.present, ``EndpointRun.checkedValue, ``EndpointRun.ordinary, ``EndpointRun.named,
     ``ordinaryEndpointSlot, ``specializedEndpointSlot,
+    ``BodyHistory.Index.Owned.marked, ``BodyHistory.Index.Owned.quiet,
+    ``BodyHistory.Index.initialMode, ``BodyHistory.Index.directIndices,
+    ``BodyHistory.Index.Safe.instanceVisit, ``EndpointRun.owned,
+    ``emptyEndpointOwner, ``failedEndpointValue,
+    ``BodyHistory.Index.PreservesTypes.trans, ``BodyHistory.Index.PreservesTypes.inner,
+    ``BodyHistory.Index.PreservesTypes.expected, ``EndpointRun.written, ``EndpointRun.physical,
+    ``EndpointRun.agreement, ``EndpointRun.specializedAgreement, ``EndpointRun.exactType,
+    ``EndpointRun.layoutType, ``stableNatEndpoint,
+    ``BodyHistory.Index.Good.qualifiedKey, ``BodyHistory.Slots.Chain.vacantAt,
+    ``BodyHistory.Slots.specializedOwner, ``BodyHistory.Slots.emptyKey,
+    ``EndpointRun.noShadow, ``EndpointRun.ordinaryReads, ``noEmptyWriter, ``ordinaryEndpointReads,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

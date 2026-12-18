@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerEndpointTypes
 import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
 
 /-! Nominal IDs in checker values refer to rows already allocated.
@@ -95,8 +96,11 @@ instance : Bound Check.TypeName := ⟨fun n x => match x with
   | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Nat.lt_of_lt_of_le p h.1⟩
 instance : Bound Check.Body :=
   ⟨fun n b => Good n (b.scopes,b.selfTy,b.owner), fun h p => Bound.more h p⟩
+/-- Pending methods are registered with a qualified key. The empty
+key is reserved for lookup after an ordinary endpoint check. -/
 instance : Bound Check.Pending :=
-  ⟨fun n p => Good n (p.owner,p.subst), fun h p => Bound.more h p⟩
+  ⟨fun n p => Good n (p.owner,p.subst) ∧ p.key ≠ "",
+    fun h p => ⟨Bound.more h p.1,p.2⟩⟩
 instance : Bound Check.Callable := ⟨fun n c => match c with
   | .fn ps r | .action ps r => Good n (ps,r)
   | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Bound.more h p⟩
@@ -117,6 +121,15 @@ theorem Homes.modify {rows : Array Check.TypeDef} {units : Array Nat} {i f}
 theorem Homes.push {rows : Array Check.TypeDef} {units : Array Nat} {d u}
     (h : Homes rows units) : Homes (rows.push d) (units.push u) := by
   simpa only [Homes,Array.size_push,Nat.add_right_cancel_iff] using h
+
+/-- Every specialized write has an installed owner, even when its
+text is the empty string. Ordinary checks do not require an owner. -/
+def Owned (s : St) : Prop := (s.inMono || s.synthetic) = true → s.within.isSome = true
+
+theorem Owned.marked {s : St} (eq : s.within.isSome = true) : Owned s := fun _ => eq
+
+theorem Owned.quiet {s : St} (mono : s.inMono = false) (syn : s.synthetic = false) :
+    Owned s := by simp [Owned,mono,syn]
 
 -- Separate the ordinary index fields from the evidence for earlier
 -- writes. This lets a first write retain the index at its own entry.
@@ -141,6 +154,7 @@ structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   monoTy : Good n s.monoTy
   patTy : Good n s.patTy
   monoPat : Good n s.monoPat
+  owned : Owned s
 
 /-- A type slot can be narrowed after its first write. Preserve the
 address in its own table, without identifying pre- and post-coercion
@@ -183,11 +197,11 @@ end KeepsSlots
 
 /-- Retain the actual entry snapshot, including the histories of
 endpoints already present there. Track the immutable source, checker
-modes and occupied slot addresses through later writes. A later use of
+modes, occupied addresses and type agreement through later writes. A later use of
 the same key may have different locals, receiver, unit and substitution. -/
 inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
-    (Option String → Pass.NameSite → Prop) → String → Check.BoundPayload → Option Check.BoundInfo → Prop where
-  | first {source flags later k b info d e dec s v post name out}
+    (Option String → Pass.NameSite → Prop) → Cells → String → Check.BoundPayload → Option Check.BoundInfo → Prop where
+  | first {source flags later types k b info d e dec s v post name out}
       (input : source = BodyLimits.Cache.source s) (modes : flags = Pass.modeBits s)
       (run : (Check.boundConstAt (d+1) e dec).run s = .ok (k,out))
       (checked : (Check.withBody (Check.freshBody (.const false))
@@ -198,12 +212,12 @@ inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
       (context : info = some (post.boundInfo name))
       (valid : Indexed (extent s) s True)
       (prior : ∀ j x, s.boundExprs.get? j = some x →
-        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) j x (s.boundNames.get? j))
-      (saved : KeepsSlots post later) :
-      WriteAt source flags later k b info
+        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) (occupied s) (cells s) j x (s.boundNames.get? j))
+      (saved : KeepsSlots post later) (agree : PreservesTypes (cells post) types) :
+      WriteAt source flags later types k b info
 
 def FirstWrite (st : St) :=
-  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st)
+  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st) (occupied st) (cells st)
 
 def Entries (s : St) : Prop :=
   ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
@@ -213,15 +227,16 @@ theorem Entries.keep {s t : St} (h : Entries s)
     (flags : Pass.modeBits t = Pass.modeBits s)
     (keys : t.boundExprs = s.boundExprs) (names : t.boundNames = s.boundNames)
     (plain : ∀ p, s.tyAt.get? p ≠ none → t.tyAt.get? p ≠ none)
-    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none) :
+    (mono : ∀ p, s.monoTy.get? p ≠ none → t.monoTy.get? p ≠ none)
+    (history : PreservesTypes (cells s) (cells t)) :
     Entries t := by
   intro k x hit
   rw [keys] at hit
   unfold FirstWrite
   rw [source,flags,names]
-  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved⟩ := h _ _ hit
-  exact .first input modes run checked fresh payload write context valid prior fun o p a =>
-    KeepsSlots.ofTables plain mono o p (saved o p a)
+  obtain ⟨input,modes,run,checked,fresh,payload,write,context,valid,prior,saved,agree⟩ := h _ _ hit
+  exact .first input modes run checked fresh payload write context valid prior
+    (fun o p a => KeepsSlots.ofTables plain mono o p (saved o p a)) (agree.trans history)
 
 theorem keepSame {κ : Type} [BEq κ] [Hashable κ] {xs : Std.HashMap κ Check.Ty} :
     ∀ p, xs.get? p ≠ none → xs.get? p ≠ none := fun _ => id

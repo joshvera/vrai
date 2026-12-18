@@ -6,6 +6,70 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantDomainWant
 
 /-! F0019, #440. These results depend on the whole-model imports.
 Keep them in the same gate as the independent collection cases. -/
+namespace QuantProjectionControl
+open Surface
+open Pipeline.Surface.Tr
+open Pipeline.Surface.Tr.Fragment.Whole.Records
+
+private def ident (x : String) (lo : Nat) : Ident := ⟨x, lo, lo + x.utf8ByteSize⟩
+private def path (x : String) (lo : Nat) : Path := ⟨[ident x lo], (ident x lo).span⟩
+private def ty (x : String) (lo : Nat) : TypeExpr :=
+  .mk (.path (path x lo) []) (ident x lo).span
+
+private def entry (x : String) (o : Nat) : ModelEntry :=
+  let sp : Span := ⟨o + 8, o + 15 + x.length⟩
+  .set (ident x o) (.mk (.path ⟨[ident "State" (o + 8), ident x (o + 15)], sp⟩) sp) ⟨o, sp.hi + 1⟩
+
+-- State::test begins with let s = {x for x in {true} ...}.
+-- Keep the two declarations of x at distinct source positions.
+private def sample (shadow : Bool) : Graph :=
+  let binder (i : Nat) : Binder :=
+    .mk (.mk (.path (path "x" i)) ⟨i,i+1⟩)
+      (.in_ (.mk (.set [.mk (.bool true) ⟨i+5,i+9⟩]) ⟨i+4,i+10⟩)) ⟨i,i+10⟩
+  let bs := if shadow then [binder 396,binder 410] else [binder 396]
+  let rhs := Expr.mk (.setOf (.mk (.path (path "x" 389)) ⟨389,390⟩) bs none) ⟨388,422⟩
+  let pred : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
+    .mk [.let_ (.mk (.path (path "s" 383)) ⟨383,384⟩) none rhs ⟨379,423⟩]
+      (.mk (.bool true) ⟨425,429⟩) ⟨377,430⟩,⟨345,430⟩,[]⟩
+  let init : FnItem := ⟨false,.action,ident "init" 80,none,[],ty "State" 90,
+    .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110,some (.mk (.int 1) ⟨115,116⟩))]
+      none) ⟨101,117⟩) ⟨99,120⟩,⟨75,120⟩,[]⟩
+  let next : FnItem := ⟨false,.action,ident "next" 185,some ⟨.move,190,194⟩,[],
+    ty "State" 199,.mk [] (.mk .selfValue ⟨210,214⟩) ⟨208,216⟩,⟨178,216⟩,[]⟩
+  let p : Path := ⟨[ident "State" 565,ident "test" 572],⟨565,576⟩⟩
+  let test := ModelEntry.set (ident "invariants" 550)
+    (.mk (.seq [.mk (.path p) p.span]) ⟨564,577⟩) ⟨550,578⟩
+  let items : List Item := [
+    .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,60⟩⟩],[],⟨26,62⟩⟩,
+    .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
+            tyArgs := [], span := ⟨63,431⟩, items := [init,next,pred] },
+    .model ⟨ident "demo" 475,none,[entry "init" 482,entry "next" 510,test],⟨469,580⟩⟩]
+  ⟨"sets.spock",".",["demo"],[("demo",none)],[⟨"sets.spock",some "sets",⟨items⟩⟩]⟩
+
+#eval show IO Unit from do
+  for shadow in [false,true] do
+    let st ← IO.ofExcept ((Check.checkModel (sample shadow) "demo" true).mapError (·.msg))
+    let .ok rs := BodyLimits.roots st | throw <| IO.userError "missing request roots"
+    let [test] := rs.tests | throw <| IO.userError "expected one requested predicate"
+    let r := test.val
+    unless r.key == "State::test" && st.effects.isEmpty && (BodyLimits.scan st).isOk do
+      throw <| IO.userError s!"predicate failed selection or scan (shadow={shadow})"
+    let .mk [.let_ _ none rhs _] _ _ := r.fn.body | throw <| IO.userError "wrong predicate body"
+    let .ok start := BodyEntry.entryAt st r.key | throw <| IO.userError "missing predicate entry"
+    let .ok (_,b) := Check.enter.run start | throw <| IO.userError "no predicate scope"
+    let run := fun w => (Check.exprAt (checkDepth-1) rhs w).run b
+    let .ok (v,_) := run none | throw <| IO.userError "unhinted initializer failed"
+    unless v.ty == .set .bool && !(run (some .bool)).isOk && !(run (some rs.state)).isOk do
+      throw <| IO.userError s!"wrong first-let expectation (shadow={shadow})"
+    let (_,layout) ← IO.ofExcept (stateOf st)
+    let c := (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+    let .ok ⟨.set .bool,_⟩ := tr 997 .empty (Pipeline.Model.selfTy layout) c rhs
+      | throw <| IO.userError s!"initializer did not translate (shadow={shadow})"
+    let _ ← IO.ofExcept (trModel st)
+  IO.println "Verified selected singleton and shadowing set initializers"
+
+end QuantProjectionControl
+
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 
 open _root_.Surface TypedTLA
@@ -348,17 +412,16 @@ private theorem filteredDomain {st : St} {rs : RequestRoots st}
     {b start mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
     {sp loc pos inner key value : Span} {f e : SExpr}
     {pat : _root_.Surface.Pattern} {bs prior rest : List SBinder}
-    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e bs (some f)) sp)
-      (some rs.state) raw mid result z n Φ Γ c τ)
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.setOf e bs (some f)) sp)
+      none raw mid result z n Φ Γ c τ)
     (enter : Check.enter.run b = .ok ((),start))
     (split : bs = prior ++ .mk pat (.in_ (mapDomain pos inner key value)) loc :: rest) :
     LiteralTree (fun p => c.wantAtRec c.unit p = none) (mapDomain pos inner key value) := by
-  have shallow : ¬ PendingWrite (checkDepth-6+4) := by unfold PendingWrite; decide
+  have shallow : ¬ PendingWrite (checkDepth-5+4) := by unfold PendingWrite; decide
   have idx := statementIndices here shallow
   have path := BinderPath.collection (seq := false) (bs := bs) (g := some f) (e := e) (s := sp)
     idx.1 idx.2 enter here.body
-  have read := statementReads here shallow (by simp) (by intro _ a miss; cases miss; rfl)
-  exact collectionDomainPlain here read path split (mapDomainTree _ _ _ _)
+  exact firstLetDomainPlain here rfl path split (mapDomainTree _ _ _ _)
 
 /-- No filter, after an arbitrary translated prefix. The caller
 does not need to prove temporary freshness for this name. -/
@@ -366,36 +429,72 @@ private theorem projectedBinder {st : St} {rs : RequestRoots st}
     {b start mid z a last : St} {n l k budget : Nat} {c target : Cx} {Δ : TyEnv}
     {raw result Φ Γ τ acc} {sp loc path name item pos : Span}
     {x : _root_.Surface.Ident} {e : SExpr} {bs rest : List SBinder}
-    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e bs none) sp)
-      (some rs.state) raw mid result z n Φ Γ c τ)
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.setOf e bs none) sp)
+      none raw mid result z n Φ Γ c τ)
     (enter : Check.enter.run b = .ok ((),start))
-    (suffix : LocalBinders rs (checkDepth-6) start bs budget Δ c a acc
+    (suffix : LocalBinders rs (checkDepth-5) start bs budget Δ c a acc
       (boolBinder x path name item pos loc :: rest) (k+1) Φ Δ target)
     (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
       (boolBinder x path name item pos loc :: rest)) :
-    BinderInputs l (checkDepth-6) k Φ Δ c target target a last
+    BinderInputs l (checkDepth-5) k Φ Δ c target target a last
       (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set [.mk (.bool true) item]) pos)) := by
-  apply projectionBinderInputs here (by unfold PendingWrite; decide) (by simp)
-    enter suffix translation
+  apply projectionBinderInputs here rfl enter suffix translation
   · refine .set trivial ?_
     simp only [List.mem_singleton,forall_eq]
     exact .atom .boolean trivial
   · intro _ _ eq; cases eq
 
-/-- A closed Boolean domain is eligible for enumeration only on
-nonfinal steps. The scan suffices for the entire binder list here. -/
-private theorem singleUnionChildren {st : St} {rs : RequestRoots st}
-    {b start mid z : St} {n budget l : Nat} {c : Cx} {raw result Φ Γ τ}
-    {sp loc path name item pos : Span} {x : _root_.Surface.Ident} {e f : SExpr}
-    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b
-      (.mk (.setOf e [boolBinder x path name item pos loc] (some f)) sp)
-      (some rs.state) raw mid result z n Φ Γ c τ)
-    (enter : Check.enter.run b = .ok ((),start))
-    (scan : UnionScan c (budget+1) l [boolBinder x path name item pos loc] e) :
-    UnionChildren rs (checkDepth-6) start [boolBinder x path name item pos loc] budget Φ Γ c := by
-  apply scan.children here.finalState
-  apply singleProjectionInputs here (by unfold PendingWrite; decide) (by simp) enter
-  refine .set trivial ?_
+private def CheckedUnion (p : Input) (rs : RequestRoots p.st) (r : Whole2.Ref)
+    (bs : List SBinder) : Prop :=
+  let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
+  let Γ := Model.selfTy p.S
+  ∃ graph model b start, Check.checkModel graph model true = .ok p.st ∧
+    BodyEntry.Entry rs false (BodySound.rootOf r) b c (.graph graph model) ∧
+    Check.enter.run b = .ok ((),start) ∧
+    UnionInputs rs 999 (checkDepth-5) start bs 995 .empty Γ c ∧
+    UnionChildren rs (checkDepth-5) start bs 995 .empty Γ c ∧
+    ∃ acc m j Δ target, (Check.bindersAt (checkDepth-5+1) bs false).run start = .ok (acc,m) ∧
+      LocalBinders rs (checkDepth-5) start bs 995 Δ c m acc [] j .empty Δ target ∧
+      UnionPrefix .empty Γ c bs 995 j Δ target []
+
+/-- Use the same predicate occurrence and receiver layout as BodySound.test.
+Neither the checked visit nor a scan of the initializer is a premise. -/
+private theorem selectedProjection {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {bs : List SBinder} {ss : List SStmt}
+    {value tail : SExpr} {g : Option SExpr} {sp loc pos : Span}
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf value bs g) sp) loc :: ss) tail pos)
+    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
+        dom = .in_ (.mk (.set values) atSet) ∧
+        LiteralTree (fun _ => True) (.mk (.set values) atSet)) :
+    CheckedUnion p rs r bs := by
+  obtain ⟨graph,model,hc⟩ := selected.checked
+  obtain ⟨i,pos⟩ := List.getElem?_of_mem mem
+  have req : BodyEntry.Requested rs false (BodySound.rootOf r)
+      ((Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl) :=
+    ⟨⟨i,selected.input.occurrence pos⟩,rfl⟩
+  obtain ⟨b,start,entry,enter,inputs,children,final⟩ :=
+    checkedProjectionInputs (Γ := Model.selfTy p.S) hc selected.selected selected.scan req
+      (fun _ => ⟨_,lay,rfl⟩) body each
+  exact ⟨graph,model,b,start,hc,entry,enter,inputs,children,final⟩
+
+/-- A singleton Boolean domain has no nonfinal probe. -/
+private theorem singleUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr}
+    {sp loc pos value p₁ e₁ s₁ b₁ : Span}
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [boolBinder ⟨"x",p₁⟩ p₁ p₁ e₁ s₁ b₁] none) sp) loc :: ss) tail pos) :
+    let bs := [boolBinder ⟨"x",p₁⟩ p₁ p₁ e₁ s₁ b₁]
+    CheckedUnion p rs r bs := by
+  apply selectedProjection selected mem lay body
+  intro q dom site member
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at member
+  cases member
+  refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
   simp only [List.mem_singleton,forall_eq]
   exact .atom .boolean trivial
 
@@ -435,27 +534,21 @@ private theorem middleUnionSpace {Φ : FnTyEnv} {Γ Δ : TyEnv}
   cases eq
   exact ⟨_,_,_,rfl⟩
 
-/-- Two independent source positions can bind the same name. The
-first probe is charged before the second binding shadows that name. -/
-private theorem shadowingUnionChildren {st : St} {rs : RequestRoots st}
-    {b start mid z : St} {n budget l : Nat} {c : Cx} {raw result Φ Γ τ}
-    {sp s₁ s₂ p₁ p₂ a₁ a₂ e₁ e₂ b₁ b₂ : Span}
-    {x : _root_.Surface.Ident} {e : SExpr} {g : Option SExpr}
-    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e
-      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] g) sp)
-      (some rs.state) raw mid result z n Φ Γ c τ)
-    (enter : Check.enter.run b = .ok ((),start))
-    (scan : UnionScan c (budget+1) l
-      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] e)
-    (free : c.temp "mapDomain" ∉ c.live) :
-    UnionChildren rs (checkDepth-6) start
-      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] budget Φ Γ c := by
-  apply scan.children here.finalState
-  refine namedProjectionInputs here (by unfold PendingWrite; decide) (by simp) enter scan ?_
-    (fun _ => free)
-  intro p dom loc mem
-  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at mem
-  rcases mem with eq | eq <;> cases eq
+/-- Both occurrences spell x. The first pays for enumeration before
+the second installs its own x at a different source position. -/
+private theorem shadowingUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr}
+    {sp loc pos value p₁ e₁ s₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [boolBinder ⟨"x",p₁⟩ p₁ p₁ e₁ s₁ b₁,boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
+    let bs := [boolBinder ⟨"x",p₁⟩ p₁ p₁ e₁ s₁ b₁,boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂]
+    CheckedUnion p rs r bs := by
+  apply selectedProjection selected mem lay body
+  intro q dom site member
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at member
+  rcases member with eq | eq <;> cases eq
   all_goals
     refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
     simp only [List.mem_singleton,forall_eq]
@@ -489,6 +582,8 @@ private theorem shadowingUnionChildren {st : St} {rs : RequestRoots st}
     ``expectedSingleDomain, ``expectedNamedDomain, ``guardedChoiceDomain,
     ``binderRecording, ``historyAtPrefix, ``listedAtPrefix,
     ``literalBinderInputs, ``namedLiteralChildren, ``twoNamedChildren,
+    ``firstLetOccurrence, ``firstLetSetPlain, ``firstLetDomainPlain,
+    ``firstLetUnionChildren, ``checkedProjectionInputs, ``selectedProjection,
     ``binderDomainPlain, ``collectionWant, ``collectionDomainPlain, ``filteredDomain,
     ``projectionBinderInputs, ``projectedBinder,
     ``singleProjectionInputs, ``singleUnionChildren,

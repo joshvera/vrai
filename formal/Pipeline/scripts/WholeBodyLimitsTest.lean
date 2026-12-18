@@ -678,35 +678,57 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
       unless some reason == wanted do
         throw <| IO.userError s!"{label} got {reason}, expected {wanted}"
 
--- The initializer reads a declared getter through a record literal.
--- Keep the checked resolution and definition when deleting the signature.
-#eval show IO Unit from do
-  let body := Expr.mk (.field (.mk .selfValue ⟨386,390⟩) (ident "flag" 391)) ⟨386,395⟩
-  let fn : FnItem := ⟨false,.fn,ident "extra" 366,some ⟨.move,372,376⟩,[],ty "Bool" 379,
-    .mk [] body ⟨385,396⟩,⟨363,396⟩,[]⟩
+-- An ordinary getter has no explicit arguments. A method with the same
+-- declaration can consume its extra parameter when supplied at the call.
+private def getterGraph (extra method : Bool) : Graph :=
+  let params : List Param :=
+    if extra then [.mk (ident "p" 377) (ty "Bool" 380) ⟨377,384⟩] else []
+  let body := Expr.mk (.field (.mk .selfValue ⟨395,399⟩) (ident "flag" 400)) ⟨395,404⟩
+  let fn : FnItem := ⟨false,.fn,ident "extra" 366,some ⟨.move,372,376⟩,params,ty "Bool" 388,
+    .mk [] body ⟨394,405⟩,⟨363,405⟩,[]⟩
   let decl := Item.struct ⟨ident "R" 340,[],[⟨ident "flag" 345,ty "Bool" 351,⟨345,355⟩⟩],
-    [fn],⟨333,398⟩⟩
+    [fn],⟨333,406⟩⟩
   let recv := Expr.mk (.struct (path "R" 114) []
     [(ident "flag" 118,some (.mk (.bool true) ⟨124,128⟩))] none) ⟨114,130⟩
-  let access := Expr.mk (.field recv (ident "extra" 131)) ⟨114,136⟩
-  let g := graph (ty "Bool" 44) (some access) [decl]
+  let access := if method then Expr.mk (.method recv (ident "extra" 131)
+      [.mk none (.mk (.bool false) ⟨137,142⟩)]) ⟨114,143⟩
+    else Expr.mk (.field recv (ident "extra" 131)) ⟨114,136⟩
+  graph (ty "Bool" 44) (some access) [decl]
+
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
   let key := "R::extra"
-  let .ok st := Check.checkModel g "demo" true
-    | throw <| IO.userError "derived getter failed recording"
-  let .ok rs := roots st | throw <| IO.userError "derived getter failed selection"
-  let some (.fn [.def_ owner] .bool) := st.callables.get? key
-    | throw <| IO.userError "missing checked getter signature"
-  let .ok (some (k,.bool),_) := (Check.derivedField owner "extra").run st
-    | throw <| IO.userError "owner lost its getter"
-  unless k == key && st.resAt.get? (0,131,136) == some (.fn key) do
-    throw <| IO.userError "getter declaration and field resolution disagree"
-  let .ok () := scan st | throw <| IO.userError "registered getter failed scanning"
-  let .ok _ := Pipeline.Surface.Tr.trModel st
-    | throw <| IO.userError "registered getter failed translation"
-  let missing := { st with callables := st.callables.erase key }
-  let .error ⟨.missingRecord,0,"State::init",⟨131,136⟩,_⟩ := scanRoot missing true rs.initial
-    | throw <| IO.userError "missing getter signature did not fail at the field name"
+  for (extra,method) in [(false,false),(true,true),(true,false)] do
+    let st ← IO.ofExcept ((Check.checkModel (getterGraph extra method) "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "derived getter failed selection"
+    let some (.fn (.def_ owner :: ps) .bool) := st.callables.get? key
+      | throw <| IO.userError "missing checked getter signature"
+    unless ps == (if extra then [.bool] else []) do
+      throw <| IO.userError "unexpected getter parameter list"
+    let .ok (some (k,.bool),_) := (Check.derivedField owner "extra").run st
+      | throw <| IO.userError "owner lost its getter"
+    unless k == key && st.resAt.get? (0,131,136) == some (.fn key) do
+      throw <| IO.userError "getter declaration and field resolution disagree"
+    let (_,layout) ← IO.ofExcept (stateOf st)
+    let root := rs.initial
+    let init := stepActOf st layout (root.fn,root.unit,root.key) (fun _ => none) false
+    if extra && !method then
+      let .error "translator: wrong number of arguments" := init
+        | throw <| IO.userError "initializer no longer witnesses the unmatched getter parameter"
+      let .error "translator: wrong number of arguments" := trModel st
+        | throw <| IO.userError "model no longer witnesses the unmatched getter parameter"
+      let .error ⟨.limit .callArity,0,"State::init",⟨131,136⟩,"R::extra"⟩ := scan st
+        | throw <| IO.userError s!"unmatched getter parameter escaped the field scan: {repr (scan st)}"
+    else
+      let .ok () := scan st | throw <| IO.userError "well-applied getter or method failed scanning"
+      let _ ← IO.ofExcept init
+      let _ ← IO.ofExcept (trModel st)
+      if !method then
+        let missing := { st with callables := st.callables.erase key }
+        let .error ⟨.missingRecord,0,"State::init",⟨131,136⟩,_⟩ := scanRoot missing true rs.initial
+          | throw <| IO.userError "missing getter signature did not fail at the field name"
   IO.println "Checked derived getter registration and missing signature at the field name"
+  IO.println "Checked getter arity at the caller and explicit method arguments"
 
 -- The graph can spell the empty name with zero segments or one empty
 -- segment. The suffix always reads a singleton identifier.

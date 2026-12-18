@@ -898,6 +898,29 @@ private theorem entryOccurrence {action : Bool} {g : Graph} {model : String} {r 
       exact ⟨rfl,rfl⟩
   exact ⟨i,q,visit,owner,home,body,enter,act⟩
 
+/-- At predicate depth an unhinted value is the initializer of
+the first unannotated let. Recover its committed block, including
+the full suffix after the pattern is installed. -/
+theorem firstLetOccurrence
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyExpr.ValuePath rs c d b e none n) (depth : d = checkDepth-1) :
+    ∃ i q p s xs tail pos, At history i q ∧ q.sig.action = false ∧ q.sig.result = .bool ∧
+      q.item.body = .mk (.let_ p none e s :: xs) tail pos ∧
+      Check.enter.run q.start = .ok ((),b) ∧ c.unit = q.start.cur ∧ c.key = q.key := by
+  have shallow : ¬ PendingWrite d := by unfold PendingWrite; omega
+  cases ((visitPosition path).2 rfl).resolve_left shallow with
+  | guardLet site => have := statementDepth site.path; omega
+  | root checked entry pos =>
+    cases pos with
+    | firstLet body =>
+      obtain ⟨w⟩ := checkedHistory checked
+      have replay := BodyStmt.stateEntry w
+        (recordingStartOfStable (w := w) (resolvedInputStability w)) entry
+      obtain ⟨i,q,visit,item,act,root,enter,_,unit,key⟩ :=
+        BodyStmt.RhsSlots.selectedEntry history selected replay
+      rw [← item] at body
+      exact ⟨i,q,_,_,_,_,_,visit,act,root.resolve_left (by simp [act]),body,enter,unit,key⟩
+
 private theorem tailStart {Γ : TyEnv} {step : Bool} {target : St}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail step d b xs n Γ c)

@@ -111,6 +111,41 @@ theorem fieldClash (clash : resolutionClash c f.span = true) :
   simp only [clash,↓reduceIte]
   exact .inl (.inl (.inl ⟨rfl,rfl⟩))
 
+private theorem declaredFn {fn : FnItem} {u ps r}
+    (decl : BodyHistory.Declaration c.st key fn u ⟨ps,false,r⟩) :
+    c.st.callables.get? key = some (.fn ps r) := by
+  have found := decl.callable
+  cases h : c.st.callables.get? key with
+  | none => rw [h] at found; contradiction
+  | some a =>
+    rw [h] at found
+    cases a <;> simp [BodyHistory.signature] at found
+    obtain ⟨rfl,rfl⟩ := found
+    rfl
+
+/-- The field-name occurrence owns the diagnostic. A resolved getter
+with an extra formal cannot delegate the failure to its body. -/
+theorem fieldArity {fn : FnItem} {ps r owner row fs}
+    (decl : BodyHistory.Declaration c.st key fn c.unit ⟨ps,false,r⟩)
+    (receiver : fn.selfParam.isSome = true) (extra : fn.params ≠ [])
+    (inactive : ((c.recs.lookup key).isSome || c.active.contains key) = false)
+    (hit : resolved c f.span = some (.fn key)) (clear : resolutionClash c f.span = false)
+    (base : typed c x.sp = some (.def_ owner)) (record : c.st.types[owner]? = some row)
+    (kind : row.kind = .struct fs) (absent : fs.any (·.name == f.text) = false) :
+    (field (source c) (n+1) x f).issue f.span (.limit .callArity) := by
+  have projected : fieldAt c x f = false := by
+    obtain ⟨name,k⟩ := row
+    change k = .struct fs at kind
+    subst k
+    simp only [fieldAt,base,record,absent]
+  unfold field
+  refine .inr ⟨some (.fn key),?_,.inr ⟨(),trivial,?_⟩⟩
+  · simp [lookup,resolve,clear,hit,projected,Bind.bind,next,Pure.pure,done]
+  apply localCallArity (args := []) (recv := some x) decl.item (declaredFn decl) receiver.symm inactive
+  have arity : ps.length = fn.params.length + fn.selfParam.toList.length := decl.arity
+  rw [List.length_drop,arity,Nat.add_sub_cancel]
+  exact fun bad => extra (List.length_eq_zero_iff.mp bad.symm)
+
 private theorem namedAccounts :
     Accounts d c (named (source c) n s x args p) (named (actual d c) n s x args p) := by
   unfold named
@@ -180,6 +215,29 @@ theorem callsRun {k : ExprKind} (form : CallForm k) :
     rename_i a _
     cases a with | mk k _ => cases k <;> rfl
   | _ => rfl
+
+/-- A derived read supplies a receiver and no explicit arguments. The
+scanner checks the use, and the recording schedule relates that signature
+to the source declaration. No arity condition is needed on Reached. -/
+theorem getterParams {fn : FnItem} {u ps r}
+    (decl : BodyHistory.Declaration c.st key fn u ⟨ps,false,r⟩)
+    (hit : resolved c f.span = some (.fn key))
+    (ok : visit (d+1) c n (.value (.mk (.field x f) s)) = .ok ()) :
+    fn.selfParam.isSome = true ∧ fn.params = [] := by
+  rw [callsRun .field] at ok
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun ok
+  obtain ⟨_,_,scan⟩ := BodyLimits.splitRun rest
+  cases conflict : resolutionClash c f.span <;> cases stored : fieldAt c x f <;>
+    simp only [calls,field,lookup,resolve,conflict,hit,stored,Option.isSome_some,
+      Bool.false_eq_true,↓reduceIte,pure_bind] at scan
+  all_goals try contradiction
+  obtain ⟨_,_,call⟩ := BodyLimits.splitRun scan
+  rw [← invokeRun] at call
+  obtain ⟨receiver,count⟩ := invokeArity decl.item (declaredFn decl) call
+  have arity : ps.length = fn.params.length + fn.selfParam.toList.length := decl.arity
+  refine ⟨receiver.symm,List.length_eq_zero_iff.mp ?_⟩
+  rw [List.length_drop,arity,Nat.add_sub_cancel] at count
+  exact count.symm
 
 private theorem lookupTargets {b : Bool} :
     Targets c (lookup (source c) s b) := by

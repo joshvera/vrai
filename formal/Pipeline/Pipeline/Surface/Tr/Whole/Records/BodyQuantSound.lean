@@ -437,13 +437,13 @@ theorem namedLiteralChildren (all : Bool)
   obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each mem
   exact literalBinderInputs all here shallow enter suffix translation tree (by intro _ _ eq; cases eq)
 
-/-- At a set projection, recover both recording inputs for the same
+/-- In a predicate's first unannotated let, recover both inputs for the same
 union step. The binder writes into the incoming translation context,
 without the extra quantifier scope. -/
 theorem projectionBinderInputs {value : SExpr} {g : Option SExpr} {last : St}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
-      w raw mid result z n Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+      none raw mid result z n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
     (enter : Check.enter.run b = .ok ((),start))
     (suffix : LocalBinders rs d start bs budget Δ c a acc
       (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
@@ -453,12 +453,11 @@ theorem projectionBinderInputs {value : SExpr} {g : Option SExpr} {last : St}
     (slots : ∀ ps site, pat = .mk (.tuple ps) site →
       BodyStmt.TupleTargets target ∧ target.temp "b" ∉ target.live) :
     BinderInputs l d k Φ Δ c target target a last pat (.in_ (.mk (.set items) pos)) := by
-  have idx := statementIndices here shallow
+  have idx := statementIndices here (by unfold PendingWrite; omega)
   have path := BinderPath.collection (seq := false) (bs := bs) (g := g) (e := value) (s := sp)
     idx.1 idx.2 enter here.body
-  have read := statementReads here shallow want (by intro _ a miss; cases miss; rfl)
   obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
-  have plain := collectionDomainPlain here read path split tree
+  have plain := firstLetDomainPlain here depth path split tree
   have unit := congrArg Cx.unit translation.caller
   intro t u post domain note _
   exact ⟨historyAtPrefix here path suffix domain note unit,
@@ -471,8 +470,8 @@ theorem singleProjectionInputs {value : SExpr} {g : Option SExpr}
     {x : _root_.Surface.Ident} {path name : Span}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value
       [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set items) pos)) loc] g) sp)
-      w raw mid result z n Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+      none raw mid result z n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
     (enter : Check.enter.run b = .ok ((),start))
     (tree : LiteralTree (fun _ => True) (.mk (.set items) pos)) :
     UnionInputs rs l d start
@@ -485,7 +484,7 @@ theorem singleProjectionInputs {value : SExpr} {g : Option SExpr}
   subst prior
   rw [List.nil_append] at split
   cases split
-  refine ⟨projectionBinderInputs here shallow want enter suffix translation tree
+  refine ⟨projectionBinderInputs here depth enter suffix translation tree
     (by intro _ _ eq; cases eq),?_⟩
   intro _ _ _ _ _
   exact ⟨fun ne => False.elim (ne rfl),fun _ _ => rfl⟩
@@ -497,12 +496,12 @@ private theorem closedAtState {left right : Cx} (same : left.st = right.st)
   case set u => exact closedAtState same u
 termination_by structural t
 
-/-- Match the expression binder's returned type to the one used by
-the scan. The actual translated prefix may have changed locals and
-temporary depth, both irrelevant to this probe. -/
-theorem UnionScan.expressionProbe {value : SExpr} {typed : Bool}
+/-- A block scan may clear the receiver. The pattern lookup uses only
+the recorded state, unit and callable key, which it preserves. -/
+private theorem expressionProbeFrom {origin : Cx} {value : SExpr} {typed : Bool}
     {σ : Ty} {term : Tm Φ Δ (.set σ)}
-    (scan : UnionScan c (budget+1) l bs value)
+    (scan : UnionScan origin (budget+1) l bs value)
+    (source : literalSource c = literalSource origin)
     (suffix : LocalBinders rs d start bs budget Δ c a acc
       (.mk pat (.in_ e) loc :: rest) (k+1) Φ Δ target)
     (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
@@ -522,14 +521,29 @@ theorem UnionScan.expressionProbe {value : SExpr} {typed : Bool}
     obtain ⟨prior,split,_,cost⟩ := suffix.prefixRun
     obtain ⟨base,same,entries,_⟩ := scan.entries
     rw [split] at entries
-    have caller := translation.caller.trans (congrArg BodyStmt.caller same.symm)
-    have state := congrArg Cx.st caller
-    change target.st = base.st at state
-    change (BodyStmt.caller target).patTyRec (BodyStmt.caller target).unit pat.sp = _ at hit
-    rw [caller] at hit
+    have scope := (literalSourceOfCaller translation.caller).trans
+      (source.trans (congrArg literalSource same.symm))
+    obtain ⟨state,unit,key⟩ := Prod.mk.inj scope |>.imp_right Prod.mk.inj
+    unfold Cx.patTyRec at hit
+    rw [state,unit,key] at hit
     rw [closedAtState state] at closed
     obtain ⟨_,size⟩ := unionSizeAtPrefix entries cost later hit closed
     exact scannedClosedCost size
+
+/-- Match the expression binder's returned type to the one used by
+the scan. The actual translated prefix may have changed locals and
+temporary depth, both irrelevant to this probe. -/
+theorem UnionScan.expressionProbe {value : SExpr} {typed : Bool}
+    {σ : Ty} {term : Tm Φ Δ (.set σ)}
+    (scan : UnionScan c (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ e) loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ e) loc :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp (.in_ e) = .ok (⟨.set σ,term⟩,t,typed))
+    (later : rest ≠ []) :
+    ProbeBudget (k+1) Φ Δ target t typed :=
+  expressionProbeFrom scan rfl suffix translation read later
 
 /-- A named union step adds a source variable and keeps the temporary
 depth. The initial free slot therefore survives every such prefix,
@@ -555,10 +569,10 @@ The root slot is needed only for a possible nonfinal binder.
 Each probe and pattern read comes from the same scanned prefix. -/
 theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
-      w raw mid result z n Φ Γ c τ)
-    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+      none raw mid result z n Φ Γ c τ)
+    (depth : d+4 = checkDepth-1)
     (enter : Check.enter.run b = .ok ((),start))
-    (scan : UnionScan c (budget+1) l bs value)
+    (scan : UnionScan (BodyStmt.scanCx c) (budget+1) l bs value)
     (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
       ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
         dom = .in_ (.mk (.set values) atSet) ∧
@@ -569,10 +583,10 @@ theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
   obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
   have mem : _root_.Surface.Binder.mk p dom site ∈ bs := split.symm ▸ List.mem_append_right _ (.head _)
   obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each mem
-  refine ⟨projectionBinderInputs here shallow want enter suffix translation tree
+  refine ⟨projectionBinderInputs here depth enter suffix translation tree
     (by intro _ _ eq; cases eq),?_⟩
   intro t σ typed term read
-  refine ⟨scan.expressionProbe suffix translation read,unionPreserves ?_⟩
+  refine ⟨expressionProbeFrom (c := c) scan rfl suffix translation read,unionPreserves ?_⟩
   intro later _ _ _
   apply translation.namedSpace
   · intro q y pos member
@@ -582,6 +596,125 @@ theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
     rw [split,List.length_append,List.length_cons]
     have : rest.length ≠ 0 := fun eq => later (List.length_eq_zero_iff.mp eq)
     omega
+
+/-- The block scanner clears the receiver and locals. Restore the scan
+only for the literal domain actually visited. The pattern and union
+steps still run in the real translation context at this prefix. -/
+theorem firstLetUnionChildren {value : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
+      none raw mid result z n Φ Γ c τ)
+    (scan : UnionScan (BodyStmt.scanCx c) (budget+1) l bs value)
+    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ e, dom = .in_ e ∧ LiteralTree (fun _ => True) e)
+    (inputs : UnionInputs rs l d start bs budget Φ Γ c) :
+    UnionChildren rs d start bs budget Φ Γ c := by
+  obtain ⟨_,_,hc⟩ := here.path.checkedModel
+  rw [← here.finalState] at hc
+  obtain ⟨base,same,entries,child⟩ := scan.entries
+  intro a last h r p dom site rest k Δ target suffix translation head
+  obtain ⟨prior,split,_,cost⟩ := suffix.prefixRun
+  have mem : _root_.Surface.Binder.mk p dom site ∈ bs := split.symm ▸ List.mem_append_right _ (.head _)
+  obtain ⟨e,rfl,tree⟩ := each mem
+  obtain ⟨terms,probe⟩ := inputs _ _ _ _ _ _ _ _ _ _ _ suffix translation head
+  have cleared : BinderInputs l d k Φ Δ (BodyStmt.scanCx c) target target a last p (.in_ e) := by
+    intro t m u domain note write
+    obtain ⟨history,ih,slots⟩ := terms t m u domain note write
+    refine ⟨history,?_,slots⟩
+    intro σ layout i v depth run ty seen
+    exact ih σ layout i v depth run ty (LiteralTree.scan hc tree seen)
+  rw [split] at entries
+  have checked := scanAtPrefix (mode := .union) rfl entries cost
+  have unit := congrArg Cx.unit translation.caller
+  obtain ⟨t,σ,term,bind⟩ := checked.separated same
+    (suffix.sameState.trans here.finalState.symm) unit
+    suffix.owner child translation.separate suffix.frame head cleared
+  obtain ⟨v,typed,read⟩ := term.term
+  obtain ⟨paid,keep⟩ := probe t σ typed v read
+  exact ⟨t,σ,v,typed,read,paid,bind _ keep⟩
+
+/-- Start from the selected predicate itself. Recover the unhinted
+visit, both levels of scope entry, the site layout, and the union scan
+at the initializer's actual fuel. No scan or type for the initializer
+is assumed. Follow the checked binder run to the final translation
+scope, even when a later binder shadows an earlier name. -/
+theorem checkedProjectionInputs {graph : Graph} {model : String} {r : BodyLimits.Root}
+    {value tail : SExpr} {g : Option SExpr} {ss : List SStmt} {pos : Span}
+    (hc : Check.checkModel graph model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scanned : BodyLimits.scan st = .ok ())
+    (request : BodyEntry.Requested rs false r c) (binding : BodyStmt.StateBinding rs r c Γ)
+    (body : r.fn.body = .mk (.let_ pat none (.mk (.setOf value bs g) sp) loc :: ss) tail pos)
+    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
+        dom = .in_ (.mk (.set values) atSet) ∧
+        LiteralTree (fun _ => True) (.mk (.set values) atSet)) :
+    ∃ b start, BodyEntry.Entry rs false r b c (.graph graph model) ∧
+      Check.enter.run b = .ok ((),start) ∧
+      UnionInputs rs 999 (checkDepth-5) start bs 995 .empty Γ c ∧
+      UnionChildren rs (checkDepth-5) start bs 995 .empty Γ c ∧
+      ∃ acc m j Δ target, (Check.bindersAt (checkDepth-5+1) bs false).run start = .ok (acc,m) ∧
+        LocalBinders rs (checkDepth-5) start bs 995 Δ c m acc [] j .empty Δ target ∧
+        UnionPrefix .empty Γ c bs 995 j Δ target [] := by
+  obtain ⟨b,entry,frame,reach⟩ := BodyExpr.checkedReached hc selected scanned request binding
+  have first : BodyExpr.RootSite rs r b false (checkDepth-1) b
+      (.mk (.setOf value bs g) sp) none 997 := .firstLet body
+  obtain ⟨i,raw,mid,v,z,depth,trace,finish⟩ := reach first
+  have eq : i = checkDepth-5+2 := Nat.succ.inj (Nat.succ.inj depth.symm)
+  subst i
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  have slot := visitSurvives selected scanned (.root hc entry first) run
+    (by unfold PendingWrite; omega)
+  obtain ⟨history⟩ := checkedHistory hc
+  have replay := BodyStmt.stateEntry history
+    (recordingStartOfStable (w := history) (resolvedInputStability history)) entry
+  have path := BodyStmt.StmtPath.root (Γ := Γ) replay body
+  obtain ⟨_,ann,seen,_⟩ := BodyLimits.BlockScan.ordinary (step := false) (j := 997)
+    (path.scanned selected scanned) (by simp) (by simp)
+  cases ann
+  have scan : BodyLimits.Scanned 1000 (BodyStmt.scanCx c) 997
+      (.value (.mk (.setOf value bs g) sp)) := seen
+  have site := BodyStmt.scannedSite scan
+  obtain ⟨τ,layout⟩ := BodyStmt.checkedLayout run frame.recording slot site
+  rw [frame.finalState] at layout
+  have modelCheck := hc
+  rw [← frame.finalState] at modelCheck
+  have clean := LiteralScan.restoreSite (c := ⟨c,Thunk.mk fun _ => none⟩)
+    (sp := sp) modelCheck site
+  have here := finish τ clean layout
+  have plain := firstLetSetPlain here rfl
+  have union : UnionScan (BodyStmt.scanCx c) (995+1) 999 bs value :=
+    (setScan (d := 999) (c := BodyStmt.scanCx c) (sp := sp) plain scan).2.1
+  obtain ⟨start,acc,m,_,_,_,enter,binders,_⟩ := setRun here.body
+  have inputs : UnionInputs rs 999 (checkDepth-5) start bs 995 .empty Γ c := by
+    by_cases one : bs.length = 1
+    · obtain ⟨⟨p,dom,atBinder⟩,rfl⟩ := List.length_eq_one_iff.mp one
+      obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each (p := p) (dom := dom) (site := atBinder)
+        List.mem_cons_self
+      exact singleProjectionInputs here rfl enter tree
+    apply namedProjectionInputs here rfl enter union each
+    intro _
+    rw [request.2]
+    unfold Cx.bindState
+    split <;> simp [Cx.live,Cx.bindVar,Cx.temp,(generated_ne_state _ _).1]
+  have children : UnionChildren rs (checkDepth-5) start bs 995 .empty Γ c := by
+    apply firstLetUnionChildren here union _ inputs
+    intro p dom s mem
+    obtain ⟨_,_,_,_,_,_,rfl,tree⟩ := each mem
+    exact ⟨_,rfl,tree⟩
+  refine ⟨b,start,entry,enter,inputs,children,?_⟩
+  obtain ⟨active,recs,sep,_⟩ := visitScope Γ here.path
+  have outer : BodyStmt.Frame b Γ c := ⟨frame.unit,frame.owner,active,frame.recording,frame.scope⟩
+  have initial := LocalBinders.enter (d := checkDepth-5) (Φ := .empty) selected scanned outer
+    frame.finalState (by simp [recs]) (Nat.le_of_lt_succ union.room) enter
+  refine walkBinders binders initial (fun j Δ target rest =>
+    UnionPrefix .empty Γ c bs 995 j Δ target rest →
+      ∃ a z i Ω final, (Check.bindersAt (checkDepth-5+1) bs false).run start = .ok (a,z) ∧
+        LocalBinders rs (checkDepth-5) start bs 995 Ω c z a [] i .empty Ω final ∧
+        UnionPrefix .empty Γ c bs 995 i Ω final []) ?_ ?_ (.start sep)
+  · exact fun _ _ _ last path => ⟨acc,m,_,_,_,binders,last,path⟩
+  · intro s u h r p dom pos rest n Δ target suffix head _ ih path
+    obtain ⟨_,_,_,_,read,paid,⟨_,_,_,bind,ready,next,same,key,functions⟩,keep⟩ :=
+      children _ _ _ _ _ _ _ _ _ _ _ suffix path head
+    exact ih _ _ next same key functions (.step path read paid bind ready (keep _ _ _ bind))
 
 end
 

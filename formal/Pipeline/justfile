@@ -250,7 +250,8 @@ experimental-whole-batch:
     grep -Fxq 'Verified temporal quantifier scope exit' "$log"
     grep -Fxq 'Verified 695 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
-    grep -Fxq 'Verified 99 quantifier integration axiom reports' "$log"
+    grep -Fxq 'Verified selected singleton and shadowing set initializers' "$log"
+    grep -Fxq 'Verified 105 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExprLexical Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExprWrites Pipeline.Surface.Tr.Whole.Records.BodyExprAddress Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
@@ -453,7 +454,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shadowing and retained writes across tuple lets, match arms and an action probe' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExprVisitTables Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprIf Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprNat Pipeline.Surface.Tr.Whole.Records.BodyExprSequence Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases Pipeline.Surface.Tr.Whole.Records.BodyExprRecording Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage Pipeline.Surface.Tr.Whole.Records.BodyExprResolution Pipeline.Surface.Tr.Whole.Records.BodyExprShort Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames Pipeline.Surface.Tr.Whole.Records.BodyExprIndices Pipeline.Surface.Tr.Whole.Records.BodyExprConversion Pipeline.Surface.Tr.Whole.Records.BodyExprGetter SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 936 expression axiom reports' "$log"
+    grep -Fxq 'Verified 967 expression axiom reports' "$log"
     grep -Fxq 'Checked a Nat then block joined with an Int else at the fuel boundary' "$log"
     grep -Fxq 'Checked a direct else after leaving the then scope and rejected a leaked local' "$log"
     grep -Fxq 'Checked an annotated shadowing then block at the conditional fuel boundary' "$log"
@@ -511,7 +512,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked layout depths, cycles, siblings, abstract types, widths and missing declarations' "$log"
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
-    grep -Fxq 'Verified 464 generated layout axiom reports' "$log"
+    grep -Fxq 'Checked clean narrowing and stale predecessor conflicts in both endpoint tables' "$log"
+    grep -Fxq 'Verified 490 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
@@ -594,9 +596,10 @@ experimental-whole-batch:
     grep -Fxq 'Checked erased constructor, conflicting resolution and missing payload field' "$log"
     grep -Fxq 'Checked dependent domains, projection before filter and all four quantifier blocks' "$log"
     grep -Fxq 'Checked single binder map key omission and tuple key inner scope' "$log"
-    grep -Fxq 'Verified 1018 body visit axiom reports' "$log"
+    grep -Fxq 'Verified 1023 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked derived getter registration and missing signature at the field name' "$log"
+    grep -Fxq 'Checked getter arity at the caller and explicit method arguments' "$log"
     grep -Fxq 'Checked folded exclusive keys, checked overflow and unused receivers' "$log"
     grep -Fxq 'Checked u64 negation of MIN, map size 1' "$log"
     grep -Fxq 'Checked u64 negation of MIN, map size 1000' "$log"
