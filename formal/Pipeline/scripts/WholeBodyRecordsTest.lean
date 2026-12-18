@@ -2022,6 +2022,16 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   have inner := laws.marked here fits scan hit trivial (by rintro ⟨_,_,_,_,eq⟩; contradiction) go
   exact (here.converted (Φ := Φ) roots trivial laws.frames hit inner).2
 
+-- A converted stored field spends three units before the receiver.
+example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n dst}
+    (scan : BodyLimits.Scanned (d+1) (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.field e f) s)))
+    (stored : c.resAtRec c.unit f.span = none)
+    (regular : BodyLimits.Failure.immediate c e = false)
+    (hit : c.wantAtRec c.unit s = some dst) :
+    ∃ k, n = k+2 ∧ BodyLimits.Scanned d (BodyStmt.scanCx c) k (.value e) := by
+  simpa [BodyLimits.Failure.charge,hit] using fieldBudget scan stored regular
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3854,6 +3864,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.conversionParts,
     ``ValuePath.unmarked,
     ``natField, ``Visit.converted,
+    ``componentBudget, ``fieldBudget,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

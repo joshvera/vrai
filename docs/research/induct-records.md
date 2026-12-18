@@ -2636,6 +2636,13 @@ at one less fuel with the same address set in the context.
 still discharge before this split. The marked translation remains
 to be proved from the children.
 
+## Checkpoint 239
+
+The scan lemmas for stored fields and tuple components now retain
+the actual conversion charge. A destination hit costs one step
+before projection and expected-layout descent. The existing plain
+cases specialize the same argument to zero charge.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

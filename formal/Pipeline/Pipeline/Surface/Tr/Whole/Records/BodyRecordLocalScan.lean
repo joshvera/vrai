@@ -143,23 +143,31 @@ private theorem projectionValue
   obtain ⟨k,room,child⟩ := expectedChild ((atType _ _ _).mpr passed) (by rw [same]; exact regular)
   exact ⟨k,room,(job _ _ _).mp child⟩
 
-private theorem componentValue {i pos}
+theorem componentBudget {i pos}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.component e i pos) s)))
-    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
-    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+    (regular : immediate c e = false) :
+    ∃ k, n - BodyLimits.Failure.charge c s = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
   obtain ⟨_,_,passed⟩ := splitRun rest
   refine projectionValue ((atType _ _ _).mp ?_) regular
-  rw [← Nat.sub_zero n,← free same plain]
+  rw [← show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
   exact passed
 
-theorem fieldValue {f}
-    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
-    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
-    (regular : immediate c e = false) :
+private theorem componentValue {i pos}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.component e i pos) s)))
+    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
     ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  have child := componentBudget scan regular
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] using child
+
+theorem fieldBudget {f}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (stored : c.resAtRec c.unit f.span = none)
+    (regular : immediate c e = false) :
+    ∃ k, n - BodyLimits.Failure.charge c s = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
@@ -174,8 +182,17 @@ theorem fieldValue {f}
   subst q
   cases ret
   refine projectionValue ((atType _ _ _).mp ?_) regular
-  rw [← Nat.sub_zero n,← free same plain]
+  rw [← show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
   exact passed
+
+theorem fieldValue {f}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
+    (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  have child := fieldBudget scan stored regular
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] using child
 
 open BodyLayout in
 private theorem spreadValue {p args gs}
