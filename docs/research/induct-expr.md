@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 121
+# F0019 expression induction, #440 checkpoint 122
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 122, constant type and value visits
+
+`Ordinary.declarationVisits` splits the successful constant pass at
+its actual intermediate state. `Ordinary.constType` handles cache hits
+and checks uncached annotations in the declaration unit. For a value
+visit, the remaining checks preserve the constant table, so the row
+can be traced to its assignment in the final state. This recovers the
+source unit of imported givens as well as local assignments.
+
+`Ordinary.setupActive` derives the final constant interval from these
+visits. Its remaining inputs for checks are callable registration,
+range endpoint bodies and supported assignment bodies checked against
+the row type. There are 22 open obligations.
 
 ### Checkpoint 121, preliminary constant declarations
 

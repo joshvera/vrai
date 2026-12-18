@@ -1892,8 +1892,8 @@ theorem registrationStart (run : registrationInput.run b = .ok ((),z)) :
 private theorem afterRegistration {g m} {w : History g m st} (p : Phases w) {r h : St}
     (pre : registrationInput.run w.source = .ok ((),r))
     (reg : Check.declareCallables.run r = .ok ((),h)) :
-    ∃ u v errors, Check.declareDerived.run h = .ok ((),u) ∧
-      Check.declareSpecs.run u = .ok ((),v) ∧ Check.defineConsts.run v = .ok (errors,p.declared) := by
+    ∃ u v, Check.declareDerived.run h = .ok ((),u) ∧
+      Check.declareSpecs.run u = .ok ((),v) ∧ Check.defineConsts.run v = .ok ([],p.declared) := by
   have run := p.setup
   have phasesEq : declarations = (do
       registrationInput
@@ -1904,7 +1904,7 @@ private theorem afterRegistration {g m} {w : History g m st} (p : Phases w) {r h
   rw [phasesEq,StateT.run_bind,pre,okBind,StateT.run_bind,reg,okBind] at run
   obtain ⟨⟨⟩,_,fields,tail⟩ := bindRun run
   obtain ⟨⟨⟩,_,spec,last⟩ := bindRun tail
-  exact ⟨_,_,_,fields,spec,last⟩
+  exact ⟨_,_,fields,spec,last⟩
 
 /-- Cut setup at the actual three checks that can evaluate source
 expressions. Both intervening declaration intervals preserve the
@@ -1923,7 +1923,7 @@ theorem setup {g m} {w : History g m st} {k : Focus} (p : Phases w)
       CommittedInterval (policy j sp) v p.declared) :
     CommittedInterval (policy j sp) w.source p.declared := by
   obtain ⟨r,h,pre,reg,env,headers⟩ := registration
-  obtain ⟨_,_,_,fields,specs,last⟩ := afterRegistration p pre reg
+  obtain ⟨_,_,fields,specs,last⟩ := afterRegistration p pre reg
   obtain ⟨_,_,_,types,consts,givens,first,defs⟩ := registrationStart (j := j) (sp := sp) pre
   obtain ⟨middle,calls,finish⟩ :=
     remaining types consts givens defs env headers reg fields specs ⟨_,last⟩
@@ -2377,6 +2377,19 @@ theorem endpoint {n : Nat} {e : SExpr} {dec : Bool} (ok : Passive pol)
   obtain ⟨v,t,name,body,record⟩ := BodyLayout.endpointWrite run
   exact (Walks.withBody ok expr body).trans (internBound ok record)
 
+private theorem supportedType {r : Address} (ok : Passive pol)
+    (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks pol (quiet r j) (Check.exprAt d e (some .int)))
+    (inst : ∀ d, d < checkDepth → ∀ j key args s, Good (quiet r j) args →
+      Walks pol (quiet r j) (Check.instGenericAt d key args s))
+    {n : Nat} (le : n ≤ checkDepth) {u t} (good : Good (quiet r u) t) :
+    Walks pol (quiet r u) (Check.tyAt n t) := by
+  apply typeWalk ok _ (fun d h => inst d (Nat.lt_of_lt_of_le h le)) good
+  intro d h j e neg input
+  cases d with
+  | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
+  | succ d => exact endpoint ok (expr d (Nat.lt_of_lt_of_le h le) j e input)
+
 theorem supportedDefinitions {r : Address} (ok : Passive pol)
     (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks pol (quiet r j) (Check.exprAt d e (some .int)))
@@ -2386,11 +2399,7 @@ theorem supportedDefinitions {r : Address} (ok : Passive pol)
   apply definitions ok
   intro u t good n depth
   have le : n ≤ checkDepth := by rcases depth with rfl | rfl <;> omega
-  apply typeWalk ok _ (fun d h => inst d (Nat.lt_of_lt_of_le h le)) good
-  intro d h j e neg input
-  cases d with
-  | zero => rw [Check.boundConstAt.eq_def]; exact Walks.failure _
-  | succ d => exact endpoint ok (expr d (Nat.lt_of_lt_of_le h le) j e input)
+  exact supportedType ok expr inst le good
 
 private theorem newType {unit : Nat} {name key : String} {kind : Check.DefKind}
     {tys : List Check.Ty} (ok : Passive pol) :
@@ -2508,11 +2517,11 @@ theorem generic {n : Nat} {key : String} {args : List TypeExpr} {s : Span}
 
 /-- Generic arguments use the caller's scope. A cache miss may visit
 the declaration unit, at a strictly smaller checker depth. -/
-theorem genericDefinitions {r : Address} (ok : Passive pol)
+private theorem supportedGenerics {r : Address} (ok : Passive pol)
     (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks pol (quiet r j) (Check.exprAt d e (some .int))) :
-    Walks pol (quiet r) Check.defineTypes := by
-  apply supportedDefinitions ok expr
+    ∀ d, d < checkDepth → ∀ j key args s, Good (quiet r j) args →
+      Walks pol (quiet r j) (Check.instGenericAt d key args s) := by
   intro d
   induction d using Nat.strongRecOn with
   | ind d ih =>
@@ -2533,6 +2542,12 @@ theorem genericDefinitions {r : Address} (ok : Passive pol)
       cases n with
       | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
       | succ n => exact instanceTypes ok (smaller n (by omega))
+
+theorem genericDefinitions {r : Address} (ok : Passive pol)
+    (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
+      Walks pol (quiet r j) (Check.exprAt d e (some .int))) :
+    Walks pol (quiet r) Check.defineTypes :=
+  supportedDefinitions ok expr (supportedGenerics ok expr)
 end
 /-- A bare stamp leaves both coercion tables alone. The shared type
 rule and the write location suffice for the ordinary pair. -/
@@ -2545,11 +2560,11 @@ theorem pairValues (plain : a.owner = none) :
   · intro s m e x w mode h hm away
     exact (typeValues plain).value (x := x) (w := w) h hm away
 
-theorem definitionBodies {pol : Policy} (ok : Passive pol) (rules : ValueRules pol a)
+private theorem boundChecks {pol : Policy} (rules : ValueRules pol a)
     (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
       Walks pol (quiet a j) (Check.exprBodyAt d e (some .int))) :
-    Walks pol (quiet a) Check.defineTypes := by
-  apply genericDefinitions ok
+    ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet a j) e →
+      Walks pol (quiet a j) (Check.exprAt d e (some .int)) := by
   intro d lt j e good
   match d with
   | 0 | 1 =>
@@ -2557,6 +2572,12 @@ theorem definitionBodies {pol : Policy} (ok : Passive pol) (rules : ValueRules p
     obtain ⟨_,_,_,eq,_⟩ := traceExpr run
     omega
   | d+2 => exact Walks.exprAt rules good (body d (by omega) j e good)
+
+theorem definitionBodies {pol : Policy} (ok : Passive pol) (rules : ValueRules pol a)
+    (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
+      Walks pol (quiet a j) (Check.exprBodyAt d e (some .int))) :
+    Walks pol (quiet a) Check.defineTypes :=
+  genericDefinitions ok (boundChecks rules body)
 
 section
 variable {pol : Policy} {k : Focus} {α β : Type}
@@ -2890,6 +2911,100 @@ theorem preliminaryConsts (ok : Passive pol) :
 
 end
 
+section
+open BodyLayout.ConstantRows (checkValue checkType valueSafe assignmentItem passes)
+variable {pol : Policy} {g : Graph} {m : String} {w : History g m st}
+
+/-- The actual row determines where its value is checked. In particular
+an imported assignment uses the importing file's prefix and unit. -/
+theorem valueVisits (p : Phases w) (ok : Passive pol)
+    (sig : Registry.SignatureSupport (quiet a) st)
+    (expr : ∀ j e ty, Good (quiet a j) e →
+      Walks pol (quiet a j) (Check.expr e (some ty)))
+    {ks} (visits : BodyLayout.ConstantRows.Visits checkValue b ks p.declared) :
+    Carries pol (Active (quiet a)) b p.declared := by
+  generalize stop : p.declared = t at visits ⊢
+  induction visits with
+  | nil => exact .refl _
+  | @cons s key u ks t one rest ih =>
+    refine Carries.trans ?_ (ih stop)
+    have same := ((valueSafe s key).progress (b := true) one).trans (rest.progress valueSafe)
+    have walk : Walks pol (quiet a) (checkValue s key) := by
+      unfold checkValue
+      rw [Std.HashMap.get!_eq_getElem!,Std.HashMap.getElem!_eq_get!_getElem?,
+        ← Std.HashMap.get?_eq_getElem?]
+      cases found : s.consts.get? key with
+      | none => exact Walks.pure _
+      | some row =>
+        dsimp only [Option.get!_some]
+        cases eq : row.value with
+        | none => exact Walks.pure _
+        | some x =>
+          have hit : st.consts.get? key = some row := by
+            rw [(Pass.intervals p).total.constants,stop,same.constants]
+            exact found
+          obtain ⟨_,item,mem,source⟩ := assignmentItem p hit eq
+          have good := (sig _ item mem).assignment source
+          apply Walks.inUnit ok
+          apply Walks.bind (Walks.withBody ok (expr _ _ _ good))
+          intro _; exact Walks.pure _
+    exact walk one
+
+theorem constType {key : String} {name : Span} {d : Nat} {k : Focus} (ok : Passive pol)
+    (ty : ∀ u t, Good (quiet k.key u) t → Walks pol (quiet k.key u) (Check.tyAt d t)) :
+    Walks pol k (Check.constTyAt (d+1) key name) := by
+  rw [Check.constTyAt.eq_def]
+  dsimp only
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.failure _
+  apply Walks.read
+  intro s active
+  split
+  · rename_i row hit
+    have input : Good (quiet k.key row.unit) row.item.ty := active.sources.consts _ _ hit
+    apply Walks.bind
+    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+    intro _
+    apply Walks.bind (Walks.inDeclaration ok (ty _ _ input))
+    intro _
+    apply Walks.bind
+    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+    intro _; exact Walks.pure _
+  · exact Walks.failure _
+
+theorem declarationVisits (p : Phases w) (ok : Passive pol)
+    (sig : Registry.SignatureSupport (quiet a) st)
+    (ty : ∀ j t, Good (quiet a j) t → Walks pol (quiet a j) (Check.tyAt (checkDepth-1) t))
+    (expr : ∀ j e ty, Good (quiet a j) e →
+      Walks pol (quiet a j) (Check.expr e (some ty)))
+    (run : Check.defineConsts.run b = .ok ([],p.declared)) :
+    Carries pol (Active (quiet a)) b p.declared := by
+  obtain ⟨mid,types,values⟩ := passes run
+  refine Carries.trans ?_ (valueVisits p ok sig expr values)
+  clear values run
+  generalize b.constOrder = keys at types
+  induction types with
+  | nil => exact .refl _
+  | @cons s key u ks t one rest ih =>
+    have walk : Walks pol (quiet a) (checkType s key) := by
+      unfold checkType Check.constTy
+      rw [show checkDepth = (checkDepth-1)+1 from rfl]
+      apply Walks.bind
+      · apply Walks.inUnit ok
+        exact constType ok ty
+      intro _; exact Walks.pure _
+    exact (walk one).trans ih
+
+end
+
 /-- Replay the committed declaration stages at their actual inputs.
 The callables pass receives headers only after type definitions. -/
 theorem setupActive {g m} {w : History g m st} (p : Phases w)
@@ -2900,15 +3015,22 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
     (calls : ∀ {s t}, Pass.Env s st → Headers (quiet a) s →
       Check.declareCallables.run s = .ok ((),t) →
       Carries (policy a.unit a.span) (Active (quiet a)) s t)
-    (finish : Walks (policy a.unit a.span) (quiet a) Check.defineConsts) :
+    (assign : ∀ j e ty, Good (quiet a j) e →
+      Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt (checkDepth-2) e (some ty))) :
     Active (quiet a) p.declared ∧
       CommittedInterval (policy a.unit a.span) w.source p.declared := by
   obtain ⟨r,h,pre,reg,env,headers⟩ := registration
-  obtain ⟨_,_,_,fields,spec,last⟩ := afterRegistration p pre reg
+  obtain ⟨_,_,fields,spec,last⟩ := afterRegistration p pre reg
   have prefixRun := registrationPrefix (preliminaryTypes passive) (preliminaryConsts passive)
     (definitionBodies passive (pairValues plain) body) pre
+  have ranges := boundChecks (pairValues plain) body
+  have finish := declarationVisits p passive sig (by
+    intro j t good
+    exact supportedType passive ranges (supportedGenerics passive ranges) (Nat.sub_le _ _) good) (by
+    intro j e ty good
+    exact Walks.exprAt (d := checkDepth-2) (pairValues plain) good (assign j e ty good)) last
   apply prefixRun.trans ((calls env headers reg).trans ((derived passive fields).trans
-    ((specs passive spec).trans (finish last))))
+    ((specs passive spec).trans finish)))
   rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
   obtain ⟨model,used⟩ := sig.resolved w
   refine ⟨⟨Good.emptyTable,Good.emptyTable,Good.emptyTable,Good.emptyTable,?_,?_,model,
