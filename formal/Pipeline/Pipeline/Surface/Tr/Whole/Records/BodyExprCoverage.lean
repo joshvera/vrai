@@ -1104,17 +1104,18 @@ private theorem laterRow {i : Nat} (ok : Good k rows) :
   exact Good.arrayBang ok ⟨.inl rfl,.inr rfl⟩
 
 theorem IfSeed.beforeGuard (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
-    (head : Good k yes) (more : Good k rows) (final : Good k (ifElse last))
+    (more : Good k rows) (final : Good k (ifElse last))
     (h : State k b) : State k a := by
   cases seed with
   | direct => exact h
-  | @search pick _ _ _ _ _ start =>
+  | @search pick _ _ probe _ choice start =>
     cases pick with
     | some i =>
+      have later := IfSeed.laterIndex probe choice
       obtain ⟨_,_,early,_⟩ := start
       have ok : Good k (#[(e,yes)] ++ rows)[i]!.2 := by
         cases i with
-        | zero => simpa [getElem!_def,← Array.getElem?_toList] using head
+        | zero => omega
         | succ j => exact (laterRow (i := j) more).2
       exact ((Slots.step d).blockAt _ _ ok h early).1
     | none =>
@@ -1154,16 +1155,34 @@ private theorem afterTest {i is acc out}
     | cases rest; assumption
     | exact next (by assumption) rest
 
+private theorem afterIfRows {acc prior}
+    (run : (complete d (#[(e,yes)] ++ rows) sites last acc prior).run b = .ok (v,z))
+    (stamps : Good k sites) (final : Good k last)
+    (keep : ∀ {out s}, (loop d (#[(e,yes)] ++ rows)
+      (0 :: (List.range rows.size).map Nat.succ) acc).run b = .ok (out,s) → State k s) :
+    State k z := by
+  unfold complete at run
+  obtain ⟨_,_,steps,rest⟩ := bindRun run
+  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
+    List.range_succ_eq_map] at steps
+  have held := keep steps
+  cases prior with
+  | none =>
+    obtain ⟨_,_,alt,finish⟩ := bindRun rest
+    exact (closeSafe stamps ((Slots.step d).exprAt _ _ final held alt).1 finish).1
+  | some =>
+    obtain ⟨_,_,alt,finish⟩ := bindRun rest
+    cases alt
+    exact (closeSafe stamps held finish).1
+
 theorem afterGuardSlot {acc prior y}
     (run : (complete d (#[(e,yes)] ++ rows) sites last acc prior).run b = .ok (v,z))
     (guard : (Check.exprAt d e (some .bool)).run b = .ok (y,a)) (saved : State k a)
     (head : Good k yes) (more : Good k rows) (stamps : Good k sites)
     (final : Good k last) : State k z := by
-  unfold complete at run
-  obtain ⟨_,_,steps,rest⟩ := bindRun run
-  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
-    List.range_succ_eq_map] at steps
-  have held := afterTest (k := k) steps (by
+  refine afterIfRows run stamps final ?_
+  intro out post steps
+  exact afterTest (k := k) steps (by
     intro v m first
     have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
     rw [same] at first
@@ -1174,14 +1193,45 @@ theorem afterGuardSlot {acc prior y}
     intro j hit
     obtain ⟨_,_,rfl⟩ := List.mem_map.mp hit
     exact laterRow more)
-  cases prior with
-  | none =>
-    obtain ⟨_,_,alt,finish⟩ := bindRun rest
-    exact (closeSafe stamps ((Slots.step d).exprAt _ _ final held alt).1 finish).1
-  | some =>
-    obtain ⟨_,_,alt,finish⟩ := bindRun rest
-    cases alt
-    exact (closeSafe stamps held finish).1
+
+/-- The first block is still pending after inference. Once it runs,
+every remaining index denotes a later row, even in a flattened chain. -/
+theorem afterThenSlot {first vs prior y r m}
+    (run : (complete d (#[(e,yes)] ++ rows) sites last (hint,first,vs) prior).run b = .ok (v,z))
+    (empty : vs[0]! = none)
+    (guard : (Check.exprAt d e (some .bool)).run b = .ok (r,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m))
+    (saved : State k m) (more : Good k rows) (stamps : Good k sites)
+    (final : Good k last) : State k z := by
+  refine afterIfRows run stamps final ?_
+  intro out post steps
+  rw [BodyLayout.Conditions.loop,List.forIn_cons] at steps
+  obtain ⟨_,_,row,rest⟩ := bindRun steps
+  obtain ⟨_,_,test,branch⟩ := bindRun row
+  have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
+  rw [same] at test
+  change (Check.exprAt d e (some .bool)).run b = _ at test
+  rw [guard] at test
+  cases test
+  rw [empty,Option.isNone_none,ite_eq_left rfl] at branch
+  obtain ⟨_,_,checked,done⟩ := bindRun branch
+  rw [same] at checked
+  change (Check.blockAt d yes hint).run u = _ at checked
+  rw [block] at checked
+  cases checked
+  have later {acc} (tail : (loop d (#[(e,yes)] ++ rows)
+      ((List.range rows.size).map Nat.succ) acc).run m = .ok (out,post)) : State k post := by
+    generalize List.range rows.size = is at tail
+    cases is with
+    | nil => cases tail; exact saved
+    | cons j js =>
+      rw [List.map_cons] at tail
+      have ok := laterRow (e := e) (yes := yes) (i := j) more
+      refine afterTest tail (fun h => ((Slots.step d).exprAt _ _ ok.1 saved h).1) ok.2 ?_
+      intro i mem
+      obtain ⟨_,_,rfl⟩ := List.mem_map.mp mem
+      exact laterRow more
+  split at done <;> cases done <;> exact later rest
 
 /-- Anchor the first guard at the state left by the actual inference
 seed. The saved slot may belong to a descendant of the guard. -/
@@ -1208,8 +1258,8 @@ theorem Anchored.ifGuard
       Good k yes ∧ Good k rows ∧ Good k sites ∧ Good k (ifElse last) := by
     rw [← same] at head more
     exact ⟨child.block (d := n) fun _ => head,chain.away more⟩
-  obtain ⟨yesPre,rowsPre,_,lastPre⟩ := clear (k := focus m f.sp) rfl
-  have ready := seed.beforeGuard yesPre rowsPre lastPre h
+  obtain ⟨_,rowsPre,_,lastPre⟩ := clear (k := focus m f.sp) rfl
+  have ready := seed.beforeGuard rowsPre lastPre h
   obtain ⟨saved,snap⟩ := slot.keep ready (flag.trans active) paid guard
   obtain ⟨yesPost,rowsPost,stamps,lastPost⟩ := clear (k := save (focus m f.sp) post) rfl
   exact ⟨afterGuardSlot rest guard saved yesPost rowsPost stamps lastPost,snap⟩
