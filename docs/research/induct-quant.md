@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 73, intervals around a committed visit
+
+[BodyRecordingSchedule](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSchedule.lean)
+splits the successful schedule at an actual selected occurrence.
+`Gaps.chosen` uses the source charge once to obtain support for both
+sides, including the model pass and queue pops. It permits a change
+inside the selected job. A generated occurrence gets the keyed
+result this way. Its ordinary fallback still needs separate support.
+
+`ordinarySchedule` consumes the three registry inputs for source
+support. The checker effects of setup, pops, model and jobs are still
+premises. `GuardSite.outside` also needs the part of the selected
+visit before and after its guard loop. The
+[control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+observes both sides independently at a keyed destination.
+The audits cover 408 local and four integration results.
+
 ## Checkpoint 72, registration inputs
 
 [BodyRecordingSupport](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSupport.lean)
