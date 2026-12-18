@@ -157,4 +157,67 @@ theorem namedPick {other : Bool} (unit : c.unit < c.st.units.size)
   | error => rw [result] at pick; cases pick
   | ok bs => exact namedProbes unit distinct result
 
+variable {b m z snapshot : Check.St} {d : Nat} {pos : Span} {pat : Check.IPat}
+
+/-- Recover the actual lexical push, keeping the input observation
+table until the checker performs its own binding write. -/
+theorem Window.push
+    (window : Window c (d+2) b (.mk (.path ⟨[x],pos⟩) sp) t)
+    (run : (Check.patternAt (d+2) (.mk (.path ⟨[x],pos⟩) sp) t none).run b = .ok (pat,z))
+    (ok : BodyLimits.replayPattern c (n+1) t (.mk (.path ⟨[x],pos⟩) sp) = none)
+    (miss : c.lookupCtor t ⟨[x],pos⟩ = none) :
+    z = BodyBindings.push { b with patternRoles := b.observePattern sp t .binding }
+      ⟨.source x.text,t,.none⟩ := by
+  obtain ⟨rfl,_⟩ := window.binding run ok miss
+  obtain ⟨role,probe,_,result⟩ := shortWrite window.1 run
+  cases role with
+  | ctor => contradiction
+  | binding =>
+    rw [Check.patternAt.eq_def] at run
+    obtain ⟨_,_,read,flow⟩ := BodyHistory.bindRun run
+    dsimp only at flow
+    rw [probeThen] at flow
+    obtain ⟨opt,u,found,rest⟩ := BodyHistory.bindRun flow
+    have query : (bare (d+1) ⟨[x],pos⟩ t).run b = .ok (opt,u) := by
+      rw [bare,StateT.run_bind,read]
+      exact found
+    rw [query] at probe
+    cases probe
+    obtain ⟨_,_,get,rest⟩ := BodyHistory.bindRun rest
+    cases get
+    split at rest
+    · obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest; contradiction
+    cases rest
+    simp only [Check.pathText,List.map_cons,List.map_nil,String.intercalate_singleton]
+    rfl
+
+theorem Window.fieldStep {q : _root_.Surface.Pattern} {f : Check.Field} {value}
+    {values : List (Option (Nat × String))}
+    (window : Window c (d+2) b q f.ty)
+    (unit : c.unit < c.st.units.size) (index : fs[i]? = some f)
+    (head : (Check.patternAt (d+2) q f.ty none).run b = .ok (pat,m))
+    (ok : BodyLimits.replayPattern c (n+1) f.ty q = none)
+    (out : Probe.positional ((q,c.patternField f),i) = .ok value)
+    (after : BodyExpr.FieldWrites fs (values.filterMap id) (withRoles snapshot m) (withRoles snapshot z)) :
+    BodyExpr.FieldWrites fs ((value :: values).filterMap id)
+      (withRoles snapshot b) (withRoles snapshot z) := by
+  obtain ⟨kind,sp⟩ := q
+  cases kind <;> try contradiction
+  case wild =>
+    cases out
+    rw [Check.patternAt.eq_def] at head
+    cases head
+    exact after
+  case path path =>
+    obtain ⟨_|⟨x,_|xs⟩,pos⟩ := path <;> try contradiction
+    have miss := (probeChild unit out).2 _ _ rfl
+    have eq := window.push head ok miss
+    subst m
+    cases hit : c.lookupCtor f.ty ⟨[x],x.span⟩ with
+    | some => simp [Probe.positional,Probe.bindField,Cx.patternField,hit] at out; cases out
+    | none =>
+      simp [Probe.positional,Probe.bindField,Cx.patternField,hit] at out
+      cases out
+      exact .cons index after
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

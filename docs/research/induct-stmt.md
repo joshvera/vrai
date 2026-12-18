@@ -823,6 +823,12 @@ fields. The tuple case takes the child shapes and final misses directly.
 They recover the recording context from the checked row and use only
 the intervals outside the sibling list.
 
+`Window.push` recovers the original binding state, including the role
+write, from a singleton miss and the checked probe. `Window.fieldStep`
+installs this local at the payload index or skips a wildcard. It needs
+the child's intervals and replay without any agreement on the tables
+between declarations.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

@@ -2974,6 +2974,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.asPositional, ``BodyStmt.Guard.Observed.singletonMiss, ``BodyStmt.Guard.Observed.probeChild, ``BodyStmt.Guard.Observed.positionalProbes, ``BodyStmt.Guard.Observed.namedProbes, ``BodyStmt.Guard.Observed.positionalPick, ``BodyStmt.Guard.Observed.namedPick,
   ``BodyStmt.Guard.Observed.patternCost, ``BodyStmt.Guard.Observed.parentDistinct, ``BodyStmt.Guard.Observed.positionalDistinct, ``BodyStmt.Guard.Observed.tupleDistinct, ``BodyStmt.Guard.Observed.namedDistinct, ``BodyStmt.Guard.Observed.armRoom, ``BodyStmt.Guard.Observed.selectedArmRoom,
   ``BodyStmt.MatchRhs.replayPositional, ``BodyStmt.MatchRhs.replayNamed, ``BodyStmt.MatchRhs.replayTuple,
+  ``BodyStmt.Guard.Observed.Window.push,
+  ``BodyStmt.Guard.Observed.Window.fieldStep,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
