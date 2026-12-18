@@ -156,4 +156,58 @@ theorem branchIntervals (walk : WalksPatternRoles)
     exact ⟨opened,.seq h (.seq l (unchanged enter (by cases enter; rfl))),
       .seq (unchanged leave (by cases leave; rfl)) last.2⟩
 
+variable {leaf : _root_.Surface.Pattern} {j : Nat} {s u : St}
+
+private theorem branchMember (step : MatchRhs.Sibling.BranchAt d t b z p ps a m) :
+    p ∈ ps := by
+  cases step with
+  | first => exact .head _
+  | later _ atChild =>
+    obtain ⟨pre,post,_,_,_,rfl,_⟩ := atChild
+    exact List.mem_cons_of_mem _ (List.mem_append_right pre (.head _))
+
+/-- The scanner charges this role whenever it finishes the pattern.
+Using every depth lets a parent spend the charge at its own child depth. -/
+def Charged (sp : Span) (p : _root_.Surface.Pattern) : Prop :=
+  ∀ n, ByRole.Cost sp (visit n (.pat p)) 1 .pattern
+
+theorem descentCharge (path : MatchRhs.Sibling.Descent t leaf j s u d p b z)
+    (cost : Charged sp leaf) : Charged sp p := by
+  induction path with
+  | here => exact cost
+  | @expand d ps pos b z p a m step _ ih =>
+    intro depth
+    cases depth with
+    | zero => intro x y run; rw [visit] at run; contradiction
+    | succ n =>
+      rw [visit.eq_def]
+      change ByRole.Cost sp (add .pattern pos >>= fun _ => alternatives n ps) 1 .pattern
+      exact ByRole.Cost.seq (i:=0) (j:=1) ByRole.growsAdd (charged (branchMember step) (ih n))
+
+/-- Compose the two outside intervals at every group on the way
+to the selected leaf. No assumption on the leaf's own writes. -/
+theorem descentIntervals (walk : WalksPatternRoles)
+    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
+    (path : MatchRhs.Sibling.Descent t leaf j s u d p b z)
+    (room : ByRole.Room sp (visit n (.pat p)) 1 .pattern)
+    (cost : Charged sp leaf) (start : Active k b) :
+    Active k s ∧ Interval c sp b s ∧ Interval c sp u z := by
+  induction path generalizing n with
+  | here => exact ⟨start,.empty,.empty⟩
+  | @expand d ps pos b z p a m step below ih =>
+    cases n with
+    | zero =>
+      obtain ⟨_,_,run,_⟩ := room
+      rw [visit] at run
+      contradiction
+    | succ n =>
+      rw [visit.eq_def] at room
+      change ByRole.Room sp (add .pattern pos >>= fun _ => alternatives n ps) 1 .pattern at room
+      have group := (room.split ByRole.growsAdd (ByRole.growsList (fun _ => ByRole.growsVisit))).2
+      have child := group.each (fun _ => ByRole.growsVisit) p (branchMember step)
+      have res := fun i (lt : i < d) => resolve i (Nat.lt_succ_of_lt lt)
+      obtain ⟨opened,l,r⟩ := branchIntervals walk res step group (descentCharge below cost n) start
+      obtain ⟨active,left,right⟩ := ih res child opened
+      exact ⟨active,.seq l left,.seq right r⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

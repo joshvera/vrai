@@ -891,6 +891,9 @@ out that role on both sides. Given the traversal and resolver premises,
 `branchIntervals` then frames the earlier checks and later checks,
 including entry and exit for a temporary scope. The selected check
 itself only has to preserve the active sources and recording mode.
+For nested groups `descentCharge` lifts the cost of a watched leaf
+site to the original arm. `descentIntervals` composes both sides along
+the actual checker path, passing the active state down to the leaf.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
