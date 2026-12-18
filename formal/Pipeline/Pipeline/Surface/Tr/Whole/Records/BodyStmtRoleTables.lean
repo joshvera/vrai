@@ -15,7 +15,7 @@ theorem transfer (src : Tables (site c sp) s)
     (eq : Log.indexes true t = Log.indexes true s) (located : Pass.Located t) :
     Tables (site c sp) t := by
   simp only [Log.indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at eq
-  obtain ⟨⟨units,consts,names,structs,types,_,model,specs⟩,_⟩ := eq
+  obtain ⟨⟨units,consts,names,structs,types,_,model,specs,_⟩,_⟩ := eq
   have files : Files (site c sp) t.units := by rw [units]; exact src.files
   constructor
   · rw [names]; exact src.names

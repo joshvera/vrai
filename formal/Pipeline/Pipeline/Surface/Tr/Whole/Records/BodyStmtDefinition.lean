@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtAtomRows
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
@@ -359,9 +360,8 @@ theorem definitionAtom {tid i}
 
 /-- An assignment starts with empty scopes. A plain path either
 recurses to another constant or terminates at a constructor or atom. -/
-def TerminalName (c : Cx) (pos : Span) (σ : Ty) : Prop :=
-  (∀ key, c.resAtRec c.unit pos ≠ some (.const key)) ∧
-  (∀ tid i, c.resAtRec c.unit pos = some (.atom tid i) → σ = .atom)
+def TerminalName (c : Cx) (pos : Span) : Prop :=
+  ∀ key, c.resAtRec c.unit pos ≠ some (.const key)
 
 /-- The generic member carries an index witness from findIdx?. A plain
 constructor may instead use the global registry at the assignment. -/
@@ -369,7 +369,7 @@ theorem definitionMember {kind : ExprKind}
     (v : Visit st phase.declared key item (.mk kind s))
     (selected : BodyLimits.roots st = .ok rs) (state : q.st = st)
     (unit : q.unit = item.valueUnit) (form : BodyExpr.PathForm p kind)
-    (tag : kind = .path p → TerminalName q p.span σ)
+    (tag : kind = .path p → TerminalName q p.span)
     (clean : BodyLimits.Failure.resolutionClash q p.span = false)
     (layout : lay q.st layDepth v.result.ty = some σ) :
     ∃ tm, trPath (n+1) .empty Γ { q.toCx with met := mark } p.span s = .ok ⟨σ,tm⟩ := by
@@ -392,7 +392,7 @@ theorem definitionMember {kind : ExprKind}
       have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
       exact constructorTerm later visible intrinsic hit decl note empty bound
     | simple =>
-      obtain ⟨noConst,atom⟩ := tag rfl
+      have noConst := tag rfl
       cases i with
       | zero =>
         rw [Check.exprBodyAt.eq_def] at checked
@@ -404,9 +404,13 @@ theorem definitionMember {kind : ExprKind}
         | local_ _ found _ =>
           change none = some _ at found
           contradiction
-        | atom _ _ _ _ _ note =>
+        | atom _ found mem ty _ note =>
           have hit := definitionTerminal v selected state unit trace note (.refl _) rfl clean
-          obtain rfl := atom _ _ hit
+          have row := AtomRows.layout v selected found mem
+          have eq : σ = .atom := by
+            rw [ty,state,row] at intrinsic
+            exact Option.some.inj intrinsic.symm
+          subst σ
           exact ⟨_,definitionAtom (p := p) hit⟩
         | const _ _ _ note look =>
           have hit := definitionTerminal v selected state unit trace note
@@ -423,7 +427,7 @@ conversion as for a nested constant. Constructors and atoms terminate. -/
 def MemberDefinition (c : Cx) (e : SExpr) (σ : Ty) : Prop :=
   BodyExpr.NumericRead c e.sp σ ∧
     ∃ p, BodyExpr.PathForm p e.k ∧
-      (e.k = .path p → TerminalName c p.span σ)
+      (e.k = .path p → TerminalName c p.span)
 
 theorem MemberDefinition.term (member : MemberDefinition c e σ)
     (v : Visit st phase.declared key item e)
@@ -549,16 +553,7 @@ theorem assignmentCache {declared key item}
       BodyLayout.ConstantRows.Visits checkType u v.right v.middle :=
   typePosition (v.order ▸ v.types)
 
-private theorem visitHistory {f keys z}
-    (safe : ∀ a k, Log.Safe (f a k))
-    (visits : BodyLayout.ConstantRows.Visits f b keys z) : Log.Progress true b z := by
-  induction visits with
-  | nil => exact .refl _
-  | cons one _ ih => exact ((safe _ _).run one).trans ih
-
-private theorem safeValue (a k) : Log.Safe (BodyLayout.ConstantRows.checkValue a k) := by
-  unfold BodyLayout.ConstantRows.checkValue
-  check_log
+open AtomRows (visitHistory safeValue)
 
 private theorem afterAssignment {g model} {h : History g model st} {phase : Phases h}
     {key item name ty} (v : Visit st phase.declared key item e)
@@ -636,28 +631,20 @@ theorem assignmentLayout {g model} {h : History g model st} {phase : Phases h} {
   cases Option.some.inj hit
   exact (assignmentRead v read ok).trans layout
 
-/-- Only a non-atom layout for an atom can leave a path to the
-residual translation. -/
-def PathGap (c : Cx) (e : SExpr) (σ : Ty) : Prop :=
-  ∀ p, BodyExpr.PathForm p e.k →
-    e.k = .path p ∧ ∃ tid i, c.resAtRec c.unit p.span = some (.atom tid i) ∧ σ ≠ .atom
-
-theorem pathGap (numeric : BodyExpr.NumericRead c e.sp σ)
+/-- A path covered by PathForm either terminates at a member
+or follows a recorded constant edge. -/
+theorem noTerminalPath (numeric : BodyExpr.NumericRead c e.sp σ)
     (member : ¬ MemberDefinition c e σ)
     (nested : ¬ ∃ path sp, e = .mk (.path path) sp ∧ ConstantLink c path sp σ) :
-    PathGap c e σ := by
-  intro p form
-  apply Classical.byContradiction
-  intro noAtom
+    ¬ ∃ p, BodyExpr.PathForm p e.k := by
+  rintro ⟨p,form⟩
   apply member
-  refine ⟨numeric,p,form,fun plain => ⟨?_,?_⟩⟩
-  · intro key hit
-    apply nested
-    obtain ⟨kind,s⟩ := e
-    cases plain
-    exact ⟨p,s,rfl,⟨⟨key,hit⟩,numeric⟩⟩
-  · intro tid i hit
-    exact Classical.byContradiction fun wrong => noAtom ⟨plain,tid,i,hit,wrong⟩
+  refine ⟨numeric,p,form,?_⟩
+  intro plain key hit
+  apply nested
+  obtain ⟨kind,s⟩ := e
+  cases plain
+  exact ⟨p,s,rfl,⟨⟨key,hit⟩,numeric⟩⟩
 
 /-- Follow each recorded constant edge at the smaller scan depth.
 Only a terminal expression outside the scalar, empty collection and
@@ -678,7 +665,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
-      PathGap own value σ →
+      (¬ ∃ p, BodyExpr.PathForm p value.k) →
       ∃ a, trAt (k+1) .empty Γ own σ value = .ok a) ∧
     ∀ path sp, value = .mk (.path path) sp → ConstantLink base path sp σ →
       match depth with
@@ -743,7 +730,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       work same hit free found assigned slot layout length record pass bits direct empty member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
-    case neg => exact terminal nested (pathGap (c := base) numeric member nested)
+    case neg => exact terminal nested (noTerminalPath (c := base) numeric member nested)
     obtain ⟨path,sp,rfl,link⟩ := nested
     specialize next path sp rfl link
     cases depth with

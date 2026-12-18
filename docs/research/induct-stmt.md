@@ -1554,9 +1554,16 @@ assignment's empty scopes. `definitionTerminal` carries the checked
 owner and index through recording, and `definitionAtom` adds the
 owner's base. The control gives `shared` index zero in Color and
 index two in Shape (owner one). Both need seven fuel. A synthetic
-Shape base of six gives atom eight. The ambiguous unhinted read and the same read in a spec
-constant both fail. This case still requires an atom read to have
-atom layout.
+Shape base of six gives atom eight. The ambiguous unhinted read
+and the same read in a spec constant both fail.
+
+`AtomRows.registered` traces every owner in the label table to its
+source unit and abstract type declaration. The selected declaration
+keys are unique, so defining a struct or variant cannot replace that
+owner's type row. `AtomRows.layout` follows the row from header
+checking through the constant visit to the final state. The control
+registers both owners of `shared` before defining Box and Tag, then
+checks that a struct named Shape would fail registration.
 
 `assignmentCache` splits the type pass at the assignment's position
 in the constant order. `constTypeResult` proves that either a fresh
@@ -1582,8 +1589,9 @@ using the assignment's checked path and the clean name slot.
 `assignmentLayout` identifies the two final cache entries. The
 three-unit control checks A, B and N at their separate read sites.
 `DefinitionWork` retains the expected-type translation for other
-expressions. For paths, `pathGap` now leaves only an atom resolved
-at a non-atom layout. Excluding that discrepancy remains open.
+expressions. `noTerminalPath` excludes every `PathForm` from that
+remaining work. A recorded constant edge recurses at smaller depth,
+and a terminal atom gets its layout from the owner's declaration.
 `MatchRhs.Inputs`
 also needs other nonleaf, nonpath subjects at selected lets, all nested
 field scrutinees, scoped body terms at reached ordered heads and the

@@ -4067,6 +4067,30 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
   IO.println "Checked caller and declaration pattern owners for the same range annotation"
 
 #eval show IO Unit from do
+  let pos : Span := ⟨2200,2206⟩
+  let ident := fun (text : String) => _root_.Surface.Ident.mk text pos
+  let abstractType := fun name => _root_.Surface.Item.type ⟨ident name,[],.atoms,pos⟩
+  let model : Check.ResolvedModel := ⟨ident "M",pos,[
+    .atoms (ident "Color") (["shared","red"].map ident) pos,
+    .atoms (ident "Shape") (["square","circle","shared"].map ident) pos]⟩
+  let start := fun name =>
+    let src : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨[
+      abstractType "Color",abstractType "Shape",.struct ⟨ident name,[],[],[],pos⟩,
+      .type ⟨ident "Tag",[],.variant [⟨ident "Quiet",.none,pos⟩],pos⟩]⟩ }
+    ({ units := #[src], model := model } : Check.St)
+  let .ok ((),post) := BodyLayout.ConstantRows.headers.run (BodyEntry.recordingStart (start "Box"))
+    | throw <| IO.userError "declarations after two atom types failed"
+  unless post.atoms.get? "shared" == some [(0,0),(1,2)] &&
+      Front.lay post Front.layDepth (.def_ 0) == some .atom &&
+      Front.lay post Front.layDepth (.def_ 1) == some .atom do
+    throw <| IO.userError "defining Box and Tag displaced an atom owner or label index"
+  let .error diag := Check.declareTypes.run (BodyEntry.recordingStart (start "Shape"))
+    | throw <| IO.userError "struct replaced an existing atom owner"
+  unless diag.msg == "type Shape is declared twice" do
+    throw <| IO.userError "unexpected duplicate atom owner diagnostic"
+  IO.println "Checked shared atom owners through type and callable declarations"
+
+#eval show IO Unit from do
   let sp : SpecItem := ⟨⟨"S",2100,2101⟩,[],⟨2095,2103⟩⟩
   let unit : Check.SrcUnit := { (default : Check.SrcUnit) with pre := "lib::", file := ⟨[.spec sp]⟩ }
   let start : Check.St := { units := #[default,unit], model := default }
@@ -5283,7 +5307,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.minusSuffixTerm,
   ``BodyStmt.Paths.resultLayout,
   ``BodyStmt.Paths.assignmentRead,
-  ``BodyStmt.Paths.pathGap,
+  ``BodyStmt.Paths.noTerminalPath,
   ``BodyStmt.visitedEmpty,
   ``BodyStmt.Paths.definitionEmpty,
   ``BodyStmt.Paths.constTypeResult,
@@ -5292,6 +5316,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.scheduledType,
   ``BodyStmt.Paths.linkedType,
   ``BodyStmt.Paths.assignmentLayout,
+  ``BodyStmt.AtomRows.registered,
+  ``BodyStmt.AtomRows.defined,
+  ``BodyStmt.AtomRows.headers,
+  ``BodyStmt.AtomRows.layout,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

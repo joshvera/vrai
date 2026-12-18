@@ -20,7 +20,7 @@ def available (s : St) (u : Nat) (spec : _root_.Surface.SpecItem) : Prop :=
 /-- The early passes can install types and constants. Only the
 separate derived-field pass can change the method rows. -/
 def indexes (locked : Bool) (s : St) :=
-  (if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain,s.model,available s)
+  (if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain,s.model,available s,s.atoms)
    else none, s.derived)
 
 def target : Res → Option String
@@ -39,6 +39,11 @@ structure History (locked : Bool) (s t : St) : Prop where
   constants : ∀ k v, s.constTys.get? k = some v → t.constTys.get? k = some v
   ordinary : ∀ i r, s.resAt.get? i = some r → t.resClash.contains (none,i) = false →
     ∃ v, t.resAt.get? i = some v ∧ target v = target r
+
+theorem History.atoms (h : History true s t) : t.atoms = s.atoms := by
+  have eq := h.tables
+  simp only [indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at eq
+  exact eq.1.2.2.2.2.2.2.2.2
 
 theorem History.derived (h : History locked s t) : t.derived = s.derived :=
   congrArg Prod.snd h.tables
