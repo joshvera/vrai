@@ -2850,7 +2850,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   have space := source.matchSpace selected
   exact ⟨space.unused _,space.deeper.deeper.scope⟩
 
--- The payload local does not hide the state receiver.
+-- A payload local leaves the receiver readable with either destination lookup.
 open TypedTLA in
 example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     {d b e xs s w raw mid result after fuel Γ k v u cs pts env ctor p rest ts q depth τ}
@@ -2865,13 +2865,13 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       .ok ([(0,"x")],.mk .selfValue q))
     (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts)
     (passed : BodyLimits.Failure.expected depth a k (.mk .selfValue q) = .ok ())
-    (plain : c.wantAtRec c.unit q = none) :
+    (same : a.toCx = ValueScan.scanCx c) :
     let pair := fieldLets (Φ := Φ) c ts (generated "p") [(0,"x")]
     ArmAt Φ τ (BodyStmt.letEnv pair.1 (env.extend (generated "p") p))
       pair.2 k (.mk .selfValue q) := by
-  obtain ⟨_,_,m,hint,row,_,frame,_,state⟩ := path.payloadFrame (Φ := Φ)
+  obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := path.payloadFrame (Φ := Φ)
     (mark := c.met) selected here rfl fits expr table flat hit fields slot
-  exact (here.armTrace row).receiver frame state passed plain
+  exact here.armReceiver (mark := c.met) selected rfl expr row frame rfl same passed
 
 -- A plain receiver supplies its result without the remaining-arm callback.
 open TypedTLA in
@@ -4777,6 +4777,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.convertedArm,
     ``Visit.closeArm,
     ``ArmTrace.receiver,
+    ``Visit.armReceiver,
     ``ArmTrace.pending,
     ``armPathScan,
     ``armSelfScan,

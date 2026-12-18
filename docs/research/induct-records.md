@@ -3242,6 +3242,13 @@ plain arm proofs. It takes an intrinsic checker run and the layout in
 the installed scope, so a surrounding expected check need not return
 the same type. The control uses the remaining marked scan budget.
 
+## Checkpoint 324
+
+Visit.armReceiver handles an installed receiver with or without a
+recorded conversion. The expected scan pays for the marked inner
+read, and Visit.convertedArm restores the wrapper. The payload control
+now leaves the receiver's destination unrestricted.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1147,6 +1147,37 @@ theorem ArmTrace.receiver {a : BodyLimits.ScanCx}
   rw [← state] at target
   exact (checkedReceiver (n := k) (mark := c.met) checked.body target frame.scope (.inl plain)).2
 
+/-- A receiver in either arm strategy reads the installed frame. A
+recorded conversion uses the destination recovered from this row. -/
+theorem Visit.armReceiver {xs v u pat pos a m hint Δ mark} {parent cx : Cx} {sc : BodyLimits.ScanCx}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (context : c = {parent with met := mark})
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat (.mk .selfValue pos) a m hint)
+    (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
+    (same : sc.toCx = scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc n (.mk .selfValue pos) = .ok ()) :
+    ArmAt Φ τ Δ cx n (.mk .selfValue pos) := by
+  have site : sc.toCx = scanCx cx := by
+    rw [same]
+    change scanCx c = scanCx (BodyStmt.caller cx)
+    rw [caller]
+    rfl
+  rw [context] at caller
+  have state : cx.st = st := (congrArg Cx.st caller).trans here.finalState
+  cases hit : cx.wantAtRec cx.unit pos with
+  | none => exact (here.armTrace row).receiver frame state passed hit
+  | some dst =>
+    obtain ⟨k,rfl,paid,scan⟩ := armSelfScan site passed
+    simp [BodyLimits.Failure.charge,hit] at paid
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : k ≠ 0)
+    obtain ⟨_,_,_,_,_,_,checked,target,_⟩ := here.armTrace row
+    rw [← state] at target
+    exact here.convertedArm selected expr row frame caller scan hit
+      (by rintro ⟨_,bad⟩; contradiction)
+      (checkedReceiver (n := j) checked.body target frame.scope (.inr rfl))
+
 /-- Exclude plain receivers from both branch obligations. -/
 def RemainingArm (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (n : Nat) (body : SExpr) : Prop :=
   (∀ s, body = .mk .selfValue s → c.wantAtRec c.unit s ≠ none) → PendingArm Φ τ Γ c n body
