@@ -2712,15 +2712,14 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (test : first.isTrue = false)
     (scan : BodyLimits.pattern c false k v.ty q = .ok ())
     (hit : matchPat .testing k c.deeper q v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
-    ∃ m hint y z, (Check.exprAt d body hint).run m = .ok (y,z) ∧ ReflectsLocals m r.cx := by
+    ∃ m hint, ArmTrace st d m body hint τ ∧ ReflectsLocals m r.cx := by
   have expanded := QueueAt.expand (QueueAt.start (c := c.deeper) (t := v.ty)
     (input := fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
     (n := k+3) (xs := [.mk (.mk (.or [p,q]) pos) body pos]))
   have later := QueueAt.next expanded one head test
   obtain ⟨_,_,m,hint,_,_,row,back⟩ :=
     later.orderedRow selected here context (by omega) expr layout scan hit
-  obtain ⟨y,z,run,_⟩ := row.body
-  exact ⟨m,hint,y,z,run,back⟩
+  exact ⟨m,hint,here.armTrace row,back⟩
 
 -- The same marked child hypothesis suffices before a conditional
 -- first test and a wildcard fallback with different source bodies.
@@ -4458,6 +4457,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueChain.payloadRow,
     ``ValueChain.keep,
     ``ValueChain.payloadFrame,
+    ``Visit.armTrace,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,

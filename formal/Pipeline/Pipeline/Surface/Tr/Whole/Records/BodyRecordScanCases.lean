@@ -865,6 +865,22 @@ theorem ValueChain.payloadFrame {caller : Cx} {mark xs v u cs pts env ctor p res
   rw [name]
   exact ⟨pat,a,m,hint,row,ready,out.frame installed,back,same.trans state⟩
 
+/-- A selected row's child pays both recording wrappers. Retain
+the same layout before and after its own expected-type conversion. -/
+def ArmTrace (st : St) (d : Nat) (m : St) (body : SExpr) (hint : Option Check.Ty)
+    (τ : Ty) : Prop :=
+  ∃ i r z v out, d = i+2 ∧ BodyExpr.Trace i m body hint r z v out ∧
+    Front.lay st Front.layDepth r.ty = some τ ∧ Front.lay st Front.layDepth v.ty = some τ
+
+theorem Visit.armTrace {xs input u pat body a m hint}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (row : BodyExpr.RowAt d xs input raw.ty u w pat body a m hint) :
+    ArmTrace st d m body hint τ := by
+  obtain ⟨y,out,run,lay⟩ := row.body
+  obtain ⟨i,r,z,level,trace⟩ := BodyExpr.traceExpr run
+  have target := (lay st Front.layDepth).trans here.rawLayout
+  exact ⟨i,r,z,y,out,level,trace,trace.intrinsicLayout.trans target,target⟩
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
@@ -907,7 +923,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
       k < n-1 → (∀ ps z, p ≠ _root_.Surface.Pattern.mk (.or ps) z) →
       BodyLimits.Failure.expected (depth-1) a k body = .ok () →
       _root_.Surface.Arm.mk orig body pos ∈ xs → Route p k (n-1) orig →
-      BodyExpr.RowAt d xs v.ty raw.ty u w orig body start m hint →
+      BodyExpr.RowAt d xs v.ty raw.ty u w orig body start m hint → ArmTrace st d m body hint τ →
       BodyLimits.pattern c false k v.ty p = .ok () →
       matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok (r : PRes Φ) →
       BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) → ReflectsLocals m r.cx →
@@ -931,7 +947,7 @@ theorem ScanCases.matchTerm {caller : Cx} {mark fee xs} (laws : ScanCases rs Φ)
   obtain ⟨orig,start,m,hint,mem,route,row,back⟩ :=
     path.orderedRow selected here context (by omega) expr layout test hit
   exact branch.atExpected passed (ordered expr layout same path le single passed mem route row
-    test hit ready back)
+    (here.armTrace row) test hit ready back)
 
 /-- Supply the receiver side of the shared call interface locally.
 Only inlining on the very term returned by tr remains external. -/

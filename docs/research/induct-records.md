@@ -3053,6 +3053,13 @@ and the inference prefix, installs the field lets via `FieldWrites.install`
 and exports to the same checker state that reflects local absence.
 The control probes fields in reverse declaration order.
 
+## Checkpoint 299
+
+`Visit.armTrace` takes the body from the selected row. Its trace
+retains both checker wrappers and the common layout before and after
+conversion. Ordered branch induction now receives this trace at the
+same state as reverse visibility. The retry control checks both facts.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
