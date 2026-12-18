@@ -3352,6 +3352,14 @@ The later-alternative proof keeps the checker's actual final state.
 when later alternatives write roles. Only the first product of the
 suffix needs lookup evidence for `AlternativeRuns.bodyReads`.
 
+## Checkpoint 337
+
+At a marked ordinary path, `Visit.markedPath` handles local and
+constructor reads and excludes a nominal atom via `Visit.convertible`.
+The only remaining `ScanBranches.markedConstant` case has the actual
+resolution write, definition check, and matching final resolution.
+The control needs only exclusion of a constant at the path span.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

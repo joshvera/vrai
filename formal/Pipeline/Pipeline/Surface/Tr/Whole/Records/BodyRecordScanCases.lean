@@ -1454,12 +1454,37 @@ theorem Visit.genericReady {p args member}
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
     exact here.converted selected trivial hit (scannedGeneric selected here scan (.marked hit)).1
 
+/-- A marked atom would require a conversion from a nominal type. Only
+a checked constant definition can leave a marked path obligation. -/
+theorem Visit.markedPath {p dst}
+    (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.path p) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (constant : ∀ {j key u pos}, d = j+1 → ¬ LocalPath b p →
+      (Check.noteRes p.span (.const key)).run b = .ok ((),u) →
+      (Check.constTyAt j key pos).run u = .ok (raw.ty,mid) →
+      c.resAtRec c.unit p.span = some (.const key) →
+      ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,a⟩) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,a⟩ := by
+  refine (scannedPath selected here scan (.marked hit) ?_).1
+  intro unseen _ j dep other
+  rcases other with ⟨key,u,pos,note,checked⟩ | ⟨id,i,ty,_⟩
+  · exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+      (constant dep unseen note checked (here.constantWrite selected scan note checked).2)
+  exact False.elim (nominalSource (here.convertible selected trivial
+    (by change c.wantAtRec c.unit s ≠ none; simp [hit]) (here.readDef selected trivial ty)))
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanBranches (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
-  marked : ∀ {Γ c d b p s w r m v z f τ depth n dst},
+  markedConstant : ∀ {Γ c d b p s w r m v z f τ depth n dst j key u pos},
     Visit rs (d+1) b (.mk (.path p) s) w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value (.mk (.path p) s)) → c.wantAtRec c.unit s = some dst →
+    d = j+1 → ¬ LocalPath b p →
+    (Check.noteRes p.span (.const key)).run b = .ok ((),u) →
+    (Check.constTyAt j key pos).run u = .ok (r.ty,m) →
+    c.resAtRec c.unit p.span = some (.const key) →
     SmallerValues rs Φ Γ c d →
     ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,a⟩
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
@@ -1641,7 +1666,9 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom test).2)
       apply visit.converted selected form hit
       cases kind <;> try contradiction
-      case path => exact laws.marked visit room test hit go
+      case path =>
+        exact visit.markedPath selected test hit fun dep unseen note checked res =>
+          laws.markedConstant visit room test hit dep unseen note checked res go
       case genericPath => exact (scannedGeneric selected visit test (.marked hit)).1
       case struct => exact False.elim (record ⟨_,_,_,_,rfl⟩)
       case tuple => exact False.elim (pair ⟨_,rfl⟩)

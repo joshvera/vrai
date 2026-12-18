@@ -3172,6 +3172,21 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path ⟨[x],⟨12,17⟩⟩) ⟨11,18⟩) τ :=
   scannedNullary selected here (.path _) ctor scan entry
 
+-- A marked path discharges the whole conversion when the name
+-- cannot be a constant. No local or constructor witness is required.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n depth fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {p : _root_.Surface.Path} {s : Span} {dst : Check.Ty}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+1) (.value (.mk (.path p) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (missing : ∀ key, c.resAtRec c.unit p.span ≠ some (.const key)) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.path p) s) τ := by
+  apply here.converted selected trivial hit
+  exact here.markedPath selected scan hit fun _ _ _ _ res => False.elim (missing _ res)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5119,6 +5134,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``scannedNullary,
     ``Visit.genericReady,
+    ``Visit.markedPath,
     ``Visit.writtenAt, ``Visit.namedRead,
     ``Visit.namedOwner,
     ``Visit.namedLayout,
