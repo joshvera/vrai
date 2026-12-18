@@ -141,7 +141,8 @@ theorem DispatchIssue.rejects (why : DispatchIssue c n e s tag) :
 
 inductive DispatchRest (depth : Nat) (a : ScanCx) (fuel : Nat) (x : Expr)
     (err : Problem) : Prop where
-  | value (miss : boundKey a x = none) (bad : visit depth a fuel (.value x) = .error err)
+  | value (miss : boundKey a x = none ∧ ∀ s, ¬ Collision a x s)
+      (bad : visit depth a fuel (.value x) = .error err)
   | inline (form : CallForm x atCall self actual) (hit : boundKey a x = some k)
       (item : a.st.fnDefs.get? k = some (fn,home))
       (sig : a.st.callables.get? k = some (.action params result))
@@ -162,7 +163,7 @@ theorem dispatchFailure {rs} (hc : Check.checkModel g m true = .ok c.st)
     (bad : visit (d+1) c (n+1) (.action e) = .error p) :
     (∃ loc reason, Located c loc p ∧ p.kind = .limit reason ∧ DispatchIssue c n e loc reason) ∨
       DispatchRest d c n e p := by
-  rcases form.dispatch (d := d) (n := n) (c := c) with ⟨_,run⟩ | ⟨_,_,clash,run⟩
+  rcases form.dispatch (d := d) (n := n) (c := c) with ⟨clean,run⟩ | ⟨_,_,clash,run⟩
   · rw [run] at bad
     split at bad
     · rename_i k hit
@@ -172,7 +173,7 @@ theorem dispatchFailure {rs} (hc : Check.checkModel g m true = .ok c.st)
       rcases inlineFailure hc item sig bad with ⟨loc,reason,kind,why⟩ | more
       · exact .inl ⟨_,_,loc,kind,.inline form hit item sig why⟩
       exact .inr (.inline form hit item sig more)
-    exact .inr (.value (by assumption) bad)
+    exact .inr (.value ⟨by assumption,clean⟩ bad)
   rw [run] at bad
   cases bad
   exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.conflict form clash⟩
