@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 115, resuming after a guard
+
+`actionStates` retains the selected slot state after action entry.
+`guardResume` applies `InsideValue.protect` to obtain the recording
+mode and source support at the output of the whole guard. A nested
+child's snapshot may be earlier. The same source count proves
+separation from every following statement and the final step.
+`GuardSite.ofVisit` uses that separation with an empty statement
+suffix. Applying the action traversal to the remaining steps and
+handling the inactive observation are still open.
+
 ## Checkpoint 114, quantified recordings at and away from the root
 
 The expression dispatch can import `BodyRecordingIntrinsic` and use

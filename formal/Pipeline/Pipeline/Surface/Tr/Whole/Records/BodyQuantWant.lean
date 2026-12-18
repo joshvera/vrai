@@ -268,7 +268,7 @@ theorem ordinaryWantFrame (st : St)
 
 section CommittedGuard
 open BodyHistory
-open BodyHistory.Slots (quiet home Good statements blockSites growsVisit)
+open BodyHistory.Slots (quiet home Good statements blockSites)
 
 variable {g : Graph} {model : String} {history : BodyHistory.History g model c.st}
   {rs : BodyLimits.RequestRoots c.st} {job : Visit} {q : BodyHistory.Block}
@@ -283,6 +283,30 @@ structure FallbackInputs {st : St} (history : BodyHistory.History g model st)
     Good (quiet ⟨unit,none,site,none,none⟩ j) f.body
   direct : ∀ a ∈ history.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
     home a.job = unit → Slots.Apart site (Slots.bodySites block.item)
+
+/-- Resume at the output of the entire guard, even when the
+selected occurrence finished earlier inside it. The suffix has no
+remaining source charge for this span. -/
+theorem guardResume {xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u) :
+    Active (Slots.focus (Slots.localMode job.job q.key) e.sp) out ∧
+      Slots.Apart e.sp (Slots.suffixSites (checkDepth-1) xs tail) := by
+  have plain := BodyStmt.plainAt (atBlockOf atPos hit)
+  obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
+  obtain ⟨start,on,room,_⟩ := actionStates p selected atPos hit cost slot action body enter loop
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+  change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) (.require parent stmt :: xs) tail) 1 at room
+  rw [Slots.suffixCons,statements] at room
+  obtain ⟨first,rest⟩ := room.split (child.cost _) Slots.growsSuffix
+  exact ⟨activeOfSaved (child.protect start on first).1,rest.none Slots.growsSuffix⟩
 
 /-- Both sides of the guard come from the committed schedule. The
 return is disjoint because this occurrence already spends the block's
@@ -305,13 +329,9 @@ theorem GuardSite.ofVisit (p : Phases history) (selected : BodyLimits.roots c.st
   have plain := BodyStmt.plainAt (atBlockOf atPos hit)
   obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
   constructor
-  · have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
-    have room := Slots.sourceRoom (BodyLimits.roots_spanInjective selected) row.unit row.source e.sp
-    rw [← (row.block _ hit).2.1,Slots.bodySites,body,
-      show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
-    change Slots.Room e.sp (Slots.suffixSites (checkDepth-1) [.require parent stmt] tail) 1 at room
-    rw [Slots.suffixCons,statements,Slots.suffixNil] at room
-    exact ⟨checkDepth-2,((room.split (child.cost _) growsVisit).2).none growsVisit⟩
+  · have rest := (guardResume p selected atPos hit action body enter loop run child).2
+    rw [Slots.suffixNil] at rest
+    exact ⟨checkDepth-2,rest⟩
   · refine ⟨history.source,?_,?_,?_⟩
     · rw [recordingStartOfStable (w := history) (resolvedInputStability history)]; rfl
     · rw [recordingStartOfStable (w := history) (resolvedInputStability history)]; rfl
