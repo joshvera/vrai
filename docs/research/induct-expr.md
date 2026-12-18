@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 227
+# F0019 expression induction, #440 checkpoint 228
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 228, isolate the match-arm scope transition
+
+The sibling proofs in `BodyExprVisitContext` now retain the full
+checker body and owner. Projecting that pair gives the existing
+caller conclusions. `VisitPath.localsOrArm` uses the same equalities
+for tuples, arguments, pairs, membership probes and skipped prefixes.
+
+A failure to reflect local absence implies an `ArmLocalConflict`.
+The witness includes a parent that reflects absence, a checker
+row, an arm context and a child that fails to reflect absence.
+This is a disjunction, with no assumed exclusion of such witnesses.
+In particular a flat arm selection still needs to line up its
+bindings with the original checker row. There are 15 open obligations.
 
 ### Checkpoint 227, local absence at statement and block boundaries
 
