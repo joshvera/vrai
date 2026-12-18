@@ -977,6 +977,20 @@ theorem endpointMatchInputs {c key d b z v x ps p y q r a h s i loc}
   exact ⟨input.checked,(arms (.head _)).checked,(arms (.tail _ (.head _))).checked⟩
 
 open _root_.Surface in
+/-- At a checked bound, a positional alternative followed by a named
+payload also descends without any assumption on later declarations. -/
+theorem endpointPayloadDescent {c key d b z v x p ps r rs a h y q site s i loc depth fuel j leaf err}
+    (run : EndpointRun c key (.mk (.index (.mk (.match_ x
+      [.mk (.mk (.or [.mk (.positional p ps) a,.mk (.named r rs false) h]) site) y q]) s) i) loc)
+      d b z v)
+    (path : ChildPath depth (.job c fuel (.value (.mk (.match_ x
+      [.mk (.mk (.or [.mk (.positional p ps) a,.mk (.named r rs false) h]) site) y q]) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k n child, k < depth ∧ EndpointValue c child ∧
+      ChildPath k (.job c n (.value child)) j leaf :=
+  run.value.indexPair.1.matchDescent path gap
+
+open _root_.Surface in
 /-- A match on two scalar alternatives cannot stop at a missing
 constructor, including after a later narrowing of the scrutinee. -/
 theorem endpointScalarArms {c d z i j a b s t u v e f}
@@ -1345,6 +1359,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``StatementSlot.cleanBeforeMissing, ``StatementSlot.scrutineeSite,
     ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
     ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
+    ``PatternKnown.ofReplay, ``ArmPlan.AlternativesKnown.ofReplay, ``ArmPlan.Issue.noMissing,
+    ``Frontier.matchRecorded, ``EndpointValue.matchDescent, ``endpointPayloadDescent,
     ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
     ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
     ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,

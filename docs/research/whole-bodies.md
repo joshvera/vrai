@@ -883,7 +883,10 @@ global constructor candidates. A later declaration can change a pattern
 decision in either direction. The committed guard theorem applies after
 declarations. Its table hypothesis in
 [EndpointPatternGap.excludes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMatchPath.lean)
-does not follow for this interval.
+does not follow for this interval. [EndpointValue.matchDescent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointMatchPath.lean)
+instead uses [successful pattern replay](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReplayKnown.lean)
+at the recorded scrutinee type. It follows the selected child even when
+a later declaration changed the table or a literal narrowed to Nat.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
 checks ten graphs. The following failures pass recording and root selection,
