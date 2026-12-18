@@ -375,4 +375,125 @@ theorem Row.apart {s : St} {u other key target}
   have same := GetterOwner.sameItem distinct inside src lt mem (.head _) item
   exact writer x same.2 abstractType
 
+theorem Row.later {s t : St} (row : Row st s.types id) (later : Pass.Tables s t) :
+    Row st t.types id := by
+  obtain ⟨u,lt,x,mem,form,labels,hit⟩ := row
+  exact ⟨u,lt,x,mem,form,labels,later.slot hit⟩
+
+private structure Protected (st base : St) (id u : Nat) (s : St) : Prop where
+  units : s.units = st.units
+  cur : s.cur = u
+  names : s.names = base.names
+  row : Row st s.types id
+
+variable {base s t : St} {u : Nat}
+
+private theorem Protected.after {v} (pre : Protected st base id u s) (safe : Pass.Safe f)
+    (run : f.run s = .ok (v,t)) : Protected st base id u t := by
+  have step := safe.progress (b := true) run
+  have later := step.tables rfl
+  exact ⟨later.units.trans pre.units,step.cur.trans pre.cur,later.names.trans pre.names,
+    pre.row.later later⟩
+
+private theorem Protected.fill {target kind} (pre : Protected st base id u s)
+    (apart : target ≠ id) (write : (Check.setKind target kind).run s = .ok ((),t)) :
+    Protected st base id u t := by
+  cases write
+  refine ⟨pre.units,pre.cur,pre.names,?_⟩
+  obtain ⟨v,lt,x,mem,form,labels,hit⟩ := pre.row
+  refine ⟨v,lt,x,mem,form,labels,?_⟩
+  rw [Array.getElem?_modify,ite_eq_right apart]
+  exact hit
+
+/-- A variant publishes constructors while checking the payloads.
+Only its type rows and names are protected across those insertions. -/
+private theorem Protected.payloads {ds : List _root_.Surface.CtorDecl} {cs x target}
+    (pre : Protected st base id u s)
+    (run : (forIn (ds.zip (List.range ds.length)) [] (Pass.extendVariant x target)).run s =
+      .ok (cs,t)) : Protected st base id u t := by
+  refine forMembers run pre ?_
+  rintro ⟨_,_⟩ _ _ _ _ _ before step
+  unfold Pass.extendVariant at step
+  dsimp only at step
+  split at step
+  · contradiction
+  split at step
+  all_goals
+    obtain ⟨_,_,field,tail⟩ := bindRun step
+    have later := before.after (by checker_effect) field
+    obtain ⟨_,_,read,next⟩ := bindRun tail
+    cases read
+    obtain ⟨_,_,write,done⟩ := bindRun next
+    cases write; cases done
+    exact ⟨later.units,later.cur,later.names,later.row⟩
+
+/-- The only kind updates during definition are at different ids.
+This follows the actual items, including generic struct lookups. -/
+theorem Row.defined (row : Row st base.types id) (owners : Pass.Owners base)
+    (distinct : BodyLimits.Declaration.Distinct st) (units : base.units = st.units)
+    (run : Check.defineTypes.run base = .ok ((),t)) : Row st t.types id := by
+  unfold Check.defineTypes at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨⟩,_,outer,last⟩ := bindRun run
+  cases last
+  suffices Protected st base id base.cur t from this.row
+  refine forMembers (P := Protected st base id base.cur) outer ⟨units,rfl,rfl,row⟩ ?_
+  intro v lt _ b _ _ prev step
+  rw [units] at lt
+  obtain ⟨⟨⟩,_,body,done⟩ := bindRun step
+  cases done
+  obtain ⟨endState,inside,rfl⟩ := inUnitEffect body
+  obtain ⟨_,_,read,inside⟩ := bindRun inside
+  cases read
+  obtain ⟨⟨⟩,_,items,done⟩ := bindRun inside
+  cases done
+  suffices Protected st base id v endState from ⟨this.units,prev.cur,this.names,this.row⟩
+  refine forMembers (P := Protected st base id v) items
+    ⟨prev.units,rfl,prev.names,prev.row⟩ ?_
+  intro i mem _ c _ _ before one
+  change i ∈ b.units[v]!.file.items at mem
+  rw [prev.units] at mem
+  cases i <;> dsimp only at one <;> try (cases one; exact before)
+  case struct x =>
+    obtain ⟨_,_,get,after⟩ := bindRun one
+    cases get
+    obtain ⟨_,_,read,after⟩ := bindRun after
+    cases read
+    split at after
+    · rename_i target hit
+      rw [before.names,before.units,before.cur] at hit
+      have apart := row.apart owners distinct lt mem (.head _) (by intros; contradiction) hit
+      obtain ⟨_,_,fields,after⟩ := bindRun after
+      obtain ⟨⟨⟩,_,write,after⟩ := bindRun after
+      have keep := (before.after (Safe.fields _) fields).fill apart write
+      split at after
+      · obtain ⟨⟨⟩,_,mark,done⟩ := bindRun after
+        cases done
+        exact keep.after (by checker_effect) mark
+      · cases after; exact keep
+    · cases after; exact before
+  case type x =>
+    split at one
+    · cases one; exact before
+    split at one
+    · rename_i ds variant
+      obtain ⟨_,_,get,after⟩ := bindRun one
+      cases get
+      obtain ⟨_,_,read,after⟩ := bindRun after
+      cases read
+      split at after
+      · rename_i target hit
+        rw [before.names,before.units,before.cur] at hit
+        have apart := row.apart owners distinct lt mem (.head _) (by
+          intro y eq; cases eq; simp [variant]) hit
+        obtain ⟨_,_,loop,next⟩ := bindRun after
+        obtain ⟨⟨⟩,_,write,done⟩ := bindRun next
+        cases done
+        exact (before.payloads (x := x.name) (ds := ds) (target := target) loop).fill apart write
+      · cases after; exact before
+    · obtain ⟨_,_,read,done⟩ := bindRun one
+      cases done
+      exact before.after (Safe.namedType _) read
+    · cases one; exact before
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.AtomTable

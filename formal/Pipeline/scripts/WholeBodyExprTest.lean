@@ -904,6 +904,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``AtomTable.allocation,
     ``GetterOwner.sameItem,
     ``AtomTable.Row.apart,
+    ``AtomTable.Row.later,
+    ``AtomTable.Row.defined,
     ``AtomTable.atHeaders,
     ``AtomTable.atVisit,
     ``AtomTable.throughTypes,
