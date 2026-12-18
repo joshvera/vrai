@@ -715,6 +715,43 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | throw <| IO.userError "derived field did not record its key"
   unless other.ty == .int do throw <| IO.userError "wrong derived field type"
   IO.println "Checked stored fields, inherited resolution rejection and derived fallback"
+  let key := "Box::extra"
+  let inner : SExpr := .mk (.field (.mk .selfValue ⟨910,914⟩) ⟨"n",915,916⟩) ⟨910,916⟩
+  let fn : _root_.Surface.FnItem := ⟨false,.fn,⟨"extra",881,886⟩,some ⟨.move,887,891⟩,[],
+    .mk (.path ⟨[⟨"Int",896,899⟩],⟨896,899⟩⟩ []) ⟨896,899⟩,
+    .mk [] inner ⟨908,918⟩,⟨878,918⟩,[]⟩
+  let setup := { start with
+    derived := [(0,"extra",key,.int)]
+    callables := start.callables.insert key (.fn [.def_ 0] .int)
+    fnDefs := start.fnDefs.insert key (fn,0)
+    within := some key
+    body := {ctx := .fn, hasSelf := true, selfTy := .def_ 0} }
+  let .ok (_,recorded) := (Check.exprAt 32 inner (some .int)).run setup
+    | throw <| IO.userError "failed to check the derived field body"
+  let extra := access "extra"
+  for mono in [false,true] do
+    let caller := { recorded with within := some "test", body := start.body, inMono := mono }
+    let .ok (_,checked) := (Check.exprAt 32 extra none).run caller
+      | throw <| IO.userError "derived field did not check"
+    let cx := Cx.forCall checked 0 "test" "test"
+    let member : Span := ⟨825,829⟩
+    let some (.fn k) := cx.resAtRec 0 member
+      | throw <| IO.userError "missing derived dispatch"
+    unless k == key && cx.derivedKey (.def_ 0) "extra" == some k do
+      throw <| IO.userError "derived key disagrees with checker dispatch"
+    let scanExtra := fun (c : Cx) => BodyLimits.Failure.visit 1000
+      ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some caller⟩ 32 (.value extra)
+    let .ok () := scanExtra cx
+      | throw <| IO.userError "failed to scan the derived invocation"
+    let .ok term := tr 32 .empty (fun _ => none) cx extra
+      | throw <| IO.userError "failed to translate the derived invocation"
+    let .ok (.int 7) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+      | throw <| IO.userError "derived invocation lost its receiver"
+    let .ok (_,conflict) := (Check.noteRes member (.fn "Other::extra")).run checked
+      | throw <| IO.userError "failed to record a conflicting method"
+    let .error ⟨.limit .siteConflict,0,"test",⟨825,829⟩,_⟩ := scanExtra { cx with st := conflict }
+      | throw <| IO.userError "conflicting method resolution survived scanning"
+  IO.println "Checked ordinary and specialized derived fields with a stored receiver projection"
 
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
@@ -750,6 +787,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.closeWrites, ``BodyStmt.Conditional.Retained.read,
   ``BodyStmt.Fields.fieldRun, ``BodyStmt.Fields.storedIndex, ``BodyStmt.Fields.missingIndex, ``BodyStmt.Fields.storedLayout, ``BodyStmt.Fields.storedScan,
   ``BodyStmt.StmtReached.rhsCaches, ``BodyStmt.StmtReached.rhsTables, ``BodyStmt.Fields.retained, ``BodyStmt.Fields.storedTerm, ``BodyStmt.Fields.rhsField,
+  ``BodyStmt.RhsSuffix.before, ``BodyStmt.RhsTables.body, ``BodyStmt.Fields.derivedLayout, ``BodyStmt.Fields.derivedScan, ``BodyStmt.Fields.dispatch, ``BodyStmt.Fields.derivedTerm,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

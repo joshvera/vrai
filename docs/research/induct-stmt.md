@@ -647,7 +647,14 @@ receiver declaration through the call exit. `Fields.rhsField` derives
 stored projection from that declaration, the surviving receiver type
 and its recursive translation. The gate projects both slots of a
 record written in reverse order, with and without a recorded conversion.
-Derived fields still need the invocation after the recorded method lookup.
+For derived fields, `RhsSuffix` also carries the resolution history.
+`Fields.dispatch` recovers the recorded method at the member span,
+the receiver scan and the invocation scan at the same budget.
+`derivedTerm` uses the translated receiver in that application.
+The receiver's slot survival, recursive receiver and inlining proofs,
+and agreement of the reconstructed method key remain inputs.
+The gate evaluates a derived field reading `self.n` in ordinary and
+specialized contexts and rejects conflicting resolutions in both.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

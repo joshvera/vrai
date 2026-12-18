@@ -163,7 +163,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
       Binary.Fold.TypedChildren { c with met := mark } Γ n (d-5) op w b l r e.sp
     else Binary.Member.Inputs { c with met := mark } Γ (n-2) (d-4) b l r
   | .index x key => IndexChildren { c with met := mark } Γ (n-1) (d-3) b x key
-  | .field x f => Fields.Inputs { c with met := mark } Γ n (d-3) b x f e.sp σ
+  | .field x f => Fields.Inputs { c with met := mark } Γ n (d-3) b x f σ
   | .component x _ _ => ComponentBase { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .not x => NotOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .unary .neg x => MinusOperand { c with met := mark } Γ (n-1) (d-3) b x

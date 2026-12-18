@@ -58,7 +58,7 @@ def Clear (c : Cx) (sp : Span) : Prop :=
   let owner := if c.st.monoRes.contains (c.key,c.unit,sp.lo,sp.hi) then some c.key else none
   c.st.resClash.contains (owner,c.unit,sp.lo,sp.hi) = false
 
-private theorem resolutionOk {sp r} (ok : BodyLimits.resolution c sp = .ok r) :
+theorem resolutionOk {sp r} (ok : BodyLimits.resolution c sp = .ok r) :
     r = BodyLimits.resolved c sp ∧ Clear c sp := by
   simp only [BodyLimits.resolution,BodyLimits.stop,Bind.bind,Except.bind,pure,Except.pure] at ok
   unfold Clear
