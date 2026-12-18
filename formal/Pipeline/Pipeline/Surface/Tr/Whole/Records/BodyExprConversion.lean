@@ -4465,10 +4465,81 @@ theorem callPending {args src t}
     cases kind <;> try exact (depends rfl).elim
     case path => exact ⟨_,rfl⟩
 
+/-- Outside the two spellings of inferred Some, removing an option
+hint only changes dispatch when the chosen constructor returns that
+option. Other hits and misses resume at the identical checker state. -/
+theorem optionCallRun {p : _root_.Surface.Path} {sp args elem}
+    (run : (Check.callExprAt (d+1) (.mk (.path p) sp) args (some (.option elem)) s).run b =
+      .ok (v,z))
+    (other : v.ty ≠ .option elem)
+    (ordinary : (Check.pathText p == "Some" || Check.pathText p == "Option::Some") = false) :
+    (Check.callExprAt (d+1) (.mk (.path p) sp) args none s).run b = .ok (v,z) := by
+  rw [Check.callExprAt.eq_def] at run ⊢
+  dsimp only [_root_.Surface.Expr.k] at run ⊢
+  simp only [ordinary,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run ⊢
+  refine replayBind run ?_
+  intro unit u rest
+  refine replayBind rest ?_
+  intro scalar m main
+  split at main
+  · rename_i yes
+    rw [ite_eq_left yes]
+    exact main
+  rename_i no
+  rw [ite_eq_right no]
+  split at main <;> try exact main
+  refine replayBind main ?_
+  intro key a hit
+  refine replayBind hit ?_
+  intro st c body
+  split at body
+  · rename_i absent
+    rw [ite_eq_left absent]
+    obtain ⟨res,next,pick,tail⟩ := BodyHistory.bindRun body
+    have diff : ∀ i, res ≠ some (.option elem,i) := by
+      rintro i rfl
+      dsimp only at tail
+      obtain ⟨_,_,_,rows⟩ := BodyHistory.bindRun tail
+      obtain ⟨_,_,_,note⟩ := BodyHistory.bindRun rows
+      obtain ⟨_,_,_,ret⟩ := BodyHistory.bindRun note
+      cases ret
+      exact other rfl
+    rw [StateT.run_bind,optionLookup pick diff,BodyHistory.okBind]
+    exact tail
+  · rename_i found
+    rw [ite_eq_right found]
+    exact body
+
+theorem callShadow {args t}
+    (run : (Check.exprBodyAt (d+1) (.mk (.call x args) s) (some t)).run b = .ok (v,z))
+    (need : Check.needsCoerce v.ty t = true)
+    (depends : (Check.exprBodyAt (d+1) (.mk (.call x args) s) (some t)).run b ≠
+      (Check.exprBodyAt (d+1) (.mk (.call x args) s) none).run b) :
+    (∃ elem, t = .option elem) ∧
+      ∃ p, x.k = .path p ∧ Check.pathText p ∈ ["Some","Option::Some"] := by
+  obtain ⟨⟨elem,rfl⟩,p,path⟩ := callPending need depends
+  refine ⟨⟨elem,rfl⟩,p,path,?_⟩
+  obtain ⟨kind,sp⟩ := x
+  cases path
+  have other : v.ty ≠ .option elem := by
+    intro eq
+    rw [eq,Check.needsCoerce.eq_def,beq_self_eq_true] at need
+    contradiction
+  rw [Check.exprBodyAt.eq_def] at run
+  rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def] at depends
+  dsimp only [_root_.Surface.Expr.k] at run
+  cases d with
+  | zero => rw [Check.callExprAt] at run; contradiction
+  | succ d =>
+    cases test : (Check.pathText p == "Some" || Check.pathText p == "Option::Some") with
+    | true => simpa using test
+    | false => exact (depends (run.trans (optionCallRun run other test).symm)).elim
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling (t : Check.Ty) : _root_.Surface.ExprKind → Prop
-  | .call callee _ => (∃ elem, t = .option elem) ∧ ∃ p, callee.k = .path p
+  | .call callee _ => (∃ elem, t = .option elem) ∧
+      ∃ p, callee.k = .path p ∧ Check.pathText p ∈ ["Some","Option::Some"]
   | .if_ .. => True
   | _ => False
 
@@ -4496,7 +4567,7 @@ theorem pendingSibling {left q j k}
         | exact False.elim (contextual (.inr True.intro))
         | exact False.elim (other True.intro)
         | exact False.elim (notPath _ _ rfl)
-        | exact callPending need depends
+        | exact callShadow body need depends
         | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
       case struct => exact structExit body depends
       case binary => exact binaryExit body ok depends
