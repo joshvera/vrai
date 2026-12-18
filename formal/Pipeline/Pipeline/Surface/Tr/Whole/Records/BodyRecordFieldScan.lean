@@ -292,6 +292,25 @@ theorem projectionBase {v : V}
   obtain ⟨σ,layout⟩ := BodyExpr.siteLayout (scannedValueSite same ((job _ _ _).mpr scan)) read
   exact ⟨σ,run,read,scan,layout⟩
 
+/-- The operand of a converted component may itself have a
+destination. Preserve the marker and its actual smaller scan. -/
+theorem Visit.markedComponent {j pos dst}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
+      v.ty = .tuple cs → cs[j]? = some raw.ty →
+      ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.component e j pos) s) =
+      .ok ⟨τ,a⟩ := by
+  obtain ⟨v,cs,k,run,ty,item,read,cost,test⟩ := here.componentBranch selected scan
+  simp [BodyLimits.Failure.charge,hit] at cost
+  subst n
+  obtain ⟨σ,base⟩ := projectionBase run read test
+  exact here.projectComponent (.inr rfl) (read.trans (congrArg some ty)) item
+    (ty ▸ base.layout) (child base ty item)
+
 /-- A converted stored field only needs the expected-layout
 translation of the smaller receiver under this exact marker. -/
 theorem Visit.markedField {dst}

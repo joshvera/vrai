@@ -362,6 +362,34 @@ theorem Visit.componentBranch {j pos}
     obtain ⟨k,cost,test⟩ := componentBudget scan regular
     exact ⟨v,cs,k,run,ty,item,read,cost,test⟩
 
+/-- Both branches project the same checked tuple index. The
+recursive branch skips the conversion at the marked address. -/
+theorem Visit.projectComponent {j pos cs σ k} {mark : Option (Nat × Nat × Nat)}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (base : c.tyAtRec c.unit e.sp = some (.tuple cs)) (item : cs[j]? = some raw.ty)
+    (layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ)
+    (child : ∃ term, trAt (k+1) Φ Γ {c with met := mark} σ e = .ok term) :
+    ∃ a, tr (k+2) Φ Γ {c with met := mark} (.mk (.component e j pos) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
+  rw [here.finalState,here.rawLayout] at field
+  cases field
+  obtain ⟨term,ok⟩ := child
+  rcases skip with plain | rfl
+  · exact BodyExpr.componentValue (cx := {c with met := mark}) plain base mapped slot ok
+  let cx := {c with met := some (c.unit,s.lo,s.hi)}
+  change cx.tyAtRec cx.unit e.sp = some (.tuple cs) at base
+  change cs.mapM cx.lay = .ok ts at mapped
+  change trAt (k+1) Φ Γ cx _ e = .ok term at ok
+  have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+  obtain ⟨a,proj⟩ := BodyExpr.fieldAt slot term
+  refine ⟨a,?_⟩
+  change tr (k+2) Φ Γ cx _ = _
+  rw [tr.eq_def]
+  simp only [marked,Bool.false_eq_true,↓reduceIte,Cx.checkTy,base,Bind.bind,
+    Except.bind,Pure.pure,Except.pure,mapped,ok,proj]
+  split <;> rfl
+
 /-- Projection pays once for the value and once for trAt. A recorded
 tuple base cannot take the immediate bit-vector shortcut. -/
 theorem scannedComponent {j : Nat} {pos : Span}
@@ -386,11 +414,8 @@ theorem scannedComponent {j : Nat} {pos : Span}
   obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
   have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
     rw [here.finalState,← ty]; exact sub.layout
-  obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
-  rw [here.finalState,here.rawLayout] at field
-  cases field
-  obtain ⟨_,term⟩ := (child (by omega) eq sub test).2
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-    (BodyExpr.componentValue plain base mapped slot term)
+    (here.projectComponent (mark := c.met) (.inl plain) base item layout
+      (child (by omega) eq sub test).2)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

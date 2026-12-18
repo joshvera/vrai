@@ -2121,6 +2121,21 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   simp [BodyLimits.Failure.charge,hit] at cost
   exact ⟨cs,k,read.trans (congrArg some ty),item,by omega,test⟩
 
+-- A tuple operand can carry its own conversion. The outer proof
+-- only needs its translation under the actual component marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.component e j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (child : ∀ {v σ cs}, ProjectionBase c d b e v mid (depth-1) (n-2) σ →
+      v.ty = .tuple cs → cs[j]? = some raw.ty →
+      ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component e j pos) s) τ :=
+  here.converted roots trivial frames hit (here.markedComponent roots scan hit child)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3960,6 +3975,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ProjectionBase.selfValue, ``Visit.convertedSelfField,
     ``Visit.localBase, ``Visit.directBase,
     ``Visit.componentBranch,
+    ``Visit.projectComponent, ``Visit.markedComponent,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

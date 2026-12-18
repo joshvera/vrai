@@ -2704,6 +2704,14 @@ actual checker visit. The scan accounts for the destination charge
 before the projection and its expected-layout child. The control
 checks the second component with a recorded destination.
 
+## Checkpoint 247
+
+The marked component shares its index and layout proof with the
+plain branch. `Visit.markedComponent` requires only the smaller
+operand translation at the marker. The operand can have its own
+destination. The control reconstructs the full converted result
+at the original fuel.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
