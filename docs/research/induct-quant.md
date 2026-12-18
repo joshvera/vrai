@@ -1,5 +1,22 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 54, operand and endpoint recordings
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+now derives `ProbeOrder.writes` from the protected membership check.
+The intrinsic probe slot survives the optional integer expectation,
+including the path that skips it. Context-driven checks keep the
+actual state after `needsContext`. In the domain-first order the
+probe runs after the domain, while occurrence separation still
+uses source order.
+
+For ranges, `RangeVisit.endpoints` preserves descendants of both
+endpoints. The [range guard](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers both writes and rules out the fixed-width shortcut without
+assuming either recording. The audits cover 326 local results and
+four integration results. `ProbeChildren` still requests the writes
+until the parent induction supplies them.
+
 ## Checkpoint 53, membership in predicates and guards
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

@@ -1,4 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries
+import Pipeline.Surface.Tr.Whole.Records.BodyOperandSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 
 /-! F0019, #440. Membership has three checking orders. A literal set
@@ -218,6 +219,99 @@ theorem ProbeOrder.rightRecord (order : ProbeOrder d before l r after x m t star
     · exact ((BodyHistory.Pass.Safe.expectedV _ _ _).run (b := true) meet).record.trans first
   | infer _ test left _ => exact exprRecord left (contextRecord test record)
   | known _ test _ _ _ => exact contextRecord test record
+
+section Recording
+open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
+open BodyLayout (InsideValue)
+open BodyLayout.Operand (Pair Proper)
+local notation "walk" => BodyLimits.Occurrence.visit
+
+/-- The source walk is left-to-right. The checker can instead check
+the domain first, or adjust the probe after its intrinsic write. -/
+private theorem ProbeOrder.leftInside
+    (order : ProbeOrder d before l r after x m t start expected y u) :
+    InsideValue before after (.mk (.binary .in_ l r) sp) l m ∧
+      Proper (.mk (.binary .in_ l r) sp) l := by
+  have pair : Pair l r (.mk (.binary .in_ l r) sp) := .binary
+  have cost : ∀ n, Cost l.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+    fun n => Cost.seq (costRoot n l) growsVisit
+  obtain ⟨whole,proper⟩ := pair.enclose (x := l) cost
+  refine ⟨⟨whole,?_⟩,proper⟩
+  intro mode n k h active room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    rw [pair.walks] at room
+    obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (costRoot n l) growsVisit
+    have good : ∀ {q : Focus}, q.key.span = l.sp → Good q r :=
+      fun eq => child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit
+    cases order with
+    | literal _ left width right =>
+      obtain ⟨held,snap⟩ := (InsideValue.intrinsic left).protect h active focus
+      refine ⟨((Slots.step d).exprAt _ _ (good rfl) ?_ right).1,snap⟩
+      rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+      · exact held
+      · exact (Slots.Safe.expectedInt _ _ held meet).1
+    | infer _ test left right =>
+      have pre := (Slots.Safe.needsContext _ h test).1
+      obtain ⟨held,snap⟩ := (InsideValue.here left).protect pre (contextRecord test active) focus
+      exact ⟨((Slots.step d).exprAt _ _ (good rfl) held right).1,snap⟩
+    | known _ test right _ left =>
+      have pre := (Slots.Safe.needsContext _ h test).1
+      have input := ((Slots.step d).exprAt _ _ (good rfl) pre right).1
+      exact (InsideValue.here left).protect input (exprRecord right (contextRecord test active)) focus
+
+/-- Retain an arbitrary descendant of the domain. This includes an
+element visited before the set loop to establish the element type. -/
+private theorem ProbeOrder.rightInside {e : SExpr} {post : St}
+    (order : ProbeOrder d before l r after x m t start expected y u)
+    (site : InsideValue start u r e post) :
+    InsideValue before after (.mk (.binary .in_ l r) sp) e post ∧
+      Proper (.mk (.binary .in_ l r) sp) e := by
+  have pair : Pair l r (.mk (.binary .in_ l r) sp) := .binary
+  have cost : ∀ n, Cost e.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+    fun n => Cost.seq growsVisit (site.cost n)
+  obtain ⟨whole,proper⟩ := pair.enclose (x := e) cost
+  refine ⟨⟨whole,?_⟩,proper⟩
+  intro mode n k h active room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    rw [pair.walks] at room
+    obtain ⟨away,focus⟩ := (room.split growsAdd (cost n)).2.split growsVisit (site.cost n)
+    have good : ∀ {q : Focus}, q.key.span = e.sp → Good q l :=
+      fun eq => child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit
+    have flag := order.rightRecord active
+    cases order with
+    | literal _ left width _ =>
+      have pre := ((Slots.step d).exprInnerAt _ _ (good rfl) h left).1
+      apply site.protect _ flag focus
+      rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+      · exact pre
+      · exact (Slots.Safe.expectedInt _ _ pre meet).1
+    | infer _ test left _ =>
+      have pre := (Slots.Safe.needsContext _ h test).1
+      exact site.protect ((Slots.step d).exprAt _ _ (good rfl) pre left).1 flag focus
+    | known _ test _ _ left =>
+      have pre := (Slots.Safe.needsContext _ h test).1
+      obtain ⟨held,snap⟩ := site.protect pre flag focus
+      exact ⟨((Slots.step d).exprAt _ _ (good rfl) held left).1,snap⟩
+
+/-- Recover both operands at their own post-states from one protected
+membership check. The domain supplies its nested writes as well. -/
+theorem ProbeOrder.writes {v : V} {z : St}
+    (order : ProbeOrder d before l r after x m t start expected y u)
+    (visit : BodyExpr.Trace (d+2) before (.mk (.binary .in_ l r) sp) want raw after v z)
+    (keep : WritesInside cx before z (.mk (.binary .in_ l r) sp)) :
+    BodyStmt.TypeWrite.Survives cx m l.sp ∧ WritesInside cx start u r := by
+  obtain ⟨_,_,_,run⟩ := visit.continuation
+  obtain ⟨lhs,proper⟩ := order.leftInside (sp := sp)
+  refine ⟨keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body lhs proper),?_⟩
+  intro e post child
+  obtain ⟨rhs,proper⟩ := order.rightInside (sp := sp) child
+  exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body rhs proper)
+
+end Recording
 
 /-- With a known set the right operand is read before the probe. In
 the two remaining orders it is checked under the element expectation. -/
@@ -517,6 +611,45 @@ theorem rangeVisit (run : ProbeRun d before l (.mk (.range lo hi inc) pos) after
       rw [shape] at element
       cases element
       exact ⟨⟨i,depth,v,mid,right,shape,x,u,y,z,lower,upper,a,left⟩⟩
+
+/-- A checked range always runs first, before the integer probe. -/
+theorem RangeVisit.writes {v : V} {z : St}
+    (range : RangeVisit d before after l lo hi inc pos)
+    (visit : BodyExpr.Trace (d+2) before
+      (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp) want raw after v z)
+    (keep : WritesInside cx before z (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)) :
+    BodyStmt.TypeWrite.Survives cx after l.sp ∧
+      WritesInside cx before range.mid (.mk (.range lo hi inc) pos) := by
+  have order : ProbeOrder d before l (.mk (.range lo hi inc) pos) after
+      range.probe after .int before none range.domain range.mid :=
+    .known (by intro h; contradiction) rfl range.right range.element range.left
+  exact order.writes visit keep
+
+/-- The range's own check and the following probe preserve both
+endpoint slots, including any writes beneath the endpoints. -/
+theorem RangeVisit.endpoints
+    (range : RangeVisit d before after l lo hi inc pos)
+    (keep : WritesInside cx before range.mid (.mk (.range lo hi inc) pos)) :
+    WritesInside cx before range.u lo ∧ WritesInside cx range.u range.z hi := by
+  have pair : BodyLayout.Operand.Pair lo hi (.mk (.range lo hi inc) pos) := .range
+  obtain ⟨i,_,_,depth,trace⟩ := BodyExpr.traceExpr range.right
+  have eq : i = range.i+1 := by have := range.depth; omega
+  subst i
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  obtain ⟨_,x,a,y,first,last⟩ := BodyExpr.intervalRun trace.body
+  rw [range.lower] at first
+  cases first
+  rw [range.upper] at last
+  cases last
+  have int : ∀ s, BodyHistory.Index.Good (BodyHistory.Index.extent s) (some Check.Ty.int) :=
+    fun _ => BodyHistory.Index.Good.some (BodyHistory.Index.Nominal.scalar (by trivial))
+  constructor
+  · intro e post site
+    obtain ⟨child,proper⟩ := pair.left site (BodyLayout.Operand.interval range.upper (int _))
+    exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ trace.body child proper)
+  · intro e post site
+    obtain ⟨child,proper⟩ := pair.right (BodyLayout.Operand.interval range.lower (int _)) site
+    exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ trace.body child proper)
 
 /-- The final read of the left slot can differ from the intrinsic type
 after coercion. Its layout still agrees with the integer expectation. -/

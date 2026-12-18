@@ -557,6 +557,29 @@ theorem guardProbeWrite {st b a mid z : Check.St} {rs : BodyLimits.RequestRoots 
   exact membershipInsideAtVisit here (by unfold PendingWrite; omega)
     (BodyLayout.Operand.wrap ⟨_,.inl run⟩ here.body site proper)
 
+/-- In a statement range check, the committed endpoint writes and
+the ordinary integer branch follow without a recording premise. -/
+theorem rangeGuardRecordings {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {sp pos : Span} {l lo hi : SExpr} {inc : Bool} {raw v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) sp)
+      (some .bool) raw mid v z n Φ Γ c .bool)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1) :
+    ∃ range : RangeVisit d b mid l lo hi inc pos,
+      BodyStmt.TypeWrite.Survives c range.u lo.sp ∧
+      BodyStmt.TypeWrite.Survives c range.z hi.sp ∧
+      (bvAt c l.sp <|> bvAt c pos) = none := by
+  have body := here.body
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  obtain ⟨range⟩ := rangeVisit (probeRun body).2
+  obtain ⟨lhs,rhs⟩ := range.writes here.toTrace
+    (membershipInsideAtVisit here (by unfold PendingWrite; omega))
+  obtain ⟨lower,upper⟩ := range.endpoints rhs
+  exact ⟨range,lower (.here range.lower),upper (.here range.upper),
+    range.noBits here.recording (rhs (.here range.right)) lhs⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1988,6 +2011,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``ProbeOrder.writes, ``RangeVisit.writes, ``RangeVisit.endpoints, ``rangeGuardRecordings,
     ``membershipInsideAtVisit, ``guardProbeWrite,
     ``intrinsicProbeTables, ``ProbeOrder.tables, ``membershipTables, ``suffixProbeFallback,
     ``LiteralTree.tables, ``LiteralTree.wantAtRec,
