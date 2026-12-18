@@ -1081,6 +1081,21 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     p.defined.resAt.get? (home v.job,sp.lo,sp.hi) = none :=
   (directExit p roots mem hit cost keep).protectedSite
 
+-- Even the successful scanner lookup cannot recover an action
+-- from either table after both slots have been protected.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {q : BodyHistory.Block} {sp : Span} {i r} {c : Cx}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (pos : At w i q) (state : c.st = st) (key : c.key = q.key)
+    (empty : State (ordinaryName c.unit sp) p.lowered)
+    (keep : ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
+      State (specializedName q c.unit sp) q.start → State (specializedName q c.unit sp) z)
+    (read : BodyLimits.resolution c sp = .ok r) : r = none := by
+  simp only [BodyLimits.resolution,BodyLimits.resolved,lookupAbsent p roots pos state key empty keep,
+    BodyLimits.stop,Bind.bind,Except.bind,pure,Except.pure] at read
+  split at read <;> split at read <;> cases read <;> rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2844,6 +2859,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``otherBody, ``resolutionOther,
     ``directInitial,
     ``directExit,
+    ``afterModel, ``lookupAbsent,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

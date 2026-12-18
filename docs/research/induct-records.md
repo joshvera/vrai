@@ -2207,6 +2207,14 @@ discharges all the other direct visits and the first queue drain.
 The control reads the slot at model entry without a separate premise
 for any other body, including specializations of the selected source.
 
+## Checkpoint 167
+
+The late drain and effect installation preserve an empty ordinary
+slot at model exit. `lookupAbsent` joins that result with the recorded
+block's specialized absence at the actual key. The control shows that
+a successful scanner resolution must then return none. Preservation
+across model lowering itself remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -513,4 +513,26 @@ theorem directExit (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     exact keep
   exact others j (List.mem_append_right _ right) h
 
+/-- An ordinary slot protected at model exit remains absent through
+the late drain and the final installation of effects. -/
+theorem afterModel (p : Phases w) (empty : State (ordinaryName u sp) p.lowered) :
+    st.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have last := (resolutionDrain p.second
+    (fun j m => w.completed j (by rw [p.visits]; exact List.mem_append_right _ m)) empty).1
+  have same := congrArg St.resAt w.output
+  change st.resAt = w.final.resAt at same
+  rw [same,p.finished]
+  exact last.protectedSite
+
+/-- Both branches of the translator lookup are absent. This uses
+the actual instance key even when the selected visit was direct. -/
+theorem lookupAbsent {i} {c : Cx} (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (pos : At w i q) (state : c.st = st) (key : c.key = q.key)
+    (empty : State (ordinaryName c.unit sp) p.lowered)
+    (keep : ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
+      State (specializedName q c.unit sp) q.start → State (specializedName q c.unit sp) z) :
+    c.resAtRec c.unit sp = none := by
+  rw [Cx.resAtRec,state,key,specializedAbsent selected pos keep]
+  exact afterModel p empty
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
