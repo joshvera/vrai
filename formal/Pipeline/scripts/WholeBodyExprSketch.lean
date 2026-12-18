@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -244,8 +245,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | match_ x arms =>
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
-    apply descend.matchBranches plain reached.toFrame reached.path rawLayout
-    sorry -- [patternFacts] ICR#4 reads, alternative exports and named or positional payload writes
+    intro _ _ _ _ _ _ fuel child schedule origin recorded layout translated
+    by_cases nested : depth+3+3 < checkDepth
+    · refine descend.matchBranches plain reached.toFrame reached.path rawLayout ?_
+        fuel child schedule origin recorded layout translated
+      sorry -- [patternFacts] nested matches need checker indices and sufficient resolver depth
+    exact reached.entryBranches descend plain nested fuel child schedule origin recorded layout translated
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,

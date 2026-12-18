@@ -537,6 +537,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``actionIndices, ``Boundary.indices, ``VisitPath.unitBound,
     ``matchIndices, ``inferredIndex, ``Prefix.indices,
     ``RowAt.indices,
+    ``statementRoom, ``VisitPath.entryRoom, ``BodyUse.checkedBranches,
+    ``BodyUse.entryBranches,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

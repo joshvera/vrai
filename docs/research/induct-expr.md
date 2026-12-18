@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 239
+# F0019 expression induction, #440 checkpoint 240
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,22 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 240, match plans at statement depth
+
+`BodyUse.checkedBranches` obtains the final tables, registry and
+constructor names from the committed visit. Its child proof receives
+the selected checker row in both dispatches. Local absence is passed
+as a preservation implication so a caller can use the forward frame
+without assuming reverse visibility at an arbitrary nested scope.
+
+`BodyUse.entryBranches` supplies both the indices and the extra
+resolver depth for matches at statement boundaries. The induction
+sketch uses it there. The remaining `patternFacts` case is nested.
+`VisitPath.arm` accepts a scanned child without relating its fuel
+to its parent's budget. The nested proof needs the actual queue or
+flat selection budget before it can use the same resolver bound.
+There are 15 open obligations.
 
 ### Checkpoint 239, checker indices through match prefixes
 
