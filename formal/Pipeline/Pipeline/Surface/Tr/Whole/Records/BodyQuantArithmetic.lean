@@ -118,7 +118,7 @@ theorem EndpointWrite.literalArithmetic
   exact literalArithmeticValue state kind plain left right scan
 
 open _root_.Surface.Check (St V)
-open BodyExpr (CheckedPair PairPosition scalar)
+open BodyExpr (CheckedPair PairPosition scalar ArithSpine)
 variable {i j : Nat} {b z : St} {w : Option Check.Ty} {v : V}
 
 /-- Keep the post-state of this occurrence. Only a non-plain
@@ -187,6 +187,31 @@ private theorem pairTerms
     exact combine left right (left.ordinary lhs (operandRecord rhs on) lt)
       (right.ordinary rhs on rt)
 
+/-- Both checker branches return the integer scalar. Retain the
+body trace for the accumulator and the actual depth in either case. -/
+private theorem checkedArithmetic {σ : Ty} (kind : BodyExpr.Arithmetic op)
+    (check : (Check.exprAt j (.mk (.binary op x y) sp) (some .int)).run b = .ok (v,z))
+    (layout : Front.lay c.st Front.layDepth v.ty = some σ) :
+    σ = .int ∧
+    ((BodyExpr.sameLeft op x ≠ true ∧ ∃ h, j = h+6 ∧ CheckedPair h b x y .int) ∨
+     (BodyExpr.sameLeft op x = true ∧ ∃ h raw m, j = h+4 ∧
+       BodyExpr.Trace (h+2) b (.mk (.binary op x y) sp) (some .int) raw m v z ∧
+       ArithSpine op h .int (h+4) b (.mk (.binary op x y) sp) raw m)) := by
+  obtain ⟨k,raw,m,depth,trace⟩ := BodyExpr.traceExpr check
+  refine ⟨Option.some.inj (layout.symm.trans trace.intLayout),?_⟩
+  cases k with
+  | zero =>
+    have impossible := trace.body
+    rw [Check.exprBodyAt.eq_1] at impossible
+    contradiction
+  | succ k =>
+    obtain ⟨t,ty,checked⟩ := BodyExpr.arithmeticRun kind trace.body
+    have int : scalar raw.ty = some .int := trace.scalarEq.symm.trans trace.scalarExpected
+    cases Option.some.inj (ty.symm.trans int)
+    rcases checked with ⟨single,i,rfl,pair⟩ | ⟨chain,i,rfl,tree⟩
+    · exact .inl ⟨single,i,depth,pair⟩
+    · exact .inr ⟨chain,i,raw,m,depth,trace,tree⟩
+
 /-- A non-flattened arithmetic endpoint checks a pair six checker
 steps below exprAt. Each operand has spent four units on the domain
 and three on the arithmetic expression. -/
@@ -201,22 +226,101 @@ theorem EndpointWrite.arithmeticPair
     EndpointInput d n Φ Γ base c key := by
   apply visit.computed state (by intro i s h; cases h)
   intro check scan σ layout
-  obtain ⟨j,raw,m,depth,trace⟩ := BodyExpr.traceExpr check
-  cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
-  cases j with
-  | zero =>
-    have impossible := trace.body
-    rw [Check.exprBodyAt.eq_1] at impossible
-    contradiction
-  | succ j =>
-    obtain ⟨t,ty,checked⟩ := BodyExpr.arithmeticRun kind trace.body
-    have int : scalar raw.ty = some .int := trace.scalarEq.symm.trans trace.scalarExpected
-    cases Option.some.inj (ty.symm.trans int)
-    rcases checked with ⟨_,i,rfl,pair⟩ | ⟨chain,_⟩
-    · rw [depth] at children
-      refine pairTerms state kind plain ?_ pair scan ?_
-      · exact visit.record
-      · exact @children
-    · exact False.elim (single chain)
+  obtain ⟨rfl,checked⟩ := checkedArithmetic (c := c) kind check layout
+  rcases checked with ⟨_,i,depth,pair⟩ | ⟨chain,_⟩
+  · rw [depth] at children
+    refine pairTerms state kind plain ?_ pair scan ?_
+    · exact visit.record
+    · exact @children
+  · exact False.elim (single chain)
+
+/-- Only the first leaf and the right operands have expression
+checks. At a skipped prefix the translation still reads its width
+and coercion. Follow the actual accumulator into each right operand. -/
+def ChainInputs (op : BinaryOp) (i : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
+    (a : ScanCx) (c : Cx) (b : St) (j d n : Nat) (e : SExpr) (v : V) (z : St) : Prop :=
+  if j = i then OperandInput d n Φ Γ a c e z
+  else match e with
+    | .mk (.binary _ l r) s =>
+      c.wantAtRec c.unit s = none ∧
+      ∀ h p m q, ArithSpine op i .int h b l p m →
+        (Check.exprAt i r (some .int)).run m = .ok (q,z) → scalar q.ty = some .int →
+        (Check.binaryValuesAt i op p q s).run z = .ok (v,z) →
+        (h ≠ i → bvAt c l.sp = none) ∧
+        ChainInputs op i Φ Γ a c b h (d-1) (n-3) l p m ∧
+        OperandInput (d-1) (n-3) Φ Γ a c r z
+    | _ => False
+termination_by structural e
+
+private theorem chainTerms
+    (state : c.st = base.st) (kind : BodyExpr.Arithmetic op)
+    (on : b.record = true) (tree : ArithSpine op i .int j b x v z)
+    (children : ChainInputs op i Φ Γ (boundScope base key u) (endpointCx c key u)
+      b j d n x v z) :
+    z.record = true ∧ (j = i → bvAt (endpointCx c key u) x.sp = none) ∧
+    (domainWalk d (boundScope base key u) n x = .ok () →
+      if j = i then ∃ t, trAt (n+1) Φ Γ (endpointCx c key u) .int x = .ok t
+      else ∃ t, tr n Φ Γ (endpointCx c key u) x = .ok ⟨.int,t⟩) := by
+  induction tree generalizing d n with
+  | leaf _ run ty =>
+    rw [ChainInputs.eq_def,ite_eq_left rfl] at children
+    refine ⟨operandRecord run on,fun _ => children.ordinary run on ty,?_⟩
+    intro scan
+    rw [ite_eq_left rfl]
+    apply children.term _ scan
+    cases d with
+    | zero => contradiction
+    | succ _ =>
+      have room := (Failure.valueSite scan).2
+      omega
+  | @branch j b m z l r p q v s left right ty combine ih =>
+    have ne : i+4 ≠ i := by omega
+    rw [ChainInputs.eq_def,ite_eq_right ne] at children
+    obtain ⟨plain,more⟩ := children
+    obtain ⟨skip,lp,rp⟩ := more j p m q left right ty combine
+    obtain ⟨mid,read,term⟩ := ih on lp
+    have lx : bvAt (endpointCx c key u) l.sp = none := by
+      by_cases eq : j = i
+      · exact read eq
+      · exact skip eq
+    have ry := rp.ordinary right mid ty
+    refine ⟨operandRecord right mid,fun h => False.elim (ne h),?_⟩
+    intro scan
+    rw [ite_eq_right ne]
+    obtain ⟨room,lhs,rhs⟩ := endpointOperands state kind plain lx ry scan
+    have first := term lhs
+    have asInt : ∃ t, trAt (n-3+1) Φ Γ (endpointCx c key u) .int l = .ok t := by
+      split at first
+      · exact first
+      · obtain ⟨t,run⟩ := first
+        exact ⟨t,BodyExpr.intAt run⟩
+    have translated := integerArithmetic kind plain lx ry asInt (rp.term (by omega) rhs)
+    rwa [show n-3+3 = n by omega] at translated
+
+/-- The checker flattens a repeated operator on the left. Its
+accumulator leaves all run at one checker depth, while the scanner
+and translator descend through the original binary syntax. -/
+theorem EndpointWrite.arithmeticChain
+    (visit : EndpointWrite c key (.mk (.binary op x y) sp) u adjust)
+    (state : c.st = base.st) (kind : BodyExpr.Arithmetic op)
+    (chain : BodyExpr.sameLeft op x = true)
+    (children : ∀ h raw m, visit.depth = h+4 →
+      BodyExpr.Trace (h+2) { visit.before with body := Check.freshBody (.const false) }
+        (.mk (.binary op x y) sp) (some .int) raw m visit.value visit.after →
+      ArithSpine op h .int (h+4) { visit.before with body := Check.freshBody (.const false) }
+        (.mk (.binary op x y) sp) raw m →
+      ChainInputs op h Φ Γ (boundScope base key u) (endpointCx c key u)
+        { visit.before with body := Check.freshBody (.const false) }
+        (h+4) d (n-4) (.mk (.binary op x y) sp) raw m) :
+    EndpointInput d n Φ Γ base c key := by
+  apply visit.computed state (by intro i s h; cases h)
+  intro check scan σ layout
+  obtain ⟨rfl,checked⟩ := checkedArithmetic (c := c) kind check layout
+  rcases checked with ⟨other,_⟩ | ⟨_,h,raw,m,depth,trace,tree⟩
+  · exact False.elim (other chain)
+  have inputs := children h raw m depth trace tree
+  have term := (chainTerms state kind (b := { visit.before with
+    body := Check.freshBody (.const false) }) visit.record tree inputs).2.2 scan
+  rwa [ite_eq_right (show h+4 ≠ h by omega)] at term
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -184,6 +184,54 @@ theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
   | inferred order prior =>
     exact ⟨(survival _ _ prior).2 _ _ _ order run,fun _ other => False.elim (other lit)⟩
 
+/-- The checker visits three leaves in order and skips the prefix sum.
+The width and coercion of that prefix are reads, never invented writes. -/
+theorem threeTermEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {key : String} {i : Int} {y z : SExpr} {u d n : Nat} {arg part root : Span} {adj : Bool}
+    (w : EndpointWrite c key (.mk (.binary .add
+      (.mk (.binary .add (.mk (.int i) arg) y) part) z) root) u adj)
+    (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u root = none)
+    (skip : (endpointCx c key u).wantAtRec u part = none ∧ bvAt (endpointCx c key u) part = none)
+    (one : PlainEndpoint (endpointCx c key u) (.mk (.int i) arg))
+    (two : PlainEndpoint (endpointCx c key u) y)
+    (three : PlainEndpoint (endpointCx c key u) z)
+    (writes : ∀ v a p b q t,
+      (Check.exprAt (w.depth-4) (.mk (.int i) arg) none).run
+        { w.before with body := Check.freshBody (.const false) } = .ok (v,a) →
+      (Check.exprAt (w.depth-4) y (some .int)).run a = .ok (p,b) →
+      (Check.exprAt (w.depth-4) z (some .int)).run b = .ok (q,t) →
+      BodyStmt.TypeWrite.Survives (endpointCx c key u) a arg ∧
+      BodyStmt.TypeWrite.Survives (endpointCx c key u) b y.sp ∧
+      BodyStmt.TypeWrite.Survives (endpointCx c key u) t z.sp) :
+    EndpointInput d n Φ Γ base c key := by
+  apply w.arithmeticChain state .add rfl
+  intro h raw last depth _ _
+  rw [depth] at writes
+  have ne : h+4 ≠ h := by omega
+  rw [ChainInputs.eq_def,ite_eq_right ne]
+  refine ⟨plain,?_⟩
+  intro j v b q prefixTree third _ _
+  cases prefixTree with
+  | leaf atomic => exact False.elim (atomic rfl)
+  | branch left second _ _ =>
+    cases left with
+    | leaf _ first _ =>
+      obtain ⟨keepX,keepY,keepZ⟩ := writes _ _ _ _ _ _ first second third
+      refine ⟨fun _ => skip.2,?_,keepZ,fun _ no => False.elim (no three)⟩
+      rw [ChainInputs.eq_def,ite_eq_right ne]
+      refine ⟨skip.1,?_⟩
+      intro j _ _ _ earlier run _ _
+      cases earlier with
+      | leaf _ check _ =>
+        rw [first] at check
+        cases check
+        rw [second] at run
+        cases run
+        rw [ChainInputs.eq_def,ite_eq_left rfl]
+        exact ⟨fun bad => False.elim (bad rfl),⟨keepX,fun _ no => False.elim (no one)⟩,
+          keepY,fun _ no => False.elim (no two)⟩
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -417,6 +465,38 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   let .ok (.int 26) := TypedTLA.evalM elabCfg .empty (fun _ => none) w.e
     | throw <| IO.userError "left-first sum changed its value"
   IO.println "Verified nested arithmetic endpoint visits"
+
+#eval show IO Unit from do
+  let input := { ctx.st with
+    units := #[default,default], record := true, cur := 1, inMono := true, within := some "Chain" }
+  let x : SExpr := .mk (.int 4) ⟨111,112⟩
+  let y : SExpr := .mk (.int 5) ⟨115,116⟩
+  let z : SExpr := .mk (.int 6) ⟨119,120⟩
+  let prefixSum : SExpr := .mk (.binary .add x y) ⟨111,116⟩
+  let sum : SExpr := .mk (.binary .add prefixSum z) ⟨111,120⟩
+  let .ok (j,st) := (Check.boundConstAt 32 sum false).run input
+    | throw <| IO.userError "flattened sum check failed"
+  let c := { ctx with st := st }
+  let owner := endpointCx c j 1
+  let none := owner.tyAtRec 1 prefixSum.sp
+    | throw <| IO.userError "flattened prefix was checked as a value"
+  for e in [x,y,z,sum] do
+    let some .int := owner.tyAtRec 1 e.sp | throw <| IO.userError "lost an actual integer write"
+  let scan := fun (s : Check.St) n => domainWalk 3 (boundScope { c with st := s } j 1) n sum
+  let .error ⟨.limit .bodyFuel,1,"Chain",⟨111,112⟩,_⟩ := scan st 6
+    | throw <| IO.userError "scan bypassed the flattened prefix"
+  let .ok () := scan st 7 | throw <| IO.userError "scan demanded a skipped type write"
+  let run := fun (s : Check.St) => trBound 9 .empty (fun _ => none) { c with st := s } j
+  let .ok (v,false) := run st | throw <| IO.userError "flattened sum exceeded its budget"
+  let .ok (.int 15) := TypedTLA.evalM elabCfg .empty (fun _ => none) v.e
+    | throw <| IO.userError "flattened sum changed its value"
+  let bits := { st with monoTy := st.monoTy.insert ("Chain",1,111,116) (.bv false 8) }
+  let .ok () := scan bits 7 | throw <| IO.userError "unexpected conflict at a skipped span"
+  let .error _ := run bits | throw <| IO.userError "ignored the width at the skipped prefix"
+  let nat := { st with monoWant := st.monoWant.insert ("Chain",1,111,116) .nat }
+  let .error ⟨.limit .bodyFuel,1,"Chain",⟨111,112⟩,_⟩ := scan nat 7
+    | throw <| IO.userError "skipped prefix did not pay its coercion"
+  IO.println "Verified flattened arithmetic endpoint visits"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -1177,6 +1257,7 @@ theorem tupleValueContexts :
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
+    ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
     ``arithmeticVisits, ``EndpointWrite.literalArithmetic,
     ``EndpointWrite.computed, ``sumEndpointInput,
     ``endpointWrite, ``EndpointWrite.plain, ``EndpointWrite.input, ``sharedEndpointRange,

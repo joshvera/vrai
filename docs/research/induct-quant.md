@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 29, flattened arithmetic bounds
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+follows `ArithSpine` by induction. The checker visits the first leaf
+and the successive right operands at one depth. The scanner
+visits the original syntax. Each branch consumes one scan level and
+three fuel units before its operands. The proof carries recording
+mode through each actual check and requires survival at those writes.
+At a skipped prefix it requires the absence of a width and a coercion.
+Translations of non-plain leaves remain explicit at their own visits.
+
+The [three-term proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs survival at the three leaves alone. For `4 + 5 + 6` the
+checker records the leaves and final result and skips `4 + 5`.
+A control inserts a width at the skipped span. The scan still
+succeeds, but translation fails. Inserting a coercion there instead
+makes the scan run out of fuel at the first leaf. The controls alter
+a recorded state solely to test the proof premises. The audits cover
+239 local results and four integration results.
+
 ## Checkpoint 28, the two operand orders
 
 [BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
