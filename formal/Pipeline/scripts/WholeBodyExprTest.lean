@@ -392,6 +392,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.Intrinsic.checked, ``Ordinary.Intrinsic.rules, ``Ordinary.fallbackWrites,
     ``Ordinary.intrinsicOfStep, ``Ordinary.Below.expression, ``Ordinary.Below.type,
     ``Ordinary.Below.genericAt, ``Ordinary.genericReference,
+    ``Ordinary.fieldReference, ``Ordinary.componentReference, ``Ordinary.indexReference,
+    ``Ordinary.unaryOperand, ``Ordinary.rangeOperands,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

@@ -135,4 +135,74 @@ theorem genericReference {p ts member pos w}
   dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
   recording_pattern
 
+/-- Derived fields record a resolved function name after the base
+expression. A stored field only reads the plain-field table. -/
+theorem fieldReference {base f pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.field base f) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.field base f) pos) w) := by
+  apply Walks.fromEmpty
+  intro start
+  have child : Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.exprAt n base none) :=
+    (ih.expression values k.mode n (Nat.le_refl _) base none src.ofExpr.takeExprKind_field.1).extend
+  have note : ∀ span res, Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.noteRes span res) :=
+    fun _ _ => (nameRecord ok _ _).extend
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  unfold Check.derivedField
+  recording_pattern
+
+theorem componentReference {base i isp pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.component base i isp) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.component base i isp) pos) w) := by
+  apply Walks.fromEmpty
+  intro start
+  have child : Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.exprAt n base none) :=
+    (ih.expression values k.mode n (Nat.le_refl _) base none src.ofExpr.takeExprKind_component).extend
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  recording_pattern
+
+/-- The type returned by the base determines the index expectation. -/
+theorem indexReference {base i pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.index base i) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.index base i) pos) w) := by
+  obtain ⟨receiver,index⟩ := src.ofExpr.takeExprKind_index
+  apply Walks.fromEmpty
+  intro start
+  have first : Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.exprAt n base none) :=
+    (ih.expression values k.mode n (Nat.le_refl _) base none receiver).extend
+  have next : ∀ t, Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.exprAt n i (some t)) :=
+    fun t => (ih.expression values k.mode n (Nat.le_refl _) i (some t) index).extend
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  recording_pattern
+
+/-- A negated fixed-width literal can return before the operand visit. -/
+theorem unaryOperand {op e pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.unary op e) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.unary op e) pos) w) := by
+  apply Walks.fromEmpty
+  intro start
+  have child : Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.exprAt n e none) :=
+    (ih.expression values k.mode n (Nat.le_refl _) e none src.ofExpr.takeExprKind_unary).extend
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  recording_pattern
+
+theorem rangeOperands {lo hi inc pos w}
+    (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.range lo hi inc) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.range lo hi inc) pos) w) := by
+  obtain ⟨low,high⟩ := src.ofExpr.takeExprKind_range
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  apply Walks.bind (ih.expression values k.mode n (Nat.le_refl _) lo (some .int) low)
+  intro _
+  apply Walks.bind (ih.expression values k.mode n (Nat.le_refl _) hi (some .int) high)
+  intro _; exact Walks.pure _
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary
