@@ -155,10 +155,8 @@ theorem Replayed.memberPath (twice : Replayed c (.mk (.binary .in_ l r) s))
     | entry row =>
       cases source with
       | literal hit =>
-        cases row with
-        | @item x _ _ _ mem =>
-          have site : x ∈ (_ : List Expr) := (List.mem_zipIdx mem).2.2.symm ▸ List.getElem_mem _
-          exact next (hit.child (CheckedPiece.setItem site)) rest
+        obtain ⟨_,_,item,tail⟩ := hit.item row rest gap
+        exact ⟨_,_,_,Nat.lt_succ_self _,item,tail⟩
 
 theorem Replayed.operator {op} (twice : Replayed c (.mk (.binary op l r) s))
     (path : ChildPath i (.job c n (.value (.mk (.binary op l r) s))) j leaf)

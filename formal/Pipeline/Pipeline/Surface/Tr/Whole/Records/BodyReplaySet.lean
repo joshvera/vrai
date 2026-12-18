@@ -1,9 +1,9 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyReplayChain
 import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
 
-/-! F0019, #440. A bitvector membership scan can jump straight into
-a set item. Locate it in each actual checker order, even if inference
-moved a later element ahead of it. -/
+/-! F0019, #440. Locate a collection item in each checker order,
+even when inference moved a later element ahead of it. Map keys and
+values occupy distinct positions in the same traversal. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
 open _root_.Surface
 open _root_.Surface.Check (St)
@@ -48,17 +48,45 @@ theorem Piece.same {d want result} (form : Elements kind xs)
 
 theorem CheckedPiece.setItem (hit : x ∈ xs) : CheckedPiece (.mk (.set xs) s) x := by
   intro d b v w z valid good body
-  rw [Check.exprBodyAt.eq_def] at body
-  simp only [_root_.Surface.Expr.k,List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem hit),
-    Bool.false_eq_true,↓reduceIte] at body
-  obtain ⟨⟨_,_⟩,_,run,done⟩ := bindRun body
-  cases done
-  refine Piece.same .set valid ?_ run hit
-  cases w with
-  | none => exact Index.Good.none
-  | some t =>
-    cases t <;> first
-      | exact Index.Good.none
-      | exact Index.Good.some (Index.Good.setTy (Index.Good.unsome good))
+  obtain ⟨_,_,dest,run⟩ := Same.setRun hit good body
+  exact Piece.same .set valid dest run hit
+
+theorem CheckedPiece.item (form : Elements kind xs) (hit : x ∈ xs) :
+    CheckedPiece (.mk kind s) x := by
+  cases form with
+  | set => exact CheckedPiece.setItem hit
+  | seq =>
+    intro d b v w z valid good body
+    obtain ⟨_,_,dest,run⟩ := Same.seqRun hit good body
+    exact Piece.same .seq valid dest run hit
+  | tuple =>
+    intro d b v w z valid good body
+    exact Piece.item .tuple valid (.refl _) (Tuple.order valid good body) hit
+  | map =>
+    intro d b v w z valid good body
+    exact Piece.item .map valid (.refl _) (Map.order valid good body) hit
+
+variable {c : BodyLimits.ScanCx} {lit : CollectionLiteral} {i n k j : Nat}
+  {child leaf : Child} {err : BodyLimits.Problem}
+
+/-- Ordinary collection scans and the bitvector membership shortcut
+both lead to an actual visit of the same source item on each pass. -/
+theorem Replayed.item (twice : Replayed c (.mk lit.kind s))
+    (entry : lit.Entry c n child) (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
+    ∃ e f, Replayed c e ∧ ChildPath k (.job c f (.value e)) j leaf := by
+  obtain ⟨_,_,_,form,hit,rest⟩ := entry.position path gap
+  exact ⟨_,_,twice.child (CheckedPiece.item form hit),rest⟩
+
+theorem Replayed.collectionPath {g m} (twice : Replayed c (.mk lit.kind s))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (path : ChildPath i (.job c n (.value (.mk lit.kind s))) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ∃ k f y, k < i ∧ Replayed c y ∧ ChildPath k (.job c f (.value y)) j leaf := by
+  cases path with
+  | here => exact False.elim ((twice.atFrontier hc gap bad).noLiteral gap)
+  | down edge rest =>
+    obtain ⟨rfl,entry⟩ := CollectionLiteral.next edge
+    obtain ⟨_,_,child,tail⟩ := twice.item entry rest gap
+    exact ⟨_,_,_,Nat.lt_succ_self _,child,tail⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
