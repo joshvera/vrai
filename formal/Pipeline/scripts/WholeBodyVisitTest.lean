@@ -714,8 +714,25 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       done.tyAt.get? (1,41,44) == some .nat &&
       [0,2].all (fun u => (done.resAt.get? (u,42,43)).isNone && (done.tyAt.get? (u,41,44)).isNone) do
     throw <| IO.userError "imported constant recorded outside its assignment unit"
+  -- Read middle::leaf::K from unit 0. Its value is P in unit 1,
+  -- even though the declaration of K belongs to unit 2.
+  let path : _root_.Surface.Path :=
+    ⟨[⟨"middle",60,66⟩,⟨"leaf",68,72⟩,⟨"K",74,75⟩],⟨60,75⟩⟩
+  let read := Expr.mk (.path path) ⟨59,76⟩
+  let .ok (_,checked) := (Check.exprAt checkDepth read none).run done
+    | throw <| IO.userError "qualified constant read did not check"
+  let follow := fun st n =>
+    let caller := {emptyContext with st, key := "State::test", source := Thunk.mk fun _ => some st}
+    visit 10 caller n (.value read)
+  let .ok () := follow checked 9
+    | throw <| IO.userError "two constant reads should reach P's literal at nine fuel"
+  let .error ⟨.limit .bodyFuel,1,"State::test",⟨14,15⟩,_⟩ := follow checked 8
+    | throw <| IO.userError "constant descent lost P's assignment site or the original caller"
+  let .error ⟨.missingRecord,1,"State::test",⟨41,44⟩,_⟩ :=
+      follow {checked with tyAt := checked.tyAt.erase (1,41,44)} 9
+    | throw <| IO.userError "missing intermediate type did not stop the chain before P"
   let .error _ := setup "Other" | throw <| IO.userError "unrelated given supplied the missing K"
-  IO.println "Checked a nested import records the assignment in its importing unit"
+  IO.println "Checked nested imports, two constant reads and a missing intermediate type"
 
 #eval show IO Unit from do
   -- Each use assigns the same leaf declaration in a different instance.
@@ -2440,6 +2457,7 @@ end Bindings
     ``Requirements.domainChildren, ``Requirements.domainRecorded,
     ``Requirements.projectChildren, ``Requirements.mapChildren, ``Requirements.quantChildren,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
+    ``PathVisit.Edge.ordinaryChild, ``ValueRecording.ordinaryDescent,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
     ``Operand.Region.intrinsic, ``Operand.probe, ``ValueRecording.literalMember,
