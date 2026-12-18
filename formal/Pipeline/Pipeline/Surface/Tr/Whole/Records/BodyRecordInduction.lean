@@ -79,6 +79,22 @@ def OtherFields (d depth k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
       (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false) →
       PendingField Φ Γ c depth k f g σ e
 
+private theorem closeOrdinary {k : Nat}
+    (other : OtherFields d depth k Φ Γ c a m fs gs)
+    (child : ∀ {f g x e σ j}, ExplicitSite d depth k c a m fs gs f g x e →
+      c.lay g.ty = .ok σ → k = j+2 → Scanned depth (scanCx c) j (.value e) →
+      BodyExpr.Ready j Φ Γ c e σ) :
+    FieldValues d depth k Φ Γ c a m fs gs := by
+  intro f g x e σ site layout
+  by_cases direct : c.lay g.ty = .ok σ ∧
+      (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false
+  case neg => exact other site layout direct
+  intro _ _
+  rw [direct.2]
+  simp only [Bool.false_eq_true,↓reduceIte]
+  intro j
+  exact child site direct.1
+
 theorem closeWritten
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
@@ -87,16 +103,10 @@ theorem closeWritten
     (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
     (other : OtherFields d depth (n-2) Φ Γ c a m fs gs) :
     FieldValues d depth (n-2) Φ Γ c a m fs gs := by
-  intro f g x e σ site layout
-  by_cases direct : c.lay g.ty = .ok σ ∧
-      (immediate c e || (natNested f.ty && (c.wantAtRec c.unit e.sp).isNone)) = false
-  case neg => exact other site layout direct
-  intro _ _
-  rw [direct.2]
-  simp only [Bool.false_eq_true,↓reduceIte]
-  intro j cost scan
+  apply closeOrdinary other
+  intro f g x e σ j site layout cost scan
   obtain ⟨i,u,r,q,v,z,eq,_,sub⟩ :=
-    site.visit here plain ty start decl finish direct.1 (by omega) scan
+    site.visit here plain ty start decl finish layout (by omega) scan
   exact smaller (by omega) sub (by omega) scan
 
 /-- Local shorthand construction shares the smaller value induction
@@ -228,6 +238,29 @@ theorem ExplicitSite.computedVisit {f g x spread} {σ : Ty} {j k : Nat}
   obtain ⟨sc,same,job,_⟩ := contextOf (scanCx c.deeper)
   exact ⟨i,u,r,q,v,z,rfl,sub.checked,sub.clear,path,sub.baseFrame τ,sub.finalState,
     scannedValueSite same ((job _ _ _).mpr scan),sub.body,sub.recorded,sub.effective,sub.layout⟩
+
+/-- The computed branch has the same residual destinations as an
+ordinary row. All other overrides use the smaller checked visit in
+the environment selected by the translated spread. -/
+theorem closeComputed {spread : SExpr} {k : Nat} {v : V} {term : Tm Φ Γ τ}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+2 ≤ fuel)
+    (smaller : SmallerValues rs Φ (Γ.extend (c.temp "base") τ) c.deeper (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (check : (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid))
+    (layout : c.lay (.def_ id) = .ok τ)
+    (run : trAt (k+1) Φ Γ c τ spread = .ok term) (nonvar : ∀ y, term.e ≠ .var y)
+    (other : OtherFields d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs) :
+    FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs := by
+  have held : ComputedBase Γ c d b p args gs s w spread τ fuel :=
+    .checked (.atEnd here.body ty start decl rows check) layout fits run nonvar
+  apply closeOrdinary other
+  intro f g x e σ j site lay cost scan
+  obtain ⟨i,u,r,q,val,z,eq,sub⟩ :=
+    site.computedVisit here plain ty start decl (.update check) held lay (by omega) scan
+  exact smaller (by omega) sub (by omega) scan
 
 /-- Dispatch on the translation of the checked base, after the full
 row. Only the computed branch uses the extended scope. -/

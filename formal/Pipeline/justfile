@@ -225,7 +225,7 @@ experimental-whole-batch:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
-    grep -Fxq 'Verified 300 records and matches axiom reports' "$log"
+    grep -Fxq 'Verified 301 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked contextual endpoints and one-key and ten-key ranges' "$log"

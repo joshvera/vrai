@@ -1000,6 +1000,33 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
   intro f g x e σ site
   exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
 
+-- Arbitrary ordinary overrides under a computed base. The checker
+-- selects each declaration and the smaller visit supplies its value.
+example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth k fuel id : Nat} {raw result v : Check.V} {p args s w gs fs spread}
+    {term : Tm Φ Γ τ}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (room : k+2 ≤ fuel)
+    (smaller : SmallerValues rs Φ (Γ.extend (c.temp "base") τ) c.deeper (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (check : (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid))
+    (layout : c.lay (.def_ id) = .ok τ)
+    (run : trAt (k+1) Φ Γ c τ spread = .ok term) (nonvar : ∀ y, term.e ≠ .var y)
+    (names : (fs.map (·.name)).Nodup) (flat : ∀ f ∈ fs, natNested f.ty = false)
+    (regular : ∀ x e, (x,some e) ∈ gs → BodyLimits.Failure.immediate c e = false) :
+    FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs := by
+  refine closeComputed here plain room smaller ty start decl rows check layout run nonvar ?_
+  intro f g x e σ hit lay miss
+  apply False.elim
+  apply miss
+  have ordinary : BodyLimits.Failure.immediate c.deeper e = false :=
+    regular x e (List.mem_of_find?_eq_some hit.found)
+  rw [← hit.sameDeclaration names,ordinary,flat _ hit.member]
+  exact ⟨lay,rfl⟩
+
 -- A computed spread with ordinary locals and any number of
 -- interleaved Boolean overrides needs no field translation input.
 example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
@@ -1736,6 +1763,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.explicitRow, ``scannedExplicit,
     ``Visit.firstEntry, ``closeFirstEntry,
     ``closeWritten,
+    ``closeComputed,
     ``RecordScan.checkedRow, ``scannedLocalRow,
     ``scannedLocalUpdate,
     ``RecordScan.computedUpdate,

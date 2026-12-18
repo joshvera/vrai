@@ -1325,6 +1325,15 @@ base slot has the record layout, which can differ from the field's
 own layout. The control follows the recording of a match after a
 shorthand under the computed base. The gate audits 300 results.
 
+## Checkpoint 67
+
+`closeWritten` and `closeComputed` share the same destination
+test. The computed branch constructs `ComputedBase` from the
+post-row spread check, layout and translation. The control uses
+arbitrary ordinary override expressions, with no individual field
+translations supplied. It consumes the smaller induction in the
+extended environment. The gate audits 301 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
