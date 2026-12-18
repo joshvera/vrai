@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 228
+# F0019 expression induction, #440 checkpoint 229
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 229, flat payload names
+
+`RowAt.absentBefore` uses the checker pattern scope to recover absence
+before a row. With a parent reflecting absence, `flatLocalLoss` then
+locates any new conflict in the selected constructor's binding list.
+`FieldWrites.boundNames` proves that every spelling on that list
+remains visible after all writes, including repeated spellings.
+
+`FieldWrites.reflects` still needs absence in the checker row to
+imply absence after the selected field writes. The existing
+`Exports` direction alone does not give that implication. No new
+assumption was added to the sketch. There are 15 open obligations.
 
 ### Checkpoint 228, isolate the match-arm scope transition
 
