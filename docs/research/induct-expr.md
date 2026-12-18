@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 327
+# F0019 expression induction, #440 checkpoint 328
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 328, close patternFacts
+
+`BodyUse.checkedMatch` derives the arm plan at an arbitrary nested
+visit. The checker runs at depth `d+3` on entry to a match with
+translation fuel `n+1`. The path bound therefore implies `n+1 ≤ d`,
+as required by `checkedBranches`. This applies even after an ordered
+retry. The proof uses the original pattern checks and final lookup
+proofs at their actual sites.
+
+The induction sketch now has **13** named obligations. The separate
+`Rules.branches` field used by the older family composition still
+requests `MatchHistory`. The new proof bypasses this stronger request
+and supplies the selected arm translation directly. All 1100 expression
+axiom reports pass.
 
 ### Checkpoint 327, checker depth through nested expression visits
 

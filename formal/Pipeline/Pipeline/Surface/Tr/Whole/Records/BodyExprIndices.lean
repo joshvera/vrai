@@ -620,4 +620,16 @@ theorem BodyUse.entryBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : 
   exact here.checkedBranches descend plain (root.indices checked here.selected).1
     (by omega) fuel child schedule origin recorded layout translated
 
+/-- Match translation at any visited depth. The checker indices and
+resolver budget both come from the parent path, including after
+ordered retry and nested alternatives. -/
+theorem BodyUse.checkedMatch {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.match_ x arms) sp) w y z result out (n+1) Φ Γ c τ)
+    (descend : ScopedDescent rs d Φ Γ c) (history : TypeHistory rs c)
+    (plain : c.wantAtRec c.unit sp = none) (read : RecordedLayout c sp τ) :
+    ∃ term, tr (n+1) Φ Γ c (.mk (.match_ x arms) sp) = .ok ⟨τ,term⟩ := by
+  have bound := here.path.checkerRoom
+  exact descend.matchTerm history plain here.toFrame here.path here.finish.body read
+    (here.checkedBranches descend plain (here.path.indices here.selected) (by omega))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

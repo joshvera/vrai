@@ -275,17 +275,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
     · sorry -- [nestedBlock] Nat layout agreement and destructuring pattern and tail reads
   | match_ x arms =>
-    refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
-    intro _ _ _ _ _ _ fuel child schedule origin recorded layout translated
-    by_cases room : n+1 ≤ depth
-    · exact reached.checkedBranches descend plain (reached.path.indices reached.selected) room
-        fuel child schedule origin recorded layout translated
-    by_cases nested : depth+3+3 < checkDepth
-    · refine descend.matchBranches plain reached.toFrame reached.path rawLayout ?_
-        fuel child schedule origin recorded layout translated
-      sorry -- [patternFacts] nested pattern replay when resolver fuel exceeds checker depth
-    exact reached.entryBranches descend plain nested fuel child schedule origin recorded layout translated
+    exact ⟨target,rawLayout,reached.checkedMatch descend history plain read⟩
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,
