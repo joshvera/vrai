@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordCtor
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -105,12 +105,12 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
     (hc : Check.checkModel g m true = .ok c.st)
     (gap : Frontier p i (.job c n (.value (.mk kind sp))))
     (bad : Child.run i (.job c n (.value (.mk kind sp))) = .error p) :
-    RecordVisit.DeclarationGap c sp kind ∨ CompoundForm kind := by
+    CompoundForm kind := by
   have stuck := gap
   cases gap with
   | path form missing loc why => exact False.elim (form.remaining ok hc bad missing why)
-  | compound form => exact .inr form
-  | record _ _ why => exact .inl (RecordVisit.remaining ok why)
+  | compound form => exact form
+  | record _ _ why => exact (RecordVisit.noDeclarationGap ok (RecordVisit.remaining ok why)).elim
   | emptyType => exact False.elim (ok.checkedValue.noLiteral stuck)
   | nonValue form => exact False.elim (ok.checkedValue.isValue form)
   | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
@@ -157,14 +157,14 @@ theorem namedOrPredicate {f args s} (ok : ValueRecording c (.mk (.call f args) s
     contradiction
 
 /-- Keep the actual unresolved suffix, including the child's exact
-context. The local case has no unresolved path, collection or match.
+context. Only a compound form can still fail locally.
 The depth bound permits restarting descent at a checked callee. -/
 inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
   | lookup {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (same : leaf = .job c n (.value (.mk kind sp)))
       (notLength : ¬ MethodVisit.Length kind)
       (notPredicate : ¬ ActionPredicate.Form kind)
-      (form : RecordVisit.DeclarationGap c sp kind ∨ CompoundForm kind) :
+      (form : CompoundForm kind) :
       Remaining c cap j leaf
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))

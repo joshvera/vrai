@@ -19,7 +19,7 @@ variable {c : ScanCx} {p : Problem} {s z : Span} {d n : Nat} {ty : Check.Ty}
   {path : _root_.Surface.Path} {args : List TypeExpr} {rows : List Row} {base : Option Expr}
   {kind : BodyLimits.Kind} {child : Child}
 
-private theorem fieldsRun : fields c ty path = (do
+theorem fieldsRun : fields c ty path = (do
     if let some fs := direct c ty then return fs
     let some (_,fs) := c.literalCtor ty (← resolution c path.span)
       | missing c path.span "variant constructor"
@@ -34,7 +34,8 @@ private theorem fieldsRun : fields c ty path = (do
 inductive LookupIssue (cx : ScanCx) (t : Check.Ty) (pos : Span) : BodyLimits.Kind → Prop where
   | conflict (variant : direct cx t = none) (clash : resolutionClash cx pos = true) :
       LookupIssue cx t pos (.limit .siteConflict)
-  | absent (variant : direct cx t = none) (miss : cx.literalCtor t (resolved cx pos) = none) :
+  | absent (variant : direct cx t = none) (clean : resolutionClash cx pos = false)
+      (miss : cx.literalCtor t (resolved cx pos) = none) :
       LookupIssue cx t pos .missingRecord
 
 theorem LookupIssue.rejects (why : LookupIssue c ty path.span kind) {fs} :
@@ -43,7 +44,7 @@ theorem LookupIssue.rejects (why : LookupIssue c ty path.span kind) {fs} :
   rw [fieldsRun,PathVisit.resolutionRun] at ok
   cases why with
   | conflict variant clash => rw [variant,clash] at ok; contradiction
-  | absent variant miss =>
+  | absent variant _ miss =>
     simp only [variant] at ok
     split at ok
     · contradiction
@@ -65,7 +66,7 @@ theorem lookupFailure (bad : fields c ty path = .error p) :
     | none =>
       rw [miss] at bad
       cases bad
-      exact ⟨⟨rfl,rfl,rfl⟩,.absent variant miss⟩
+      exact ⟨⟨rfl,rfl,rfl⟩,.absent variant (Bool.eq_false_iff.mpr (by assumption)) miss⟩
     | some item => rw [miss] at bad; contradiction
 
 
