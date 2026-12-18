@@ -1584,6 +1584,17 @@ theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
   subst i
   exact probeChildrenAtVisit visit (children d rfl run)
 
+/-- A comprehension inspects only the recorded layout. The shared
+visit history gives that layout even when the parent uses the intrinsic
+result and there is no expected-site continuation. -/
+theorem layoutAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs d b e w r u v z n Φ Γ c τ)
+    (sites : BodyExpr.VisitSites rs c) (budget : BodyExpr.PathBudget rs c) :
+    c.tyAt e.sp = .ok τ := by
+  have history : BodyExpr.TypeHistory rs c := sites.history here.selected here.scan
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  exact BodyExpr.collectionRead (here.directRead (history.layouts here.selected budget) layout)
+
 /-- A pending occurrence is never a direct integer literal. In particular
 an expected-site scan must continue into its value walk. -/
 theorem pendingScan {t : Check.Ty} (pending : Pending c t e.k)
@@ -1689,8 +1700,7 @@ structure ValueInputsAt (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.
     | .mk (.quant .exists_ whole (.mk ss tail pos)) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
           BooleanInputs rs j d k Φ Γ c b whole ss tail pos
-    | .mk (.setOf value whole filter) sp =>
-        (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
+    | .mk (.setOf value whole filter) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
           ProjectionInputs rs j d k Φ Γ c b u whole value filter w
     | .mk (.quant .choose whole (.mk ss tail bsp)) _ =>
@@ -1740,8 +1750,8 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
       exact scannedBoolean true here plain scan inputs
     · obtain ⟨j,scan,inputs⟩ := children
       exact scannedBoolean false here plain scan inputs
-    · obtain ⟨keep,j,scan,inputs⟩ := children
-      exact scannedSet here plain (collectionWrite here keep) scan inputs
+    · obtain ⟨j,scan,parts⟩ := children
+      exact setAtUse use plain (layoutAtUse use inputs.sites go.budget) scan parts
     · obtain ⟨j,scan,inputs⟩ := children
       exact scannedChoose here plain scan inputs
     · obtain ⟨j,scan,inputs⟩ := children

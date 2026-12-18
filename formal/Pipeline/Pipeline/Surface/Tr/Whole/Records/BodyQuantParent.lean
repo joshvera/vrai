@@ -909,18 +909,18 @@ structure ProjectionInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
 
 /-- Filtering precedes checking the value, but both translations use
 the same final binder prefix and the last binder's allowance. -/
-theorem scannedSet
-    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.setOf value whole filter) sp)
+theorem setAtUse
+    (here : BodyExpr.BodyUse rs (d+1) before (.mk (.setOf value whole filter) sp)
       w raw after v z (n+1) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (read : cx.tyAt sp = .ok τ)
     (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.setOf value whole filter) sp)))
     (inputs : ∀ j k, d = j+1 → n = k+1 →
       ProjectionInputs rs l j k Φ Γ cx before after whole value filter w) :
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.setOf value whole filter) sp) τ := by
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
     rintro rfl
-    obtain ⟨_,_,_,_,_,_,_,run,_⟩ := setRun here.body
+    obtain ⟨_,_,_,_,_,_,_,run,_⟩ := setRun here.finish.body
     rw [Check.bindersAt] at run
     contradiction)
   obtain ⟨budget,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show n ≠ 0 by
@@ -929,7 +929,6 @@ theorem scannedSet
   obtain ⟨children,body⟩ := inputs d budget rfl rfl
   obtain ⟨active,noRecs,sep,_⟩ := visitScope Γ here.path
   obtain ⟨nonempty,union,test⟩ := setScan plain scan
-  have read := reachedLayout here keep
   have room : whole.length ≤ budget := Nat.le_of_lt_succ union.room
   cases whole with
   | nil => contradiction
@@ -945,6 +944,18 @@ theorem scannedSet
       rw [← paid]
     · exact test
     · exact union.project
+
+/-- Full visits can supply the read via type-write survival. -/
+theorem scannedSet
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.setOf value whole filter) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.setOf value whole filter) sp)))
+    (inputs : ∀ j k, d = j+1 → n = k+1 →
+      ProjectionInputs rs l j k Φ Γ cx before after whole value filter w) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.setOf value whole filter) sp) τ :=
+  setAtUse here.useBody plain (reachedLayout here keep) scan inputs
 
 structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
     (cx : Cx) (before after : St) (x : _root_.Surface.Ident) (pos : Span)

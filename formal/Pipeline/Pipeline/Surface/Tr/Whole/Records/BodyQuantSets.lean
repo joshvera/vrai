@@ -414,7 +414,7 @@ theorem unionBinders
 /-- A successful scoped set check supplies the precise filter and
 projection visits. The scan rejects the zero-binder form as emptySetOf. -/
 theorem setComprehension {v : V} {z : St} {b : SBinder}
-    (here : BodyExpr.ExprReached rs (d+2) before
+    (here : BodyExpr.BodyUse rs (d+2) before
       (.mk (.setOf value (b :: bs) filter) sp) want raw after v z (budget+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
     (active : cx.active = [cx.key]) (sep : BodyStmt.Separate cx)
@@ -430,8 +430,8 @@ theorem setComprehension {v : V} {z : St} {b : SBinder}
       ∀ n Δ c, LocalBinders rs d s (b :: bs) budget Δ cx m r [] n Φ Δ c →
       UnionPrefix Φ Γ cx (b :: bs) budget n Δ c [] → Projection (n+1) Φ Δ c σ value filter) :
     BodyExpr.Ready (budget+2) Φ Γ cx (.mk (.setOf value (b :: bs) filter) sp) τ := by
-  obtain ⟨s,r,m,u,a,w,enter,run,test,project,result,leave⟩ := setRun here.body
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  obtain ⟨s,r,m,u,a,w,enter,run,test,project,result,leave⟩ := setRun here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨σ,rfl,element⟩ := setLayout layout
   have frame : BodyStmt.Frame before Γ cx := ⟨here.unit,here.owner,active,here.recording,here.scope⟩

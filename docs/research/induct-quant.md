@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 151, read the set projection layout from visit sites
+
+The shared `VisitSites.history` and the descent budget already
+supply the layout of an intrinsic body result. `layoutAtUse`
+turns that evidence into the exact `tyAt` read used by the
+translator. `setAtUse` consumes this read while retaining the
+binder prefix, guard and value obligations. The pending set
+projection therefore drops its extra nested `TypeWrite.Survives`
+premise. `scannedSet` still supports a separate full check and
+surviving type write. The focused audit verified 651 reports.
+
 ## Checkpoint 150, discharge the width branch in the pending rules
 
 In `ValueInputsAt.rules` a missing trace at the Int hint determines

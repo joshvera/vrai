@@ -3932,7 +3932,7 @@ theorem tupleValueContexts :
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
-    ``scannedSet, ``scannedMapName, ``scannedTupleMap,
+    ``layoutAtUse, ``setAtUse, ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
     ``mapRoom, ``scannedMapProjection, ``containsScan, ``mapsScan,
     ``mapsRun, ``methodReceiver, ``mapProbeRun, ``mapsNotWidth, ``scannedMaps,
