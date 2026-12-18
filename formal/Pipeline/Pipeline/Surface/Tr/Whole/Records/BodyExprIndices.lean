@@ -118,6 +118,69 @@ theorem RowAt.indices {pat m}
     (Extent.refl _) s₁ pat
   exact ⟨s₂,Bound.more l₂ (Bound.more l₁ before.2)⟩
 
+/-- Both directions of contextual inference use the table *after*
+checking the operand that supplied the hint. -/
+theorem PairPosition.indices {l r left}
+    (pos : PairPosition d b l r left a x hint) (valid : Index.State (extent b) b) :
+    RhsIndices a hint := by
+  cases pos with
+  | lhs | rhs => exact ⟨valid,Good.none⟩
+  | sibling _ run =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid run
+    exact ⟨state,Good.some (Good.siblingTy (Good.val val))⟩
+  | inferred order run =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid run
+    refine ⟨state,?_⟩
+    cases order with
+    | literal _ _ eq =>
+      rw [eq]
+      split
+      · exact Good.some (Good.val val)
+      · exact Good.none
+    | context => exact Good.some (Good.val val)
+
+/-- The bit-vector probe runs only the inner check. In the reverse
+order, the container supplies the element type for the probe. -/
+theorem MemberOrder.indices {l r j}
+    (order : MemberOrder d b l r j a w u hint) (valid : Index.State (extent b) b) :
+    RhsIndices a w ∧ RhsIndices u hint := by
+  have int : Good (extent b) (some Check.Ty.int) := Good.some (Index.Nominal.scalar trivial)
+  cases order with
+  | bits _ lhs _ _ =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprInnerAt _ _ int (Extent.refl _) valid lhs
+    exact ⟨⟨valid,int⟩,state,Good.some (Index.Nominal.set (Good.val val))⟩
+  | ints _ lhs _ =>
+    obtain ⟨_,state,_⟩ := (Index.step (d+1)).exprAt _ _ int (Extent.refl _) valid lhs
+    exact ⟨⟨valid,int⟩,state,Good.some (Index.Nominal.set (Index.Nominal.scalar trivial))⟩
+  | context _ _ lhs _ =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid lhs
+    exact ⟨⟨valid,Good.none⟩,state,Good.some (Index.Nominal.set (Good.val val))⟩
+  | container _ _ rhs ty _ =>
+    obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid rhs
+    have set := Good.val val
+    rw [ty] at set
+    exact ⟨⟨state,Good.some (Good.probe (Good.setTy set))⟩,valid,Good.none⟩
+
+theorem Domain.indices (domain : Domain target y.ty input)
+    (valid : Index.State (extent b) b) (base : (Check.exprAt d x none).run b = .ok (y,a)) :
+    RhsIndices a (some input) := by
+  obtain ⟨_,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid base
+  refine ⟨state,Good.some ?_⟩
+  have ty := Good.val val
+  generalize y.ty = t at domain ty
+  cases domain with
+  | seq => exact Index.Nominal.scalar trivial
+  | map => exact (Good.mapTy ty).1
+
+theorem endpointIndices {lo hi : SExpr}
+    (pos : (x = lo ∧ u = b) ∨ (x = hi ∧ ∃ v, (Check.exprAt d lo (some .int)).run b = .ok (v,u)))
+    (valid : Index.State (extent b) b) : RhsIndices u (some .int) := by
+  refine ⟨?_,Good.some (Index.Nominal.scalar trivial)⟩
+  rcases pos with ⟨_,rfl⟩ | ⟨_,v,run⟩
+  · exact valid
+  exact ((Index.step d).exprAt _ (some .int) (Good.some (Index.Nominal.scalar trivial))
+    (Extent.refl _) valid run).2.1
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with
