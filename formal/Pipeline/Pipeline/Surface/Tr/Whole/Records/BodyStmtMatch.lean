@@ -307,7 +307,7 @@ def FlatChildren (scanDepth : Nat) (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check
     BodyLimits.Failure.expected scanDepth q n e = .ok () →
     ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
       patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
-      BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
+      BodyExpr.RowAt d arms t target a w p e u z hint → RhsIndices z hint →
       let role := if binds.isEmpty then "ignore" else "p"
       let pair := fieldLets (Φ := .empty) c ts (generated role) binds
       let env := letEnv pair.1 (Δ.extend (generated role) (Front.tupTy ts))
@@ -334,7 +334,7 @@ theorem FlatChildren.install {Δ k rest ts binds p loc hint target}
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (found : patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds))
     (row : BodyExpr.RowAt d arms t target a w p e u z hint)
-    (valid : ArmIndices c.st t u z hint)
+    (valid : RhsIndices z hint)
     (writes : BodyExpr.FieldWrites k.fields binds u m) (exported : BodyExpr.Exports m z) :
     let x := if binds.isEmpty then generated "ignore" else generated "p"
     let pair := fieldLets (Φ := .empty) c ts x binds
@@ -376,7 +376,7 @@ theorem flatHeads {cs} (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with
   have member := reached.member same table
   obtain ⟨_,writes,exported⟩ := flatWrites flat found run depth empty valid.state valid.input
     opened.unit valid.tables registry unit clear (tags.names t) table member
-  exact work.install fresh after reached fields pick scan mem found row valid writes exported
+  exact work.install fresh after reached fields pick scan mem found row ⟨valid.body,valid.expected⟩ writes exported
 
 private theorem headScan {p : _root_.Surface.Pattern} {sp}
     (same : q.toCx = scanCx { c with met := none })
@@ -576,10 +576,11 @@ theorem Sibling.Route.replayed {cx : Cx} {p leaf : _root_.Surface.Pattern} {leve
     obtain ⟨_,site⟩ := parent.alternative mem start
     exact ih site rfl
 
-private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState} {planSpan : Span}
+private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState} {planSpan : Span} {base : Cx}
     {p : _root_.Surface.Pattern} {loc : Span} {target hint}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (here : StmtReached rs act dep b xs tail fuel Γ base)
+    (context : c.st = base.st ∧ c.unit = base.unit)
     (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
       tail act dep b xs)
     (same : q.toCx = scanCx { c with met := none })
@@ -593,18 +594,18 @@ private theorem rowFacts {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel
   have bound := (here.path.matchBounds history selected).1
   obtain ⟨_,_,_,_,_,_,pre,_,enter⟩ := row.start
   have opened := (after.transport pre.restore).entered enter
-  have clear : c.st.opaqueTys = [] := by rw [here.finalState]; exact Pass.noOpaque history
+  have clear : c.st.opaqueTys = [] := by rw [context.1,here.finalState]; exact Pass.noOpaque history
   exact ⟨Guard.Observed.selectedArmRoom selected here slot mem,replayMember ok mem,
-    by rw [same]; exact bound,by rw [same]; exact clear,opened.recording,by rw [same]; exact opened.unit,
+    by rw [same]; change c.unit < c.st.units.size; rw [context.1,context.2]; exact bound,by rw [same]; exact clear,opened.recording,by rw [same]; exact opened.unit,
     by rw [same]; exact opened.owner⟩
 
 /-- At a committed arm only the scrutinee declaration is needed.
 The table suffix starts after the checked pattern. -/
 theorem ArmIndices.scrutinee {hint} {p : _root_.Surface.Pattern} {target}
-    (valid : ArmIndices c.st t u z hint)
+    (valid : ArmIndices st t u z hint)
     (row : BodyExpr.RowAt d arms t target a w p e u z hint) :
     Index.Good (Index.extent u) t ∧
-    ∀ id, t = .def_ id → c.st.types[id]? = u.types[id]? := by
+    ∀ id, t = .def_ id → st.types[id]? = u.types[id]? := by
   refine ⟨valid.input,?_⟩
   obtain ⟨_,run⟩ := row.pattern
   have tables := (((Pass.step d).patternAt _ _ _).tables run).trans valid.tables
@@ -763,7 +764,7 @@ theorem replayTuple {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endS
       Guard.Observed.Interval q.toCx sp (BodyEntry.recordingStart q.toCx.st) u)
     (later : ∀ sp ∈ probes (ps.zip us), Guard.Observed.Interval q.toCx sp z q.toCx.st) :
     Guard.Lookups q.toCx (d+3) u (.mk (.tuple ps) pos) (.tuple us) := by
-  obtain ⟨room,replayed,_,_,active,unit,owner⟩ := rowFacts selected here slot same after ok mem row
+  obtain ⟨room,replayed,_,_,active,unit,owner⟩ := rowFacts selected here ⟨rfl,rfl⟩ slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   exact Guard.Observed.tupleBindings (n := checkDepth-2) run replayed
     ⟨simple,Guard.Observed.tupleDistinct room,miss⟩ active unit owner before later
@@ -953,10 +954,11 @@ theorem routeWrites {level ip} {p : _root_.Surface.Pattern} {binds cs} {k : Chec
 
 /-- Translate a reached flat arm under the bindings from role
 replay. The body induction hypothesis is used only after installation. -/
-theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState} {planSpan : Span}
+theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState} {planSpan : Span} {base : Cx}
     {Δ k rest ts binds p loc hint target cs}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : StmtReached rs act dep b xs tail fuel Γ c)
+    (here : StmtReached rs act dep b xs tail fuel Γ base)
+    (context : c.st = base.st ∧ c.unit = base.unit)
     (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
       tail act dep b xs)
     (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with met := none })
@@ -971,7 +973,8 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (found : patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds))
     (row : BodyExpr.RowAt d arms t target a w p e u z hint)
-    (valid : ArmIndices c.st t u z hint)
+    (valid : ArmIndices m t u z hint)
+    (declaration : ∀ id, t = .def_ id → c.st.types[id]? = m.types[id]?)
     (room : n+2 ≤ d)
     (intervals : ArmIntervals q.toCx d u z p) :
     let x := if binds.isEmpty then generated "ignore" else generated "p"
@@ -979,18 +982,67 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
     ∃ b, trAt n .empty (letEnv pair.1 (Δ.extend x (Front.tupTy ts))) pair.2 τ e = .ok b := by
   have flat : flatPattern c t p = true := List.all_eq_true.mp known _ mem
   have member := reached.member same table
-  have facts := rowFacts selected here slot same after ok mem row
+  have facts := rowFacts selected here context slot same after ok mem row
   obtain ⟨_,run⟩ := row.pattern
   obtain ⟨_,_,_,_,_,_,_,_,enter⟩ := row.start
   have empty : Sibling.locals u = [] := by cases enter; rfl
   have retained : ∀ id, t = .def_ id → c.st.types[id]? = z.types[id]? := by
     have progress := ((Pass.step d).patternAt _ _ _).tables run
     rintro id rfl
-    exact ((valid.scrutinee row).2 id rfl).trans
+    exact ((declaration id rfl).trans ((valid.scrutinee row).2 id rfl)).trans
       (progress.rows id (Index.Good.allocated valid.input)).symm
   obtain ⟨_,writes,exported⟩ := routeWrites (k := k) same facts run empty room
     valid.state valid.input retained (tags.names t) table member flat found (intervals.route facts)
-  exact work.install fresh after reached fields pick scan mem found row valid writes exported
+  exact work.install fresh after reached fields pick scan mem found row ⟨valid.body,valid.expected⟩ writes exported
+
+open Guard.Observed RecordingFrame in
+/-- Remaining recording obligations at the boundaries of the match.
+All source arms run in the checker, even those skipped by dispatch. -/
+structure MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
+    (arms : List _root_.Surface.Arm) : Prop where
+  calls : ∀ p e loc, _root_.Surface.Arm.mk p e loc ∈ arms →
+    ∃ f : Slots.Focus, Active f b ∧ ∀ sp, Charged sp p →
+      ArmCalls cx sp f d (checkDepth-3) arms ∧
+      (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit ((checkDepth-3)+1) (.expr x)) .pattern →
+        Walks (policy cx sp) f (Check.exprAt d x none)) ∧
+      Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st
+
+/-- Project flat bodies from the checked schedule and the scanner plan
+at the scrutinee span. All table comparisons between arm visits stop
+at the end of this schedule. Only one declaration is read beyond it. -/
+theorem replayFlatHeads {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
+    {base : Cx} {cs} {y result : V} {start : St}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ base)
+    (context : c.st = base.st ∧ c.unit = base.unit)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) endState (if act then rs.state else .bool)
+      tail act dep b xs)
+    (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with met := none })
+    (table : c.ctorInfo y.ty = .ok cs) (fresh : BodyExpr.MatchScope c)
+    (after : BodyExpr.Frame c.st a Γ c)
+    (first : (Check.exprAt d x none).run start = .ok (y,a))
+    (schedule : BodyExpr.ArmSchedule d arms y.ty s a w raw m)
+    (trace : BodyExpr.Trace (d+1) start (.mk (.match_ x arms) s) w raw m result endState)
+    (plan : (BodyLayout.ArmPlan.plan q x.sp false y.ty (n+1) arms).run scanDepth q false y.ty = .ok ())
+    (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) y.ty)
+    (declaration : ∀ id, y.ty = .def_ id → c.st.types[id]? = m.types[id]?)
+    (depth : n+2 ≤ d) (known : flatNames c y.ty arms = true)
+    (intervals : MatchIntervals q.toCx d start endState x arms)
+    (work : FlatChildren scanDepth q Γ c y.ty τ n arms d a w raw.ty) :
+    FlatBodies scanDepth q Γ c τ n arms (BodyLimits.ctors q y.ty) := by
+  intro Δ k rest ts binds e reached fields pick scan
+  obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
+  obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 (.refl m) mem
+  obtain ⟨f,active,calls⟩ := intervals.calls p e site mem
+  obtain ⟨_,inner,meet,_⟩ := trace.continuation
+  have window := ArmIntervals.ofSchedule (level := checkDepth-3) first schedule row
+    (Guard.Observed.selectedSlotRoom selected here slot) active
+    (fun sp cost => ⟨(calls sp cost).1,(calls sp cost).2.1⟩)
+    (fun sp cost => by
+      obtain ⟨left,right⟩ := (calls sp cost).2.2
+      exact ⟨left,.seq (.finish trace inner meet trivial) right⟩)
+  exact leafBody selected here context slot tags same table fresh after plan known work
+    reached fields pick scan mem found row valid declaration depth window
 
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })

@@ -926,6 +926,15 @@ initializer. The slot and schedule use the enclosing match span.
 `rowFacts`, `replayTuple` and `leafBody` take the plan span separately
 so `Inputs` can use the scrutinee span even when the two spans differ.
 
+`replayFlatHeads` installs the selected payload in every reached
+constructor branch. It uses `checkedRow` with the schedule's own end
+state. The only declaration comparison beyond that point is the row
+for the scrutinee type. `FlatChildren` receives the body's checked
+indices without any equality of constructor tables across declarations.
+`MatchIntervals` names the remaining traversal and outside interval
+hypotheses for each source arm. The checker's two recording wrappers
+are covered by the committed expression trace.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
