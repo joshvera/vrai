@@ -433,4 +433,34 @@ theorem methodMiss {rs : BodyLimits.RequestRoots sc.st} {ps t}
       obtain ⟨_,typed,_,eq⟩ := BodyStmt.TypeWrite.agreement second record kept.stable
       exact ⟨i,a,r,u,m,second,none,kept,by rw [← eq rfl]; exact typed⟩
 
+/-- A selected action scan visits its receiver. A nominal or option
+receiver always supplies a definition key on a successful checker run. -/
+theorem primaryAgreement {g : Graph} {model : String}
+    {rs : BodyLimits.RequestRoots sc.st} {ps t n}
+    (hc : Check.checkModel g model true = .ok sc.st)
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : ProbedValue sc (.mk (.method x f args) s))
+    (clear : Clear sc f.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (scan : visit (d+2) sc (n+1) (.action (.mk (.method x f args) s)) = .ok ())
+    (nominal : (∃ id, BodyLimits.typed sc x.sp = some (.def_ id)) ∨
+      ∃ inner, BodyLimits.typed sc x.sp = some (.option inner)) :
+    sc.resAtRec sc.unit f.span ≠ some (.fn key) := by
+  intro hit
+  obtain ⟨_,_,decl,_⟩ := BodyStmt.Calls.declarationAt (k := key) (sig := ⟨ps,true,t⟩)
+    ⟨g,model,hc⟩ selected (by rw [action]; rfl)
+  have receiver := (actionReceiverVisit scan hit decl action).2
+  obtain ⟨i,_,_,_,_,_,miss,_,typed⟩ :=
+    methodMiss selected input clear action hit (BodyLimits.Failure.valueSite receiver).1
+  cases i with
+  | zero => rw [Check.defKey?At] at miss; contradiction
+  | succ i =>
+    rw [Check.defKey?At.eq_def] at miss
+    rcases nominal with ⟨_,read⟩ | ⟨_,read⟩
+    all_goals
+      rw [Option.some.inj (typed.symm.trans read)] at miss
+      dsimp only at miss
+      obtain ⟨_,_,_,bad⟩ := bindRun miss
+      cases bad
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

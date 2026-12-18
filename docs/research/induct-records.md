@@ -2029,6 +2029,15 @@ resolution the primary write is impossible, leaving a definition-key
 miss on that same type. The earlier probe's result need not be assumed
 equal to this value.
 
+## Checkpoint 145
+
+`actionReceiverVisit` exposes the receiver child of the original
+action scan without rebuilding its annotation context. `primaryAgreement`
+uses the selected declaration and that child’s accepted site to rule
+out disagreement for both nominal and option receivers. No separate
+assumption about the outcome of the definition lookup is required.
+Non-nominal methods and the four special direct names remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

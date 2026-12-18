@@ -783,6 +783,20 @@ example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
   rw [Option.some.inj (typed.symm.trans read)]
   exact ⟨i,u,m,miss⟩
 
+-- Option has a definition key even though it is represented separately
+-- from nominal types. The scan supplies the receiver site check.
+example {g : Graph} {model : String} {sc : BodyLimits.ScanCx}
+    {rs : BodyLimits.RequestRoots sc.st} {x f args s ps t key n inner}
+    (hc : Check.checkModel g model true = .ok sc.st)
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : BodyLayout.StatementSlot.ProbedValue sc (.mk (.method x f args) s))
+    (clear : BodyStmt.Calls.Clear sc f.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (scan : BodyLimits.Failure.visit 1000 sc (n+2) (.action (.mk (.method x f args) s)) = .ok ())
+    (option : BodyLimits.typed sc x.sp = some (.option inner)) :
+    sc.resAtRec sc.unit f.span ≠ some (.fn key) :=
+  primaryAgreement (d := 998) hc selected input clear action scan (.inr ⟨_,option⟩)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2524,6 +2538,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueDispatch.selfCall,
     ``ValueDispatch.primary,
     ``methodMiss,
+    ``actionReceiverVisit, ``primaryAgreement,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

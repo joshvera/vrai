@@ -181,26 +181,20 @@ open BodyLimits (splitRun Scanned)
 variable {x : SExpr} {f : Ident} {args : List Arg} {s : Span} {key : String}
   {fn : FnItem} {unit : Nat} {ps : List Check.Ty} {t : Check.Ty}
 
-/-- A successful action dispatch both vetoes an intrinsic receiver and
-visits the receiver before scanning the inlined action body. -/
-theorem actionReceiverScan
-    (scan : Scanned (d+1) c (n+1) (.action (.mk (.method x f args) s)))
-    (hit : c.resAtRec c.unit f.span = some (.fn key))
-    (item : c.st.fnDefs.get? key = some (fn,unit))
-    (sig : c.st.callables.get? key = some (.action ps t)) :
-    inherited c (.mk (.method x f args) s) = false ∧ Scanned d c (n-1) (.value x) := by
-  obtain ⟨sc,same,ok,close⟩ := openScan scan
-  have read : BodyLimits.resolved sc f.span = some (.fn key) := by rw [same]; exact hit
-  have table : sc.st.callables.get? key = some (.action ps t) := by rw [same]; exact sig
-  have decl : sc.st.fnDefs.get? key = some (fn,unit) := by rw [same]; exact item
+theorem actionReceiverVisit
+    (ok : visit (d+1) sc (n+1) (.action (.mk (.method x f args) s)) = .ok ())
+    (read : BodyLimits.resolved sc f.span = some (.fn key))
+    (decl : sc.st.fnDefs.get? key = some (fn,unit))
+    (table : sc.st.callables.get? key = some (.action ps t)) :
+    inherited sc (.mk (.method x f args) s) = false ∧
+      visit d sc (n-1) (.value x) = .ok () := by
   have bound : boundKey sc (.mk (.method x f args) s) = some key := by
     simp only [boundKey,BodyLimits.Failure.keySite,_root_.Surface.Expr.k,Bind.bind,Option.bind,read,table]
     rfl
   have form : CallForm (.mk (.method x f args) s) f.span (some x) args := .method
   rcases form.dispatch (c := sc) (d := d) (n := n) with ⟨clean,dispatch⟩ | ⟨_,_,_,bad⟩
   · constructor
-    · rw [← same]
-      exact Bool.eq_false_iff.mpr fun bad =>
+    · exact Bool.eq_false_iff.mpr fun bad =>
         clean f.span ⟨rfl,.inr ⟨by rw [read]; rfl,bad⟩⟩
     rw [dispatch,bound] at ok
     simp only at ok
@@ -213,9 +207,24 @@ theorem actionReceiverScan
     · obtain ⟨_,bad,_⟩ := splitRun rest; contradiction
     obtain ⟨_,_,rest⟩ := splitRun rest
     obtain ⟨_,recv,_⟩ := splitRun rest
-    exact close _ _ _ recv
+    exact recv
   rw [bad] at ok
   contradiction
+
+/-- A successful action dispatch both vetoes an intrinsic receiver and
+visits the receiver before scanning the inlined action body. -/
+theorem actionReceiverScan
+    (scan : Scanned (d+1) c (n+1) (.action (.mk (.method x f args) s)))
+    (hit : c.resAtRec c.unit f.span = some (.fn key))
+    (item : c.st.fnDefs.get? key = some (fn,unit))
+    (sig : c.st.callables.get? key = some (.action ps t)) :
+    inherited c (.mk (.method x f args) s) = false ∧ Scanned d c (n-1) (.value x) := by
+  obtain ⟨sc,same,ok,close⟩ := openScan scan
+  have read : BodyLimits.resolved sc f.span = some (.fn key) := by rw [same]; exact hit
+  have table : sc.st.callables.get? key = some (.action ps t) := by rw [same]; exact sig
+  have decl : sc.st.fnDefs.get? key = some (fn,unit) := by rw [same]; exact item
+  obtain ⟨veto,recv⟩ := actionReceiverVisit ok read decl table
+  exact ⟨by rw [← same]; exact veto,close _ _ _ recv⟩
 
 open BodyStmt.Calls (CallSite scannedKey keyRead classify)
 
