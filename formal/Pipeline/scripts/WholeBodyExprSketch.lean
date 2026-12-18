@@ -139,9 +139,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       intro recv translated
       obtain ⟨fn,home,t,decl,receiver,empty⟩ :=
         site.declaration reached.path.checkedModel reached.selected reached.finalState
-      obtain ⟨paid,⟨σ,param⟩,foreign,bodyScan⟩ := site.checks decl receiver
-      have route := site.routes decl reached.path reached.finalState bodyScan
-      sorry -- [derivedField] inline the ordinary body or retry the selected recursive predicate
+      refine site.inlineTerm decl receiver empty reached.path reached.finalState rawLayout recv ?_
+      sorry -- [derivedField] translate the scanned block and nested Nat return, or prove the active or body-triggered retry
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩

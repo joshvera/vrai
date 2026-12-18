@@ -308,6 +308,43 @@ theorem GetterSite.routes {ρ fn home t} {i e hint k}
   right
   simp [GetterInline.Inactive,foreign,empty,path.matchScope.active,localKey]
 
+/-- Reduce a visited field to the callee block and return conversion.
+An already active predicate takes the retry route immediately. An
+inactive getter can also request a retry from within its body. -/
+theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home t} {i e hint k}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
+    (receiver : fn.selfParam.isSome = true) (empty : fn.params = [])
+    (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
+    (layout : Front.lay st Front.layDepth v.ty = some τ) (recv : Tm Φ Γ ρ)
+    (rest :
+      let done := ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩
+      let a := GetterInline.scope c key home
+      (home = c.unit → key = c.key → t = rs.state → v.ty = .bool → done) ∧
+      (∀ j, GetterInline.Inactive c key home → 2 < n →
+        BodyLimits.Failure.visit j
+          (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
+            key fn home) (n-2) (.block false fn.body) = .ok () →
+        (GetterInline.once (n-2) c a recv fn.body = .error (recErr key) ∧ done) ∨
+          (GetterInline.ReturnScan c key home v.ty fn.body ∧
+            GetterInline.BodyTerm (n-2) a recv fn.body τ))) :
+    ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
+  obtain ⟨_,⟨σ,param⟩,foreign,bodyScan⟩ := site.checks decl receiver
+  rcases site.routes decl path finalState bodyScan with
+    ⟨localUnit,same,state,boolean⟩ | ⟨off,room,j,seen⟩
+  · exact rest.1 localUnit same state boolean
+  rcases rest.2 j off room seen with ⟨_,done⟩ | ⟨scan,body⟩
+  · exact done
+  obtain ⟨ps,sig⟩ := site.signature
+  have same := decl.callable
+  rw [sig] at same
+  cases same
+  rw [← finalState] at layout
+  have allowed (other : home ≠ c.unit) : τ = .int ∨ τ = .bool := by
+    simpa only [layout,Option.some.injEq] using foreign other
+  rw [← Nat.sub_add_cancel (Nat.le_of_lt room)]
+  exact GetterInline.ordinary decl.item sig decl.kind receiver empty param layout allowed off scan body
+
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
 theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}

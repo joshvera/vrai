@@ -583,6 +583,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterInline.finishTerm,
     ``GetterInline.Inactive.clear,
     ``GetterInline.ordinary,
+    ``GetterSite.inlineTerm,
     ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,

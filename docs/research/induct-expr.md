@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 269
+# F0019 expression induction, #440 checkpoint 270
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 270, inline reduction in the field induction
+
+`GetterSite.inlineTerm` applies the ordinary equation at the
+visited receiver and scanner budget. The field case now asks for
+the scanned callee block and return evidence, or a retry. A retry
+needs either the active predicate facts or an actual first-attempt
+`recErr key`. The scan alone does not imply block translation.
+`derivedField` is still one of 15 named obligations.
+
+The focused builds after merging whole-bodies `061ba2b21` checked
+532 layout reports. The expression gate now checks 978 distinct
+reports, including the inline equation and its use here.
 
 ### Checkpoint 269, ordinary getter inlining
 
