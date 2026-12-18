@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyProbeResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
@@ -174,6 +175,7 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
       (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
       (notConditional : ¬ Conditions.Form kind)
+      (notRecord : ∀ p ts rows base, kind ≠ .struct p ts rows base)
       (notField : ∀ x f, kind ≠ .field x f)
       (notMethod : ∀ x f args, kind ≠ .method x f args)
       (notCall : ∀ f args, kind ≠ .call f args)
@@ -281,6 +283,11 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
       · obtain ⟨rfl,_,rfl,entry⟩ := CollectionLiteral.fromEdge literal edge
         obtain ⟨_,_,item,tail⟩ := CollectionLiteral.itemRecording ok entry rest gap
         exact next (Nat.lt_succ_self _) item tail
+      by_cases record : ∃ p ts rows base, kind = .struct p ts rows base
+      · obtain ⟨_,_,_,_,rfl⟩ := record
+        obtain ⟨rfl,step⟩ := RecordVisit.edgeOf edge
+        obtain ⟨_,_,hit,tail⟩ := RecordVisit.descend ok step rest gap
+        exact next (Nat.lt_succ_self _) hit tail
       by_cases field : ∃ x f, kind = .field x f
       · obtain ⟨x,f,rfl⟩ := field
         obtain ⟨rfl,step⟩ := FieldVisit.edgeOf edge
@@ -315,6 +322,7 @@ theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true =
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
         (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
+        (fun p ts rows base eq => record ⟨p,ts,rows,base,eq⟩)
         (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩)
         (fun f args eq => call ⟨f,args,eq⟩) edge rest
 
