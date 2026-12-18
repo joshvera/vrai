@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 110, quantified fairness
+
+[Recording setup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSetup.lean)
+now supplies the expression lane's `FormulaCalls`. An action closure
+starts at full branch depth, so the [action induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingActions.lean)
+enters its block or step one level down. The control checks that a
+lifted action can read the quantified name, narrow its integer to
+`Nat`, and leave the formula unstamped. Removing the binder makes
+the same action fail.
+
+`Rules.ofExpressions` retains the more specific `Rules.ofChecks`
+and uses `Ordinary.fairnessEntries` to derive its fairness input.
+The shared ordinary expression premise `body` covers all supported
+expressions at the declaration unit, including range endpoints and
+constant initializers. It is broader than the two previous inputs
+for those sites because a lifted closure can check an arbitrary body.
+The other inputs are `expr` for callable jobs and `temporal` with
+the derived `FormulaCalls`. The guard and translation obligations
+below remain open. The focused quantifier audit covers 554 reports.
+
 ## Checkpoints 105 to 109, action probes and model lowering
 
 [Probes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingProbes.lean)

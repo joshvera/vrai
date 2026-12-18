@@ -101,6 +101,15 @@ private theorem actions (calls : BlockCalls policy k n) (ok : Passive policy)
     · intro e src
       exact Walks.stepBranchAt src prev.step prev.block
 
+/-- A lifted fairness action enters at full branch depth. Its block
+or single step uses exactly the same smaller action induction as
+a callable body, including negative receiver probes. -/
+theorem BlockCalls.stepBranch (calls : BlockCalls policy k checkDepth) (ok : Passive policy)
+    (pat : ∀ i, i+1 < checkDepth → ∀ p t, Walks policy k (Check.patternAt i p t none))
+    (e ret) (src : Good k e) : Walks policy k (Check.stepBranch e ret) := by
+  have prev := actions (d := checkDepth-1) calls ok pat (by decide) ret
+  exact Walks.stepBranchAt src prev.step prev.block
+
 /-- One family of child calls gives the block rule for all jobs,
 including the full-depth Result loop and nested action dispatch. -/
 theorem Blocks.ofCalls (ok : Passive policy)
