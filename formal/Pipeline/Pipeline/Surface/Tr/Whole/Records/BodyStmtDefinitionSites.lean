@@ -317,6 +317,71 @@ theorem DefinitionSites.initial {z mid w l r op p h}
       ⟨_,_,_,_,.inl rhs,flag.trans active,rs,fun st n =>
         trace.expectedLayout.trans (BodyExpr.TypedOp.operandLayout op _ st n)⟩⟩
 
+/-- A flattened prefix checks the operands and leaves the prefix
+itself untouched. Requiring only its children to be disjoint lets the
+same proof watch a later operand or the skipped prefix span. -/
+theorem typedInterval {op w v z} (kind : Chain.Typed op)
+    (tree : Binary.Fold.Spine d op w b e v z) :
+    z.record = b.record ∧ ∀ {k : Focus}, Good k e.k → State k b → State k z := by
+  induction tree with
+  | first _ run =>
+    refine ⟨(((Pass.step (d+1)).defaultBinaryAt _ _ _ _ _).run (b := true) run).record,?_⟩
+    intro k kids start
+    exact ((Slots.step (d+1)).defaultBinaryAt _ _ _ _ _ kids.1 kids.2 start run).1
+  | @step l r pos y a p h u v z tree pair last ih =>
+    refine ⟨?_,?_⟩
+    · cases d with
+      | zero => rw [Check.binaryValuesAt] at last; contradiction
+      | succ i =>
+        cases (Binary.typedResult kind last).1
+        apply Eq.trans _ ih.1
+        unfold Binary.Fold.nextPair at pair
+        split at pair
+        · obtain ⟨_,_,rhs,done⟩ := bindRun pair
+          cases done
+          exact (((Pass.step (i+1)).exprAt _ _).progress (b := true) rhs).record
+        exact (((Pass.step (i+1)).pairRhsAt _ _).run (b := true) pair).record
+    intro k kids start
+    have parts : Good k l ∧ Good k r := kids
+    exact BodyExpr.FoldStep.typed (w := w) pair last parts.2 (ih.2 parts.1.decompose.2 start)
+
+/-- Read the accumulator layout and split off the next operand.
+Only the operand has a recorded type. -/
+theorem DefinitionSites.typedStep {z mid w l r op a y p h}
+    (sites : DefinitionSites c b z (.mk (.binary op l r) s))
+    (exit : Finish (.mk (.binary op l r) s) mid z)
+    (active : b.record = true) (kind : Chain.Typed op)
+    (tree : Binary.Fold.Spine d op w b l y a)
+    (run : (Binary.Fold.nextPair d op w y r).run a = .ok ((p,h),mid)) :
+    DefinitionSites c b a l ∧ c.tyAtRec c.unit l.sp = none ∧ c.wantAtRec c.unit l.sp = none ∧
+      (∀ st n, lay st n y.ty = lay st n p.ty) ∧ SiblingSite c d true r p.ty := by
+  obtain ⟨flag,safe⟩ := typedInterval kind tree
+  have first : BodyExpr.FoldStep b a l := fun good => safe good.decompose.2
+  have empty : DefinitionSites c b a l →
+      c.tyAtRec c.unit l.sp = none ∧ c.wantAtRec c.unit l.sp = none := by
+    intro sub
+    exact sub.skipped ⟨fun n => costRoot n l,fun eq room => safe (Slots.children room eq)⟩
+  unfold Binary.Fold.nextPair at run
+  split at run
+  · obtain ⟨_,_,rhs,done⟩ := bindRun run
+    cases done
+    obtain ⟨ls,_,rs⟩ := sites.forward exit .binary flag first (.full rhs)
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr rhs
+    exact ⟨ls,(empty ls).1,(empty ls).2,fun _ _ => rfl,
+      ⟨_,_,_,_,.inl rhs,flag.trans active,rs,fun st n =>
+        trace.expectedLayout.trans (BodyExpr.TypedOp.operandLayout op _ st n)⟩⟩
+  cases d with
+  | zero => rw [Check.pairRhsAt] at run; contradiction
+  | succ d =>
+    rw [Check.pairRhsAt.eq_def] at run
+    obtain ⟨_,_,rhs,done⟩ := bindRun run
+    obtain ⟨ok,rfl,ty⟩ := Binary.pairCompatible done
+    obtain ⟨ls,_,rs⟩ := sites.forward exit .binary flag first (.inner rhs)
+    refine ⟨ls,(empty ls).1,(empty ls).2,ty,⟨_,_,_,_,.inr ⟨rfl,rhs,_,rfl,ok⟩,
+      flag.trans active,rs,?_⟩⟩
+    intro st n
+    rw [BodyExpr.compatibleLayout ok,BodyExpr.siblingLayout,ty]
+
 /-- An intrinsic sibling has no expectedV write. Read its own type
 directly and use the same layout equation as for a full operand. -/
 theorem SiblingSite.read {right t} (child : SiblingSite c d right e t)
