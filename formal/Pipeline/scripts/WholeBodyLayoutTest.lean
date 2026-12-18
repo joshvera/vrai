@@ -507,6 +507,38 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked nested endpoint call arguments and both action probes across target writes"
 
 open _root_.Surface in
+private def checkGenericHomes (intrinsic : Nat → _root_.Surface.TypeExpr)
+    (int : _root_.Surface.TypeExpr) : IO Unit := do
+  let leaf : Ident := ⟨"leaf",4,8⟩
+  let imp : UseItem := ⟨⟨[],leaf,leaf.span⟩,none,.path,[],⟨0,9⟩⟩
+  let rows (offset : Nat) : List _root_.Surface.Item :=
+    let param : _root_.Surface.TypeExpr := .mk (.path ⟨[⟨"T",84,85⟩],⟨84,85⟩⟩ []) ⟨84,85⟩
+    let field : _root_.Surface.TypeExpr := .mk (.path ⟨[⟨"Wrap",79,83⟩],⟨79,83⟩⟩ [param]) ⟨79,86⟩
+    [.type ⟨⟨"Wrap",14,18⟩,[⟨"T",19,20⟩],.alias (intrinsic offset),⟨10,60⟩⟩,
+     .struct ⟨⟨"Box",68,71⟩,[⟨"T",72,73⟩],[⟨⟨"v",76,77⟩,field,⟨76,86⟩⟩],[],⟨61,88⟩⟩]
+  let entry := _root_.Surface.Item.use imp :: rows 24 ++
+    [.model ⟨⟨"demo",120,124⟩,none,[],⟨114,128⟩⟩]
+  let graph : Graph := ⟨"main.spock","",["demo"],[],[⟨"main.spock",none,⟨entry⟩⟩,
+    ⟨"leaf.spock",some "leaf",⟨rows 42⟩⟩]⟩
+  let src ← IO.ofExcept ((BodyHistory.resolve graph "demo").mapError (·.msg))
+  let (_,st) ← IO.ofExcept (BodyHistory.declarations.run src |>.mapError (·.msg))
+  for (pre,home,offset) in [("",0,24),("leaf::",1,42)] do
+    let some (_,a) := st.genericTypes.get? (pre ++ "Wrap")
+      | throw <| IO.userError "missing generic alias declaration"
+    let some (_,b) := st.genericStructs.get? (pre ++ "Box")
+      | throw <| IO.userError "missing generic struct declaration"
+    let useTy := Check.instGenericAt checkDepth (pre ++ "Box") [int] ⟨90,104⟩
+    let (.def_ id,out) ← IO.ofExcept (useTy.run st |>.mapError (·.msg))
+      | throw <| IO.userError "generic struct did not allocate"
+    let some ⟨_,.struct [⟨"v",.range k _⟩]⟩ := out.types[id]?
+      | throw <| IO.userError "generic field did not follow its alias"
+    let some (.mk (.method _ m _) _,u,false) := out.boundExprs.get? k
+      | throw <| IO.userError "missing endpoint under generic alias"
+    unless a == home && b == home && u == home && m.span == Span.mk (offset+7) (offset+10) do
+      throw <| IO.userError s!"wrong declaration for {pre}Box<Int>"
+  IO.println "Checked same-named generic structs and aliases in two declaring files"
+
+open _root_.Surface in
 private def checkCachedWriter (inst : Check.St) (useTy : _root_.Surface.TypeExpr)
     (expected : Check.Ty) (key : String) : IO Unit := do
   -- Drop only the bound. A second instantiation must use the cached
@@ -574,6 +606,7 @@ private def checkNestedWriters (seed : Check.St) (intrinsic : Nat → _root_.Sur
   unless m.span == Span.mk 267 270 && (decl.boundExprs.get? key).isNone do
     throw <| IO.userError "expected a fresh endpoint in the generic target"
   checkCachedWriter inst (app "Wrap" [int]) (.range key hi) key
+  checkGenericHomes intrinsic int
   checkGenericRows seed intrinsic (app "Wrap" [int]) wrap
   IO.println "Checked first nested Result argument in both orders and a later generic target write"
 
@@ -3113,6 +3146,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Segment.origin, ``NamedDispatch.HeaderName.Source.preserve,
     ``NamedDispatch.HeaderName.Children.Ordered.children, ``NamedDispatch.HeaderName.Children.orderedTuple,
     ``NamedDispatch.HeaderName.Children.orderedGeneric, ``NamedDispatch.HeaderName.Children.orderedPath,
+    ``BoundOrigin.genericRows, ``BoundOrigin.GenericWrite.source,
     ``BoundOrigin.Inserted.instantiation, ``BoundOrigin.GenericPart.source,
     ``BoundOrigin.Inserted.nested, ``BoundOrigin.Inserted.record, ``BoundOrigin.Inserted.endpoint,
     ``BoundOrigin.Inserted.range, ``BoundOrigin.nestedGood, ``BoundOrigin.endpointGood,

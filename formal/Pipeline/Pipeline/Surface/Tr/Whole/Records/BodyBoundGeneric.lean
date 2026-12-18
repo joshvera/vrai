@@ -241,6 +241,39 @@ theorem Inserted.instantiation (hit : Inserted key value s t)
       · contradiction
     · contradiction
 
+/-- Type resolution can change the current unit and substitution when
+it follows a declaration. Only these lookup tables have to agree. -/
+structure TypeScope (st s : St) : Prop where
+  names : st.names = s.names
+  types : st.genericTypes = s.genericTypes
+  structs : st.genericStructs = s.genericStructs
+
+variable {g : Graph} {m : String} {st : St} {w : History g m st}
+
+theorem TypeScope.advance (same : TypeScope st s) (pre : Pass.Progress true s a) :
+    TypeScope st a :=
+  ⟨same.names.trans (pre.names rfl).1.symm,same.types.trans (pre.tables rfl).generic.symm,
+    same.structs.trans (pre.names rfl).2.symm⟩
+
+/-- Locate the checked child in its declaring file, retaining the
+environment facts needed to follow any further type references. -/
+theorem GenericWrite.source (hit : GenericWrite s name tys d key value)
+    (p : Phases w) (same : TypeScope st s) :
+    ∃ home te b z u, DeclarationType st home te ∧ b.cur = home ∧ TypeScope st b ∧
+      (Check.tyAt d te).run b = .ok (u,z) ∧ Inserted key value b z := by
+  obtain ⟨home,params,te,base,b,z,u,part,start,pre,check,write⟩ := hit
+  refine ⟨home,te,b,z,u,part.source ?_ ?_,pre.cur,?_,check,write⟩
+  · intro r row
+    rw [← same.structs] at row
+    obtain ⟨lt,mem,_⟩ := (genericRows p).2 _ _ _ row
+    exact ⟨lt,mem⟩
+  · intro r row
+    rw [← same.types] at row
+    obtain ⟨lt,mem,_⟩ := (genericRows p).1 _ _ _ row
+    exact ⟨lt,mem⟩
+  · refine TypeScope.advance ?_ pre
+    cases start <;> exact ⟨same.names,same.types,same.structs⟩
+
 end BoundOrigin
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
