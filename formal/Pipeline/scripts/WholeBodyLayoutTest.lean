@@ -1031,6 +1031,16 @@ theorem endpointFieldInputs {c key d b z v x f g i s t loc}
   obtain ⟨base,idx⟩ := run.value.indexPair
   exact ⟨base.field.field.checked,base.field.checked,idx.checked⟩
 
+/-- A two-argument update used as a receiver keeps both recordings.
+The index has to survive the value check as well as both dispatches. -/
+theorem endpointMethodInputs {c key d b z v recv update idx val len inner outer}
+    (run : EndpointRun c key (.mk (.method (.mk (.method recv update
+      [.mk none idx,.mk none val]) inner) len []) outer) d b z v) :
+    CheckedValue c recv ∧ CheckedValue c idx ∧ CheckedValue c val := by
+  have call := run.value.method
+  exact ⟨call.method.checked,(call.methodArgument (.head _)).checked,
+    (call.methodArgument (.tail _ (.head _))).checked⟩
+
 /-- Scanning a range length skips the range node itself. The checker still
 records the receiver range and both integer operands. -/
 theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
@@ -1232,6 +1242,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
     ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
     ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,
+    ``EndpointRegion.argument, ``EndpointValue.methodArgument, ``EndpointValue.methodPath,
+    ``endpointMethodInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

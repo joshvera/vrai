@@ -3863,6 +3863,7 @@ end Bindings
     ``FieldVisit.check, ``FieldVisit.receiver, ``FieldVisit.edgeOf,
     ``Requirements.methodChildren, ``Requirements.rangeLength, ``Requirements.Actual.value,
     ``MethodVisit.check, ``MethodVisit.receiver, ``MethodVisit.edgeOf, ``MethodVisit.lengthPath,
+    ``Arguments.FinishAt.here, ``Arguments.FinishAt.trans, ``Arguments.finishAt,
     ``Arguments.order, ``Arguments.Frame.refl, ``Arguments.Frame.trans, ``Arguments.frame,
     ``Arguments.Covers.before, ``Arguments.Covers.read, ``Arguments.Covers.after,
     ``Arguments.Covers.checked, ``Arguments.Covers.failure, ``Arguments.Covers.selfCall,
