@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStatementVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyCompound
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
@@ -38,6 +39,9 @@ inductive ChildEdge : Nat → Child → Nat → Child → Prop where
       ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
   | returned {e : Expr} (plain : directValue e.k = true) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
+  | statement (plan : Requirements.StatementPlan c (n+1 - (before.map (stmtCost mode)).sum) mode x req)
+      (need : req.needs child) (same : child.state = c.st) :
+      ChildEdge (d+1) (.job c (n+1) (.block mode (.mk (before ++ x :: after) y sp))) d child
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
       (.job c (n+1 - (xs.map (stmtCost step)).sum - 1) (if step then .action e else .value e))
   | argument : ChildEdge d (.argument c n ty e) d (.expected c (n-1) e)
@@ -69,6 +73,10 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
   | compound {c : ScanCx} (form : CompoundForm k)
       (why : (Requirements.forValue c n s k).issue z (.limit t)) :
       ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
+  | statement {c : ScanCx}
+      (plan : Requirements.StatementPlan c (n+1 - (before.map (stmtCost mode)).sum) mode x req)
+      (why : req.issue z (.limit t)) :
+      ChildFault (d+1) (.job c (n+1) (.block mode (.mk (before ++ x :: after) y sp))) c z t
   | conversion {c : ScanCx} {e : Expr} (nested : natNested ty = true)
       (raw : (c.wantAtRec c.unit e.sp).isNone = true)
       (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
@@ -104,15 +112,29 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
       Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
   | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
-  | statement (prior : Cleared i cx (fuel+1) mode before)
+  | statement {cx : ScanCx} (kind : err.kind = .missingRecord) (loc : Located cx z err)
+      (plan : Requirements.StatementPlan cx (fuel+1 - (before.map (stmtCost mode)).sum) mode x req)
+      (why : req.issue z .missingRecord)
+      (prior : Cleared i cx (fuel+1) mode before)
       (stop : Stops i cx (fuel+1 - (before.map (stmtCost mode)).sum) mode x err) :
       Frontier err (i+1) (.job cx (fuel+1) (.block mode (.mk (before ++ x :: after) y sp)))
+
+theorem Frontier.missingRecord {err : Problem} {i child} (more : Frontier err i child) :
+    err.kind = .missingRecord := by
+  cases more with
+  | action more => exact more.missingRecord
+  | _ => assumption
 
 def ChildLimit (depth : Nat) (source : Child) (owner : Cx) (loc : Span) (t : BodyLimits.Tag) :=
   ∃ i leaf, ChildPath depth source i leaf ∧ ChildFault i leaf owner loc t
 
 def ChildRest (depth : Nat) (source : Child) (err : Problem) :=
   ∃ i leaf, ChildPath depth source i leaf ∧ Frontier err i leaf ∧ Child.run i leaf = .error err
+
+theorem ChildRest.missingRecord {err : Problem} {i child} (rest : ChildRest i child err) :
+    err.kind = .missingRecord := by
+  obtain ⟨_,_,_,more,_⟩ := rest
+  exact more.missingRecord
 
 variable {g : Graph} {m : String} {p : Problem} {c : ScanCx} {n d : Nat}
   {e : Expr} {tag : BodyLimits.Tag} {step : Bool} {s : Span} {a : Cx}
@@ -155,6 +177,9 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
   | returned plain =>
     simp only [Child.run,BodyLimits.Failure.direct plain] at ok
     exact ok
+  | statement plan need _ =>
+    simp only [Child.run,blockSucc] at ok
+    exact (plan.passed (suffixAfter ok)).2 _ need
   | tail =>
     simp only [Child.run,blockSucc] at ok
     exact suffixTail ok
@@ -169,7 +194,7 @@ theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.s
   | entry edge => exact edge.state
   | member edge => exact edge.state
   | record edge => exact edge.state
-  | compound _ _ same => exact same
+  | compound _ _ same | statement _ _ same => exact same
   | path _ edge => exact edge.state
   | operand _ edge => exact edge.state
   | branch edge => cases edge <;> rfl
@@ -198,6 +223,9 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
   | operand form why => exact why.rejects form ok
   | dispatch why => exact why.rejects ok
   | value why => exact why.rejects ok
+  | statement plan why =>
+    simp only [Child.run,blockSucc] at ok
+    exact (plan.passed (suffixAfter ok)).1 _ _ why
   | conversion nested raw read why =>
     simp only [Child.run,destinationRun,nested,raw,read,Bool.and_self,↓reduceIte] at ok
     exact why.rejects (splitRun ok).choose_spec.1
@@ -402,7 +430,15 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
       have fail := bad
       rw [blockSucc] at fail
       rcases splitSuffix fail with ⟨before,x,after,rfl,prior,stop⟩ | ⟨_,last⟩
-      · exact .inr ⟨_,_,.here,.statement prior stop,bad⟩
+      · obtain ⟨req,plan,whereAt⟩ := Requirements.stopAccounts hc stop
+        rcases whereAt with ⟨_,loc,why,kind⟩ | ⟨_,edge,st,err⟩
+        · rcases kind with miss | ⟨_,eq⟩
+          · rw [miss] at why
+            exact .inr ⟨_,_,.here,.statement (before := before) (after := after) (fuel := k)
+              miss loc plan why prior stop,bad⟩
+          rw [eq] at why
+          exact localFault loc eq (.statement (before := before) (after := after) (n := k) plan why)
+        exact .up (.statement (before := before) (after := after) (n := k) plan edge st) (go _ st err)
       exact .up .tail (go _ rfl last)
 
 /-- At any recursion depth, follow the actual failing child down to

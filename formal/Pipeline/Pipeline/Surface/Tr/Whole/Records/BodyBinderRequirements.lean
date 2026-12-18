@@ -65,8 +65,13 @@ theorem slotAccounts :
     obtain ⟨loc,eq,why⟩ := typeFailure bad
     exact .inl ⟨_,loc,⟨rfl,eq,why⟩,.inr ⟨_,eq⟩⟩
 
-theorem testAccounts :
-    Accounts d c ((inputs c).test n t p) ((scans d c).test n t p) := by
+variable {b : Bool}
+
+def checkPattern (c : ScanCx) (b : Bool) (n : Nat) (t : Check.Ty) (p : Pattern) :
+    Requirements Unit := ⟨fun _ => True,PatternIssue c b n t p,fun _ => False⟩
+
+theorem patternAccounts :
+    Accounts d c (checkPattern c b n t p) (BodyLimits.pattern c b n t p) := by
   constructor
   · intro _ ok
     exact ⟨trivial,fun _ _ why => PatternIssue.rejects why ok,fun _ h => False.elim h⟩
@@ -74,6 +79,10 @@ theorem testAccounts :
   · intro p bad
     obtain ⟨_,loc,why⟩ := patternFailure bad
     exact .inl ⟨_,loc,why,why.kinds⟩
+
+theorem testAccounts :
+    Accounts d c ((inputs c).test n t p) ((scans d c).test n t p) :=
+  patternAccounts
 
 def domains (op : BinderOps c M) (fuel : Nat) (mode : Mode) (bs : List Binder) :
     M Bool := do
