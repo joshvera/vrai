@@ -189,7 +189,7 @@ experimental-whole-batch:
     #!/usr/bin/env bash
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries Pipeline.Surface.Tr.Whole.Records.BodyQuantSound Pipeline.Surface.Tr.Whole.Records.BodyQuantParent Pipeline.Surface.Tr.Whole.Records.BodyQuantArithmetic Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls Pipeline.Surface.Tr.Whole.Records.BodyQuantCases Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame Pipeline.Surface.Tr.Whole.Records.BodyQuantWant Pipeline.Surface.Tr.Whole.Records.BodyQuantValues Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote Pipeline.Surface.Tr.Whole.Records.BodyQuantActions Pipeline.Surface.Tr.Whole.Records.BodyQuantSets Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries Pipeline.Surface.Tr.Whole.Records.BodyQuantSound Pipeline.Surface.Tr.Whole.Records.BodyQuantParent Pipeline.Surface.Tr.Whole.Records.BodyQuantArithmetic Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls Pipeline.Surface.Tr.Whole.Records.BodyQuantCases Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame Pipeline.Surface.Tr.Whole.Records.BodyQuantWant Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope Pipeline.Surface.Tr.Whole.Records.BodyQuantValues Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote Pipeline.Surface.Tr.Whole.Records.BodyQuantActions Pipeline.Surface.Tr.Whole.Records.BodyQuantSets Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyQuantMethodsTest.lean | tee "$log"
@@ -223,6 +223,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified map entry branch contexts' "$log"
     grep -Fxq 'Verified independent sibling layouts' "$log"
     grep -Fxq 'Verified literal recording positions' "$log"
+    grep -Fxq 'Verified generated same-span recordings' "$log"
     grep -Fxq 'Verified pointwise guard destination frame' "$log"
     grep -Fxq 'Verified refutable fixed-width guard boundary' "$log"
     grep -Fxq 'Verified action draw shadowing and coercions' "$log"
@@ -232,7 +233,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified independent coercion recordings' "$log"
     grep -Fxq 'Verified quantifier and projection dispatch' "$log"
     grep -Fxq 'Verified map projection dispatch' "$log"
-    grep -Fxq 'Verified 383 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 443 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
     grep -Fxq 'Verified 4 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
@@ -371,7 +372,15 @@ experimental-whole-batch:
     grep -Fxq 'Checked specialized constructor arguments under action predicate names' "$log"
     grep -Fxq 'Checked enabled and steps_to probes, action inputs and target recordings' "$log"
     grep -Fxq 'Checked specialized action inputs and method receiver through steps_to' "$log"
-    grep -Fxq 'Verified 524 body visit axiom reports' "$log"
+    grep -Fxq 'Checked steps_to target collisions and erased action signatures in both resolution tables' "$log"
+    grep -Fxq 'Checked action signature survival through lazy target method registration' "$log"
+    grep -Fxq 'Checked mixed literal fields and final spread recordings in checker order' "$log"
+    grep -Fxq 'Checked ordinary, specialized and synthetic shorthand resolution and collisions' "$log"
+    grep -Fxq 'Checked inferred, expected and qualified constructor payload selection' "$log"
+    grep -Fxq 'Checked erased constructor, conflicting resolution and missing payload field' "$log"
+    grep -Fxq 'Checked dependent domains, projection before filter and all four quantifier blocks' "$log"
+    grep -Fxq 'Checked single binder map key omission and tuple key inner scope' "$log"
+    grep -Fxq 'Verified 589 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked folded exclusive keys, checked overflow and unused receivers' "$log"
     grep -Fxq 'Checked receiver and shadowed local map key counts at 1000, 46 and 1' "$log"

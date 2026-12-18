@@ -125,6 +125,25 @@ def wantPolicy (k : Address) : Policy where
   checked f _ := ∀ ⦃s x t⦄, f.run s = .ok (x,t) → t.wantAt = s.wantAt ∧ t.monoWant = s.monoWant
   value _ s x v w := writesHere k s x.sp → NoDestination v w
 
+/-- Translate the shared source occurrence condition at the actual
+expected call. An ownerless synthetic call cannot supply a write. -/
+theorem wantClear {j : BodyHistory.Slots.Focus} {m : St}
+    (mode : BodyHistory.Slots.Mode.ofState m = j.mode) (away : j.clear e.sp) :
+    (wantPolicy j.key).value a m e v w := by
+  intro hit
+  obtain ⟨_,unit,same,owner⟩ := hit
+  apply False.elim
+  apply away _ same
+  rw [BodyHistory.Slots.Focus.live,← mode]
+  refine ⟨unit,?_⟩
+  change (if m.inMono || m.synthetic then m.within else none) = _
+  split at owner
+  · rename_i active
+    obtain ⟨_,name,key⟩ := owner
+    rw [ite_eq_left active,name,key]
+  · rename_i off
+    rw [ite_eq_right off,owner]
+
 abbrev KeepsWant (k : Address) {α : Type} (f : Check.M α) := Keeps (wantPolicy k) f
 
 theorem wantFrame (run : CommittedInterval (wantPolicy k) b z) :

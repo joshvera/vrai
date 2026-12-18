@@ -10,6 +10,12 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -962,7 +968,9 @@ theorem ordinaryTupleLookup {b z : Check.St} {d u : Nat} {sp outer inner : Span}
   have walk : Keeps (ordinaryPolicy u sp (fun _ _ => False))
       (Check.exprAt d (.mk (.tuple [.mk .selfValue inner]) outer) w) := by
     refine shape.keeps (sp := sp) (fun bad => False.elim bad) ?_ (.inr fun _ => apart)
-    intro a m e raw w ne eq
+    intro a m e raw w ne
+    left
+    intro eq
     obtain ⟨_,lo,hi⟩ := (Prod.mk.inj eq).imp_right Prod.mk.inj
     exact ne (congr (congrArg Span.mk lo) hi)
   exact ordinaryFrame (walk run) (by intros; contradiction)
@@ -1019,6 +1027,226 @@ theorem omittedMethodSupport {s : Check.St} {k : Focus} {imp : _root_.Surface.Im
   · intro all
     have whole : Good k f := all.2 f List.mem_cons_self
     exact overlap (whole.2.2 form)
+
+section GeneratedFrame
+open BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A queued method has no obligation to separate its own body
+from an ordinary span, even if that body fails the direct test. -/
+theorem queuedBodySupport (r : Address) (owner : r.owner = none)
+    (mb : Check.Pending) (key : String) :
+    Good (⟨r,localMode (.instanceOf mb) key⟩ : Focus) mb.item.body :=
+  ordinaryBody owner (by intro gen; contradiction)
+
+/-- Check the same span all the way through the actual receiver
+lookup, stamp and conversion. There is no source disjointness input. -/
+theorem generatedSameSpan {b z : Check.St} {d : Nat} {sp : Span} {v : Check.V}
+    (active : (b.inMono || b.synthetic) = true)
+    (run : (Check.exprAt (d+3) (.mk .selfValue sp) (some .nat)).run b = .ok (v,z)) :
+    ordinarySlot b.cur sp z = ordinarySlot b.cur sp b ∧
+    z.wantAt.get? (b.cur,sp.lo,sp.hi) = b.wantAt.get? (b.cur,sp.lo,sp.hi) := by
+  obtain ⟨i,_,_,depth,visit⟩ := BodyExpr.traceExpr run
+  cases Nat.succ.inj (Nat.succ.inj depth)
+  have body := visit.body
+  have present := (BodyExpr.selfRun body).1
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,present] at body
+  cases body
+  constructor
+  · apply ordinaryFrame (check := fun _ _ => False) _ (by intros; contradiction)
+    exact complete visit .empty fun _ _ => .inr active
+  · obtain ⟨_,inner,meet,_⟩ := visit.continuation
+    obtain ⟨mode,_,kept⟩ := specializedStamp visit.body inner active
+    rw [(specializedExpected meet mode).2,kept]
+
+theorem directSameSpanRejected {b : Check.St} {sp : Span} {v : Check.V}
+    (regular : (b.inMono || b.synthetic) = false) :
+    ¬ (ordinaryPolicy b.cur sp (fun _ _ => False)).value b b (.mk .selfValue sp) v (some .nat) := by
+  rintro (ne | mode)
+  · exact ne rfl
+  · rw [regular] at mode
+    contradiction
+
+end GeneratedFrame
+
+section RegistrationFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The protected method may have a formula-shaped return and a
+body touching the observed slot. Its omission must be reflected in
+the actual list read during declaration, even after earlier headers. -/
+theorem omittedHeader {g : Graph} {m : String} {st a s t : Check.St}
+    {w : BodyHistory.History g m st} {k : Focus} {f : FnItem} {hs : List Header}
+    (p : Phases w) (sig : RecordingFrame.Entries k st) (bodies : FormulaHeaders k st)
+    (early : registrationInput.run w.source = .ok ((),a))
+    (earlier : Pass.Env a s) (read : Check.fnItems.run s = .ok (hs,t))
+    (form : Pass.formulaClass f ≠ none) (touch : ¬ Good (k.home s.cur) f.body) :
+    f ∉ hs.map (·.2.2) := by
+  obtain ⟨_,_,run,_,_,support⟩ := registration p (headers sig bodies)
+  rw [early] at run
+  cases run
+  have items := ((support.after earlier).read read).1
+  intro mem
+  obtain ⟨h,listed,rfl⟩ := List.mem_map.mp mem
+  exact touch ((items h listed).2.2.2.2 form)
+
+/-- A guard's specialized destination needs no charge against any
+ordinary function body when entering the declaration loop. -/
+theorem keyedRegistration {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {g : Graph} {m : String} {w : BodyHistory.History g m st} (p : Phases w)
+    (selected : BodyLimits.roots st = .ok rs) (c : Cx) (sp : Span) :
+    AtRegistration (quiet (wantAddress c sp (some c.key))) w.source st :=
+  selectedHeaders (k := quiet (wantAddress c sp (some c.key))) p selected rfl (by intro h; contradiction)
+
+end RegistrationFrame
+
+section ScheduledFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- A queued visit can itself change the observed destination.
+Only the two intervals outside that visit must preserve the lookup. -/
+theorem queuedDestination {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {g : Graph} {m : String} {w : BodyHistory.History g m st} {v : BodyHistory.Visit}
+    {q : BodyHistory.Block} {sp : Span} {ready : Check.St → Prop}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Cost sp (bodySites q.item) 1)
+    (gaps : Gaps (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩) ready p)
+    (jobs : Jobs (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩) ready
+      ⟨home v.job,some q.key,sp,none,none⟩ w) (exitReady : ready v.after) :
+    let slot := wantSlot ⟨home v.job,some q.key,sp,none,none⟩
+    slot v.before = slot w.source ∧ slot p.drained = slot v.after := by
+  obtain ⟨⟨_,pre⟩,post⟩ := gaps.chosen jobs selected mem hit cost (.inr rfl) (fun _ => rfl)
+  exact ⟨wantFrame pre,wantFrame (post exitReady)⟩
+
+end ScheduledFrame
+
+section VisitFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- Open an instance job at its actual block. At entry the receiver
+has the job's key. At return its private destination may differ from
+the value seen before entry. Dispatch must leave that new value alone. -/
+theorem instanceReturn {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span}
+    (run : Completed v) (hit : blockAt v = some q) (instanceJob : Slots.generated v.job = true)
+    (h : Active (quiet ⟨home v.job,some q.key,sp,none,none⟩) v.before) :
+    let r : Address := ⟨home v.job,some q.key,sp,none,none⟩
+    q.start.within = some q.key ∧ q.start.inMono = true ∧
+    wantSlot r q.start = wantSlot r v.before ∧
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧
+      (Active ⟨r,localMode v.job q.key⟩ z → wantSlot r v.after = wantSlot r z) := by
+  have ok : Passive (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩) := by
+    intro f same _ s x t done
+    cases done; exact (same s).2
+  have resolved : OwnerInput (wantPolicy ⟨home v.job,some q.key,sp,none,none⟩)
+      ⟨home v.job,some q.key,sp,none,none⟩ v.job := by
+    cases eq : v.job
+    · rw [eq] at instanceJob; contradiction
+    · trivial
+  obtain ⟨start,pre,z,body,resume⟩ := openVisit ok resolved run h hit
+  exact ⟨(congrArg Mode.within start.mode).trans (modeKey _ _),
+    (congrArg Mode.instance_ start.mode).trans ((modeGen _ _).trans instanceJob),
+    wantFrame pre,z,body,fun exit => wantFrame (resume exit).2⟩
+
+end VisitFrame
+
+section PassFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- Instantiate the three-input registry shape for ordinary types
+conditional on the generic checker rules. The history can contain
+generated same-span blocks, even at the observed unit. -/
+theorem ordinaryPass {st : Check.St} {g : Graph} {m : String}
+    {w : BodyHistory.History g m st} (p : Phases w) (u : Nat) (sp : Span)
+    (rules : Rules (typePolicy u sp) ⟨u,none,sp,none,none⟩) :
+    let k := quiet ⟨u,none,sp,none,none⟩
+    RecordingFrame.Entries k st →
+    (∀ j f, f ∈ (Pass.items st j).map (·.2.2) → Good (k.home j) f.body) →
+    (∀ v ∈ w.visits, ∀ q, blockAt v = some q → Slots.generated v.job = false →
+      home v.job = k.key.unit → Slots.Apart k.key.span (bodySites q.item)) →
+    ordinarySlot u sp p.drained = ordinarySlot u sp w.source := by
+  intro k sig registered direct
+  exact rules.typeSlot p sig registered direct
+
+/-- The signature input alone determines the resolved model and
+imported givens. An omitted method's body cannot be used here. -/
+theorem resolvedWithoutBodies {st : Check.St} {g : Graph} {m : String} {r : Address}
+    (w : BodyHistory.History g m st) (sig : RecordingFrame.Entries (quiet r) st) :
+    Good (quiet r) st.model ∧ ∀ j, Good (quiet r j) st.units[j]!.used := by
+  have initial := (RecordingFrame.start w sig).sources
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at initial
+  exact ⟨initial.model,initial.used⟩
+
+/-- A nested conditional can record a different type in the ordinary
+table. Its actual set is accepted only off the observed address. -/
+theorem nestedTypeControl (s : Check.St) (sp : Span)
+    (fresh : ordinarySlot s.cur sp s = none) (v : Check.Ty) :
+    let out := { s with
+      tyAt := s.tyAt.insert (s.cur,sp.lo,sp.hi) v
+      typeClash := s.afterType .expression none sp v }
+    let stamp : Check.M Unit := set out
+    (typePolicy (s.cur+1) sp).checked stamp s ∧ ¬ (typePolicy s.cur sp).checked stamp s := by
+  intro out stamp
+  constructor
+  · intro x t run
+    cases run
+    have diff : (s.cur,sp.lo,sp.hi) ≠ (s.cur+1,sp.lo,sp.hi) := by simp
+    simp only [ordinarySlot,out,Std.HashMap.get?_insert,beq_eq_false_iff_ne.mpr diff,
+      Bool.false_eq_true,↓reduceIte]
+  · intro allow
+    have eq := allow (x := ()) (t := out) rfl
+    rw [fresh] at eq
+    simp [ordinarySlot,out,Std.HashMap.get?_eq_getElem?] at eq
+
+end PassFrame
+
+section DeclarationFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The spec pass may install a spec referring to an imported given.
+The lookup is unchanged for either owner and the resulting table
+has support at the unit of each declared spec. -/
+theorem givenAndSpecDestination {r : Address} {s t : Check.St}
+    (h : Active (quiet r) s)
+    (run : ((do Check.checkGivens; Check.declareSpecs) : Check.M Unit).run s = .ok ((),t)) :
+    wantSlot r t = wantSlot r s ∧ Good (quiet r) t.specs := by
+  have ok : Passive (wantPolicy r) := by
+    intro f same _ b x z done
+    cases done; exact (same b).2
+  have both : Walks (wantPolicy r) (quiet r) (do Check.checkGivens; Check.declareSpecs) :=
+    checkGivens.bind fun _ => declareSpecs ok
+  obtain ⟨kept,interval⟩ := both run h
+  exact ⟨wantFrame interval,kept.sources.specs⟩
+
+end DeclarationFrame
+
+section ScopeFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- In an ordinary action with no synthetic copy the keyed observation
+is inactive. No invariant at the guard's output is an input here. -/
+theorem keyedGuardExit {g : Graph} {m : String} {st b z : Check.St}
+    {rs : BodyLimits.RequestRoots st} {w : BodyHistory.History g m st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {site pos : Span}
+    {xs : List SStmt} {tail : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Cost site (bodySites q.item) 1)
+    (plain : (localMode v.job q.key).owner = none)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    let r : Address := ⟨home v.job,some q.key,site,none,none⟩
+    Rules (wantPolicy r) r → wantSlot r b = wantSlot r w.source ∧ wantSlot r st = wantSlot r z := by
+  intro r rules
+  obtain ⟨_,pre,post⟩ := rules.action p selected mem hit cost rfl (.inr rfl) (fun _ => rfl)
+    action body enter loop
+  refine ⟨wantFrame pre,wantFrame (post ?_)⟩
+  intro live
+  have bad : (localMode v.job q.key).owner = some q.key := live.2
+  rw [plain] at bad; contradiction
+
+end ScopeFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2048,6 +2276,26 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified pointwise guard destination frame"
 
 #eval show IO Unit from do
+  let base := { ctx.st with
+    units := #[default], cur := 0, record := true
+    within := some ctx.key, body := {ctx := .fn, hasSelf := true, selfTy := .int}}
+  let sp : Span := ⟨32,36⟩
+  let site := (0,sp.lo,sp.hi)
+  for (mono,syn) in [(true,false),(false,true),(true,true),(false,false)] do
+    let active := mono || syn
+    let b := {base with inMono := mono, synthetic := syn}
+    let (_,z) ← IO.ofExcept (((Check.exprAt 12 (.mk .selfValue sp) (some .nat)).run b).mapError (·.msg))
+    let (_,lit) ← IO.ofExcept (((Check.exprAt 12 (.mk (.int 3) sp) (some .nat)).run b).mapError (·.msg))
+    let ordinary := fun (t : Check.Ty) => if active then none else some t
+    let keyed := fun (t : Check.Ty) => if active then some t else none
+    unless z.tyAt.get? site == ordinary .int && z.wantAt.get? site == ordinary .nat &&
+        z.monoTy.get? (ctx.key,site) == keyed .int && z.monoWant.get? (ctx.key,site) == keyed .nat &&
+        lit.tyAt.get? site == ordinary .nat && lit.monoTy.get? (ctx.key,site) == keyed .nat &&
+        lit.wantAt.get? site == none && lit.monoWant.get? (ctx.key,site) == none do
+      throw (IO.userError "the same span must record at exactly the active mode's address")
+  IO.println "Verified generated same-span recordings"
+
+#eval show IO Unit from do
   let b := { ctx.st with
     units := #[default], record := true, cur := 0
     body := {ctx := .fn, hasSelf := true, selfTy := .int} }
@@ -2526,6 +2774,35 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.inUnit, ``BodyHistory.RecordingFrame.Walks.enter,
+    ``BodyHistory.RecordingFrame.Walks.leave, ``BodyHistory.RecordingFrame.Walks.scope,
+    ``BodyHistory.RecordingFrame.Rules.action, ``keyedGuardExit,
+    ``BodyHistory.RecordingFrame.Walks.read, ``BodyHistory.RecordingFrame.Walks.pure,
+    ``BodyHistory.RecordingFrame.Walks.loop, ``BodyHistory.RecordingFrame.Walks.edit,
+    ``BodyHistory.RecordingFrame.declareSpecs, ``BodyHistory.RecordingFrame.Walks.arrayLoop,
+    ``BodyHistory.RecordingFrame.Walks.failure, ``BodyHistory.RecordingFrame.checkGivens,
+    ``BodyHistory.RecordingFrame.registrationPrefix, ``givenAndSpecDestination,
+    ``BodyHistory.RecordingFrame.typePassive, ``BodyHistory.RecordingFrame.Rules.typeSlot,
+    ``nestedTypeControl,
+    ``BodyHistory.RecordingFrame.start, ``BodyHistory.RecordingFrame.selectedEntries,
+    ``BodyHistory.RecordingFrame.Walks.bind, ``BodyHistory.RecordingFrame.Rules.gaps,
+    ``BodyHistory.RecordingFrame.Rules.ordinary, ``BodyHistory.RecordingFrame.Rules.selected,
+    ``ordinaryPass, ``resolvedWithoutBodies,
+    ``BodyHistory.RecordingFrame.Passive.change, ``BodyHistory.RecordingFrame.Sources.same,
+    ``BodyHistory.RecordingFrame.Passive.pop, ``BodyHistory.RecordingFrame.Passive.output,
+    ``BodyHistory.RecordingFrame.openVisit, ``BodyHistory.RecordingFrame.visits,
+    ``BodyHistory.RecordingFrame.Gaps.block, ``instanceReturn,
+    ``BodyHistory.RecordingFrame.Carries.refl, ``BodyHistory.RecordingFrame.Carries.trans,
+    ``BodyHistory.RecordingFrame.Gaps.whole, ``BodyHistory.RecordingFrame.Gaps.outside,
+    ``BodyHistory.RecordingFrame.ordinarySchedule, ``BodyHistory.RecordingFrame.Gaps.around,
+    ``BodyHistory.RecordingFrame.Gaps.chosen, ``queuedDestination,
+    ``BodyHistory.RecordingFrame.headers, ``BodyHistory.RecordingFrame.Headers.before,
+    ``BodyHistory.RecordingFrame.Headers.read, ``BodyHistory.RecordingFrame.Headers.after,
+    ``BodyHistory.RecordingFrame.registration, ``BodyHistory.RecordingFrame.ordinarySources,
+    ``BodyHistory.RecordingFrame.selectedHeaders, ``omittedHeader, ``keyedRegistration,
+    ``BodyHistory.RecordingFrame.specializedStamp, ``BodyHistory.RecordingFrame.specializedExpected,
+    ``BodyHistory.RecordingFrame.ordinaryClear, ``BodyHistory.RecordingFrame.ordinaryBody, ``wantClear,
+    ``queuedBodySupport, ``generatedSameSpan, ``directSameSpanRejected,
     ``omittedMethodSupport,
     ``expectedWant, ``wantFrame, ``directWant, ``guardInterval, ``guardPlain,
     ``guardChildren, ``framedGuardReady, ``narrowingGuardChildren, ``overlappingGuardRejected,

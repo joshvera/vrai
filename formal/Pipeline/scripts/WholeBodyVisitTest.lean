@@ -1864,6 +1864,236 @@ last two reads are below the block tail, beyond both bindings. -/
       unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong child for offset {off}"
   IO.println "Checked specialized action inputs and method receiver through steps_to"
 
+#eval show IO Unit from do
+  let ty := TypeExpr.mk (.path ⟨[⟨"Bool",35,39⟩],⟨35,39⟩⟩ []) ⟨35,39⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",30,32⟩,none,[],ty,
+    .mk [] (.mk (.bool true) ⟨42,46⟩) ⟨41,47⟩,⟨25,47⟩,[]⟩
+  let start := emptyContext.st
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let act := Expr.mk (.call (read "go" 9) []) ⟨9,13⟩
+  for mono in [false,true] do
+    let st := { start with
+      within := some "caller", inMono := mono
+      fnDefs := start.fnDefs.insert "go" (fn,0)
+      callables := start.callables.insert "go" (.action [] .bool) }
+    let .ok (_,b) := (Check.bind "ok" .bool).run st
+      | throw <| IO.userError "could not bind steps_to target"
+    for clash in [false,true] do
+      let target := read "ok" (if clash then 9 else 15)
+      let root := Expr.mk (.call (read "steps_to" 0) [.mk none act,.mk none target]) ⟨0,18⟩
+      let .ok (_,z) := (Check.exprAt 48 root none).run b
+        | throw <| IO.userError "steps_to did not check both operands"
+      let cx := { emptyContext with st := z, key := "caller" }
+      let scan := visit 32 cx 64 (.value root)
+      if clash then
+        let .error ⟨.limit .siteConflict,0,"caller",sp,_⟩ := scan
+          | throw <| IO.userError s!"target overwrote probe without conflict (mono={mono})"
+        unless sp == Span.mk 9 11 do throw <| IO.userError "wrong action conflict site"
+      else
+        unless boundKey cx act == some "go" do throw <| IO.userError "lost action key after target"
+        let .ok () := scan | throw <| IO.userError "clean target prevented dispatch"
+        let erased := { z with callables := z.callables.erase "go" }
+        let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := erased } 64 (.value root)
+          | throw <| IO.userError "erased action signature still dispatched"
+        unless sp == Span.mk 9 11 do throw <| IO.userError "wrong missing signature site"
+  IO.println "Checked steps_to target collisions and erased action signatures in both resolution tables"
+
+#eval show IO Unit from do
+  let ty := TypeExpr.mk (.path ⟨[⟨"Bool",35,39⟩],⟨35,39⟩⟩ []) ⟨35,39⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",30,32⟩,none,[],ty,
+    .mk [] (.mk (.bool true) ⟨42,46⟩) ⟨41,47⟩,⟨25,47⟩,[]⟩
+  let start := emptyContext.st
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let act := Expr.mk (.call (read "go" 9) []) ⟨9,13⟩
+  let pick : FnItem := ⟨false,.fn,⟨"pick",64,68⟩,some ⟨.move,69,73⟩,[],
+    .mk (.path ⟨[⟨"Bool",75,79⟩],⟨75,79⟩⟩ []) ⟨75,79⟩,
+    .mk [] (.mk (.bool true) ⟨82,86⟩) ⟨81,87⟩,⟨61,87⟩,[]⟩
+  let imp : ImplItem := ⟨[⟨"T",50,51⟩],[],none,[],⟨"G",53,54⟩,
+    [.mk (.path ⟨[⟨"T",55,56⟩],⟨55,56⟩⟩ []) ⟨55,56⟩],[pick],⟨48,89⟩⟩
+  let st := { start with
+    types := #[⟨"G<Int>",.struct []⟩]
+    typeUnits := #[0]
+    monoOrigin := .ofList [(0,("G",[.int]))]
+    genericImpls := .ofList [("G",[(0,imp)])]
+    fnDefs := .ofList [("go",(fn,0))]
+    callables := .ofList [("go",.action [] .bool)] }
+  let .ok (_,b) := (Check.bind "r" (.def_ 0)).run st
+    | throw <| IO.userError "could not bind target receiver"
+  let target := Expr.mk (.method (read "r" 15) ⟨"pick",17,21⟩ []) ⟨15,23⟩
+  let root := Expr.mk (.call (read "steps_to" 0) [.mk none act,.mk none target]) ⟨0,24⟩
+  let .ok (_,z) := (Check.exprAt 48 root none).run b
+    | throw <| IO.userError "steps_to target did not instantiate the method"
+  unless z.callableOrder == ["G<Int>::pick"] && z.pending.map (·.key) == ["G<Int>::pick"] do
+    throw <| IO.userError "target did not enqueue exactly its own instance"
+  let some (.action [] .bool) := z.callables.get? "go" | throw <| IO.userError "action signature lost"
+  let cx : BodyLimits.ScanCx := { emptyContext with st := z, key := "caller" }
+  unless boundKey cx act == some "go" do throw <| IO.userError "target changed action dispatch"
+  let .ok () := visit 32 cx 64 (.value root)
+    | throw <| IO.userError "target with newly registered signature did not scan"
+  IO.println "Checked action signature survival through lazy target method registration"
+
+-- A shorthand between two explicit values exercises both sides of the
+-- protected slot. The struct visits its spread last, the variant has none.
+#eval show IO Unit from do
+  let decl : List Check.Field := [⟨"a",.bool⟩,⟨"b",.bool⟩,⟨"c",.bool⟩]
+  let st := { emptyContext.st with
+    types := #[⟨"R",.struct (decl ++ [⟨"d",.bool⟩])⟩,⟨"V",.variant [⟨"A",decl⟩]⟩]
+    typeUnits := #[0,0]
+    names := .ofList [("R",.def_ 0)]
+    ctors := .ofList [("A",[(1,0)])] }
+  let .ok (_,bound) := (do
+      Check.bind "b" .bool
+      Check.bind "q" .bool
+      Check.bind "r" (.def_ 0)).run st
+    | throw <| IO.userError "failed to bind literal inputs"
+  let read := fun name i => Expr.mk (.path ⟨[⟨name,i,i+1⟩],⟨i,i+1⟩⟩) ⟨i,i+1⟩
+  let rows (clash : Bool) : List RecordVisit.Row := [(⟨"a",4,5⟩,some (read "b" 7)),(⟨"b",10,11⟩,none),
+    (⟨"c",13,14⟩,some (read "q" (if clash then 10 else 16)))]
+  for (name,base) in [("R",some (read "r" 21)),("A",none)] do
+    for (mono,syn) in [(false,false),(true,false),(false,true)] do
+      let start := {bound with within := some "caller", inMono := mono, synthetic := syn}
+      for clash in [false,true] do
+        let root := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] (rows clash) base) ⟨0,24⟩
+        let .ok (_,z) := (Check.exprAt 40 root none).run start
+          | throw <| IO.userError s!"failed to check {name} literal"
+        let cx := { emptyContext with st := z, key := "caller" }
+        let scan := visit 32 cx 64 (.value root)
+        if clash then
+          let .error ⟨.limit .siteConflict,0,"caller",⟨10,11⟩,_⟩ := scan
+            | throw <| IO.userError s!"later {name} field silently changed shorthand resolution"
+        else
+          let some (.local_ "b") := BodyLimits.resolved cx ⟨10,11⟩
+            | throw <| IO.userError s!"lost {name} shorthand after later visits"
+          let .ok () := scan | throw <| IO.userError s!"failed to scan {name} literal"
+          let erase (st : Check.St) i := {st with
+            resAt := st.resAt.erase (0,i,i+1)
+            monoRes := st.monoRes.erase ("caller",0,i,i+1)}
+          -- Keep spans fixed and reverse the rows. The first failing
+          -- field follows visitation order, even at the larger offset.
+          let both := {cx with st := erase (erase z 16) 7}
+          let rev := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] (rows false).reverse base) ⟨0,24⟩
+          for (lit,first) in [(root,7),(rev,16)] do
+            let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 both 64 (.value lit)
+              | throw <| IO.userError s!"missed simultaneous {name} field deletions"
+            unless sp == Span.mk first (first+1) do
+              throw <| IO.userError s!"wrong first failing {name} field, expected offset {first}"
+          for i in [7,10,16] ++ (if base.isSome then [21] else []) do
+            let erased := erase z i
+            let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 {cx with st := erased} 64 (.value root)
+              | throw <| IO.userError s!"missed erased literal input {name} at {i}"
+            unless sp == Span.mk i (i+1) do
+              throw <| IO.userError s!"wrong missing literal site for {name} at {i}"
+  IO.println "Checked mixed literal fields and final spread recordings in checker order"
+  IO.println "Checked ordinary, specialized and synthetic shorthand resolution and collisions"
+
+-- Inference selects A through its global key. At the same type an
+-- expectation can instead select the single identifier "leaf::A".
+#eval show IO Unit from do
+  let payload : List Check.Field := [⟨"flag",.bool⟩]
+  let st := { emptyContext.st with
+    units := #[⟨default,"main","",none,[("leaf",1)]⟩,⟨default,"leaf","leaf::",none,[]⟩]
+    types := #[⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"leaf::A",payload⟩]⟩]
+    typeUnits := #[1]
+    names := .ofList [("leaf::V",.def_ 0)]
+    ctors := .ofList [("leaf::A",[(0,0)]),("leaf::leaf::A",[(0,1)])] }
+  let single : List Ident := [⟨"leaf::A",0,7⟩]
+  let qualified : List Ident := [⟨"leaf",0,4⟩,⟨"V",6,7⟩,⟨"A",9,10⟩]
+  let casesToCheck := [(single,none,0),(single,some (Check.Ty.def_ 0),1),(qualified,none,0)]
+  for (segments,want,index) in casesToCheck do
+    let path := _root_.Surface.Path.mk segments ⟨0,10⟩
+    let rows : List RecordVisit.Row := if index == 1 then
+      [(⟨"flag",13,17⟩,some (.mk (.bool true) ⟨19,23⟩))] else []
+    let root := Expr.mk (.struct path [] rows none) ⟨0,25⟩
+    let .ok (_,z) := (Check.exprAt 40 root want).run st
+      | throw <| IO.userError s!"checker failed on literal tag {index}"
+    let cx : BodyLimits.ScanCx := { emptyContext with st := z }
+    let some t := BodyLimits.typed cx root.sp | throw <| IO.userError "lost literal type"
+    let some (i,fs) := cx.literalCtor t (BodyLimits.resolved cx path.span)
+      | throw <| IO.userError "lost literal payload"
+    unless t == .def_ 0 && i == index && fs.map (·.name) == rows.map (·.1.text) do
+      throw <| IO.userError s!"wrong literal payload for tag {index}"
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"scanner rejected literal tag {index}"
+    let erased := { z with resAt := z.resAt.erase (0,0,10) }
+    let .error ⟨.missingRecord,0,_,⟨0,10⟩,_⟩ := visit 32 {cx with st := erased} 64 (.value root)
+      | throw <| IO.userError "erased constructor did not stop at the literal path"
+    let clash := { erased with resClash := erased.resClash.insert (none,0,0,10) }
+    let .error ⟨.limit .siteConflict,0,_,⟨0,10⟩,_⟩ := visit 32 {cx with st := clash} 64 (.value root)
+      | throw <| IO.userError "constructor conflict did not precede missing resolution"
+    if index == 1 then
+      let empty := { z with types := #[⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"leaf::A",[]⟩]⟩] }
+      let .error ⟨.missingRecord,0,_,⟨13,17⟩,_⟩ := visit 32 {cx with st := empty} 64 (.value root)
+        | throw <| IO.userError "lost payload field did not stop at its name"
+  IO.println "Checked inferred, expected and qualified constructor payload selection"
+  IO.println "Checked erased constructor, conflicting resolution and missing payload field"
+
+-- The second domain reads the first binder. The checker visits the
+-- filter first, but the scanner must report the projection first.
+#eval show IO Unit from do
+  let path := fun name off =>
+    let sp := Span.mk off (off+1)
+    _root_.Surface.Path.mk [⟨name,sp⟩] sp
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let bind := fun name off dom =>
+    Binder.mk (.mk (.path (path name off)) ⟨off,off+1⟩) (.in_ dom) ⟨off,off+8⟩
+  let one := bind "x" 10 (.mk (.set [.mk (.bool true) ⟨13,17⟩]) ⟨12,18⟩)
+  let two := bind "y" 20 (.mk (.set [read "x" 23]) ⟨22,25⟩)
+  let seq := bind "x" 10 (.mk (.seq [.mk (.bool true) ⟨13,17⟩]) ⟨12,18⟩)
+  let val := read "y" 2
+  let guard := read "x" 30
+  let body := Block.mk [] val ⟨1,4⟩
+  let casesToCheck : List (ExprKind × List Nat) := [
+    (.setOf val [one,two] (some guard),[23,2,30]),
+    (.seqOf (read "x" 2) [seq] (some guard),[2,30]),
+    (.quant .all [one,two] body,[23,2]),
+    (.quant .exists_ [one,two] body,[23,2]),
+    (.quant .choose [one] (.mk [] guard ⟨29,32⟩),[30]),
+    (.quant .sum [bind "i" 10 (.mk (.set [.mk (.int 1) ⟨13,14⟩]) ⟨12,15⟩)]
+      (.mk [] (read "i" 2) ⟨1,4⟩),[2])]
+  for (kind,order) in casesToCheck do
+    let root := Expr.mk kind ⟨0,40⟩
+    let .ok (_,z) := (Check.exprAt 64 root none).run emptyContext.st
+      | throw <| IO.userError s!"binder fixture failed to check for {order}"
+    let run := fun st => visit 48 { emptyContext with st } 80 (.value root)
+    let .ok () := run z | throw <| IO.userError s!"binder fixture failed to scan for {order}"
+    for i in order do
+      let some _ := z.tyAt.get? (0,i,i+1) | throw <| IO.userError s!"missing binder read at {i}"
+      let erased := (order.dropWhile (· != i)).foldl (fun table j => table.erase (0,j,j+1)) z.resAt
+      let .error ⟨.missingRecord,0,_,sp,_⟩ := run { z with resAt := erased }
+        | throw <| IO.userError s!"erased binder read at {i} escaped the scanner"
+      unless sp == Span.mk i (i+1) do throw <| IO.userError s!"wrong binder read order at {i}"
+  IO.println "Checked dependent domains, projection before filter and all four quantifier blocks"
+
+#eval show IO Unit from do
+  let path := fun name off =>
+    let sp := Span.mk off (off+1)
+    _root_.Surface.Path.mk [⟨name,sp⟩] sp
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let bind := fun name off dom =>
+    Binder.mk (.mk (.path (path name off)) ⟨off,off+1⟩) (.in_ dom) ⟨off,off+8⟩
+  let one := bind "x" 10 (.mk (.set [.mk (.bool true) ⟨13,17⟩]) ⟨12,18⟩)
+  let two := bind "y" 20 (.mk (.set [read "x" 23]) ⟨22,25⟩)
+  for tuple in [false,true] do
+    let key := if tuple then Expr.mk (.tuple [read "x" 2,read "y" 4]) ⟨1,6⟩ else read "x" 2
+    let bs := if tuple then [one,two] else [one]
+    let root := Expr.mk (.mapOf key (read "x" 30) bs) ⟨0,40⟩
+    let .ok (_,z) := (Check.exprAt 64 root none).run emptyContext.st
+      | throw <| IO.userError "map binder check failed"
+    let run := fun st => visit 48 { emptyContext with st } 80 (.value root)
+    let .ok () := run z | throw <| IO.userError "map binder scan failed"
+    unless (z.tyAt.get? (0,key.sp.lo,key.sp.hi)).isSome == tuple do
+      throw <| IO.userError "map key recorded outside its checker scope"
+    for off in (if tuple then [23,2,4,30] else [30]) do
+      let broken := { z with resAt := z.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,_,sp,_⟩ := run broken
+        | throw <| IO.userError s!"map key or value read missing at {off}"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong map read span"
+  IO.println "Checked single binder map key omission and tuple key inner scope"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1964,6 +2194,28 @@ end Bindings
     ``MethodVisit.receiverOfRun, ``Arguments.fromMethod,
     ``ActionPredicate.direct, ``ActionPredicate.specialized, ``ActionPredicate.method,
     ``ActionPredicate.Probe.inputs, ``ActionPredicate.Probe.follow,
+    ``ValueRun.afterBody, ``PathVisit.exprOwner,
+    ``ActionPredicate.Origin.written, ``ActionPredicate.Origin.committed,
+    ``BodyHistory.Growth.unchanged, ``BodyHistory.Growth.trans, ``BodyHistory.Growth.register,
+    ``BodyHistory.Pass.CallFrame.same, ``BodyHistory.Pass.CallFrame.trans, ``BodyHistory.Pass.Effect.calls,
+    ``BodyHistory.Pass.Progress.during, ``BodyHistory.Pass.During.refl, ``BodyHistory.Pass.During.trans,
+    ``BodyStmt.Calls.Link.same, ``BodyStmt.Calls.Link.trans, ``BodyStmt.Calls.Link.ofEffect,
+    ``ActionPredicate.Origin.noFallback,
+    ``RecordVisit.trace, ``RecordVisit.Visits.progress, ``RecordVisit.Visits.safe, ``RecordVisit.Visits.select,
+    ``RecordVisit.recorded, ``RecordVisit.edgeOf, ``RecordVisit.descend,
+    ``PathVisit.inactiveOwner, ``RecordVisit.ShortRun.frame, ``RecordVisit.Visits.ownerEq,
+    ``RecordVisit.Visits.shorthand, ``RecordVisit.committedShorthand, ``RecordVisit.noMissingShorthand,
+    ``RecordVisit.remaining,
+    ``ValueRun.typedBody, ``RecordVisit.tag, ``RecordVisit.Tag.payload, ``RecordVisit.payload,
+    ``RecordVisit.fieldsRun, ``RecordVisit.declaration, ``RecordVisit.committedDeclaration,
+    ``RecordVisit.declaredFields, ``RecordVisit.noDeclarationGap,
+    ``BinderVisit.Visits.append, ``BinderVisit.Visits.finish, ``BinderVisit.valueDomain, ``BinderVisit.domainWant,
+    ``BinderVisit.binders, ``BinderVisit.inScope, ``BinderVisit.withBinders, ``BinderVisit.comprehension,
+    ``BinderVisit.quantifier, ``BinderVisit.Step.progress, ``BinderVisit.Step.safe, ``BinderVisit.Visits.progress,
+    ``BinderVisit.Visits.safe, ``BinderVisit.Visits.select, ``BinderVisit.Step.extract, ``BinderVisit.Uses.cost,
+    ``BinderVisit.Uses.room, ``BinderVisit.Schedule.select, ``BinderVisit.Schedule.value, ``BinderVisit.Schedule.block,
+    ``BinderVisit.Schedule.domains, ``BinderVisit.collection, ``BinderVisit.quantified,
+    ``BinderVisit.mapOrder, ``BinderVisit.map,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

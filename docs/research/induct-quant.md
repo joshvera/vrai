@@ -1,5 +1,137 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 77, action scope boundaries
+
+[BodyRecordingScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)
+cuts a selected block at the actual entry and leave of its step loop.
+`Rules.action` accounts for the two scope edits independently of what
+the loop records. It derives the exit support itself for a slot
+inactive in that block. Only the active case requires outgoing mode
+and syntax support. `Walks.inUnit` restores the unit while retaining
+the effects of the checker call made in that unit.
+
+The [control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers the keyed guard intervals in an ordinary action without an
+exit premise. The audits cover 443 local and four integration results.
+The checker rules, active exit and ordinary fallback for queued
+actions are still open.
+
+## Checkpoint 76, declaration loops
+
+[BodyRecordingLoop](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingLoop.lean)
+derives the spec rule from neutral state edits. It recovers the
+installed spec's support from the entry read in its own unit.
+The same loop proof handles imported givens, whose validation may
+reject an input but performs no committed write. This reduces the
+initial registration prefix to type declaration, constant declaration
+and type definition.
+
+The [control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks both observations of the resulting state, the protected
+destination and source support for the updated specs.
+The audits cover 437 local and four integration results.
+The other checker rules and both consumer proofs remain open.
+
+## Checkpoint 75, shared checker rules
+
+[BodyRecordingPass](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPass.lean)
+recovers model and import support from the resolved input using only
+entry signatures. The projection to models preserves their order.
+`Rules.gaps` cuts the declaration pass at the registration input and
+threads its output into derived declarations, specs and constants.
+`Rules.selected` reconstructs the required source inputs for a charged
+slot. `Rules.typeSlot` consumes the three ordinary registry inputs
+conditional on the checker rules. No proof of those rules is assumed
+as an axiom.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+check this conditional signature, recover the resolved model without
+a registered-body input, and distinguish a nested conditional's type
+stamp in another unit from one at the protected address. The audits
+cover 427 local and four integration results.
+
+The full `OrdinaryFrame` and `GuardSite.outside` proofs remain open.
+`Rules.initial`, `register`, `derived`, `specs`, `define`, `named`,
+`blocks` and `lower` require checker induction. The selected guard
+also needs its scope cut and exit support, with a separate ordinary
+fallback argument for generated visits. The deeper `PendingWrite`,
+general child translations and domain inputs are unchanged.
+
+## Checkpoint 74, dispatch and block boundaries
+
+[BodyRecordingVisit](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingVisit.lean)
+opens a completed visit at the block selected by the checker.
+`openVisit` needs an owner lookup rule only for a named ordinary
+method. It separates the mark, receiver and parameter setup from
+restoration of the caller, including a queued substitution.
+`visits` reduces the other jobs to `Named` and `Blocks`.
+`Gaps.block` carries the two outside intervals to the actual block
+input and output, including the final effects update.
+
+The [instance control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+opens a queued block without any named lookup hypothesis. It recovers
+the key and instance mode and preserves the outgoing destination even
+when that differs from the incoming value. The audits cover 416 local
+and four integration results. The selected exit still needs its
+mode and declaration support. Setup, model, named lookup and supported
+block traversal remain open for both consumers.
+
+## Checkpoint 73, intervals around a committed visit
+
+[BodyRecordingSchedule](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSchedule.lean)
+splits the successful schedule at an actual selected occurrence.
+`Gaps.chosen` uses the source charge once to obtain support for both
+sides, including the model pass and queue pops. It permits a change
+inside the selected job. A generated occurrence gets the keyed
+result this way. Its ordinary fallback still needs separate support.
+
+`ordinarySchedule` consumes the three registry inputs for source
+support. The checker effects of setup, pops, model and jobs are still
+premises. `GuardSite.outside` also needs the part of the selected
+visit before and after its guard loop. The
+[control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+observes both sides independently at a keyed destination.
+The audits cover 408 local and four integration results.
+
+## Checkpoint 72, registration inputs
+
+[BodyRecordingSupport](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSupport.lean)
+uses the three registry premises at the actual registration boundary
+and committed block entries. `ordinarySources` recovers signature and
+formula body support for the filtered headers. It ties the registration
+state to the four preceding calls in `declarations`. The signature
+premise for an arbitrary impl still omits its method bodies.
+
+For a guard, `selectedHeaders` uses the existing occurrence budget.
+The keyed slot needs no ordinary occurrence charge. An ordinary slot
+using this route still needs that charge. The
+[controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exclude a formula-shaped method with overlapping body from the list
+read during registration and exercise a keyed guard without a charge.
+The audits cover 400 local and four integration results.
+`GuardSite.outside` and `OrdinaryFrame` still need the checker traversal
+and composition of the schedule around the selected visit.
+
+## Checkpoint 71, same-span generated recordings
+
+[BodyRecordingFrame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingFrame.lean)
+now admits overlapping ordinary type slots in instance and synthetic
+mode. The stamp and expected call preserve both ordinary maps, even
+when a literal narrows or a receiver acquires a destination.
+`ordinaryBody` takes the direct-write premise at one visit and supplies
+the block at its actual mode. A generated job needs no disjointness
+proof for its body. A nested declaration can still return to ordinary
+mode and needs its own support.
+
+`ordinaryClear` and [`wantClear`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+consume the same mode-indexed occurrence condition. The
+[controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+cover overlapping receivers and narrowed literals in all four mode
+combinations. The ordinary branch rejects same-span exemption.
+The audits cover 391 local and four integration results.
+The schedule for `GuardSite.outside` and the three-input
+`OrdinaryFrame` remain open.
+
 ## Checkpoint 70, committed interval pilot
 
 [BodyRecordingFrame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingFrame.lean)

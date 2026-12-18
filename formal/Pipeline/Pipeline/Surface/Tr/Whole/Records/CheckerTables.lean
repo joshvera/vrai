@@ -13,20 +13,39 @@ variable {g : Graph} {m : String} {s t u st : St} {w : History g m st}
 
 namespace Pass
 
+/-- Selection checks the final registration log for duplicates.
+Every earlier log is a suffix, including across job pops. -/
+structure CallFrame (s t : St) : Prop where
+  order : s.callableOrder <:+ t.callableOrder
+  read : t.callableOrder.Nodup → ∀ {k c},
+    s.callables.get? k = some c → t.callables.get? k = some c
+
+theorem CallFrame.same (order : t.callableOrder = s.callableOrder)
+    (calls : t.callables = s.callables) : CallFrame s t :=
+  ⟨by rw [order]; exact List.suffix_refl _,fun _ _ _ h => by rwa [calls]⟩
+
+theorem CallFrame.trans (x : CallFrame s t) (y : CallFrame t u) : CallFrame s u :=
+  ⟨x.order.trans y.order,fun nd _ _ h => y.read nd (x.read (y.order.sublist.nodup nd) h)⟩
+
+theorem Effect.calls {locked} (e : Effect locked s t) : CallFrame s t :=
+  ⟨e.order,fun nd => (e.growth nd).read⟩
+
 /-- Unlike Progress, this projection survives a queue pop. -/
 structure During (s t : St) : Prop extends Tables s t where
   clear : t.opaqueTys = s.opaqueTys
   bounds : BoundFrame s t
   resolutions : ResFrame s t
   constants : t.consts = s.consts
+  calls : CallFrame s t
 
-theorem Progress.during (e : Progress true s t) : During s t := ⟨e.tables rfl,e.clear,e.bounds,e.resolutions,e.constants⟩
+theorem Progress.during (e : Progress true s t) : During s t :=
+  ⟨e.tables rfl,e.clear,e.bounds,e.resolutions,e.constants,e.toEffect.calls⟩
 
-theorem During.refl (s : St) : During s s := ⟨.refl _,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩
+theorem During.refl (s : St) : During s s := ⟨.refl _,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
 
 theorem During.trans (a : During s t) (b : During t u) : During s u :=
   ⟨a.toTables.trans b.toTables,b.clear.trans a.clear,a.bounds.trans b.bounds,
-    a.resolutions.trans b.resolutions,b.constants.trans a.constants⟩
+    a.resolutions.trans b.resolutions,b.constants.trans a.constants,a.calls.trans b.calls⟩
 
 structure Interval (s t : St) (xs : List Visit) : Prop where
   total : During s t
@@ -47,7 +66,7 @@ private theorem queueInterval {n} (run : (queue n).run s = .ok (xs,t))
     run ⟨.refl _,by simp⟩ visits).2
   intro b prev mb ms z _ before job
   have pop : During b {b with pending := ms} :=
-    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩
+    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
   have check : Progress true {b with pending := ms} z :=
     (Safe.job (.instanceOf mb)).progress job
   exact before.append ⟨pop.trans check.during,by
@@ -68,7 +87,7 @@ theorem intervals (p : Phases w) : Interval p.declared st w.visits := by
     (show Pass.Safe Check.markRecursion by unfold Check.markRecursion; checker_effect).progress p.finish
   have out : During w.final st := by
     apply (show ∀ z : St, z = {w.final with effects := st.effects} → During w.final z from ?_) _ w.output
-    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩
+    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
   have post := finish.during.trans out
   have endPart : Interval p.defined st p.late :=
     ⟨middle.during.trans (last.total.trans post),
@@ -163,7 +182,7 @@ private theorem localEnd {v : Visit} (h : Completed v) :
     obtain ⟨o,i,f⟩ := hdr
     obtain ⟨z,run,rfl⟩ := inUnitEffect (i := unit) (f := Check.defineCallable o i f)
       (s := b) (t := a) (a := ()) h
-    exact ⟨z,run,⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩⟩
+    exact ⟨z,run,⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩⟩
   | instanceOf mb =>
     obtain ⟨z,run,rfl⟩ := inUnitEffect (i := mb.unit)
       (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := a) (a := ()) h
@@ -171,7 +190,7 @@ private theorem localEnd {v : Visit} (h : Completed v) :
       StateT.run_pure] at run
     obtain ⟨⟨_,y⟩,good,last⟩ := bindResult run
     cases last
-    exact ⟨y,uncatch good (fun _ => ⟨_,rfl⟩),⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩⟩
+    exact ⟨y,uncatch good (fun _ => ⟨_,rfl⟩),⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩⟩
 
 /-- Both the state before the block and its actual result lie between
 the visit endpoints. The checker restores body, Self and substitution. -/
@@ -219,7 +238,7 @@ theorem callableInterval {v : Visit} {p : Block} (h : Completed v) (pos : blockA
     have actual := uncatch done (fun _ => ⟨_,rfl⟩)
     refine ⟨d,actual,?_⟩
     apply During.trans _ (cleanup.during.trans out)
-    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
 
 theorem callableTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p) :
     Tables v.before p.start ∧ ∃ z, (checkBlock p.sig p.item).run p.start =

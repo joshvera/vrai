@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyProbeInputs
+import Pipeline.Surface.Tr.Whole.Records.BodyMapSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -105,12 +105,12 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
     (hc : Check.checkModel g m true = .ok c.st)
     (gap : Frontier p i (.job c n (.value (.mk kind sp))))
     (bad : Child.run i (.job c n (.value (.mk kind sp))) = .error p) :
-    (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind := by
+    CompoundForm kind := by
   have stuck := gap
   cases gap with
   | path form missing loc why => exact False.elim (form.remaining ok hc bad missing why)
-  | compound form => exact .inr form
-  | record => exact .inl ⟨_,_,_,_,rfl⟩
+  | compound form => exact form
+  | record _ _ why => exact (RecordVisit.noDeclarationGap ok (RecordVisit.remaining ok why)).elim
   | emptyType => exact False.elim (ok.checkedValue.noLiteral stuck)
   | nonValue form => exact False.elim (ok.checkedValue.isValue form)
   | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
@@ -157,18 +157,15 @@ theorem namedOrPredicate {f args s} (ok : ValueRecording c (.mk (.call f args) s
     contradiction
 
 /-- Keep the actual unresolved suffix, including the child's exact
-context. The local case has no unresolved path, collection or match.
+context. Only a compound form can still fail locally.
 The depth bound permits restarting descent at a checked callee. -/
 inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
   | lookup {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (same : leaf = .job c n (.value (.mk kind sp)))
       (notLength : ¬ MethodVisit.Length kind)
       (notPredicate : ¬ ActionPredicate.Form kind)
-      (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
+      (form : CompoundForm kind) :
       Remaining c cap j leaf
-  | probe {e k n} (lt : k < cap) (origin : ActionPredicate.Origin c e)
-      (run : ActionPredicate.Probe c e) (miss : BodyLimits.Failure.boundKey c e = none)
-      (path : ChildPath k (.job c n (.value e)) j leaf) : Remaining c cap j leaf
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
       (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
@@ -177,6 +174,7 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
       (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
       (notConditional : ¬ Conditions.Form kind)
+      (notRecord : ∀ p ts rows base, kind ≠ .struct p ts rows base)
       (notField : ∀ x f, kind ≠ .field x f)
       (notMethod : ∀ x f args, kind ≠ .method x f args)
       (notCall : ∀ f args, kind ≠ .call f args)
@@ -214,7 +212,8 @@ theorem memberChild {cap : Nat} {x y sp k child} (ok : ValueRecording c (.mk (.b
       obtain ⟨_,_,item,rest⟩ := CollectionLiteral.itemRecording hit row path gap
       exact ih (Nat.lt_succ_self _) item rest
 
-theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
+theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
     (path : ChildPath i (.job c n (.value e)) j leaf)
     (gap : Frontier p j leaf) (bad : leaf.run j = .error p) :
     Remaining c i j leaf := by
@@ -248,8 +247,8 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
       · obtain ⟨_,_,_,rfl,rfl,edge,rest⟩ := run.dispatch tail gap
         have smaller := Nat.lt_of_succ_lt lt
         have below := Nat.lt_of_lt_of_le smaller le
-        rcases run.follow edge rest gap with ⟨miss,more⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
-        · exact .probe below origin run miss more
+        rcases run.follow edge rest gap with ⟨miss,_⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
+        · exact (origin.noFallback selected miss).elim
         · exact next smaller val more
         exact .callee below target more
       exact next lt hit tail
@@ -283,6 +282,11 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
       · obtain ⟨rfl,_,rfl,entry⟩ := CollectionLiteral.fromEdge literal edge
         obtain ⟨_,_,item,tail⟩ := CollectionLiteral.itemRecording ok entry rest gap
         exact next (Nat.lt_succ_self _) item tail
+      by_cases record : ∃ p ts rows base, kind = .struct p ts rows base
+      · obtain ⟨_,_,_,_,rfl⟩ := record
+        obtain ⟨rfl,step⟩ := RecordVisit.edgeOf edge
+        obtain ⟨_,_,hit,tail⟩ := RecordVisit.descend ok step rest gap
+        exact next (Nat.lt_succ_self _) hit tail
       by_cases field : ∃ x f, kind = .field x f
       · obtain ⟨x,f,rfl⟩ := field
         obtain ⟨rfl,step⟩ := FieldVisit.edgeOf edge
@@ -317,6 +321,7 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
         | body _ target => exact .callee (Nat.lt_of_succ_le le) target rest
       exact .child le ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
         (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) conditional
+        (fun p ts rows base eq => record ⟨p,ts,rows,base,eq⟩)
         (fun x f eq => field ⟨x,f,eq⟩) (fun x f args eq => method ⟨x,f,args,eq⟩)
         (fun f args eq => call ⟨f,args,eq⟩) edge rest
 
