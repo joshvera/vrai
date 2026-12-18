@@ -3429,6 +3429,14 @@ type from the selected value visit and its checker run. The caller
 supplies neither a successful arm plan nor a final constructor table.
 `scannedEntry` handles the destination charge here and in path matches.
 
+## Checkpoint 347
+
+`stepReplayLeaf` obtains the scrutinee check and arm loop from the
+reached action. The same result supplies the source origin and the
+type used by replay. The control recovers the binding or constructor
+role in a later alternative without a separate scan, type read, or
+assumption about the final constructor table.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

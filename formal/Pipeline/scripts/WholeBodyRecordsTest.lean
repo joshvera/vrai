@@ -3283,6 +3283,25 @@ example {st b mid after u : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     | none => .binding) = true at clear
   simpa only [miss] using clear
 
+-- A later alternative in an action has the same source body. The
+-- checked scrutinee determines which role the pattern must replay.
+example {Φ : TypedTLA.FnTyEnv} {F : TypedTLA.TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e body : SExpr} {p : _root_.Surface.Path} {q : _root_.Surface.Pattern}
+    {s pos sp loc : Span} {rest : Arms} {n d Γ c}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e (.mk (.mk (.or [q,.mk (.path p) loc]) s) body pos :: rest)) sp)
+      z (n+2) Γ c alg out) :
+    ∃ v u, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      BodyLimits.roleAgrees c loc v.ty (match c.lookupCtor v.ty p with
+        | some (i,_,_) => .ctor v.ty i
+        | none => .binding) = true := by
+  obtain ⟨v,u,expr,_,_,_,pass⟩ := stepReplayLeaf selected reached
+    (p := .mk (.path p) loc) (body := body) (loc := pos)
+    (.expand (ps := [q,.mk (.path p) loc]) (s := s) (.source (.head _)) (by simp))
+  exact ⟨v,u,expr,replayPathRole (c := ValueScan.scanCx c) pass⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4911,6 +4930,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``replayPositional,
     ``replayField,
     ``scannedEntry, ``Visit.replayLeaf,
+    ``stepReplayLeaf,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
     ``ValueEntry.matchScan, ``stepMatchScan,

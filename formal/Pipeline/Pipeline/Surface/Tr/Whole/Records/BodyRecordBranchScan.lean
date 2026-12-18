@@ -30,6 +30,24 @@ theorem Visit.replayLeaf {raw result v : V} {mid after u : St} {fuel}
   rw [← same]
   exact leaf.replayed plan
 
+/-- A selected action supplies both the source branch and the replay
+comparison at its checked scrutinee type. The arm loop starts in the
+state returned by that same expression check. -/
+theorem stepReplayLeaf {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+    {rs : BodyLimits.RequestRoots st} {z : St} {n loc}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) pos) z (n+2) Γ c alg out)
+    (leaf : ArmLeaf xs (.mk p body loc)) :
+    ∃ v u, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      Origin d v.ty rs.state u xs (.mk p body loc) ∧
+      ∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none := by
+  obtain ⟨v,u,expr,runs⟩ := stepMatch selected reached
+  obtain ⟨sc,same,_,plan⟩ := stepMatchScan selected reached.site (stepScrutineeRead selected reached expr)
+  refine ⟨v,u,expr,leaf.origin runs,?_⟩
+  rw [← same]
+  exact leaf.replayed plan
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)
