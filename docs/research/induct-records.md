@@ -3177,6 +3177,14 @@ actual translated receiver at the remaining budget. Both plain and
 marked controls now use this construction. Recursive calls, retries,
 return scans and translation of callee bodies remain open.
 
+## Checkpoint 316
+
+localArmReady uses ValueEntry at the local expression's own span. Both
+cases read the checked binding through the actual body exit. A recorded
+destination spends one additional step before the inner read. The
+control starts at the expected scan and checks the exact remaining
+budget. Reassembling the conversion still needs destination agreement.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

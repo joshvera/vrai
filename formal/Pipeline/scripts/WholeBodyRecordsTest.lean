@@ -2972,6 +2972,25 @@ example {Φ : FnTyEnv} {st : Check.St} {rs : BodyLimits.RequestRoots st}
   intro fn home t decl receiver empty
   exact ⟨fun _ eq => False.elim (different eq),fun _ _ seen => .inr (body decl seen)⟩
 
+-- The expected wrapper and the local's own conversion each cost one.
+open TypedTLA in
+example {Φ : FnTyEnv} {p : _root_.Surface.Path} {s : Span} {a : BodyLimits.ScanCx}
+    {d b Γ c w v after τ depth k dst}
+    (frame : BodyStmt.Frame b Γ c) (seen : LocalPath b p)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,after))
+    (target : Front.lay c.st Front.layDepth v.ty = some τ)
+    (later : BodyHistory.Pass.During after c.st)
+    (free : (BodyLayout.PathVisit.owner after).2 = false →
+      ∀ site, c.st.monoRes.get? (c.key,site) = none)
+    (same : a.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth a (k+2) (.mk (.path p) s) = .ok ())
+    (hit : c.wantAtRec c.unit s = some dst) :
+    ∃ t, tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,t⟩ := by
+  obtain ⟨i,eq,scan⟩ := armPathScan same passed
+  have level : i = k := by omega
+  subst i
+  exact (localArmReady frame seen run target later free scan (.marked hit)).1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4645,6 +4664,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmTrace.pending,
     ``armPathScan,
     ``localArmValue,
+    ``localArmReady,
     ``Visit.payloadChildren,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
