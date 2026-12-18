@@ -960,4 +960,120 @@ theorem IntervalGap.arithRight {ty} (gap : IntervalGap rs d a r (some ty))
 
 end Flat
 
+section Typed
+variable {op : BinaryOp} {actual : Bool} {i : Nat}
+
+theorem TypedOp.Spine.prefixInterval (tree : TypedOp.Spine op d w b e v z)
+    (pos : ArithPrefix op x e) (post : Pass.During z st) :
+    ∃ y a, TypedOp.Spine op d w b x y a ∧ Pass.During a st := by
+  induction pos generalizing v z with
+  | here => exact ⟨_,_,tree,post⟩
+  | left inside ih =>
+    cases tree with
+    | start atomic => exact (atomic inside.same).elim
+    | extend prev pair combine =>
+      have _ih := Pass.step d
+      have later := intervalOf combine (_ih.binaryValuesAt _ _ _ _)
+      exact ih prev ((intervalOf pair (by unfold TypedOp.next; checker_effect)).trans
+        (later.trans post))
+
+/-- Recover the actual typed accumulator even when translation
+walks the prefix without a second checker call. -/
+theorem VisitPath.typedInterval
+    (path : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (parents : ∀ {e m}, ValuePath rs c (d+5) b e w m →
+      ExitInterval st (d+5) b e w) :
+    ∃ y z, TypedOp.Spine op d w b (.mk (.binary op l r) sp) y z ∧ Pass.During z st := by
+  cases actual with
+  | true =>
+    obtain ⟨_,_,body,post⟩ := (parents path).body path
+    obtain ⟨_,same,tree⟩ := TypedOp.recover kind body
+    cases same
+    exact ⟨_,_,tree,post⟩
+  | false =>
+    obtain ⟨_,_,_,_,_,depth,parent,pos⟩ := path.typedAncestor rfl kind
+      (ArithPrefix.here (by cases op <;> rfl))
+    cases depth
+    obtain ⟨_,_,body,post⟩ := (parents parent).body parent
+    obtain ⟨_,same,tree⟩ := TypedOp.recover kind body
+    cases same
+    exact tree.prefixInterval (.left pos) post
+
+theorem IntervalGap.typedLeft (gap : IntervalGap rs d b l (w.map (Check.operandTy op)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (atomic : sameLeft op l ≠ true) : False := by
+  obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,ite_eq_left keep] at pair
+    obtain ⟨_,_,lhs,rest⟩ := bindRun pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun rest
+    cases done
+    exact gap.missing (.ofFull lhs ((intervalOf rhs ((Pass.step d).exprAt _ _)).trans post))
+
+theorem IntervalGap.typedRight (gap : IntervalGap rs d a r (some (Check.operandTy op v.ty)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (prev : (sameLeft op l ≠ true ∧
+      (Check.exprAt d l (w.map (Check.operandTy op))).run b = .ok (v,a)) ∨
+      TypedOp.Spine op d w b l v a) : False := by
+  obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+  cases tree with
+  | start atomic pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨_,lhs⟩ | left
+    · rw [TypedOp.first,ite_eq_left keep] at pair
+      obtain ⟨_,_,first,rest⟩ := bindRun pair
+      rw [lhs] at first
+      cases first
+      obtain ⟨_,_,rhs,done⟩ := bindRun rest
+      cases done
+      exact gap.missing (.ofFull rhs post)
+    · exact atomic (spineSame left)
+  | extend other pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨atomic,_⟩ | left
+    · exact atomic (spineSame other)
+    obtain ⟨rfl,rfl⟩ := left.sameExit other
+    rw [TypedOp.next,ite_eq_left keep] at pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun pair
+    cases done
+    exact gap.missing (.ofFull rhs post)
+
+theorem IntervalGap.typedOrder {left t} (gap : IntervalGap rs d a e t)
+    (parent : VisitPath rs c actual (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (atomic : sameLeft op l ≠ true) (pos : PairPosition d b l r left a e t) : False := by
+  obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,ite_eq_right infer] at pair
+    exact gap.missing ((pairOrder pair).exitInterval pos post)
+
+theorem IntervalGap.typedSibling (gap : IntervalGap rs (d+2) a r (some (Check.siblingTy v.ty)))
+    (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (prev : TypedOp.Sibling op w b l r i (d+2) v a) : False := by
+  cases prev with
+  | head atomic infer order lhs =>
+    exact gap.typedOrder parent kind infer atomic (.sibling order lhs)
+  | later infer left =>
+    obtain ⟨_,_,tree,post⟩ := parent.typedInterval kind (gap.parents (by omega))
+    cases tree with
+    | start atomic => exact atomic (spineSame left)
+    | extend other pair combine =>
+      cases (TypedOp.values kind combine).1
+      obtain ⟨rfl,rfl⟩ := left.sameExit other
+      rw [TypedOp.next,ite_eq_right infer] at pair
+      rw [Check.pairRhsAt.eq_def] at pair
+      obtain ⟨_,_,inner,join⟩ := bindRun pair
+      cases joinedState join
+      exact gap.missing (.ofInner inner post)
+
+end Typed
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

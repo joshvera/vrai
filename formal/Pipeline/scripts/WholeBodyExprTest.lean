@@ -508,6 +508,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitPath.logicalFlat, ``Spine.prefixInterval, ``ArithSpine.prefixInterval,
     ``VisitPath.logicalInterval, ``VisitPath.arithmeticInterval, ``IntervalGap.logicLeft,
     ``IntervalGap.logicRight, ``IntervalGap.arithLeft, ``IntervalGap.arithRight,
+    ``TypedOp.Spine.prefixInterval, ``VisitPath.typedInterval, ``IntervalGap.typedLeft,
+    ``IntervalGap.typedRight, ``IntervalGap.typedOrder, ``IntervalGap.typedSibling,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

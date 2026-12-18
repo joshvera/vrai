@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 220
+# F0019 expression induction, #440 checkpoint 221
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 221, typed prefix resolution intervals
+
+`VisitPath.typedInterval` handles each typed accumulator from
+its enclosing run, including a skipped left prefix. A kept hint
+checks both operands in source order. An inferred pair or sibling
+uses the actual full or intrinsic check. There are 18 open obligations.
 
 ### Checkpoint 220, Boolean and arithmetic prefix intervals
 
