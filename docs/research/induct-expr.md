@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 287
+# F0019 expression induction, #440 checkpoint 288
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 288, replay leaves under an arbitrary function environment
+
+`ReceiverReplay` keeps the original checker path and type layout while
+allowing the retry scan to supply a different budget. Its self and local
+leaves recover the same scope entries and local resolution with any
+function environment, including the recursive extension. Both value and
+expected-type translations are available. 15 obligations remain.
 
 ### Checkpoint 287, retry budgets for computed receivers
 

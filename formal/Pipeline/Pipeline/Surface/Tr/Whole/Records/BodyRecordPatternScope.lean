@@ -91,6 +91,10 @@ private theorem Binds.get : Binds (MonadState.get : M St) :=
 private theorem Binds.defOf {i} : Binds (Check.defOf i) :=
   Binds.keeps (by intro a x z h; cases h; exact ⟨rfl,rfl⟩)
 
+private theorem Binds.role {sp t role} :
+    Binds (modify fun s : St => { s with patternRoles := s.observePattern sp t role }) :=
+  Binds.keeps (by intro a x z h; cases h; exact ⟨rfl,rfl⟩)
+
 private theorem Binds.err {sp msg} : Binds (Check.err (α := α) sp msg) := by
   intro a v z sc rest h; contradiction
 
@@ -108,6 +112,7 @@ local macro "pattern_scope" : tactic => `(tactic|
     | exact Binds.bad
     | apply Binds.cond
     | exact Binds.get
+    | exact Binds.role
     | exact Binds.defOf
     | exact Binds.name
     | exact Binds.probe

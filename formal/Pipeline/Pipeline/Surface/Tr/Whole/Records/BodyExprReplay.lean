@@ -72,4 +72,51 @@ theorem ReplayOperand.storedScan (seen : ReplayOperand b c x)
     cases read; cases ret
     exact replayExpected seen same plain child close
 
+/-- Reuse the committed path for the recording and the fresh scan
+for fuel. The function environment may already include the getter. -/
+def ReceiverReplay (rs : BodyLimits.RequestRoots st) (b : St) (c : Cx)
+    (Γ : TyEnv) (Φ : FnTyEnv) (x : SExpr) : Prop :=
+  ∀ {i fuel y a ρ j n}, ValuePath rs c i b x none fuel →
+    (Check.exprAt i x none).run b = .ok (y,a) →
+    Front.lay st Front.layDepth y.ty = some ρ →
+    c.wantAtRec c.unit x.sp = none → Scanned j c n (.value x) → Ready n Φ Γ c x ρ
+
+theorem ReplayOperand.directReady (direct : BodyRecords.DirectOperand b x)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (scans : ScanTrace rs c) : ReceiverReplay rs b c Γ Φ x := by
+  cases direct with
+  | self =>
+    intro i fuel y a ρ j n _ run layout plain scan
+    obtain ⟨d,r,m,rfl,trace⟩ := traceExpr run
+    rw [trace.resultEq] at layout
+    have raw := trace.body
+    cases d with
+    | zero => rw [Check.exprBodyAt] at raw; contradiction
+    | succ d =>
+      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).2)
+      obtain ⟨x,τ,name,lay,bound⟩ := frame.selfPresent (Δ := Γ) raw (fun _ _ bound => bound)
+      cases lay.symm.trans layout
+      exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,receiver plain name bound⟩
+  | @path p pos seen =>
+    intro i fuel y a ρ j n path run layout plain scan
+    obtain ⟨d,r,m,rfl,trace⟩ := traceExpr run
+    obtain ⟨name,t,info,seg,hit⟩ := seen
+    have raw := trace.body
+    have step : r.ty = t ∧ (Check.noteRes p.span (.local_ name.text)).run b = .ok ((),m) := by
+      cases d with
+      | zero => rw [Check.exprBodyAt] at raw; contradiction
+      | succ d =>
+        rw [Check.exprBodyAt.eq_def] at raw
+        exact BodyRecords.localPathRun seg hit raw
+    have record := pathRecorded selected frame.finalState scans (.simple (p := p)) path trace.body
+    have read := record.read (path.bodyRecording selected trace.body) step.2
+    have room := (PathForm.paid (.simple (p := p)) scan).1
+    obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+    obtain ⟨σ,lay,term⟩ := lexicalRead (k := k) (Φ := Φ) frame plain read hit
+    rw [trace.resultEq] at layout
+    change Front.lay st Front.layDepth r.ty = some ρ at layout
+    rw [step.1] at layout
+    cases lay.symm.trans layout
+    exact readyOfValue (by simp [_root_.Surface.Expr.k]) term
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
