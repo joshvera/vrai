@@ -2871,7 +2871,9 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       pair.2 k (.mk .selfValue q) := by
   obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := path.payloadFrame (Φ := Φ)
     (mark := c.met) selected here rfl fits expr table flat hit fields slot
-  exact here.armReceiver (mark := c.met) selected rfl expr row frame rfl same passed
+  refine here.closeArm (mark := c.met) selected rfl expr row frame rfl same passed ?_
+    (by intro _ _ eq; cases eq)
+  exact fun _ skip => False.elim (skip q rfl)
 
 -- A plain receiver supplies its result without the remaining-arm callback.
 open TypedTLA in
@@ -2937,7 +2939,7 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := chain.payloadFrame (Φ := Φ)
     selected here context fits expr table flat hit fields slot
   refine here.closeArm selected context expr row frame rfl same passed ?_
-    (by intro _ eq; cases eq) (by intro _ _ eq; cases eq)
+    (by intro _ _ eq; cases eq)
   exact fun skip => False.elim (skip path pos rfl (seen row))
 
 -- The recorded getter scan excludes any argument after self.

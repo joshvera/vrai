@@ -3249,6 +3249,14 @@ recorded conversion. The expected scan pays for the marked inner
 read, and Visit.convertedArm restores the wrapper. The payload control
 now leaves the receiver's destination unrestricted.
 
+## Checkpoint 325
+
+Visit.closeArm discharges receiver and local reads before calling
+OtherArm in both flat and ordered matches. The named payload controls
+use the dispatcher and rule out the remaining callback by the shape
+of the receiver or the checked local binding. Nonlocal paths and
+marked Boolean literals remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

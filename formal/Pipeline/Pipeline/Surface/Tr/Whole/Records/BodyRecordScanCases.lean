@@ -1191,10 +1191,10 @@ theorem ArmTrace.pending {a : BodyLimits.ScanCx}
     exact fun _ => trace.receiver frame state passed plain
   exact other fun s eq free => self ⟨s,eq,free⟩
 
-/-- Local reads, including converted ones, are handled at their checked rows. -/
+/-- Local reads and receivers are handled at their checked rows, including conversions. -/
 def OtherArm (m : St) (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (n : Nat) (body : SExpr) : Prop :=
   (∀ p s, body = .mk (.path p) s → ¬ LocalPath m p) →
-    RemainingArm Φ τ Γ c n body
+    (∀ s, body ≠ .mk .selfValue s) → PendingArm Φ τ Γ c n body
 
 theorem Visit.closeArm {xs v u pat body a m hint Δ cx mark} {parent : Cx} {sc : BodyLimits.ScanCx}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
@@ -1205,11 +1205,14 @@ theorem Visit.closeArm {xs v u pat body a m hint Δ cx mark} {parent : Cx} {sc :
     (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
     (same : sc.toCx = scanCx c)
     (passed : BodyLimits.Failure.expected depth sc n body = .ok ())
-    (other : OtherArm m Φ τ Δ cx n body) : RemainingArm Φ τ Δ cx n body := by
+    (other : OtherArm m Φ τ Δ cx n body) : PendingArm Φ τ Δ cx n body := by
   by_cases localRead : ∃ p s, body = .mk (.path p) s ∧ LocalPath m p
   · obtain ⟨p,s,rfl,seen⟩ := localRead
-    exact fun _ _ => here.armLocal selected context expr row frame caller same passed seen
-  exact other fun p s eq seen => localRead ⟨p,s,eq,seen⟩
+    exact fun _ => here.armLocal selected context expr row frame caller same passed seen
+  by_cases self : ∃ s, body = .mk .selfValue s
+  · obtain ⟨s,rfl⟩ := self
+    exact fun _ => here.armReceiver selected context expr row frame caller same passed
+  exact other (fun p s eq seen => localRead ⟨p,s,eq,seen⟩) (fun s eq => self ⟨s,eq⟩)
 
 /-- The remaining flat obligation is a body at the selected row, with
 the field lets already installed. -/
@@ -1241,7 +1244,6 @@ theorem Visit.payloadChildren {caller : Cx} {mark xs}
   obtain ⟨orig,start,m,hint,row,_,frame,back,state⟩ :=
     path.payloadFrame (Φ := Φ) selected here context fits expr names flat hit mapped target
   apply branch.atExpected passed
-  apply (here.armTrace row).pending frame state passed
   have mem : ctor ∈ cs := (List.of_mem_zip (path.member _ (.head _))).1
   have scope : BodyExpr.ArmContext c v.ty p xs orig body (n-2)
       (binds.foldl (fun scope item => scope.bind item.2) c) := .flat names mem hit
@@ -1322,14 +1324,7 @@ theorem ScanCases.matchTerm {caller : Cx} {mark fee xs} (laws : ScanCases rs Φ)
   intro v u σ expr layout a same k p body pos rest r path le single passed branch test hit ready
   obtain ⟨orig,start,m,hint,mem,route,row,frame,back⟩ :=
     path.orderedRow selected here context (by omega) expr layout test hit
-  have state : r.cx.st = st := by
-    have same := (BodyStmt.patternCaller Φ k).1 _ _ _ _ _ _ hit
-    have eq := congrArg Cx.st same
-    change r.cx.st = c.st at eq
-    rw [eq,context]
-    exact here.finalState
   apply branch.atExpected passed
-  apply (here.armTrace row).pending frame state passed
   apply here.closeArm selected context expr row frame
     ((BodyStmt.patternCaller Φ k).1 c.deeper _ _ _ _ _ hit) same passed
   exact ordered expr layout same path le single passed mem route row
