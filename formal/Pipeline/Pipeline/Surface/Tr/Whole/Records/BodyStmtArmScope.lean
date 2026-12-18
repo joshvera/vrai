@@ -30,7 +30,7 @@ private theorem viewed (x : String) (s : St) :
   unfold BodyBindings.visible locals
   cases s.body.scopes <;> rfl
 
-private theorem exportsOf (ctx : header b = header z) (agree : Agrees b z)
+theorem exportsOf (ctx : header b = header z) (agree : Agrees b z)
     (tail : b.body.scopes.tail = z.body.scopes.tail) : BodyExpr.Exports b z := by
   simp only [header,Prod.mk.injEq] at ctx
   obtain ⟨cur,owner,recFlag,self,selfTy⟩ := ctx

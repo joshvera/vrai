@@ -1294,6 +1294,23 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       let .ok () := sites expr | throw <| IO.userError "option match sites overlap"
       checkTyped expr none (.bool value)
   IO.println "Checked flat payload binding and ordered retry after a successful constructor"
+  let alternatives := _root_.Surface.Pattern.mk
+    (.or [pat "None" ⟨1850,1854⟩,.mk .wild ⟨1857,1858⟩]) ⟨1850,1858⟩
+  let zeroRows := [_root_.Surface.Arm.mk alternatives
+    (.mk (.bool true) ⟨1862,1866⟩) ⟨1850,1866⟩]
+  unless flatNames q.toCx (.option .bool) zeroRows do
+    throw <| IO.userError "zero-write alternatives skipped the flat strategy"
+  for ctor in ([⟨"None",[]⟩,⟨"Some",[⟨"0",.bool⟩]⟩] : List Check.Ctor) do
+    let some (.selected,_) := BodyLayout.ArmPlan.probe q 14 zeroRows ctor
+      | throw <| IO.userError "zero-write alternatives retried"
+    let .ok ([],_) := ctorArm ctor.name (ctor.fields.map q.toCx.patternField) 2 zeroRows
+      | throw <| IO.userError "a nullary constructor or wildcard wrote a payload"
+  let present : SExpr := .mk (.call (read "Some" ⟨1836,1840⟩)
+    [.mk none (.mk (.bool false) ⟨1841,1846⟩)]) ⟨1836,1847⟩
+  let zeroExpr : SExpr := .mk (.match_ present zeroRows) ⟨1830,1868⟩
+  let .ok () := sites zeroExpr | throw <| IO.userError "zero-write match sites overlap"
+  checkTyped zeroExpr none (.bool true)
+  IO.println "Checked zero writes for a flat None head and its later wildcard"
   let payload : Check.Ctor := ⟨"C",[⟨"flag",.bool⟩,⟨"p",.int⟩]⟩
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
@@ -1524,6 +1541,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Sibling.Route.checked,
   ``BodyStmt.MatchRhs.Sibling.Visits.select,
   ``BodyStmt.MatchRhs.flatHeads,
+  ``BodyStmt.MatchRhs.Sibling.Route.visit, ``BodyStmt.MatchRhs.flatRoute, ``BodyStmt.MatchRhs.flatWrites,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

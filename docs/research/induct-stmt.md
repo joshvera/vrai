@@ -655,6 +655,14 @@ actual chain of sum temporaries. The remaining flat obligations are
 the correspondence between selected field indices and checker writes,
 and the recursive translation in that scope.
 
+[`flatWrites`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatScope.lean)
+uses the same `Route.visit` as ordered matching. Two extra checker
+steps survive each flat alternative expansion, enough to probe a
+constructor and an immediate field. Wildcards and bare constructors
+export no new bindings. The gate checks both selections of `None | _`
+and evaluates the later wildcard on `Some(false)`. Only positional
+and named patterns require `PayloadWrites`.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

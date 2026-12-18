@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmReplay
-import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
@@ -276,7 +275,7 @@ def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
       patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
       BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
-      (∃ m, BodyExpr.FieldWrites k.fields binds u m ∧ BodyExpr.Exports m z) ∧
+      PayloadWrites c t k binds p n u z ∧
       let role := if binds.isEmpty then "ignore" else "p"
       let pair := fieldLets (Φ := .empty) c ts (generated role) binds
       let env := letEnv pair.1 (Δ.extend (generated role) (Front.tupTy ts))
@@ -288,14 +287,21 @@ theorem flatHeads (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a
     (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
     (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
     (later : Pass.Tables m c.st)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (depth : n+2 ≤ d) (known : flatNames c t arms = true)
     (work : FlatChildren q Γ c t τ n arms d a w raw.ty) :
     FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) := by
   intro Δ k rest ts binds e reached fields pick scan
   obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
-  obtain ⟨⟨_,writes,exported⟩,child⟩ := work reached fields pick scan mem found row valid
+  obtain ⟨payload,child⟩ := work reached fields pick scan mem found row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   have opened := (after.transport pre.restore).entered entered
+  obtain ⟨_,run⟩ := row.pattern
+  have flat : flatPattern c t p = true := List.all_eq_true.mp known _ mem
+  have empty : Sibling.locals u = [] := by cases entered; rfl
+  obtain ⟨_,writes,exported⟩ := flatWrites flat found run depth empty valid.state valid.input
+    opened.unit valid.tables registry unit clear payload
   let role := if binds.isEmpty then "ignore" else "p"
   have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
   have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))
@@ -559,7 +565,8 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
         (by omega) layout (work.1 use retry),
        fun names fields known ctors scanned => flatHeads marked after schedule
          ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
-         (tables.body run body).during.toTables (work.2 names fields known ctors scanned)⟩
+         (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
+         (by omega) known (work.2 names fields known ctors scanned)⟩
     rw [show n-charge c s = n-charge c s-2+2 by omega]
     exact translate (c := { c with met := mark }) skip
       (BodyExpr.collectionRead (cx := c) result) checked child armsOk

@@ -81,6 +81,31 @@ theorem Route.source (path : Route leaf k n p) :
   | skip _ ih => exact ⟨Nat.lt_succ_of_lt ih.1,ih.2⟩
   | expand pick _ ih => exact ⟨Nat.lt_succ_of_lt ih.1,.or pick ih.2⟩
 
+/-- The unordered search also follows disjunctions. Carry its spare
+checker depth to the leaf without charging for skipped queue heads. -/
+theorem Route.visit {ip} {extra : Nat} {st : St}
+    (path : Route leaf k n p) (empty : locals b = [])
+    (run : (Check.patternAt d p t none).run b = .ok (ip,z)) (room : n + extra ≤ d)
+    (valid : Index.State (Index.extent b) b) (input : Good (Index.extent b) t)
+    (post : Tables z st) :
+    ∃ j s v u, k+1+extra ≤ j ∧ header s = header b ∧ locals s = [] ∧
+      (Check.patternAt j leaf t none).run s = .ok (v,u) ∧
+      Index.State (Index.extent s) s ∧ Good (Index.extent s) t ∧ Tables u st ∧ Agrees u z := by
+  induction path generalizing d b ip z with
+  | here => exact ⟨d,b,ip,z,room,rfl,empty,run,valid,input,post,fun _ => rfl⟩
+  | skip _ ih => exact ih empty run (by omega) valid input post
+  | @expand n child ps sp pick _ ih =>
+    cases ps with
+    | nil => contradiction
+    | cons q qs =>
+      cases d with
+      | zero => omega
+      | succ d =>
+        obtain ⟨s,x,m,ctx,blank,hit,agree,state,ty,later⟩ := chosen run empty pick valid input
+        obtain ⟨j,f,v,u,lt,start,free,check,ok,good,after,eq⟩ :=
+          ih blank hit (by omega) state ty (later.trans post)
+        exact ⟨j,f,v,u,lt,start.trans ctx,free,check,ok,good,after,eq.trans agree⟩
+
 theorem Route.checked {ip} {c : Cx}
     (path : Route leaf k n p) (empty : locals b = [])
     (run : (Check.patternAt d p t none).run b = .ok (ip,z)) (room : n ≤ d)
@@ -90,27 +115,10 @@ theorem Route.checked {ip} {c : Cx}
     (scan : BodyLimits.pattern c false k t leaf = .ok ()) :
     ∃ j s v u, header s = header b ∧ locals s = [] ∧
       (Check.patternAt j leaf t none).run s = .ok (v,u) ∧ Guard.Lookups c j s leaf t ∧ Agrees u z := by
-  induction path generalizing d b ip z with
-  | here =>
-    have lead : Leading leaf k (k+1) leaf := .direct (Nat.lt_succ_self _)
-    obtain ⟨j,v,last,hit,look,lex,_⟩ :=
-      lead.checked run room valid input home post registry unit clear scan
-    refine ⟨j,b,v,last,rfl,empty,hit,look,?_⟩
-    unfold Agrees locals
-    rw [lex]
-    exact fun _ => rfl
-  | skip _ ih => exact ih empty run (by omega) valid input home post
-  | @expand n child ps sp pick _ ih =>
-    cases ps with
-    | nil => contradiction
-    | cons q qs =>
-      cases d with
-      | zero => omega
-      | succ d =>
-        obtain ⟨s,x,m,ctx,blank,hit,agree,state,ty,later⟩ := chosen run empty pick valid input
-        have cur : s.cur = b.cur := congrArg Prod.fst ctx
-        obtain ⟨j,f,v,u,start,free,check,look,ok⟩ :=
-          ih blank hit (by omega) state ty (cur.trans home) (later.trans post)
-        exact ⟨j,f,v,u,start.trans ctx,free,check,look,ok.trans agree⟩
+  obtain ⟨j,s,v,u,lt,start,free,hit,state,ty,later,agree⟩ :=
+    path.visit (extra := 0) empty run room valid input post
+  have cur : s.cur = b.cur := congrArg Prod.fst start
+  have facts := Guard.orderedPrefixes registry state ty hit (cur.trans home) later
+  exact ⟨j,s,v,u,start,free,hit,facts.lookups unit clear lt scan,agree⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs.Sibling
