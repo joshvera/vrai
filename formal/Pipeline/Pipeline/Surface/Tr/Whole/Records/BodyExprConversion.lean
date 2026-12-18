@@ -625,7 +625,7 @@ theorem NumberReplay.sub {q key item l r}
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
     let home := BodyLayout.PathVisit.home q key item
-    obtain ⟨dispatch,form,left,right,read⟩ := step.subtraction numeric
+    obtain ⟨dispatch,form,left,right,read⟩ := step.typedOperands .sub numeric
     obtain ⟨k,rfl,ls,rs⟩ := subtractionScan scan
     obtain ⟨lp,rp⟩ := pairs.split .binary
     refine constantArithmeticValue (k := k) room
@@ -693,7 +693,7 @@ theorem ConstantArithmeticChain.replay {q key item} (chain : ConstantArithmeticC
     cases step with
     | actual run _ reg read =>
       exact constantDigits rfl lit run (pairs.source reg run) read regular scan room
-    | flattened | subtracted => cases lit
+    | flattened | typedFold => cases lit
   | suffix =>
     intro τ j n m mark step pairs _ scan room
     cases step with

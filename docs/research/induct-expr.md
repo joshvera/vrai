@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 367
+# F0019 expression induction, #440 checkpoint 368
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 368, shared scalar checks for typed operators
+
+`TypedOp.scalarResult` tracks a scalar left type across any successful
+typed operation. `NumericChecks.typed` and `ConstantNumber.typedOperands`
+generalize the subtraction proofs to the corresponding typed accumulators,
+including bitwise AND and OR. The first pair and later operands keep the
+same interval and conversion guarantees. The existing subtraction proof
+uses the generalized results. The gate follows all five renamed proofs.
 
 ### Checkpoint 367, bitwise operations in numeric trees
 
