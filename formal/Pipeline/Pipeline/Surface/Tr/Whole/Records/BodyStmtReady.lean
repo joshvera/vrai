@@ -81,7 +81,8 @@ theorem Ready.block (h : Ready st (v.job.localState v.before))
     subst b
     have before := h.along (t := y)
       ⟨(show Log.Safe v.job.key by cases v.job <;> unfold Job.key <;> check_log).run key,
-       (show Pass.Safe v.job.key by cases v.job <;> unfold Job.key <;> checker_effect).progress key⟩
+       (show Pass.Safe v.job.key by cases v.job <;> unfold Job.key <;> checker_effect).progress key,
+       Ordinary.carry key fun _ => by cases v.job <;> unfold Job.key <;> ordinary_writes⟩
     cases step : enter v.job k sig y with
     | error => rw [step] at hit; contradiction
     | ok r =>
@@ -94,7 +95,8 @@ theorem Ready.block (h : Ready st (v.job.localState v.before))
       cases last
       have ready := before.along (t := z)
         ⟨(show Log.Safe v.job.owner by cases v.job <;> unfold Job.owner <;> check_log).run own,
-         (show Pass.Safe v.job.owner by cases v.job <;> unfold Job.owner <;> checker_effect).progress own⟩
+         (show Pass.Safe v.job.owner by cases v.job <;> unfold Job.owner <;> checker_effect).progress own,
+         Ordinary.carry own fun _ => by cases v.job <;> unfold Job.owner <;> ordinary_writes⟩
       cases v.job <;> exact ⟨ready.tables,ready.sources⟩
 
 theorem Ready.model (p : Phases w) : Ready st p.defined := by

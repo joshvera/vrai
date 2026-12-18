@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtInstall
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtOrdinaryCarry
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 
 /-! F0019, #440. Keep the input to each candidate ordinary write
@@ -17,18 +17,21 @@ available at every intermediate state of a block. -/
 structure Flow (s t : St) : Prop where
   history : Log.Progress true s t
   checker : Pass.Progress true s t
+  carries : Ordinary.Carries s t
 
-theorem Flow.refl (s) : Flow s s := ⟨.refl _,.refl _⟩
+theorem Flow.refl (s) : Flow s s := ⟨.refl _,.refl _,fun _ => id⟩
 theorem Flow.trans (l : Flow s a) (r : Flow a t) : Flow s t :=
-  ⟨l.history.trans r.history,l.checker.trans r.checker⟩
+  ⟨l.history.trans r.history,l.checker.trans r.checker,fun k h => r.carries k (l.carries k h)⟩
 
 theorem Flow.children (path : Calls.Children recv args s t) : Flow s t := by
   induction path with
   | refl => exact .refl _
   | @receiver x d s v t _ run | @argument _ x d _ s v t _ run =>
-    exact ⟨((Log.step d).exprAt _ _).run run,((Pass.step d).exprAt _ _).progress run⟩
+    exact ⟨((Log.step d).exprAt _ _).run run,((Pass.step d).exprAt _ _).progress run,
+      Ordinary.carry run fun _ => (Ordinary.step d).exprAt _ _ Ordinary.mutedExpr⟩
   | @ensure d i _ _ run =>
-    exact ⟨((Log.step d).ensureMonoAt _).run run,((Pass.step d).ensureMonoAt _).progress run⟩
+    exact ⟨((Log.step d).ensureMonoAt _).run run,((Pass.step d).ensureMonoAt _).progress run,
+      Ordinary.carry run fun _ => (Ordinary.step d).ensureMonoAt _⟩
   | trans _ _ l r => exact l.trans r
 
 /-- Nodes reached away from the reserved resolution, including
@@ -69,10 +72,11 @@ theorem Installs.children {pre ann xs tail}
     · exact right (before.trans (.children first)) ⟨mid,change.2⟩
 
 theorem Flow.prefix {ss xs d} (path : Before d s ss t xs) : Flow s t := by
-  refine ⟨?_,path.progress⟩
   induction path with
   | here => exact .refl _
-  | next _ head ih => exact ih.trans (((Log.step d).stepStmtAt _).run head)
+  | next _ head ih =>
+    exact ih.trans ⟨((Log.step d).stepStmtAt _).run head,((Pass.step d).stepStmtAt _).progress head,
+      Ordinary.carry head fun _ => (Ordinary.step d).stepStmtAt _ Ordinary.mutedStmt⟩
 
 theorem preceding {ss xs d} (path : Before d s ss t xs) : ∃ pre, ss = pre ++ xs := by
   induction path with
@@ -109,6 +113,36 @@ theorem Installs.later {state xs tail d} (apart : AtMost (resolution sp) (suffix
     by_cases mid : m.resAt.get? (u,sp.lo,sp.hi) = some (.fn k)
     · exact .statement before left one ⟨change.1,mid⟩
     · exact ih right rest (before.trans ⟨((Log.step d).stepStmtAt _).run one,
-        ((Pass.step d).stepStmtAt _).progress one⟩) ⟨mid,change.2⟩
+        ((Pass.step d).stepStmtAt _).progress one,
+        Ordinary.carry one fun _ => (Ordinary.step d).stepStmtAt _ Ordinary.mutedStmt⟩) ⟨mid,change.2⟩
+
+
+/-- At a candidate write, recover the declaration sources after the
+exact prefix and switch back to watching the ordinary key. -/
+theorem LocalWrite.excluded {mode : Slots.Mode} (w : LocalWrite a u sp k)
+    (tables : Ordinary.Tables ⟨⟨u,sp,k,true⟩,mode,false⟩ a) : False := by
+  have start : ∀ {b c}, Flow a b → Installs u sp k b c →
+      Ordinary.State ⟨⟨u,sp,k,true⟩,Slots.Mode.ofState b,false⟩ b :=
+    fun path write => ⟨(path.carries _ tables).change,rfl,fun _ => write.1⟩
+  cases w with
+  | value before apart run write =>
+    have ok := (Ordinary.step _).exprAt _ _ (Ordinary.child.expr (fun _ => apart))
+      (start before write) run
+    exact ok.1.stored rfl write.2
+  | instance_ before run write =>
+    have ok := (Ordinary.step _).ensureMonoAt _ (start before write) run
+    exact ok.1.stored rfl write.2
+  | annotation before apart run write =>
+    have ok := (Ordinary.step _).tyAt _ (Ordinary.child.ty (fun _ => apart))
+      (start before write) run
+    exact ok.1.stored rfl write.2
+  | statement before apart run write =>
+    have ok := (Ordinary.step _).stepStmtAt _ (Ordinary.child.stmt (fun _ => apart))
+      (start before write) run
+    exact ok.1.stored rfl write.2
+  | tail before apart run write =>
+    have ok := (Ordinary.step _).stepAt _ _ (Ordinary.child.expr (fun _ => apart))
+      (start before write) run
+    exact ok.1.stored rfl write.2
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Sites

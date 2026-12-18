@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 668 named
+The `experimental-whole-batch` recipe builds it and checks all 671 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -115,7 +115,7 @@ uses the same committed visit for the prefix, the source reservation and
 the ordinary lookup. [`Sites.writer`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTransfer.lean)
 locates a transition that installed the target in setup, model lowering,
 the selected action or another visit. The last case carries the direct
-body exclusion above. This locates the remaining source checks for
+body exclusion above. This identifies the source checks for
 `LetLookups.valueCall`. The gate lets a model lookup write an action
 at the empty inferred-`Some` path and checks rejection only for a
 collision in the same unit.
@@ -153,6 +153,15 @@ unit. The selected action may contain the call, so the proof tracks only
 table provenance across that block and watches the key again when
 checking disjoint children. Formula registration retains the check that
 the item is not an action.
+
+[`StmtReached.noInherited`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+starts with the resolved files and carries the ordinary exclusion across
+setup, each committed visit, model lowering and both queues. At the
+selected block, `Sites.LocalWrite.excluded` checks each candidate against
+the table evidence after its actual prefix. This proves
+`LetLookups.valueCall` under root selection. The gate checks that the
+checker accepts a parameterless formula function and rejects an action
+with the same return type and body.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
@@ -219,9 +228,6 @@ type in exactly the argument's post-state. The controls contrast a
 user implementation on Int with a builtin on Int and test the same
 qualified option call both with and without an expected option.
 
-`LetLookups.valueCall` still needs to exclude an inherited target
-from another write at the callee's resolution span.
-
 ## Value calls in ordinary mode
 
 `StmtPath.indexes` carries the committed visit's ordinary mode through
@@ -248,9 +254,6 @@ scanner's replay. This discharges `LetLookups.declaration`. The
 `genericShadowsScalar` control now proves that a hit with no substitution
 takes the generic branch. A generic `Bool` requiring one parameter
 rejects a bare use and resolves `Bool<T>` using the substituted argument.
-
-The remaining lookup obligation is `LetLookups.valueCall` for inherited
-dispatch at a call where the checker can omit a write.
 
 ## Checkpoint 9, instance retention and Result
 
@@ -1007,8 +1010,7 @@ from the history and checked heads. The child proofs supply lexical scope
 and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
-* `LetLookups` covers the origin of a possible inherited value-call
-  resolution without a matching local function. Bound actions use `StmtReached.positive` directly.
+* `letLookups` excludes inherited value-call targets at skipped dispatches. Bound actions use `StmtReached.positive` directly.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.

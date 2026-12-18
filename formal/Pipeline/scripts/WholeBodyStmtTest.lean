@@ -1133,6 +1133,18 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
       | throw (IO.userError "ordinary neighbor reused the action-let resolution")
   let [.fn method] := (file separate).items
     | throw (IO.userError "missing action for impl classification")
+  -- Registration guards the only formula-body exception to the
+  -- signature-only treatment of selected actions.
+  let formula (kind : FnKind) : FnItem := { method with
+    kind, name := ⟨"watch",key⟩, ret := .mk (.path ⟨[⟨"Temporal",key⟩],key⟩ []) key }
+  let source (kind : FnKind) : St := { base with
+    units := #[{ (default : Check.SrcUnit) with file := ⟨[.fn (formula kind)]⟩ }] }
+  let .ok ((),registered) := Check.declareCallables.run (source .fn)
+    | throw (IO.userError "parameterless formula function failed registration")
+  let some (.formula _ false 0) := registered.callables.get? "watch"
+    | throw (IO.userError "Temporal function lost its body or declaration unit")
+  let .error _ := Check.declareCallables.run (source .action)
+    | throw (IO.userError "registered a selected action as a formula")
   let owner (name : String) (params : List Ident) : ImplItem :=
     { typeParams := params, traitPath := none, traitArgs := []
       ty := ⟨name,default⟩, tyArgs := [], items := [method], span := default }
@@ -1842,6 +1854,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Ordinary.step, ``Ordinary.Safe.declarations, ``Ordinary.Safe.model, ``Ordinary.itemOK,
     ``Ordinary.Good.resolveModel, ``Ordinary.start, ``Ordinary.transfer, ``Ordinary.Safe.checkedBlock,
     ``Ordinary.carry, ``Ordinary.selectedBlock,
+    ``Sites.LocalWrite.excluded, ``StmtReached.noInherited, ``letLookups,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
