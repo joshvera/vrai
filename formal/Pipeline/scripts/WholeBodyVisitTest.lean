@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyArmRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyActionArms
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1101,6 +1101,7 @@ end Bindings
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,
     ``PatternReplay.alternatives, ``MatchGap.checked, ``laterConstructor,
     ``PatternReplay.erase, ``PatternReplay.known, ``replayPayload,
     ``ArmPlan.Alternative.trans, ``ArmPlan.traced, ``ArmPlan.Reaches.source, ``ArmPlan.Issue.source,

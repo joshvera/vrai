@@ -540,7 +540,11 @@ rules it out given the scrutinee recording and each arm's checker visit.
 Later alternatives run in temporary scopes. Replaying a successful
 alternative without its extra name test preserves the entire checker
 state. This lets each child use the constructor tables at its own visit.
-Recovering these visits from the enclosing match remains open.
+[ActionArms.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyActionArms.lean)
+recovers those visits from the action checker. A local failure then
+requires a lost or changed scrutinee recording. A selected action child
+has its own checked branch visit, even on a flat probe before retry.
+The corresponding value proof must account for type inference order.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
