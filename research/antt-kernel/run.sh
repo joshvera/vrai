@@ -37,7 +37,7 @@ B=$W/bench; rm -rf "$B"; cp -r "$W/tree" "$B"; mkdir -p "$B/src/Bench"; cp "$her
 export ANTT_CACHE_DIR=$W/anttcache
 (cd "$B" && antt check -j 4 src/Roots.antt > /dev/null)
 for c in $LADDER ctrl gen genbad; do
-  (cd "$B" && $tm antt-$c ${TMO:-1800} antt report --step-limit 10000000000000 --memory-limit ${MEM:-12GiB} src/Bench/$c.antt > $c.json 2>> "$res") || true
+  (cd "$B" && $tm antt-$c ${TMO:-1800} antt report --step-limit 10000000000000 --memory-limit ${MEM:-10GiB} src/Bench/$c.antt > $c.json 2>> "$res") || true
   python3 -c "
 import json;d=json.load(open('$B/$c.json'));x=[x for x in d['declarations'] if x['name']=='t'][0]
 print('  $c', d['verdict'], 'kernel_steps', x['steps']['kernel'], 'kernel_ms', x['counters']['kernel_micros']/1000, 'peak_MB', round(d['counters']['kernel_peak_bytes']/1e6))" >> "$res" 2>&1 || true
@@ -46,7 +46,7 @@ done
 echo "== AnTT proved kernel: recheck each rung from an empty cache"
 for c in $LADDER; do
   D=$W/pq-$c; rm -rf "$D"; mkdir -p "$D"; cp -r "$B/antt-project.json" "$B/src" "$D/"; echo "pub mod $c" > "$D/src/Bench.antt"
-  ANTT_CACHE_DIR=$D/cache antt check -j 4 --step-limit 10000000000000 --memory-limit ${MEM:-12GiB} "$D/src" > /dev/null 2>&1 || true
+  ANTT_CACHE_DIR=$D/cache antt check -j 4 --step-limit 10000000000000 --memory-limit ${MEM:-10GiB} "$D/src" > /dev/null 2>&1 || true
   $tm proved-$c ${TMO:-1800} antt-core --kernel proved --stack-size 8GiB --step-limit 10000000000000 --allow-native-ext nat \
     --allow-axioms Prim.Axiom.ac,Prim.Axiom.lem,ml.Base.Choice.eps --show ml.Bench.$c.t "$D/cache" > "$W/proved-$c.out" 2>> "$res" || true
   (grep -E '^checked|^passed|^antt-core:' "$W/proved-$c.out" | tr '\n' ' '; echo) >> "$res"
