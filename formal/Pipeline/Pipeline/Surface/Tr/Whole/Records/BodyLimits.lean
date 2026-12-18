@@ -206,14 +206,14 @@ private def flatChild (test : Path → Bool) : Pattern → Bool
   | .mk (.path ⟨[x],_⟩) _ => !test ⟨[x],x.span⟩
   | _ => false
 
-private inductive FlatProbe where
+inductive FlatProbe where
   | selected
   | retry
   | exhausted (site : Span)
 
 /-- None skips an unrelated constructor. Only a refused flat strategy
 can retry sequentially. Running out of fuel ends the whole match. -/
-private def probePattern (name : String) (fields : List PatternField) :
+def probePattern (name : String) (fields : List PatternField) :
     Nat → Pattern → Option FlatProbe
   | 0, p => some (.exhausted p.sp)
   | n+1, .mk k _ =>
@@ -234,7 +234,7 @@ private def probePattern (name : String) (fields : List PatternField) :
     | .or alts => alts.findSome? (probePattern name fields n)
     | _ => some .retry
 
-private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : CTy) :
+def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : CTy) :
     Nat → List Arm → Result
   | 0, _ => stop c s .bodyFuel "sequential arms"
   | _+1, [] => pure ()
@@ -250,7 +250,7 @@ private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : C
     | _ => pure ()
     sequential go c s step t n rest
 
-private def matching (go : Visit) (c : ScanCx) (n : Nat) (step : Bool) (x : Expr)
+def matching (go : Visit) (c : ScanCx) (n : Nat) (step : Bool) (x : Expr)
     (arms : List Arm) : Result := do
   value go c n x
   let some t := typed c x.sp | missing c x.sp "scrutinee"
