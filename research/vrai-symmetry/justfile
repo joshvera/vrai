@@ -178,3 +178,7 @@ vocab: v2-build
     python3 -B -c 'from v1 import ROOT, campaign; campaign(ROOT / "spock")' 2>&1 | tee results/v1.log || status=1
     (cd ../../spock && cargo +1.97 test --locked -p spock_trace --tests --config 'profile.dev.package."*".opt-level=0') 2>&1 | tee results/drive.log || status=1
     exit "$status"
+
+vocab-review:
+    chmod +x results/driver
+    python3 -B -m unittest -v test_projection.EvidenceTests

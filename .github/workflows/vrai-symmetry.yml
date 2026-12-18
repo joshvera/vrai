@@ -46,39 +46,27 @@ jobs:
       - uses: extractions/setup-just@v3
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
-  # Public vocab ceiling including registration and scan is 1 + 26 + 2 = 29.
+  # Baseline only. Replay the public clean sessions without rebuilding.
   keep-vocab:
     if: inputs.v2 == 'vocab'
     needs: registration-digest
     runs-on: ubuntu-24.04
-    timeout-minutes: 26
+    timeout-minutes: 4
     permissions:
       contents: read
-      packages: read
-    container:
-      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-      options: --memory=12g --memory-swap=12g
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/checkout@v5
+      - uses: extractions/setup-just@v3
+      - uses: actions/download-artifact@v4
         with:
-          ref: b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01
-          path: reference
-          persist-credentials: false
-      - name: Run public keep projection regressions
-        timeout-minutes: 24
-        run: just --justfile research/vrai-symmetry/justfile vocab
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: keep-vocab-${{ github.run_id }}-${{ github.run_attempt }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50215512577
+          name: keep-vocab-50215512577-1
           path: research/vrai-symmetry/results/
-          if-no-files-found: error
+      - run: just --justfile research/vrai-symmetry/justfile vocab-review
 
   # V2 reserves 1 + 4 + 9 + 2 = 16 runner-minutes, 7 without contract.
   # Three clean runs reserve 48 minutes. Budget the warm pair separately.

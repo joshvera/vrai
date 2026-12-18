@@ -8,6 +8,7 @@ import sys
 import unittest
 
 from adapter import drive
+from projection import Projection, Unmodelled
 from v1 import DRIVER, OUT, save
 from verify import delivery_order, verify
 
@@ -74,6 +75,38 @@ print("test result: ok. 1 passed;")
     data = drive(DRIVER, engine, fixture, panel, order[::-1] if panel == "Seen" else order, path)
     verify(data, panel, DRIVER, fixture)
     save(path / "evidence.json", data)
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_two_parents_cannot_orphan_a_check(self) -> None:
+        raw = json.loads((OUT / "Seen-39/evidence.json").read_text())["engine"]
+        finish = raw[3]
+        finish["barrier"]["parents"][1]["state"] = [0, 0]
+        with self.assertRaises(Unmodelled) as failure:
+            Projection(4, False).publication(finish["barrier"], raw[0]["initial"], finish["problem"])
+        error = failure.exception
+        self.assertEqual((error.step, error.field, error.raw),
+                         (4, "prior.orphan", ["State::valid", [2, 1], True]))
+
+    def test_step_one_rejects_contradictory_session(self) -> None:
+        panel = "BothGood"
+        source = OUT / "BothGood-39/evidence.json"
+        for length, drain, failure in [
+            (6, [], "request prefix"),
+            (2, ["Nine", "Three", "junk"], "canonical drain"),
+            (2, ["Nine", "Three", "finish", "inspect"], "canonical drain"),
+            (2, ["Three", "Nine", "inspect"], "canonical drain"),
+        ]:
+            with self.subTest(requests=length, drain=drain):
+                bundle = json.loads(source.read_text())
+                bundle["requests"] = bundle["requests"][:length]
+                bundle["drain"] = drain
+                bundle["events"] = bundle["events"][:1]
+                bundle["drive"] = {"status": "unmodelled", "step": 1, "field": "parents",
+                                   "raw": None, "reason": "expected array",
+                                   "trace": json.dumps(bundle["events"][0])}
+                with self.assertRaisesRegex(ValueError, failure):
+                    verify(bundle, panel, DRIVER, OUT / f"{panel}.spock")
 
 
 class ProjectionTests(unittest.TestCase):
