@@ -8,21 +8,24 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open Lean Meta Elab Tactic
 
-variable {ρ : Bool}
+variable {ρ : SlotRole}
 
-theorem Good.fieldValue {k : FocusAt ρ} {x : _root_.Surface.Ident × Option _root_.Surface.Expr}
+theorem FocusFor.markedOther {names : Bool} {k : FocusAt names} {sp} : k.marked sp := by
+  cases names <;> exact True.intro
+
+theorem Good.fieldValue {k : FocusFor ρ} {x : _root_.Surface.Ident × Option _root_.Surface.Expr}
     (h : Good k x) : Good k x.2 := h.2
 
-theorem Good.shorthand {k : FocusAt ρ} {x : _root_.Surface.Ident × Option _root_.Surface.Expr}
+theorem Good.shorthand {k : FocusFor ρ} {x : _root_.Surface.Ident × Option _root_.Surface.Expr}
     (h : Good k x) (empty : x.2 = Option.none) : k.named x.1.span := by
   have allowed := h.1
   rw [empty] at allowed
   exact allowed
 
-theorem Good.implRight {k : FocusAt ρ} {x : Nat × ImplItem} (h : Good k x) :
+theorem Good.implRight {k : FocusFor ρ} {x : Nat × ImplItem} (h : Good k x) :
     Good (k.home x.1) x.2 := h
 
-variable {α β : Type} [Support α] [Support β] {n : FocusAt ρ}
+variable {α β : Type} [Support α] [Support β] {n : FocusFor ρ}
 open _root_.Surface.Check (M)
 
 theorem eachAt (u : Nat) {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
@@ -215,15 +218,15 @@ private partial def component (want p : Lean.Expr) : MetaM (Option Lean.Expr) :=
   if t.isAppOf ``And then
     if let some h ← component want (← mkAppM ``And.left #[p]) then return some h
     return ← component want (← mkAppM ``And.right #[p])
-  if t.isAppOf ``FocusAt.named then
-    if want.isAppOf ``FocusAt.named && (← isDefEq t want) then return some p
+  if t.isAppOf ``FocusFor.named || t.isAppOf ``FocusFor.marked then
+    if (want.isAppOf ``FocusFor.named || want.isAppOf ``FocusFor.marked) && (← isDefEq t want) then return some p
     return none
   if !t.isAppOf ``Good then return none
   let a := t.appArg!.consumeMData
   if a == want then return some p
   let mut rule := splitValue (a.getAppFn.constName?.getD .anonymous)
   if a.isAppOf ``Prod.mk then
-    if want.isAppOf ``FocusAt.named then
+    if want.isAppOf ``FocusFor.named then
       if let some q ← observing? (mkAppM ``Good.fieldShort #[p]) then
         if ← isDefEq want (← inferType q) then return some q
     for split in [``Good.fieldRow,``Good ++ `unpack,``Good.fromUse,``Good.fromAlias,``Good.defGiven,
@@ -344,13 +347,14 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
   if t.isAppOf ``And then
     for m in ← g.applyConst ``And.intro do proveSlots m
     return
-  if t.isAppOf ``FocusAt.clear then
+  if t.isAppOf ``FocusFor.clear then
     if (← observing? g.assumption).isSome then return
     for m in ← g.applyConst ``Good.span do proveSlots m
     return
-  if t.isAppOf ``FocusAt.named then
+  if t.isAppOf ``FocusFor.named || t.isAppOf ``FocusFor.marked then
     if (← observing? g.assumption).isSome then return
     if (← observing? (g.applyConst ``True.intro)).isSome then return
+    if t.isAppOf ``FocusFor.marked && (← observing? (g.applyConst ``FocusFor.markedOther)).isSome then return
     if let some h ← source t then return ← g.assign h
     for d in (← getLCtx).decls.toList.reverse do
       let some d := d | continue
@@ -368,7 +372,7 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
         proveSlots v.mvarId!
         g.assign p
         return
-    throwError "missing resolution occurrence {t}\n{g}"
+    throwError "missing source occurrence {t}\n{g}"
   unless t.isAppOf ``Good || t.isAppOf ``State || t.isAppOf ``Safe do
     return ← g.assumption
   let n := t.appFn!.appArg!
@@ -439,7 +443,7 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
       if let some h ← source e.appArg! then
         let p ← mkAppM ``Good.used #[h]
         if ← isDefEq t (← inferType p) then return ← g.assign p
-    if n.isAppOf ``FocusAt.home && n.appArg!.isAppOf ``Check.St.cur then
+    if n.isAppOf ``FocusFor.home && n.appArg!.isAppOf ``Check.St.cur then
       for d in ← getLCtx do
         if !d.type.isAppOf ``State || d.type.appArg! != n.appArg!.appArg! then continue
         let p ← mkAppM ``State.cur #[d.toExpr]
@@ -478,7 +482,7 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
     if let some h ← source e then
       if ← isDefEq t (← inferType h) then return ← g.assign h
     if e.isAppOf ``default then
-      for r in [``Good.emptyDef,``Good.hole,``Good.blockDefault,``Good.emptyTy,``Good.emptyArm,``Good.emptyBinder] do
+      for r in [``Good.emptyDef,``Good.hole,``Good.blockDefault,``Good.emptyTy,``Good.emptyArm] do
         if (← observing? (g.applyConst r)).isSome then return
     if (← matchMatcherApp? e).isSome then
       for m in ← Split.splitMatch g e do proveSlots m
@@ -541,7 +545,7 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
         else do
           let some p ← source left | throwError "missing list {left}"
           let mode := (← inferType p).appFn!.appArg!
-          unless mode.isAppOf ``FocusAt.home do throwError "expected home for {left}"
+          unless mode.isAppOf ``FocusFor.home do throwError "expected home for {left}"
           pure mode.appArg!
       let a := (← inferType xs).appArg!
       let b ← inferType e.appFn!.appArg!

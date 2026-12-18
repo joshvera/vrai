@@ -50,7 +50,7 @@ private theorem localOutput (h : Rest r v.before) (run : Completed v) :
 
 private theorem marked {b o key} (outside : Outside r.reserved (localMode j key))
     (h : State (quiet r (home j)) s) :
-    State (ρ := false) ⟨r,localMode j key⟩ {j.mark key s with selfTy? := o,body := b} := by
+    State (ρ := .expression) ⟨r,localMode j key⟩ {j.mark key s with selfTy? := o,body := b} := by
   cases j
   · exact h.restore (by
       simp [Mode.ofState,Job.mark,localMode,h.cur,h.instance_,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
@@ -58,7 +58,7 @@ private theorem marked {b o key} (outside : Outside r.reserved (localMode j key)
       simp [Mode.ofState,Job.mark,localMode,h.cur,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl outside
 
 
-private theorem unmark {key} (h : State (ρ := false) ⟨out,localMode j key⟩ s)
+private theorem unmark {key} (h : State (ρ := .expression) ⟨out,localMode j key⟩ s)
     (clear : j.clear.run s = .ok ((),t)) : State (quiet out (home j)) t := by
   cases j <;> cases clear
   · exact h.restore (by simp [Mode.ofState,h.cur,h.instance_,localMode,home])
@@ -70,21 +70,21 @@ private theorem unmark {key} (h : State (ρ := false) ⟨out,localMode j key⟩ 
 write under its key. The site must still be empty on return. -/
 def suspend (r : Address) : Address := {r with reserved := none}
 
-theorem State.suspend {m : Mode} (h : State (ρ := false) ⟨r,m⟩ s) :
-    State (ρ := false) ⟨Slots.suspend r,m⟩ s :=
+theorem State.suspend {m : Mode} (h : State (ρ := .expression) ⟨r,m⟩ s) :
+    State (ρ := .expression) ⟨Slots.suspend r,m⟩ s :=
   ⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
     h.mode,h.stored,.free,fun _ bad => nomatch bad⟩
 
-theorem State.resume {m : Mode} (h : State (ρ := false) ⟨Slots.suspend r,m⟩ s)
-    (off : Outside r.reserved m) (free : Vacant r.reserved s) : State (ρ := false) ⟨r,m⟩ s :=
+theorem State.resume {m : Mode} (h : State (ρ := .expression) ⟨Slots.suspend r,m⟩ s)
+    (off : Outside r.reserved m) (free : Vacant r.reserved s) : State (ρ := .expression) ⟨r,m⟩ s :=
   ⟨⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩,
     h.mode,h.stored,off,free⟩
 
 theorem transferOpen (h : Rest r v.before) (run : Completed v)
     (skip : blockAt v = none → r = out ∧ fact)
-    (body : ∀ q, blockAt v = some q → State (ρ := false) ⟨suspend r,localMode v.job q.key⟩ q.start →
+    (body : ∀ q, blockAt v = some q → State (ρ := .expression) ⟨suspend r,localMode v.job q.key⟩ q.start →
       Vacant r.reserved q.start → ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
-        State (ρ := false) ⟨suspend out,localMode v.job q.key⟩ z ∧ Vacant out.reserved z ∧ fact) :
+        State (ρ := .expression) ⟨suspend out,localMode v.job q.key⟩ z ∧ Vacant out.reserved z ∧ fact) :
     Rest out v.after ∧ fact := by
   obtain ⟨z,run,outside⟩ := localOutput h run
   rw [dispatch_eq,dispatch] at run
@@ -143,15 +143,15 @@ An owner lookup can instantiate generic declarations before scope entry. -/
 theorem transfer (h : Rest r v.before) (run : Completed v)
     (allowed : ∀ q, blockAt v = some q → Outside r.reserved (localMode v.job q.key))
     (skip : blockAt v = none → r = out ∧ fact)
-    (body : ∀ q, blockAt v = some q → State (ρ := false) ⟨r,localMode v.job q.key⟩ q.start →
+    (body : ∀ q, blockAt v = some q → State (ρ := .expression) ⟨r,localMode v.job q.key⟩ q.start →
       ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
-        State (ρ := false) ⟨out,localMode v.job q.key⟩ z ∧ fact) : Rest out v.after ∧ fact := by
+        State (ρ := .expression) ⟨out,localMode v.job q.key⟩ z ∧ fact) : Rest out v.after ∧ fact := by
   refine transferOpen h run skip ?_
   intro q hit before free z checked
   obtain ⟨kept,extra⟩ := body q hit (before.resume (allowed q hit) free) z checked
   exact ⟨kept.suspend,kept.vacant,extra⟩
 
-theorem Tables.inactive {ρ : Bool} {k : FocusAt ρ} (s : St) (off : ∀ u, ¬ (k.home u).live) : Tables k s := by
+theorem Tables.inactive {ρ : SlotRole} {k : FocusFor ρ} (s : St) (off : ∀ u, ¬ (k.home u).live) : Tables k s := by
   have ty {u} (t : TypeExpr) : Good (k.home u) t :=
     AllowedAt.source (fun h => (off u h).elim)
   have expr {u} (e : Expr) : Good (k.home u) e := Or.inr (fun h => (off u h).elim)
@@ -159,8 +159,8 @@ theorem Tables.inactive {ρ : Bool} {k : FocusAt ρ} (s : St) (off : ∀ u, ¬ (
   have supported {u} (b : _root_.Surface.Block) : FormulaSupport (k.home u) b := by
     unfold FormulaSupport
     split
-    · trivial
     · exact block _
+    · trivial
   have fn {u} (f : FnItem) : Good (k.home u) f :=
     ⟨by rintro ⟨_,_,_⟩ _; exact ty _,ty _,fun _ => supported _⟩
   have decl {u} (t : TypeItem) : Good (k.home u) t := by
@@ -211,7 +211,7 @@ theorem Tables.inactive {ρ : Bool} {k : FocusAt ρ} (s : St) (off : ∀ u, ¬ (
     | exact fn _
     | exact fun _ _ => entry _
 
-theorem Safe.checkBlock {ρ : Bool} {k : FocusAt ρ} {f : FnItem} {sig : Signature} (good : Good k f.body) :
+theorem Safe.checkBlock {ρ : SlotRole} {k : FocusFor ρ} {f : FnItem} {sig : Signature} (good : Good k f.body) :
     Safe k (BodyHistory.checkBlock sig f) := by
   unfold BodyHistory.checkBlock
   split
