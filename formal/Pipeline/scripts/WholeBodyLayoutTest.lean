@@ -826,9 +826,9 @@ theorem endpointIndexKey {c key d b z v base x sp}
 open _root_.Surface in
 /-- A clean read of an intrinsic Boolean at a nested site cannot have
 acquired the Int type expected at the enclosing range endpoint. -/
-theorem endpointBoolChild {c : BodyLimits.ScanCx} {g m d b x w z v a}
+theorem endpointBoolChild {c : BodyLimits.ScanCx} {g m d b x w z v a cut}
     (hc : Check.checkModel g m true = .ok c.st)
-    (r : EndpointRegion c b z) (run : ValueRun d b x w z)
+    (r : EndpointRegion c cut b z) (run : ValueRun d b x w z)
     (raw : (Check.exprBodyAt d x w).run b = .ok (v,a)) (ty : v.ty = .bool)
     (ok : BodyLimits.site c.toCx x.sp = .ok ()) :
     BodyLimits.typed c.toCx x.sp = some .bool := by
@@ -879,8 +879,8 @@ open BodyHistory in
 /-- A name written before the final argument is still present in the
 completed model if the final resolution is uncontested. This includes
 a missing final entry, which would contradict the original write. -/
-theorem endpointNameSurvives {c b z d x w o p r}
-    (region : EndpointRegion c b z) (run : ValueRun d b x w z)
+theorem endpointNameSurvives {c b z d x w o p r cut}
+    (region : EndpointRegion c cut b z) (run : ValueRun d b x w z)
     (good : Index.Good (Index.extent b) w)
     (old : Pass.resolution b o p = some r) (clean : Pass.Uncontested c.st o p) :
     Pass.resolution c.st o p = some r := by
@@ -911,8 +911,8 @@ theorem endpointMiddle {c key d b z v x y r t s}
 open _root_.Surface in
 /-- A membership test inside a bound can skip the range root on the
 scan path. Its lower and upper operands must both have recordings. -/
-theorem endpointMemberRange {c x lo hi closed t s}
-    (seen : EndpointValue c (.mk (.binary .in_ x (.mk (.range lo hi closed) t)) s)) :
+theorem endpointMemberRange {c x lo hi closed t s cut}
+    (seen : EndpointValue c cut (.mk (.binary .in_ x (.mk (.range lo hi closed) t)) s)) :
     CheckedValue c x ∧ CheckedValue c lo ∧ CheckedValue c hi := by
   obtain ⟨elem,domain⟩ := seen.membership
   obtain ⟨lower,upper⟩ := domain.rangePair
@@ -1033,7 +1033,7 @@ theorem endpointPayloadDescent {c key d b z v x p ps r rs a h y q site s i loc d
     (path : ChildPath depth (.job c fuel (.value (.mk (.match_ x
       [.mk (.mk (.or [.mk (.positional p ps) a,.mk (.named r rs false) h]) site) y q]) s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k n child, k < depth ∧ EndpointValue c child ∧
+    ∃ k n child, k < depth ∧ EndpointValue c z child ∧
       ChildPath k (.job c n (.value child)) j leaf :=
   run.value.indexPair.1.matchDescent path gap
 
@@ -1172,17 +1172,19 @@ open _root_.Surface in
       let test := call name ⟨10,18⟩ (.mk none move :: more) ⟨10,35⟩
       let yes := _root_.Surface.Block.mk [] (.mk (.int 1) ⟨38,39⟩) ⟨36,41⟩
       let bound := _root_.Surface.Expr.mk (.if_ test yes (some (.mk (.int 2) ⟨47,48⟩))) ⟨7,48⟩
-      let (key,st) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run start).mapError (·.msg))
-      let cx := endpoint (BodyLimits.stateScope st 0) key 0
-      unless cx.key == owner.getD "" && BodyLimits.Failure.boundKey cx move == some "move" do
-        throw <| IO.userError s!"{name} lost the original probe signature"
-      if name == "steps_to" then
-        let some (.fn "dest") := BodyLimits.resolved cx ⟨28,32⟩
-          | throw <| IO.userError "steps_to lost the later target resolution"
-      let wrong := {st with callables := st.callables.insert "move" (.fn [] .int)}
-      let bad := endpoint (BodyLimits.stateScope wrong 0) key 0
-      unless (BodyLimits.Failure.boundKey bad move).isNone do
-        throw <| IO.userError s!"{name} dispatched a pure function as an action"
+      let nested := _root_.Surface.Expr.mk (.block (.mk [] bound ⟨5,50⟩)) ⟨4,51⟩
+      for expr in [bound,nested] do
+        let (key,st) ← IO.ofExcept (((Check.boundConstAt checkDepth expr false).run start).mapError (·.msg))
+        let cx := endpoint (BodyLimits.stateScope st 0) key 0
+        unless cx.key == owner.getD "" && BodyLimits.Failure.boundKey cx move == some "move" do
+          throw <| IO.userError s!"{name} lost the original probe signature"
+        if name == "steps_to" then
+          let some (.fn "dest") := BodyLimits.resolved cx ⟨28,32⟩
+            | throw <| IO.userError "steps_to lost the later target resolution"
+        let wrong := {st with callables := st.callables.insert "move" (.fn [] .int)}
+        let bad := endpoint (BodyLimits.stateScope wrong 0) key 0
+        unless (BodyLimits.Failure.boundKey bad move).isNone do
+          throw <| IO.userError s!"{name} dispatched a pure function as an action"
   IO.println "Checked endpoint action predicates through target writes in both recording modes"
 
 open _root_.Surface in
@@ -1201,6 +1203,23 @@ theorem endpointStepsTo {c key d b z v p a x f y loc t pos yes no blk s}
     cases eq
     obtain ⟨recv,args⟩ := probe.inputs .method
     exact ⟨(recv rfl).checked,(args (.head _)).checked,target.checked⟩
+
+open _root_.Surface in
+/-- The outer block's exit is the only callable suffix supplied.
+The guard receives both histories through the branch and scope exit. -/
+theorem endpointNestedPredicate {c key d b z v p a args pos yes no s ss blk loc g m rs i n j leaf err}
+    (run : EndpointRun c key (.mk (.block (.mk ss
+      (.mk (.if_ (.mk (.call (.mk (.path p) a) args) pos) yes (some no)) s) blk)) loc) d b z v)
+    (later : BodyHistory.Pass.CallFrame z c.st)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (st : Check.pathText p = "steps_to")
+    (path : ChildPath i (.job c n (.value (.mk (.call (.mk (.path p) a) args) pos))) j leaf)
+    (gap : Frontier err j leaf) :
+    (∃ k f e, k < i ∧ EndpointValue c c.st e ∧ ChildPath k (.job c f (.value e)) j leaf) ∨
+      ∃ k child, k < i ∧ StatementSlot.BlockTarget c.st child ∧ ChildPath k child j leaf := by
+  cases (run.valueThrough later).block.1.conditional with
+  | last final => exact False.elim (final _ _ _ rfl)
+  | more guard _ _ => exact guard.predicatePath hc selected (.predicate (.inr st)) path gap
 
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
@@ -1250,7 +1269,7 @@ theorem endpointSum {c key d b z v x y pat dom loc result blk s}
       (.mk [] result blk)) s) d b z v) : CheckedValue c y ∧ CheckedValue c result := by
   obtain ⟨domains,block⟩ := BinderVisit.quantified (q := .sum) (s := s)
     (bs := [.mk pat (.in_ (.mk (.seq [x,y]) dom)) loc]) (body := .mk [] result blk)
-  have input : EndpointValue c _ := run.value.binderPart (domains (.head _))
+  have input : EndpointValue c z _ := run.value.binderPart (domains (.head _))
   obtain ⟨tail,_⟩ := run.value.binderPart block
   exact ⟨(input.element .seq (.tail _ (.head _))).checked,tail.checked⟩
 
@@ -1430,7 +1449,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Index.TypeTrail.expected, ``ValueRun.typeTrail, ``EndpointRun.region,
     ``EndpointRegion.before, ``EndpointRegion.after, ``EndpointRegion.body,
     ``EndpointRegion.intrinsic, ``EndpointRegion.occupied, ``EndpointRegion.checkedValue,
-    ``EndpointRegion.agreement, ``EndpointRegion.full, ``EndpointRun.value,
+    ``EndpointRegion.agreement, ``EndpointRegion.full, ``EndpointRun.valueThrough, ``EndpointRun.value,
     ``EndpointValue.checked, ``EndpointValue.body, ``EndpointValue.single, ``EndpointValue.indexKey,
     ``endpointProjection, ``endpointIndexKey, ``endpointBoolChild,
     ``BodyHistory.Index.Extent.trail, ``BodyHistory.Index.Extent.write,
@@ -1451,7 +1470,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Conditions.Visits.trail, ``EndpointRegion.part, ``EndpointValue.conditional,
     ``EndpointValue.branchPath, ``endpointScopedLets, ``endpointElseIf, ``endpointBranchPath,
     ``StatementSlot.cleanBeforeMissing, ``StatementSlot.scrutineeSite,
-    ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
+    ``ValueArms.Steps.calls, ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
     ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
     ``PatternKnown.ofReplay, ``ArmPlan.AlternativesKnown.ofReplay, ``ArmPlan.Issue.noMissing,
     ``Frontier.matchRecorded, ``EndpointValue.matchDescent, ``endpointPayloadDescent,
@@ -1462,9 +1481,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``endpointMethodInputs, ``EndpointValue.namedArgument, ``EndpointValue.specializedArgument,
     ``endpointCallInputs, ``EndpointValue.specializedTarget, ``EndpointValue.namedPath,
     ``endpointNestedDispatch, ``EndpointValue.enabled, ``EndpointValue.stepsTo,
-    ``EndpointProbe.inputs, ``EndpointProbe.resolved, ``endpointStepsTo,
+    ``EndpointProbe.inputs, ``EndpointProbe.resolved, ``endpointStepsTo, ``endpointNestedPredicate,
     ``ActionPredicate.probeRead, ``ActionPredicate.noFallbackOfAction,
-    ``EndpointRegion.callValue, ``predicateSignature, ``endpointAction,
+    ``predicateSignature, ``endpointAction,
     ``EndpointValue.predicatePath, ``Conditions.firstGuard, ``guardSignature,
     ``BodyHistory.Index.KeepsConstants.refl, ``BodyHistory.Index.KeepsConstants.insert,
     ``EndpointValue.freeAt, ``EndpointValue.pathRead, ``EndpointValue.pathComplete,

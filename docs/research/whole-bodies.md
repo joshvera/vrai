@@ -257,9 +257,12 @@ written afterward. Both survive the target visit of `steps_to` and
 the predicate's own conversion. `guardSignature` recovers the committed
 action declaration for an `enabled` or `steps_to` first guard from
 checking, selection and the stored endpoint. `EndpointValue.predicatePath`
-uses the callable history at a predicate to rule out value fallback
-and follow its inputs or the action body. Carrying that history and
-the type slots together to arbitrary nested predicates remains open.
+rules out value fallback and follows the inputs or the action body.
+`EndpointRun.valueThrough` carries callable reads and type slots
+from the same visit through nested predicates. Only a new bound
+starts a separate visit. It remains to derive the callable suffix
+for the exact first writer returned by `endpointSnapshot`. Two
+independent witnesses for the same key would not establish this.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to

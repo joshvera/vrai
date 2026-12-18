@@ -23,42 +23,44 @@ theorem BinderVisit.Visits.trail {b z xs} (visits : BinderVisit.Visits b xs z) :
       exact Index.Extent.trail ((Index.step _).exprAt _ _ dest (Index.Extent.refl _) valid run).1
     | type _ trail => exact trail
 
-variable {c : ScanCx} {root : Expr} {p : Part}
+variable {cut : Check.St} {c : ScanCx} {root : Expr} {p : Part}
 
-theorem EndpointValue.binderPart (seen : EndpointValue c root)
+theorem EndpointValue.binderPart (seen : EndpointValue c cut root)
     (hit : BinderVisit.CheckedPart root p) :
     match p with
-    | .expr e => EndpointValue c e
-    | .block t => BlockInputs (EndpointValue c) t := by
+    | .expr e => EndpointValue c cut e
+    | .block t => BlockInputs (EndpointValue c cut) t := by
   obtain ⟨_,_,_,_,_,body,good,reg⟩ := seen.body
   obtain ⟨_,_,_,_,_,window,run,dest,_,_,_,_,_,_,_,post,_⟩ := hit reg.valid good body
   have pre := reg.after window.pre (PathVisit.inactiveOwner window.inactive) window.valid
-  have inside := pre.before post.trail
+  have inside := pre.before post.trail post.progress.toEffect.calls
   cases p with
   | expr => exact inside.full run dest
   | block => exact inside.block dest run
 
 /-- A type bound starts a new interval at its original writer. Every
 other edge retains the unit and recording owner of the current bound. -/
-theorem EndpointValue.binderPath {g m k j child leaf err} (seen : EndpointValue c root)
+theorem EndpointValue.binderPath {g m k j child leaf err} (seen : EndpointValue c cut root)
     (hc : Check.checkModel g m true = .ok c.st)
     (route : Requirements.BinderChild c root child)
     (path : ChildPath k child j leaf) (gap : Frontier err j leaf) :
-    ∃ a : ScanCx, ∃ i fuel e, i ≤ k ∧ a.st = c.st ∧ EndpointValue a e ∧
-      ChildPath i (.job a fuel (.value e)) j leaf := by
+    (∃ i fuel e, i ≤ k ∧ EndpointValue c cut e ∧ ChildPath i (.job c fuel (.value e)) j leaf) ∨
+      ∃ key u adj fuel e d b z v, c.st.boundExprs.get? key = some (e,u,adj) ∧
+        EndpointRun (endpoint c key u) key e d b z v ∧
+        ChildPath k (.job (endpoint c key u) fuel (.value e)) j leaf := by
   cases route with
-  | value hit => exact ⟨_,_,_,_,Nat.le_refl _,rfl,seen.binderPart hit,path⟩
+  | value hit => exact .inl ⟨_,_,_,Nat.le_refl _,seen.binderPart hit,path⟩
   | item hit mem =>
-    have input : EndpointValue c _ := seen.binderPart hit
-    exact ⟨_,_,_,_,Nat.le_refl _,rfl,input.element .seq mem,path⟩
+    have input : EndpointValue c cut _ := seen.binderPart hit
+    exact .inl ⟨_,_,_,Nat.le_refl _,input.element .seq mem,path⟩
   | expected hit =>
     obtain ⟨_,tail⟩ := Operand.expected path gap
-    exact ⟨_,_,_,_,Nat.le_refl _,rfl,seen.binderPart hit,tail⟩
+    exact .inl ⟨_,_,_,Nat.le_refl _,seen.binderPart hit,tail⟩
   | block hit =>
     obtain ⟨_,_,_,lt,sub,tail⟩ := BlockInputs.follow checked (seen.binderPart hit) path gap
-    exact ⟨_,_,_,_,Nat.le_of_lt lt,rfl,sub,tail⟩
+    exact .inl ⟨_,_,_,Nat.le_of_lt lt,sub,tail⟩
   | bound stored =>
     obtain ⟨_,_,_,_,run⟩ := path.endpointRun hc stored gap
-    exact ⟨endpoint c _ _,_,_,_,Nat.le_refl _,rfl,run.value,path⟩
+    exact .inr ⟨_,_,_,_,_,_,_,_,_,stored,run,path⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

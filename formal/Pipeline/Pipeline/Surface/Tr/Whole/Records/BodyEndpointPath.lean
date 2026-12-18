@@ -9,9 +9,9 @@ open BodyHistory
 open BodyLimits (ScanCx)
 open PathVisit
 
-variable {c : ScanCx} {g : Graph} {m : String} {kind : ExprKind} {s sp : Span}
+variable {cut : Check.St} {c : ScanCx} {g : Graph} {m : String} {kind : ExprKind} {s sp : Span}
 
-theorem EndpointValue.pathRead (seen : EndpointValue c (.mk kind s))
+theorem EndpointValue.pathRead (seen : EndpointValue c cut (.mk kind s))
     (form : PathVisit.Form kind sp) (hc : Check.checkModel g m true = .ok c.st)
     (clean : BodyLimits.Failure.resolutionClash c sp = false) :
     ∃ r, (∀ key, r ≠ Check.Res.fn key) ∧ Present c.st r ∧ BodyLimits.resolved c sp = some r := by
@@ -29,7 +29,7 @@ theorem EndpointValue.pathRead (seen : EndpointValue c (.mk kind s))
   · exact (Pass.ResFrame.specialized write on (by assumption) (within (by assumption))).later later
   exact (Pass.ResFrame.ordinary write on (Bool.eq_false_iff.mpr (by assumption))).later later
 
-theorem EndpointValue.pathComplete {n i p z} (seen : EndpointValue c (.mk kind s))
+theorem EndpointValue.pathComplete {n i p z} (seen : EndpointValue c cut (.mk kind s))
     (form : PathVisit.Form kind sp) (hc : Check.checkModel g m true = .ok c.st)
     (failed : BodyLimits.Failure.visit (i+1) c n (.value (.mk kind s)) = .error p)
     (missing : p.kind = .missingRecord)

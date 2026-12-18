@@ -10,16 +10,22 @@ open BodyHistory
 open BodyHistory.Index (extent TypeTrail Good Bound)
 open BodyLimits (ScanCx)
 
-variable {c sc : ScanCx} {d : Nat} {b a z : St} {t : Check.Ty}
+variable {cut : Check.St} {c sc : ScanCx} {d : Nat} {b a z : St} {t : Check.Ty}
   {x : Expr} {xs : List Arm} {s : Span}
+
+theorem ValueArms.Steps.calls (steps : ValueArms.Steps sc d t b xs a)
+    (finish : ValueArms.Finish a z) : Pass.CallFrame b z := by
+  obtain ⟨_,_,_,done⟩ := finish
+  exact steps.progress.toEffect.calls.trans
+    ((Pass.Safe.exhaustive _ _ _).run (b := true) done).calls
 
 /-- The suffix protects the current body's slots. The next arm starts
 after leaving the current pattern scope, with the same recording owner. -/
 theorem ValueArms.Steps.endpoints (steps : ValueArms.Steps sc d t b xs a)
     (finish : ValueArms.Finish a z) (valid : Index.State (extent b) b)
     (ty : Good (extent b) t) :
-    TypeTrail b z ∧ (EndpointRegion c b z →
-      ∀ {p e loc}, Arm.mk p e loc ∈ xs → EndpointValue c e) := by
+    TypeTrail b z ∧ (EndpointRegion c cut b z →
+      ∀ {p e loc}, Arm.mk p e loc ∈ xs → EndpointValue c cut e) := by
   induction steps with
   | nil =>
     obtain ⟨_,_,_,done⟩ := finish
@@ -43,7 +49,8 @@ theorem ValueArms.Steps.endpoints (steps : ValueArms.Steps sc d t b xs a)
         ((Slots.step d).patternAt _ _ _ (Slots.Safe.enter h enter).1 pat).1) mid
       rcases List.mem_cons.mp hit with eq | more
       · cases eq
-        exact (inside.before ((Index.Extent.trail hi).trans later)).full body dest
+        exact (inside.before ((Index.Extent.trail hi).trans later)
+          ((Pass.Safe.leave.run (b := true) leave).calls.trans (rest.calls finish))).full body dest
       have exit := (((Pass.step d).exprAt _ _).progress (b := true) body).trans
         (Pass.Safe.leave.progress leave)
       have owner := PathVisit.exprOwner body
@@ -53,18 +60,19 @@ theorem ValueArms.Steps.endpoints (steps : ValueArms.Steps sc d t b xs a)
 /-- At the match exit we need only the local declaration tables.
 Carry expression slots from there to the final endpoint recording
 using the enclosing region, even during declaration checking. -/
-theorem EndpointRegion.matchVisits {w v} (reg : EndpointRegion c b z)
+theorem EndpointRegion.matchVisits {w v} (reg : EndpointRegion c cut b z)
     (body : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) w).run b = .ok (v,z))
     (dest : Good (extent b) w) :
-    ∃ sv u, (Check.exprAt d x none).run b = .ok (sv,u) ∧ EndpointRegion c b u ∧
-      ∀ {p e loc}, Arm.mk p e loc ∈ xs → EndpointValue c e ∧
+    ∃ sv u, (Check.exprAt d x none).run b = .ok (sv,u) ∧ EndpointRegion c cut b u ∧
+      ∀ {p e loc}, Arm.mk p e loc ∈ xs → EndpointValue c cut e ∧
         ValueArms.Visit {c with st := z} d sv.ty p e := by
   obtain ⟨_,_,_,_,first,_,plan,_,all,⟨_,steps,finish⟩,visits⟩ :=
     ValueArms.ordered (c := {c with st := z}) body reg.valid dest reg.home (.refl _)
   obtain ⟨_,mid,sv⟩ := (Index.step d).exprAt _ none Good.none (Index.Extent.refl _) reg.valid first
   obtain ⟨le,start,_⟩ := plan.valid mid
-  obtain ⟨trail,arms⟩ := steps.endpoints (c := c) finish start (Bound.more le (Good.val sv))
-  refine ⟨_,_,first,reg.before ((Index.Extent.trail le).trans trail),?_⟩
+  obtain ⟨trail,arms⟩ := steps.endpoints (c := c) (cut := cut) finish start (Bound.more le (Good.val sv))
+  refine ⟨_,_,first,reg.before ((Index.Extent.trail le).trans trail)
+    (plan.interval.1.toEffect.calls.trans (steps.calls finish)),?_⟩
   intro p e loc hit
   have input := reg.after (((Pass.step d).exprAt _ _).progress first) (PathVisit.exprOwner first) mid
   have enter := input.after plan.interval.1
@@ -75,15 +83,15 @@ theorem EndpointRegion.matchVisits {w v} (reg : EndpointRegion c b z)
     visits i p e loc atIndex⟩
   simp only [List.getElem!_eq_getElem?_getD,atIndex,Option.getD_some]
 
-theorem EndpointValue.matching (seen : EndpointValue c (.mk (.match_ x xs) s)) :
-    EndpointValue c x ∧ ∀ {p e loc}, Arm.mk p e loc ∈ xs → EndpointValue c e := by
+theorem EndpointValue.matching (seen : EndpointValue c cut (.mk (.match_ x xs) s)) :
+    EndpointValue c cut x ∧ ∀ {p e loc}, Arm.mk p e loc ∈ xs → EndpointValue c cut e := by
   obtain ⟨_,_,_,_,_,body,dest,reg⟩ := seen.body
   obtain ⟨_,_,first,child,arms⟩ := reg.matchVisits body dest
   exact ⟨child.full first Good.none,fun hit => (arms hit).1⟩
 
 /-- With no expectation, the scrutinee result is the intrinsic type.
 A later visit to its slot can still narrow an integer to Nat. -/
-theorem EndpointRegion.inferredType {g m v} (reg : EndpointRegion c b z)
+theorem EndpointRegion.inferredType {g m v} (reg : EndpointRegion c cut b z)
     (run : (Check.exprAt d x none).run b = .ok (v,z))
     (hc : Check.checkModel g m true = .ok c.st) (ok : BodyLimits.site c x.sp = .ok ()) :
     Index.Agrees v.ty (BodyLimits.typed c x.sp) := by
