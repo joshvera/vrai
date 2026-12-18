@@ -458,6 +458,99 @@ theorem orderedLimit {c : BodyLimits.ScanCx} {d : Nat} {x : Expr}
     | throw <| IO.userError "a flat probe should fit with one more unit"
   IO.println "Checked action match scrutinee, flat prefix and ordered retry"
 
+/-- A recorded conversion consumes one unit before a value match.
+The final check of the arm at its expected type consumes another. -/
+theorem valueMatchLimit {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr}
+    {s pos z : Span} (slot : BodyLimits.typed c x.sp = some .bool)
+    (converted : charge c s = 1) (slow : immediate c y = false) :
+    ChildLimit (d+3) (.job c 4 (.value (.mk (.match_ x
+      [.mk (.mk .wild pos) y z]) s))) c y.sp .bodyFuel := by
+  refine ⟨_,_,.down (.branch (.selected (m := 1) slot ?_))
+    (.down (.expected slow) .here),.value (.spent (Nat.zero_le _))⟩
+  rw [valueBudget,converted]
+  exact .test .here
+
+#eval show IO Unit from do
+  let start := emptyContext.st
+  let src := Expr.mk (.bool true) ⟨6,10⟩
+  let out := Expr.mk (.int 7) ⟨18,19⟩
+  let st := { start with tyAt := (start.tyAt.insert (0,6,10) .bool).insert (0,0,21) .int }
+  let converted := { st with wantAt := st.wantAt.insert (0,0,21) .nat }
+  let run := fun st n k => visit 10 { emptyContext with st } n (.value (.mk k ⟨0,21⟩))
+  let matchVal := ExprKind.match_ src [.mk (.mk .wild ⟨13,14⟩) out ⟨13,19⟩]
+  for (ctx,n) in [(st,3),(converted,4)] do
+    let .error ⟨.limit .bodyFuel,_,_,⟨18,19⟩,_⟩ := run ctx n matchVal
+      | throw <| IO.userError "expected type should leave no fuel for the arm"
+    let .ok () := run ctx (n+1) matchVal
+      | throw <| IO.userError "a value match should fit one unit above the arm boundary"
+  let yes := Block.mk [] (.mk (.int 0) ⟨12,13⟩) ⟨11,14⟩
+  let branch := ExprKind.if_ src yes (some out)
+  for (n,lo) in [(2,6),(3,12)] do
+    let .error ⟨.limit .bodyFuel,_,_,sp,_⟩ := run st n branch
+      | throw <| IO.userError "expected conditional value to fail in its test or positive block"
+    unless sp.lo == lo do throw <| IO.userError "incorrect conditional value failure site"
+  let .ok () := run st 4 branch
+    | throw <| IO.userError "a conditional value should fit at four units"
+  let .error ⟨.limit .bodyFuel,_,_,⟨12,13⟩,_⟩ := run st 2 (.block yes)
+    | throw <| IO.userError "the block expression must pay for entering the value block"
+  IO.println "Checked match conversion, expected arm and conditional value budgets"
+
+/-- A later predicate occurrence still supplies a real refusal at its
+own tail, without requiring successful scans of earlier occurrences. -/
+theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {j : Nat} {q} {ys : List _root_.Surface.Stmt} {x : _root_.Surface.Expr} {s sp : Span}
+    (hit : rs.tests[j]? = some q) (body : q.val.fn.body = .mk ys (.mk (.try_ x) s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.tail (.predicate hit) body ⟨_,_,.here,.value (.terminal .result)⟩) selected
+
+/-- After 998 guards the next action can enter the return but has
+no fuel for its receiver operand. -/
+theorem guardBoundary {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {ys : List _root_.Surface.Stmt} {s sp : Span} (size : ys.length = 998)
+    (guards : ∀ y ∈ ys, ∃ x site, y = .require x site)
+    (body : rs.next.fn.body = .mk ys (.mk .selfValue s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () := by
+  have cost : ys.map (BodyLimits.stmtCost true) = List.replicate 998 1 := by
+    rw [← size,← List.map_const']
+    apply List.map_congr_left
+    intro y mem
+    obtain ⟨_,_,rfl⟩ := guards y mem
+    rfl
+  refine RequestLimit.rejects (a := rootCx st rs.next) (s := s) (tag := .bodyFuel)
+    (.tail .next body ?_) selected
+  rw [afterPrefix,cost,List.sum_replicate_nat,Nat.mul_one]
+  change ChildLimit 1000 (.job (rootCx st rs.next) 1 (.action (.mk .selfValue s)))
+    (rootCx st rs.next) s .bodyFuel
+  exact ⟨999,_,.down (.returned (n := 0) rfl) .here,.value (.spent (Nat.zero_le _))⟩
+
+/-- A computed endpoint inherits its writer's owner below the state
+layout, also when the key was shared. -/
+theorem endpointTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {k u adj} {x : _root_.Surface.Expr} {s : Span}
+    (source : BoundAt rs k (.mk (.try_ x) s) u adj)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.bound source ⟨_,_,.here,.value (.terminal .result)⟩) selected
+
+/-- A failure in the tail of a computed endpoint belongs to the inner
+expression. No successful scan of another endpoint is needed. -/
+theorem endpointBlock {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {k u adj} {x : Expr} {s sp outer : Span}
+    (source : BoundAt rs k (.mk (.block (.mk [] (.mk (.try_ x) s) sp)) outer) u adj) :
+    RequestLimit rs (endpoint (BodyLimits.stateScope st rs.initial.unit) k u) s .resultTry := by
+  let c := endpoint (BodyLimits.stateScope st rs.initial.unit) k u
+  have pos : 0 < valueBudget c (1000-2) outer := by
+    unfold valueBudget charge
+    split <;> decide
+  suffices child : ∀ n, ChildLimit 1000 (.job c (n+1)
+      (.block false (.mk [] (.mk (.try_ x) s) sp))) c s .resultTry by
+    obtain ⟨n,hn⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
+    change valueBudget c (1000-2) outer = n+1 at hn
+    obtain ⟨i,leaf,path,why⟩ := child n
+    rw [← hn] at path
+    exact .bound source ⟨i,leaf,.down (.branch .block) path,why⟩
+  intro n
+  exact ⟨999,_,.down .tail .here,.value (e := .mk (.try_ x) s) (.terminal .result)⟩
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -488,6 +581,7 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``predicateTry, ``guardBoundary, ``endpointTry, ``endpointBlock,
     ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
     ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
     ``InlineRest.child, ``InlineChild.passes, ``DispatchRest.child, ``DispatchChild.passes, ``DispatchChild.state,
@@ -502,6 +596,8 @@ end Bindings
     ``Sizing.accounts, ``typedBudget, ``typedEndpoint,
     ``ArmPlan.orderedRun, ``ArmPlan.matchRun, ``ArmPlan.Issue.kinds, ``ArmPlan.Issue.rejects,
     ``ArmPlan.Reaches.passes, ``ArmPlan.failure, ``ArmPlan.passed, ``orderedLimit,
+    ``ValueBranch.run, ``BranchIssue.kinds, ``BranchIssue.rejects,
+    ``BranchChild.passes, ``branchFailure, ``valueMatchLimit,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
     ``GuardRest.follow, ``nestedCallLimit,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]

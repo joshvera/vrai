@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyValueBranch
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
 /-! F0019, #440. Follow the failing job across action calls, argument
@@ -19,6 +20,8 @@ inductive ChildEdge : Nat → Child → Nat → Child → Prop where
       ChildEdge (d+1) (.job c (n+1) (.action e)) d child
   | control (edge : ControlChild c n e child) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d child
+  | branch (edge : BranchChild c (valueBudget c n s) k child) :
+      ChildEdge (d+1) (.job c n (.value (.mk k s))) d child
   | returned {e : Expr} (plain : directValue e.k = true) :
       ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
   | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
@@ -36,6 +39,8 @@ inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop
   | dispatch {c : ScanCx} (why : DispatchIssue c n e s t) :
       ChildFault (d+1) (.job c (n+1) (.action e)) c s t
   | value {c : ScanCx} (why : ValueLimit c n e t) : ChildFault (d+1) (.job c n (.value e)) c e.sp t
+  | branch (why : BranchIssue c (valueBudget c n s) k z (.limit t)) :
+      ChildFault (d+1) (.job c n (.value (.mk k s))) c z t
   | conversion {c : ScanCx} {e : Expr} (nested : natNested ty = true)
       (raw : (c.wantAtRec c.unit e.sp).isNone = true)
       (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
@@ -52,7 +57,10 @@ inductive ChildPath : Nat → Child → Nat → Child → Prop where
 /-- The remaining work at the end of a path. A call cannot stop at
 another call, a block tail, or an unchecked argument destination. -/
 inductive Frontier (err : Problem) : Nat → Child → Prop where
-  | value {cx : ScanCx} (more : ValueRest cx fuel x) :
+  | missing {cx : ScanCx} (kind : err.kind = .missingRecord) (loc : Located cx z err)
+      (why : BranchIssue cx (valueBudget cx fuel s) k z .missingRecord) :
+      Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
+  | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (other : ¬ ValueBranch x.k) :
       Frontier err (i+1) (.job cx fuel (.value x))
   | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
@@ -97,6 +105,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
   cases edge with
   | call edge => exact edge.passes ok
   | control edge => exact edge.passes ok
+  | branch edge => exact edge.passes ok
   | returned plain =>
     simp only [Child.run,BodyLimits.Failure.direct plain] at ok
     exact ok
@@ -111,6 +120,7 @@ theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .
 theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.state := by
   cases edge with
   | call edge => exact edge.state
+  | branch edge => cases edge <;> rfl
   | control edge =>
     cases edge <;> try rfl
     case pick child => cases child <;> rfl
@@ -127,6 +137,7 @@ theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ 
     simp only [Child.run] at ok
     exact nomatch (ok.symm.trans BodyLimits.Failure.actionZero.choose_spec)
   | control why => exact why.rejects ok
+  | branch why => exact why.rejects ok
   | dispatch why => exact why.rejects ok
   | value why => exact why.rejects ok
   | conversion nested raw read why =>
@@ -221,7 +232,19 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
   | value x =>
     rcases valueFailure hc bad with ⟨loc,t,eq,why⟩ | more
     · exact localFault loc eq (.value why)
-    exact .inr ⟨_,_,.here,.value more,bad⟩
+    by_cases form : ValueBranch x.k
+    · obtain ⟨k,s⟩ := x
+      change ValueBranch k at form
+      have run := (form.run (s := s) more.clean more.room).symm.trans bad
+      rcases branchFailure form run with ⟨_,loc,why⟩ | ⟨_,edge,err⟩
+      · rcases why.kinds with miss | ⟨tag,eq⟩
+        · rw [miss] at why
+          exact .inr ⟨_,_,.here,.missing miss loc why,bad⟩
+        rw [eq] at why
+        exact localFault loc eq (.branch why)
+      have step := ChildEdge.branch (d := d) edge
+      exact .up step (go _ step.state err)
+    exact .inr ⟨_,_,.here,.value more form,bad⟩
   | action x =>
     cases n with
     | zero =>
