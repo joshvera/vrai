@@ -3983,7 +3983,7 @@ theorem tupleValueContexts :
     ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,
-    ``mapDomainValue, ``domainWantFrame, ``checkDomainFrame,
+    ``mapDomainValue, ``domainWantFrame, ``checkDomainFrame, ``binderEntry,
     ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``layoutAtUse, ``setAtUse, ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,

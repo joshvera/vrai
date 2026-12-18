@@ -1,5 +1,18 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 157, carry the prefix frame through ordinary binders
+
+`BinderInputs` no longer supplies a post-domain frame. Boolean
+quantifiers, set projections, tuple map keys and ordinary action
+binders use the frame of the actual `LocalBinders` prefix.
+`binderEntry` recovers the first scope for a choice, a sum or
+a name-keyed map. A sum's recursive scope follows from that same
+entry and its checked write. No argument requires the post-binder
+environment to extend all of the original bindings.
+
+Pattern history, tuple targets, temporary freshness and `DomainIH`
+remain explicit. The focused audit verified 661 reports.
+
 ## Checkpoint 156, preserve the frame across domain checks
 
 The lexical and checker pass lemmas give `domainWantFrame`

@@ -492,7 +492,7 @@ def BinderInputs (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c target : Cx) (s
     (p : _root_.Surface.Pattern) (dom : _root_.Surface.Domain) : Prop :=
   ∀ t b u, (checkDomain d dom).run s = .ok (t,b) →
     (Check.notePat p.sp t).run b = .ok ((),u) → BinderWrite d t u m p →
-    BodyStmt.Frame b Γ c ∧ PatternHistory u c p.sp ∧ DomainIH l d n Φ Γ cx c s b dom t ∧
+    PatternHistory u c p.sp ∧ DomainIH l d n Φ Γ cx c s b dom t ∧
     (∀ ps sp, p = .mk (.tuple ps) sp → TupleTargets target ∧ target.temp "b" ∉ target.live)
 
 /-- Both prefixes are required. A domain may depend on an earlier
@@ -609,9 +609,9 @@ theorem scannedChildren
     BinderChildren rs d s whole budget Γ cx Φ := by
   intro start finish acc result p dom pos rest n Δ c here path head
   obtain ⟨t,b,u,checked,note,write⟩ := binderWrite head
-  obtain ⟨post,hist,domain,slots⟩ := children _ _ _ _ _ _ _ _ _ _ _ here path head
+  obtain ⟨hist,domain,slots⟩ := children _ _ _ _ _ _ _ _ _ _ _ here path head
     t b u checked note write
-  have frame := afterNote post note
+  have frame := afterNote (checkDomainFrame here.frame checked) note
   obtain ⟨a,done,same,entries,child⟩ := scan.entries
   obtain ⟨prior,eq,_,cost⟩ := here.prefixRun
   rw [eq] at entries
@@ -812,14 +812,14 @@ theorem BinderScan.separated
     (site : BinderScan a (domainWalk l) (n+2) (.mk p dom pos))
     (same : a.toCx = cx) (state : c.st = cx.st) (home : c.unit = cx.unit) (key : c.key = cx.key)
     (child : ∀ j e, domainWalk l a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
-    (sep : Separate c)
+    (sep : Separate c) (initial : BodyStmt.Frame s Γ c)
     (head : (bindersFrom d false acc [.mk p dom pos]).run s = .ok (result,z))
     (inputs : BinderInputs l d n Φ Γ cx c c s z p dom) :
     ∃ t σ, DomainChild n Φ Γ c p.sp dom t σ ∧
       ∀ Δ, BodyStmt.Preserves c Γ Δ → SeparatedBinding (n+1) Φ Δ c p t σ z := by
   obtain ⟨t,b,u,checked,note,write⟩ := binderWrite head
-  obtain ⟨post,hist,domain,slots⟩ := inputs t b u checked note write
-  have frame := afterNote post note
+  obtain ⟨hist,domain,slots⟩ := inputs t b u checked note write
+  have frame := afterNote (checkDomainFrame initial checked) note
   obtain ⟨σ,value,layout,pattern⟩ := site.domain same (state.trans (congrArg Cx.st same.symm))
     (home.trans (congrArg Cx.unit same.symm)) (key.trans (congrArg Cx.key same.symm))
     child checked note frame hist domain
@@ -854,7 +854,7 @@ theorem scannedAnyOrdinary {start : St} {Δ : TyEnv} {rest} {done : Bool}
   have site := scanAtPrefix (mode := .set) (left := []) (n := n+1) (bs := [])
     (b := .mk p dom pos) rfl run rfl
   obtain ⟨t,σ,value,bind⟩ := site.separated same (here.sameState.trans parent.symm)
-    (anyUnit (cx := cx) path) here.owner child path.separate head inputs
+    (anyUnit (cx := cx) path) here.owner child path.separate here.frame head inputs
   exact ⟨t,σ,value,bind Δ (fun _ _ => rfl)⟩
 
 private theorem unionUnit {bs} {Δ : TyEnv}
@@ -892,7 +892,7 @@ theorem scannedUnionChildren {done : Bool}
   rw [eq] at entries
   have site := scanAtPrefix (mode := .union) rfl entries cost
   obtain ⟨t,σ,value,bind⟩ := site.separated same (here.sameState.trans parent.symm)
-    (unionUnit path) here.owner child path.separate head inputs
+    (unionUnit path) here.owner child path.separate here.frame head inputs
   obtain ⟨u,typed,read⟩ := value.term
   obtain ⟨paid,keep⟩ := probe t σ typed u read
   exact ⟨t,σ,u,typed,read,paid,bind _ keep⟩
@@ -985,6 +985,14 @@ theorem scannedSet
     BodyExpr.Ready (n+1) Φ Γ cx (.mk (.setOf value whole filter) sp) τ :=
   setAtUse here.useBody plain (reachedLayout here keep) scan inputs
 
+/-- The binder scope starts from this exact reached value, before
+checking its first domain. Later domains use the actual prefix frame. -/
+theorem binderEntry {e : SExpr}
+    (here : BodyExpr.BodyUse rs d before e w raw after v z n Φ Γ cx τ)
+    (entry : Check.enter.run before = .ok ((),s)) : BodyStmt.Frame s Γ cx := by
+  have entered := here.toFrame.entered entry
+  exact ⟨entered.unit,entered.owner,(visitScope Γ here.path).1,entered.recording,entered.scope⟩
+
 structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
     (cx : Cx) (before after : St) (x : _root_.Surface.Ident) (pos : Span)
     (dom : _root_.Surface.Domain) (value : SExpr) (w : Option Check.Ty) : Prop where
@@ -1029,10 +1037,7 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
   refine checkedMapName here plain read same sep ?_ ?_
   · intro s t b m σ entry run note layout
     obtain ⟨hist,ih⟩ := domain s t b m σ entry run note layout
-    have entered := here.toFrame.entered entry
-    have initial : BodyStmt.Frame s Γ cx := ⟨entered.unit,entered.owner,
-      (visitScope Γ here.path).1,entered.recording,entered.scope⟩
-    have frame := afterNote (domainWantFrame initial run) note
+    have frame := afterNote (domainWantFrame (binderEntry here entry) run) note
     obtain ⟨read,_,_⟩ := site.checked (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
       (congrArg Cx.key base.symm) note frame.recording frame.unit frame.owner hist
     refine ⟨frame,read,?_⟩
@@ -1183,6 +1188,7 @@ private theorem namedSeparate (sep : Separate cx) (x : String) :
   · exact sep
 
 private theorem namedBinding {mode : BodyLimits.Mode} {u : St}
+    (initial : BodyStmt.Frame s Γ cx)
     (other : (mode == .sequence) = false)
     (scan : NamedScan mode cx k l [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] block)
     (run : (checkDomain d dom).run s = .ok (t,b))
@@ -1192,8 +1198,8 @@ private theorem namedBinding {mode : BodyLimits.Mode} {u : St}
       (.mk (.path ⟨[x],path⟩) pos) dom) :
     ∃ σ, DomainChild k Φ Γ cx pos dom t σ ∧ Front.lay cx.st Front.layDepth t = some σ ∧
       BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) := by
-  obtain ⟨post,hist,domain,_⟩ := inputs t b m run note (.name write)
-  have frame := afterNote post note
+  obtain ⟨hist,domain,_⟩ := inputs t b m run note (.name write)
+  have frame := afterNote (checkDomainFrame initial run) note
   obtain ⟨a,same,entries,child⟩ := scan.entry
   have site := scanAtPrefix (left := []) (n := k+1) other entries rfl
   obtain ⟨σ,value,layout,_⟩ := site.domain same (congrArg Cx.st same.symm)
@@ -1262,8 +1268,8 @@ theorem chooseAtUse
   obtain ⟨a,q,block,ret⟩ := bindRun rest
   obtain ⟨t,b,m,run,note,write,eq⟩ := nameRun (bindersRun ▸ binders)
   cases eq
-  obtain ⟨σ,value,layout,scope⟩ := namedBinding (by rfl) visits run note write
-    (domain s t u entry binders)
+  obtain ⟨σ,value,layout,scope⟩ := namedBinding (binderEntry here entry) (by rfl)
+    visits run note write (domain s t u entry binders)
   have result : ({ty := t} : V) = raw ∧ q = y := by
     cases ret
     exact ⟨rfl,rfl⟩
@@ -1472,9 +1478,9 @@ theorem scannedSum
     exact sumNotSequence visits hit)
   obtain ⟨t,b,m,run,note,write,rfl⟩ := nameRun (bindersRun ▸ ordinary)
   have inputs := domain s t u entry binders
-  obtain ⟨σ,value,layout,scope⟩ := namedBinding (by rfl) visits run note write inputs
-  obtain ⟨post,_,_,_⟩ := inputs t b m run note (.name write)
-  have recScope := sumFrame free (afterNote post note) write layout
+  have initial := binderEntry here.useBody entry
+  obtain ⟨σ,value,layout,scope⟩ := namedBinding initial (by rfl) visits run note write inputs
+  have recScope := sumFrame free (afterNote (checkDomainFrame initial run) note) write layout
   obtain ⟨simple,step,second⟩ := body s t b m u a y σ entry binders run note write block num
     leave layout scope recScope (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body
   apply sum plain value
