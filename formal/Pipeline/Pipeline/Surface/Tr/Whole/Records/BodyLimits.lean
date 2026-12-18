@@ -306,11 +306,15 @@ def replayPattern (c : Cx) : Nat → CTy → Pattern → Option Span
     | .positional p ps => payload p fun fs =>
       (ps.zip fs).findSome? fun (q,f) => replayPattern c d f.ty q
     | .named p ps _ =>
-      if (c.structFields t).isOk then none else
-      payload p fun fs => ps.findSome? fun (x,v) =>
+      -- A struct has no constructor decision of its own. Its children
+      -- have the same explicit or shorthand visits as a named payload.
+      let children (fs : List Check.Field) := ps.findSome? fun (x,v) =>
         match fs.find? (·.name == x.text) with
         | none => some x.span
         | some f => replayPattern c d f.ty (v.getD (.mk (.path ⟨[x],x.span⟩) x.span))
+      match c.structFields t with
+      | .ok fs => children fs
+      | .error _ => payload p children
     | .tuple ps =>
       (ps.zip ((Check.tupleTys? t).getD [])).findSome? fun (q,u) => replayPattern c d u q
     | .or ps => ps.findSome? (replayPattern c d t)
