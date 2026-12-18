@@ -1,0 +1,24 @@
+{
+  "controls": [
+    {
+      "detail": "pr55: registered error lost in 16 cells",
+      "name": "pr55",
+      "status": "killed"
+    },
+    {
+      "detail": "c2: registered error lost in 4 cells",
+      "name": "c2",
+      "status": "killed"
+    },
+    {
+      "detail": "c3: registered error lost in 4 cells",
+      "name": "c3",
+      "status": "killed"
+    },
+    {
+      "detail": "c4: registered error lost in 4 cells",
+      "name": "c4",
+      "status": "killed"
+    }
+  ]
+}

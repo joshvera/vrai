@@ -1,0 +1,57 @@
+{
+  "candidate": "fe7348d005f4c8db5fe1cef3a6aa2bace1b0bb71",
+  "command": [
+    "cargo",
+    "+1.97",
+    "test",
+    "--locked",
+    "-p",
+    "spock_engine",
+    "--test",
+    "symmetry",
+    "--config",
+    "profile.dev.package.\"*\".opt-level=0"
+  ],
+  "cwd": "spock",
+  "environment": {
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "RUST_TEST_THREADS": null,
+    "SPOCK_VM": null
+  },
+  "executable": "5c541758503b8cdeed81da2a4180ffefc2ed6cca8d5063ae211b04492b21f0b6",
+  "features": "default",
+  "filters": [],
+  "harness_threads": "default",
+  "races": {
+    "max_distinct": 100000,
+    "one_worker_reference": 1,
+    "progress": false,
+    "repetitions": 3,
+    "workers": [
+      2,
+      4,
+      8,
+      12
+    ]
+  },
+  "source": "2907acdf0f654fee20aa3beedd93f30dbe4962a325924561d219f5a2cc650b29",
+  "tests": [
+    "a_constant_that_a_renaming_changes_is_an_error",
+    "a_false_assumption_comes_before_what_the_symmetry_refuses",
+    "a_group_too_large_to_try_is_an_error",
+    "a_model_whose_choose_breaks_the_symmetry_is_refused",
+    "a_sum_that_can_overflow_in_some_order_stops_a_symmetric_check",
+    "a_violation_under_symmetry_has_a_real_shortest_trace",
+    "code_that_reads_the_order_of_atoms_stops_a_symmetric_check",
+    "keys_that_are_tuples_of_atoms_move_together",
+    "liveness_under_symmetry_is_an_error",
+    "renamed_sets_and_constructors_are_sorted_again",
+    "renamed_states_count_once_in_a_map_with_a_slot_per_key",
+    "sequences_keep_their_order_when_renamed",
+    "the_initial_state_kept_for_a_class_is_the_first_found",
+    "the_state_kept_for_a_class_is_the_first_found",
+    "two_types_are_permuted_together",
+    "whether_a_state_errors_doesnt_depend_on_the_names_of_its_atoms"
+  ]
+}

@@ -46,6 +46,19 @@ These two runs used **1,019 seconds (16m59s)**, leaving approximately
 **24,793 seconds (413m13s)**. The public projection work has used 2,220
 seconds in total.
 
+### Public re-freeze after #526
+
+[Run 50234831944](https://github.com/vrai-lang/vrai/actions/runs/50234831944)
+used controller `af4db6d8` and candidate `fe7348d0` (the #526 merge).
+The dispatch reserved 1,740 seconds against approximately 24,793 available.
+Registration took 10 seconds, the public freeze 335 and scanning 6.
+Total **351 seconds (5m51s)**, leaving approximately **24,442 seconds
+(407m22s)**. No private work ran.
+
+The [public freeze](FROZEN.sha256) has 79 entries. Its SHA-256 is
+`fbb5e6c773bd318770424a3d23b25c8a7378add6608e702de38762fa50b47307`.
+See the [inputs and results](public-freeze/README.md).
+
 ## V2 clean checkpoint
 
 Josh approved 30 additional hosted Linux runner-minutes for V2 on

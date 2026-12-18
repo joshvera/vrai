@@ -1,0 +1,19 @@
+{
+  "controls": [
+    {
+      "detail": "finish.barrier.rows[0].pos[0]: 0 -> 1",
+      "name": "M1",
+      "status": "killed"
+    },
+    {
+      "detail": "step[4].batch.result.frontier[0].item.rep: A -> B",
+      "name": "M2",
+      "status": "killed"
+    },
+    {
+      "detail": "finish.barrier.rows[0].pos[1]: 0 -> 2",
+      "name": "M3",
+      "status": "killed"
+    }
+  ]
+}

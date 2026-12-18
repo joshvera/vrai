@@ -1,0 +1,19 @@
+{
+  "controls": [
+    {
+      "detail": "prior.initial",
+      "name": "M4",
+      "status": "killed"
+    },
+    {
+      "detail": "witness.row",
+      "name": "M5",
+      "status": "killed"
+    },
+    {
+      "detail": "finish.barrier.violations: [[[1, 0], 'State::valid']] -> []",
+      "name": "M6",
+      "status": "killed"
+    }
+  ]
+}

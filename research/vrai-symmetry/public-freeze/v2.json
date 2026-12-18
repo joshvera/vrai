@@ -1,0 +1,63 @@
+{
+  "arm": "clean",
+  "baseline": "",
+  "counts": {
+    "changed": 70,
+    "concrete_changes": 64,
+    "deliveries": 312,
+    "insertions": 134,
+    "published": 134,
+    "schedules": 84,
+    "witnesses": 54
+  },
+  "history": [
+    "pr55",
+    "c2",
+    "c3",
+    "c4"
+  ],
+  "matrix": 100,
+  "normalized_sha256": "b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac",
+  "obligations": {
+    "1": [
+      "BothGood-39"
+    ],
+    "2": [
+      "BothGood-93"
+    ],
+    "3": [
+      "Descent-9735"
+    ],
+    "4": [
+      "Descent-9375"
+    ],
+    "5": [
+      "Split-9753"
+    ],
+    "6": [
+      "BothBad-93"
+    ],
+    "7": [
+      "Seen-39",
+      "Seen-93"
+    ],
+    "8": [
+      "Roots-9753"
+    ],
+    "9": [
+      "BothGood-93"
+    ],
+    "10": [
+      "Drop-93"
+    ],
+    "11": [
+      "Find-93",
+      "BothBad-93"
+    ],
+    "12": [
+      "Roots-5379"
+    ]
+  },
+  "seeds": 64,
+  "sha": "fe7348d005f4c8db5fe1cef3a6aa2bace1b0bb71"
+}

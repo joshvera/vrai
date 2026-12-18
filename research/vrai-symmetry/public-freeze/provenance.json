@@ -1,0 +1,13 @@
+{
+  "attempt": "1",
+  "cache": "none",
+  "candidate": "fe7348d005f4c8db5fe1cef3a6aa2bace1b0bb71",
+  "controller": "af4db6d8041563f9a395a969e8980c78eb8cf803",
+  "engine_tree": "67d84494e2970500e1b5a0790979b510f8735bdd",
+  "memory": "12g",
+  "normalized_sha256": "b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac",
+  "reference": "b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01",
+  "run": "50234831944",
+  "runner": "ubuntu-24.04",
+  "scope": "Public inputs only. Scoring amendment remains a draft. No seal."
+}
