@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointRoute
+import Pipeline.Surface.Tr.Whole.Records.BodyDispatchPath
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -132,6 +132,23 @@ theorem requestRoutes (v : Valid frame g m p) (input : InputFor p rs)
   obtain ⟨_,_,_,_,source,failed,path,gap,stop,whereAt⟩ :=
     requestLocalized v input selected bad pending.missingRecord
   exact ⟨_,_,_,_,source,failed,path,gap,stop,whereAt.route v.checked selected gap stop⟩
+
+/-- After following every child edge the only remaining missing-name
+case requires a stored endpoint in the diagnostic unit. -/
+theorem requestBoundCases (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) :
+    (∃ S, Covered (checkedBodies Source) { p with S }) ∨
+      ∃ problem, BodyLimits.scan p.st = .error problem ∧
+        (Named rs problem ∨ BoundDispatch g m p.st problem) := by
+  rcases requestRoutes v input selected with covered | ⟨problem,bad,why⟩
+  · exact .inl covered
+  refine .inr ⟨problem,bad,why.imp_right ?_⟩
+  rintro ⟨_,_,_,_,source,_,path,gap,_,miss⟩
+  obtain ⟨w⟩ := BodyHistory.checkedHistory v.checked
+  obtain ⟨phases⟩ := BodyHistory.phases w
+  refine miss.boundDispatch phases selected ?_ ?_ source path gap
+  · rw [input.initial]; exact input.initSig
+  rw [input.next]; exact input.nextSig
 
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)
