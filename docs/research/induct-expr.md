@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 195
+# F0019 expression induction, #440 checkpoint 196
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 196, right operands of Boolean chains
+
+`Anchored.foldRight` uses the replay spine at `8d73e117` and its
+`intervalSpine` to preserve the incoming slot across a flattened
+prefix. `Spine.sameExit` recovers the precise state for the logical
+right operand. An implication's left operand keeps its ordinary
+depth even when it is itself an implication. There are 19 open
+obligations.
 
 ### Checkpoint 195, paired visits in type history
 

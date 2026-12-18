@@ -1862,6 +1862,74 @@ theorem DirectParent.typedOrder {left t}
 
 end BinaryPairs
 
+section Flattened
+open BodyHistory BodyHistory.Slots BodyLayout.Operand
+local notation "walk" => BodyLimits.Occurrence.visit
+variable {l r : SExpr} {op : BinaryOp} {i j : Nat} {z : St}
+
+/-- A flattened prefix is an interval, even when it does not have an
+exprAt of its own. Use the replay spine to preserve the incoming slot. -/
+theorem Anchored.foldRight {flat t}
+    (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (prefixRun : BodyLayout.StatementSlot.Spine flat op d j b l a)
+    (right : ∀ {y s}, (Check.exprBodyAt (d+2) (.mk (.binary op l r) sp) w).run b = .ok (y,s) →
+      ∃ v, (Check.exprAt d r t).run a = .ok (v,s)) :
+    Enclosed rs c d a r t := by
+  refine parent.descend ?_ ?_
+  · intro _ _ body
+    obtain ⟨_,run⟩ := right body
+    exact ⟨_,_,run⟩
+  intro full f post slot
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  apply encloseEither full (sites := fun i => walk i (.expr l) >>= fun _ => walk i (.expr r))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => form.walks)
+    (fun i => Cost.seq growsVisit (slot.cost i))
+  intro n m y s h active room body
+  obtain ⟨_,run⟩ := right body
+  obtain ⟨away,paid⟩ := room.split growsVisit (slot.cost n)
+  have pre := intervalSpine prefixRun.visits
+  have clear : Good (focus m f.sp) l := child.expr (d := n) fun _ => away.none growsVisit
+  exact slot.keep (pre.safe clear h) (pre.progress.record.trans active) paid run
+
+/-- Implication may have an implication on the left without flattening
+it. The parent supplies the ordinary depth in that case. -/
+theorem Spine.sameExit (left : Spine op d i b e a) (other : Spine op d j b e z)
+    (ordinary : op = .implies → i = d) (regular : op = .implies → j = d) : a = z := by
+  induction left generalizing j z with
+  | leaf atomic run =>
+    cases other with
+    | leaf _ seen => rw [run] at seen; cases seen; rfl
+    | branch =>
+      rcases atomic with eq | atom
+      · have := regular eq; omega
+      exact (atom _ _ _ rfl).elim
+  | branch rule left right ih =>
+    cases other with
+    | leaf atomic =>
+      rcases atomic with eq | atom
+      · have := ordinary eq; omega
+      exact (atom _ _ _ rfl).elim
+    | branch next prev last =>
+      cases ih prev rule next
+      rw [right] at last
+      cases last
+      rfl
+
+theorem Anchored.logicRight
+    (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
+    (kind : Logical op) (ordinary : op = .implies → j = d)
+    (left : Spine op d j b l a) : Enclosed rs c d a r (some .bool) := by
+  apply parent.foldRight (.logical left)
+  intro _ _ body
+  obtain ⟨_,depth,_,tree⟩ := logicRun kind body
+  cases depth
+  cases tree with
+  | branch regular prev run =>
+    cases left.sameExit prev ordinary regular
+    exact ⟨_,run⟩
+
+end Flattened
+
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
   intro edge
   cases edge with
