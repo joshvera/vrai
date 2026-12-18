@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 200, supply named literal inputs throughout a set comprehension
+
+`namedProjectionInputs` supplies `UnionInputs` for all named
+literal sets at expected statement sites. It recovers the domain,
+pattern and probe obligations at each prefix from the reached
+expression and union scan. It still asks for mapDomain freshness
+at the root if the list can have a nonfinal step. The filter and
+projection themselves remain separate translation obligations.
+`shadowingUnionChildren` uses the result with a second occurrence
+of the same name. The integration audit verified 99 reports.
+
 ## Checkpoint 199, transport a free slot through named union binders
 
 `UnionPrefix.namedSpace` follows the actual translator steps.

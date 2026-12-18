@@ -550,6 +550,39 @@ theorem UnionPrefix.namedSpace (role : String)
     change before.temp role ∉ before.name y.text :: before.live
     exact fun mem => (List.mem_cons.mp mem).elim (before.temp_ne_name before role _) ih.2
 
+/-- Supply the full union induction for named literal domains.
+The root slot is needed only for a possible nonfinal binder.
+Each probe and pattern read comes from the same scanned prefix. -/
+theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : UnionScan c (budget+1) l bs value)
+    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
+        dom = .in_ (.mk (.set values) atSet) ∧
+        LiteralTree (fun _ => True) (.mk (.set values) atSet))
+    (free : 1 < bs.length → c.temp "mapDomain" ∉ c.live) :
+    UnionInputs rs l d start bs budget Φ Γ c := by
+  intro a last h r p dom site rest k Δ target suffix translation _
+  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  have mem : _root_.Surface.Binder.mk p dom site ∈ bs := split.symm ▸ List.mem_append_right _ (.head _)
+  obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each mem
+  refine ⟨projectionBinderInputs here shallow want enter suffix translation tree
+    (by intro _ _ eq; cases eq),?_⟩
+  intro t σ typed term read
+  refine ⟨scan.expressionProbe suffix translation read,unionPreserves ?_⟩
+  intro later _ _ _
+  apply translation.namedSpace
+  · intro q y pos member
+    obtain ⟨x,path,name,_,_,eq,_⟩ := each member
+    exact ⟨x,path,name,eq⟩
+  · apply free
+    rw [split,List.length_append,List.length_cons]
+    have : rest.length ≠ 0 := fun eq => later (List.length_eq_zero_iff.mp eq)
+    omega
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.

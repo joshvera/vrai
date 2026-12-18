@@ -435,6 +435,32 @@ private theorem middleUnionSpace {Φ : FnTyEnv} {Γ Δ : TyEnv}
   cases eq
   exact ⟨_,_,_,rfl⟩
 
+/-- Two independent source positions can bind the same name. The
+first probe is charged before the second binding shadows that name. -/
+private theorem shadowingUnionChildren {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n budget l : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp s₁ s₂ p₁ p₂ a₁ a₂ e₁ e₂ b₁ b₂ : Span}
+    {x : _root_.Surface.Ident} {e : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] g) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : UnionScan c (budget+1) l
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] e)
+    (free : c.temp "mapDomain" ∉ c.live) :
+    UnionChildren rs (checkDepth-6) start
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] budget Φ Γ c := by
+  apply scan.children here.finalState
+  refine namedProjectionInputs here (by unfold PendingWrite; decide) (by simp) enter scan ?_
+    (fun _ => free)
+  intro p dom loc mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at mem
+  rcases mem with eq | eq <;> cases eq
+  all_goals
+    refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -468,6 +494,7 @@ private theorem middleUnionSpace {Φ : FnTyEnv} {Γ Δ : TyEnv}
     ``singleProjectionInputs, ``singleUnionChildren,
     ``UnionScan.expressionProbe, ``paidUnionStep,
     ``UnionPrefix.namedSpace, ``middleUnionSpace,
+    ``namedProjectionInputs, ``shadowingUnionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
