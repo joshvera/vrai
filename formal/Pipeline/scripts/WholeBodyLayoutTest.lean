@@ -159,6 +159,33 @@ open _root_.Surface in
       | throw <| IO.userError s!"lost the original endpoint scope at {k}"
   IO.println "Checked nested endpoint writes and retained specialization scopes"
 
+open _root_.Surface in
+#eval show IO Unit from do
+  let int : _root_.Surface.TypeExpr := .mk (.path ⟨[⟨"Int",10,13⟩],⟨10,13⟩⟩ []) ⟨10,13⟩
+  let lo : _root_.Surface.FnItem := ⟨false,.fn,⟨"lo",4,6⟩,none,[],int,
+    .mk [] (.mk (.int 1) ⟨16,17⟩) ⟨14,19⟩,⟨1,19⟩,[]⟩
+  let ref := _root_.Surface.Expr.mk (.path ⟨[⟨"lo",32,34⟩],⟨32,34⟩⟩) ⟨32,34⟩
+  let bounds : _root_.Surface.TypeExpr := .mk (.range (.mk (.call ref []) ⟨32,36⟩)
+    (.mk (.int 4) ⟨39,40⟩) true) ⟨32,40⟩
+  let row : _root_.Surface.FnItem := ⟨false,.fn,⟨"row",23,26⟩,none,[],bounds,
+    .mk [] (.mk (.int 2) ⟨43,44⟩) ⟨41,46⟩,⟨20,46⟩,[]⟩
+  let headers (items : List _root_.Surface.Item) : Check.St :=
+    { units := #[{ (default : Check.SrcUnit) with file := ⟨items⟩ }], model := default, record := true }
+  let (_,last) ← IO.ofExcept ((Check.declareCallables.run (headers [.fn lo,.fn row])).mapError (·.msg))
+  let some (.fn "lo") := last.resAt.get? (0,32,34)
+    | throw <| IO.userError "range did not resolve the earlier header"
+  let some (.fn [] .int) := last.callables.get? "lo"
+    | throw <| IO.userError "later header changed the endpoint signature"
+  let some (.fn [] (.range k "4")) := last.callables.get? "row"
+    | throw <| IO.userError "missing dependent range signature"
+  let some (.mk (.call ..) ⟨32,36⟩,0,false) := last.boundExprs.get? k
+    | throw <| IO.userError "lost the range call occurrence"
+  let .error err := Check.declareCallables.run (headers [.fn row,.fn lo])
+    | throw <| IO.userError "range resolved an undeclared header"
+  unless err.span.lo == 32 && err.span.hi == 34 && err.msg == "there's no function lo" do
+    throw <| IO.userError s!"expected an unresolved lower bound, got {err.msg}"
+  IO.println "Checked endpoint calls through ordered header registration"
+
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
 theorem missingPayloadBound {st : _root_.Surface.Check.St} {g m key i j lo hi k}
@@ -977,6 +1004,20 @@ theorem endpointMatchInputs {c key d b z v x ps p y q r a h s i loc}
   exact ⟨input.checked,(arms (.head _)).checked,(arms (.tail _ (.head _))).checked⟩
 
 open _root_.Surface in
+/-- At a checked bound, a positional alternative followed by a named
+payload also descends without any assumption on later declarations. -/
+theorem endpointPayloadDescent {c key d b z v x p ps r rs a h y q site s i loc depth fuel j leaf err}
+    (run : EndpointRun c key (.mk (.index (.mk (.match_ x
+      [.mk (.mk (.or [.mk (.positional p ps) a,.mk (.named r rs false) h]) site) y q]) s) i) loc)
+      d b z v)
+    (path : ChildPath depth (.job c fuel (.value (.mk (.match_ x
+      [.mk (.mk (.or [.mk (.positional p ps) a,.mk (.named r rs false) h]) site) y q]) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k n child, k < depth ∧ EndpointValue c child ∧
+      ChildPath k (.job c n (.value child)) j leaf :=
+  run.value.indexPair.1.matchDescent path gap
+
+open _root_.Surface in
 /-- A match on two scalar alternatives cannot stop at a missing
 constructor, including after a later narrowing of the scrutinee. -/
 theorem endpointScalarArms {c d z i j a b s t u v e f}
@@ -1076,6 +1117,28 @@ theorem endpointNestedDispatch {g m c key d b z v p ts mem a s t recv f y}
     (clean : BodyLimits.Failure.resolutionClash c p.span = false) :
     ∃ r, BodyLimits.resolved c p.span = some r ∧ Specialized.Target r :=
   (run.value.methodArgument (.head _)).specializedTarget hc clean
+
+open _root_.Surface BodyHistory BodyHistory.Pass in
+/-- An action observed by the lower endpoint can still be dispatched
+after the upper endpoint, later headers and the two pending queues.
+Obtain the definition from the committed job, including its home unit. -/
+theorem endpointActionSurvives {g m st rs s t d lo hi incl sp l h v a k ps r js}
+    {w : History g m st} (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (range : (Check.tyAt (d+2) (.mk (.range lo hi incl) sp)).run s = .ok (.range l h,t))
+    (lower : (Check.withBody (Check.freshBody (.const false))
+      (Check.exprAt d lo (some .int))).run s = .ok (v,a))
+    (hit : a.callables.get? k = some (.action ps r))
+    (suffix : Stage t p.declared js) :
+    ∃ i q, At w i q ∧ q.key = k ∧
+      Declaration st k q.item q.start.cur ⟨ps,true,r⟩ := by
+  obtain ⟨_,_,_,_,first,_,calls,_⟩ := intervalCalls range
+  cases first.symm.trans lower
+  have distinct := BodyLimits.roots_distinctDeclarations selected
+  have last := (calls.trans (headerCalls p suffix distinct)).read (unique distinct).order hit
+  have sig : signature (st.callables.get? k) = some ⟨ps,true,r⟩ := by rw [last]; rfl
+  obtain ⟨i,q,pos,rfl⟩ := callableCoverage w selected sig
+  have decl := declarationPreservation selected pos
+  exact ⟨i,q,pos,rfl,Option.some.inj (decl.callable.symm.trans sig) ▸ decl⟩
 
 open _root_.Surface in
 /-- The action is a probe, while its two inputs and the later target
@@ -1345,6 +1408,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``StatementSlot.cleanBeforeMissing, ``StatementSlot.scrutineeSite,
     ``ValueArms.Steps.endpoints, ``EndpointRegion.matchVisits, ``EndpointValue.matching,
     ``EndpointRegion.inferredType, ``PatternKnown.narrowed, ``EndpointPatternGap.excludes,
+    ``PatternKnown.ofReplay, ``ArmPlan.AlternativesKnown.ofReplay, ``ArmPlan.Issue.noMissing,
+    ``Frontier.matchRecorded, ``EndpointValue.matchDescent, ``endpointPayloadDescent,
     ``EndpointRegion.matchGap, ``EndpointValue.matchPath, ``endpointMatchInputs, ``endpointScalarArms,
     ``EndpointRegion.receiver, ``EndpointValue.field, ``EndpointValue.fieldPath, ``endpointFieldInputs,
     ``EndpointValue.method, ``EndpointValue.lengthPath, ``endpointLengthInputs,
@@ -1371,7 +1436,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``FieldsKnown.cons, ``FieldsKnown.child, ``PatternKnown.simple, ``PatternKnown.tuple,
     ``PatternKnown.positional, ``PatternKnown.named, ``PatternKnown.struct,
     ``BodyStmt.Guard.orderedFacts, ``BodyHistory.committedPattern, ``missingGuardConstructor,
-    ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
+    ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame,
+    ``BodyHistory.Pass.Stage.calls, ``headerCalls, ``definitionHistory, ``intervalCalls, ``endpointActionSurvives]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyReplayKnown
 import Pipeline.Surface.Tr.Whole.Records.BodyEndpointMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyReplayMatch
 
@@ -84,5 +85,17 @@ theorem EndpointValue.matchPath (seen : EndpointValue c (.mk (.match_ x xs) s))
   obtain ⟨input,arms⟩ := seen.matching
   exact .inl (StatementSlot.matchDescent (P := EndpointValue c) input
     (fun hit => arms hit) stop path gap)
+
+/-- Pattern replay now discharges the local gap even during type
+declaration. No final-table agreement or exact pre-narrowing type is
+needed to descend to a strictly smaller recorded endpoint visit. -/
+theorem EndpointValue.matchDescent (seen : EndpointValue c (.mk (.match_ x xs) s))
+    (path : ChildPath i (.job c n (.value (.mk (.match_ x xs) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k f y, k < i ∧ EndpointValue c y ∧ ChildPath k (.job c f (.value y)) j leaf := by
+  obtain ⟨input,arms⟩ := seen.matching
+  obtain ⟨_,read⟩ := input.checked.recorded
+  exact StatementSlot.matchDescent (P := EndpointValue c) input
+    (fun hit => arms hit) (fun stop => stop.matchRecorded read) path gap
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
