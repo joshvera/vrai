@@ -52,6 +52,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -1775,6 +1776,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
     ∃ term, trAt (n+1) Φ Γ c τ (.mk (.struct p args gs none) s) = .ok term :=
   (here.orderedVariant (Φ := Φ) roots plain fits scan smaller ty start ctor ctors rows complete note).2
+
+-- The induction no longer asks the caller for a row classification,
+-- field translations, receiver exclusions or a translated spread.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
+  (here.orderedStruct (Φ := Φ) roots plain fits scan smaller).1
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3592,6 +3606,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``RecordScan.orderedRow,
     ``Visit.orderedRecord,
     ``Visit.orderedVariant,
+    ``Visit.orderedStruct,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

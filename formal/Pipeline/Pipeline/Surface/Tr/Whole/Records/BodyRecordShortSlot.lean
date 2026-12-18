@@ -453,4 +453,25 @@ theorem Visit.orderedVariant {u i cs}
     Bind.bind,Except.bind,pure,Except.pure,Option.isSome_none,Bool.false_eq_true,↓reduceIte,
     Tm.at?,dite_eq_left rfl,Tm.cast] <;> rfl
 
+/-- Dispatch from the successful checker run. A named constructor is
+selected only after ruling out the option case by the local scan. -/
+theorem Visit.orderedStruct
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
+  have run := here.body
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  obtain ⟨construction,_⟩ := structChecks run
+  cases construction with
+  | record start decl rows finish =>
+    exact here.orderedRecord selected plain fits scan smaller rfl start decl rows finish
+  | variant start ctor ctors rows complete note =>
+    have payload := here.namedPayload selected start ctor ctors rows note
+    obtain ⟨id,rfl⟩ := here.namedOwner selected scan rfl payload
+    exact here.orderedVariant selected plain fits scan smaller rfl start ctor ctors rows complete note
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

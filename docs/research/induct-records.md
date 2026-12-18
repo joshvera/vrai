@@ -2473,6 +2473,10 @@ Visit.orderedRecord constructs a ready value from the checked row and the smalle
 
 Visit.orderedVariant uses the final declaration and recorded constructor index for both the row layout and the sum injection. Its fields use orderedRow, including visible, receiver and constructor shorthands. The only recursive translation premise concerns smaller checked values.
 
+## Checkpoint 220
+
+Visit.orderedStruct follows the actual checker split and consumes the smaller value induction in the target scope selected by the spread. The lane-local ScanCases.translate now calls it directly for uncoerced struct syntax, including named payloads. The induction and its remaining callbacks moved to BodyRecordScanCases to avoid an import cycle. The frozen #440 judgments, selection and limits are unchanged. Recorded conversions still belong to meet.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
