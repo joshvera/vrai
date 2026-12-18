@@ -132,7 +132,7 @@ structure RhsChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
       BodyEntry.Scope u Γ c
 
 theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (ih : RhsChildren rs Φ)
+    (ih : RhsChildren rs Φ)
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
       tail (if step then j+2 else j+1) Γ c)
     (start : BeforeRhs (p := p) step d b ann e w z)
@@ -144,7 +144,7 @@ theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
       (¬ Simple p → ∀ raw, c.checkTy e.sp = .ok raw →
         ∃ r, PatternChild Φ c (j+1) p raw σ r ∧ Ready r.lets (Γ.extend (c.temp "l") σ) ∧
           Post st m (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx) := by
-  obtain ⟨_,scan,pattern⟩ := laws.ordinary selected here start
+  obtain ⟨_,scan,pattern⟩ := (letLookups selected).ordinary selected here start
   obtain ⟨σ,layout,term,scope⟩ := ih.term here start expr scan
   have frame := here.frame.afterCheck (rhsEffect start expr) ((exprOwner expr).trans start.owner) scope
   rw [← here.finalState] at layout
@@ -216,17 +216,17 @@ structure ValueChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
     ∃ t, tr n Φ Γ c e = .ok ⟨τ,t⟩
 
 theorem valueBindings {want τ} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) :
+    (rhs : RhsChildren rs Φ) :
     BodySound.ValueBindings rs d want tail v z Φ τ where
   reads _ _ _ _ _ _ _ _ _ _ _ _ here source :=
-    laws.valueReads selected here source (ResultStorage.read (resultStorage selected) here)
+    (letLookups selected).valueReads selected here source (ResultStorage.read (resultStorage selected) here)
   rhsIH := by
     rintro b m p ann e s rest n Δ c w t here source
     obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero
       (Nat.ne_of_gt (Nat.zero_lt_of_lt here.site.budget))
     obtain ⟨a,v,u,start,expr,rfl,pat⟩ := source.checked
     obtain ⟨σ,child,name,pattern⟩ :=
-      rhs.translate (d := d) (j := j) selected laws here.site start expr pat
+      rhs.translate (d := d) (j := j) selected here.site start expr pat
     refine ⟨σ,child,name,?_⟩
     intro complex raw read
     obtain ⟨i,eq,room⟩ := here.site.letRoom selected complex
@@ -234,9 +234,9 @@ theorem valueBindings {want τ} (selected : BodyLimits.roots st = .ok rs)
     exact ⟨i,r,eq,room,matched,ready,post⟩
 
 theorem valueCases {want τ} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (value : ValueChildren rs Φ) :
+    (rhs : RhsChildren rs Φ) (value : ValueChildren rs Φ) :
     ValueCases rs d want tail v z Φ τ where
-  toValueBindings := valueBindings selected laws rhs
+  toValueBindings := valueBindings selected rhs
   tailIH _ _ _ _ here run := value.term here run (here.site.scannedTail selected)
 
 theorem Frame.afterStep {key} (frame : Frame z Γ c)
@@ -266,7 +266,7 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
         MapsChild Φ Γ c n alg x.text keys vals σ)
 
 theorem actionLet (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (ih : ActionLetChildren rs alg)
+    (rhs : RhsChildren rs Φ) (ih : ActionLetChildren rs alg)
     (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
     (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m)) :
     StepChild st d b m Γ c alg ann xs p e n := by
@@ -274,7 +274,7 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
   · rintro j w t rfl room plain source
     obtain ⟨a,v,u,probe,expr,rfl,pat⟩ := source
     have start : BeforeRhs (p := p) true d b ann e w a := ⟨plain,probe⟩
-    obtain ⟨σ,child,name,pattern⟩ := rhs.translate (j := j) selected laws here start expr pat
+    obtain ⟨σ,child,name,pattern⟩ := rhs.translate (j := j) selected here start expr pat
     exact .value plain ⟨a,v,u,probe,expr,rfl,pat⟩ room child name pattern
   · rintro j w call z rfl room plain source
     obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := here.positive selected plain source
@@ -426,17 +426,17 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
     Front.lay st Front.layDepth state = some σ → TailChildren Γ c alg out state σ d n b z e
 
 theorem actionLets {state} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs Φ)
+    (rhs : RhsChildren rs Φ)
     (binding : ActionLetChildren rs alg) : BodySound.ActionLets rs d state tail z alg out where
-  reads _ _ _ _ _ _ _ _ _ _ here _ := laws.stepReads selected here.site
-  letIH _ _ _ _ _ _ _ _ _ _ here head := actionLet selected laws rhs binding here.site head
+  reads _ _ _ _ _ _ _ _ _ _ here _ := (letLookups selected).stepReads selected here.site
+  letIH _ _ _ _ _ _ _ _ _ _ here head := actionLet selected rhs binding here.site head
 
 theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs Φ)
+    (rhs : RhsChildren rs Φ)
     (binding : ActionLetChildren rs alg) (ih : ActionChildren rs alg out) :
     ActionCases rs d state tail z alg out where
   tailIH _ _ _ _ here _ := here.translateTail selected (fun _ layout => ih.tail here layout)
-  toActionLets := actionLets selected laws rhs binding
+  toActionLets := actionLets selected rhs binding
   guardIH := by
     intro b m e s rest n Δ c w here expr
     have ty := guardBoolean expr
@@ -467,12 +467,12 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
         (((Pass.step (d+1)).stepStmtAt _).run head) (owner'.trans owner) scope'⟩
 
 /-- The request-level statement obligations, conditional only on
-lookup laws and the mutual children at actual checker occurrences. -/
+the mutual children at actual checker occurrences. -/
 theorem children {S : Ty} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs .empty) (value : ValueChildren rs .empty)
+    (rhs : RhsChildren rs .empty) (value : ValueChildren rs .empty)
     (binding : ActionLetChildren rs (Alg.act .empty S))
     (action : ActionChildren rs (Alg.act .empty S) (Out.top S)) : Children rs S :=
-  ⟨fun _ _ _ => valueCases selected laws rhs value,
-    fun _ _ => actionCases selected laws rhs binding action⟩
+  ⟨fun _ _ _ => valueCases selected rhs value,
+    fun _ _ => actionCases selected rhs binding action⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

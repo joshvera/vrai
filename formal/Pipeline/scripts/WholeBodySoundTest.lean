@@ -13,28 +13,28 @@ open BodyLimits (RequestRoots)
 /-- The mixed and counter layout proofs already supply the first projection. -/
 theorem withLayouts
     (mutualIH : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs →
-      BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
+      BodyStmt.RhsChildren rs .empty ∧
       BodyStmt.ValueChildren rs .empty ∧ BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧
       BodyStmt.ActionChildren rs (Alg.act .empty p.S) (Out.top p.S)) :
     Sound (checkedBodies Layout) := by
   apply checkedSoundOf recordingAtEntry Layout.sound
   intro p rs layout selected
-  obtain ⟨laws,rhs,value,binding,action⟩ := mutualIH layout selected
-  exact BodyStmt.children selected.selected laws rhs value binding action
+  obtain ⟨rhs,value,binding,action⟩ := mutualIH layout selected
+  exact BodyStmt.children selected.selected rhs value binding action
 
 /-- Use the expression induction at every ordinary return, including
 struct construction. The statement obligations contain no predicate tail,
 scrutinee translation, translated guard pattern or enclosing step. -/
 theorem withFamilyLayouts
     (families : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs →
-      Expressions rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
+      Expressions rs ∧ BodyStmt.RhsChildren rs .empty ∧
       BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧
       BodyStmt.PendingChildren rs p.S) :
     Sound (checkedBodies Layout) := by
   apply familySound checkedModes Layout.sound
   intro p rs layout selected
-  obtain ⟨expr,laws,rhs,binding,step⟩ := families layout selected
-  exact ⟨expr,BodyStmt.remainder selected.selected expr laws rhs binding step⟩
+  obtain ⟨expr,rhs,binding,step⟩ := families layout selected
+  exact ⟨expr,BodyStmt.remainder selected.selected expr rhs binding step⟩
 
 /-- Static checking admits extra literals. A suffix in that mode cannot
 be reached from any selected recording, even after a successful head. -/

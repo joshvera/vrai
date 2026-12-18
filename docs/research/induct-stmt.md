@@ -5,8 +5,9 @@ uses the actual checker runs underneath [the proposed statement](whole-bodies.md
 The `experimental-whole-batch` recipe builds it and checks all 671 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
-statement composition conditional on the indicated child hypotheses and
-lookup equations. Neither asserts whole-model soundness.
+statement composition conditional on the indicated child hypotheses.
+The selected run supplies the let lookup equations. Neither induction
+asserts whole-model soundness.
 
 ## Calls with no dispatch write
 
@@ -1010,7 +1011,8 @@ from the history and checked heads. The child proofs supply lexical scope
 and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
-* `letLookups` excludes inherited value-call targets at skipped dispatches. Bound actions use `StmtReached.positive` directly.
+* `letLookups` excludes inherited value-call targets at skipped dispatches.
+  Bound actions use `StmtReached.positive` directly.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.
@@ -1043,8 +1045,9 @@ action children, including the separate branches of a conditional.
 
 The gate applies `familySound` to this composition in `withFamilyLayouts`.
 `checkedModes` supplies the checker flags at dispatch and through both
-kinds of statement head. Expression cases, the let children, lookup laws
-and pending step children are still hypotheses. No whole model is assumed.
+kinds of statement head. Both compositions derive `LetLookups` from
+selection. Expression cases, let children and pending step children
+are still hypotheses. No whole model is assumed.
 
 ### Refutable guards
 

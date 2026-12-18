@@ -72,12 +72,12 @@ def PendingChildren (rs : RequestRoots st) (S : Ty) : Prop :=
     TailChildren Γ c (Alg.act .empty S) (Out.top S) rs.state σ (checkDepth-2) n b z e
 
 theorem remainder (selected : BodyLimits.roots st = .ok rs)
-    (expr : Expressions rs) (laws : LetLookups rs) (rhs : RhsChildren rs .empty)
+    (expr : Expressions rs) (rhs : RhsChildren rs .empty)
     (binding : ActionLetChildren rs (Alg.act .empty S))
     (step : PendingChildren rs S) :
     Remainder rs S where
-  values _ _ _ := valueBindings selected laws rhs
-  actions _ _ := actionLets selected laws rhs binding
+  values _ _ _ := valueBindings selected rhs
+  actions _ _ := actionLets selected rhs binding
   guards := guardCases selected expr
   step := by
     intro b e z n Γ c here pending
