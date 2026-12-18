@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtEmpty
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLists
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -119,17 +119,20 @@ theorem rhsTuple (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.l
       simp only [want,off,Bool.false_eq_true,↓reduceIte,translated]
       exact ⟨_,rfl⟩
 
-/-- At tuples only child translations remain, with one expression
+/-- At tuples and nonempty lists only child translations remain, with one expression
 step removed from the budget after the optional conversion. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
   match e.k with
   | .tuple xs => TupleChildren c Γ mark (d-3) b xs (tupleWants xs w) (n-1)
+  | .set (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.setWant w) (n-1)
+  | .seq (x::xs) => ListChildren c Γ mark (d-4) b (x::xs) (BodyExpr.seqWant w) (n-1)
   | _ => ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
 theorem rhsRaw (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi))
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
+    (read : BodyExpr.NumericRead c e.sp σ)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
@@ -139,6 +142,14 @@ theorem rhsRaw (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.
     change k = .tuple xs at h
     subst k
     exact rhsTuple skip run frame seen layout work
+  · rename_i x xs h
+    change k = .set (x::xs) at h
+    subst k
+    exact rhsList (seq := false) (x := x) (xs := xs) skip run frame read seen layout work
+  · rename_i x xs h
+    change k = .seq (x::xs) at h
+    subst k
+    exact rhsList (seq := true) (x := x) (xs := xs) skip run frame read seen layout work
   · exact work
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

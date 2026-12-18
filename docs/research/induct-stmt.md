@@ -527,8 +527,14 @@ For nonempty tuples,
 [`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProducts.lean)
 requires translations only at the checked element positions. It derives
 the frame, scan and layout for each element. The parent marker remains
-in effect throughout the list. Other non-leaves still need their value
-translation. When a recorded
+in effect throughout the list.
+[`rhsList`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtLists.lean)
+reduces nonempty sets and sequences to expected-type translations at
+the checked positions. It uses the sibling probe from induct-expr
+`a0ae89d9` and the collection and literal schedule proofs from
+`5c6ee99f`. For `[{}, {1}]`, inference checks the second set first.
+Both inferred and declared lists still charge it at index one.
+Other non-leaves still need their value translation. When a recorded
 target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under
 [`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).

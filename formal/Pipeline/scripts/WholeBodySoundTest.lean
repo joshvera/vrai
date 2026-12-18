@@ -171,6 +171,33 @@ destination takes two steps, then the conversion and receiver one each. -/
     throw <| IO.userError "tuple changed element order or layout"
   IO.println "Checked mixed tuple initializer at three and four fuel"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let empty : SExpr := .mk (.set []) ⟨31,33⟩
+  let full : SExpr := .mk (.set [.mk (.int 1) ⟨35,36⟩]) ⟨34,37⟩
+  let .error _ := (Check.exprAt 20 empty none).run start
+    | throw <| IO.userError "untyped empty set unexpectedly checked alone"
+  for (k,t) in [(ExprKind.seq [empty,full],Check.Ty.seq (.set .int)),
+      (.set [empty,full],.set (.set .int))] do
+    let e : SExpr := .mk k ⟨30,38⟩
+    for want in [none,some t] do
+      let .ok (_,st) := (Check.exprAt 20 e want).run start
+        | throw <| IO.userError "collection failed sibling inference or declared typing"
+      let c := Cx.forCall st 0 "test" "test"
+      unless c.tyAtRec 0 empty.sp == some (.set .int) do
+        throw <| IO.userError "first set lost the later sibling's layout"
+      let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 7 (.value e)
+        | throw <| IO.userError "the second sibling escaped its fuel charge"
+      let .ok () := BodyLimits.Failure.visit 1000 a 8 (.value e)
+        | throw <| IO.userError "the second sibling was charged twice"
+      let .ok term := tr 8 .empty (fun _ => none) c e
+        | throw <| IO.userError "nonempty literal failed to translate"
+      unless some term.ty == Front.lay st Front.layDepth t do
+        throw <| IO.userError "collection translation lost the inferred layout"
+  IO.println "Checked direct and later sibling inference for sets and sequences"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -183,6 +210,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.Outside.exclude,
   ``BodyStmt.rhsEmpty,
   ``BodyStmt.tupleScan, ``BodyStmt.rhsTuple, ``BodyStmt.rhsRaw,
+  ``BodyStmt.literalVisits, ``BodyStmt.listFrame, ``BodyStmt.listTerms, ``BodyStmt.rhsList,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

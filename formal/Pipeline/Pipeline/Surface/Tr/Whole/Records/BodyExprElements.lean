@@ -1,0 +1,261 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCollection
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
+
+/-! F0019, #440. The checker can select a later sibling to type a
+collection. Its result is reused at the original index in the loop. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory (bindRun)
+open Front (lay layDepth)
+
+def Fresh (pre : Option (Nat × V)) (i : Nat) : Prop :=
+  ∀ j p, pre = some (j,p) → j ≠ i
+
+inductive Steps (d : Nat) (xs : List SExpr) (pre : Option (Nat × V)) (ty : Check.Ty) :
+    St → List Nat → Option Check.Ty → St → Prop where
+  | nil {b w} : Steps d xs pre ty b [] w b
+  | check {b i is w y a z} (fresh : Fresh pre i)
+      (run : (Check.exprAt d xs[i]! w).run b = .ok (y,a))
+      (layout : LayoutEq y.ty ty)
+      (tail : Steps d xs pre ty a is (some (w.getD y.ty)) z) :
+      Steps d xs pre ty b (i::is) w z
+  | reuse {b i is w y z} (hit : pre = some (i,y))
+      (tail : Steps d xs pre ty b is (some (w.getD y.ty)) z) :
+      Steps d xs pre ty b (i::is) w z
+
+abbrev NoSeed (xs : List SExpr) (w : Option Check.Ty) (b : St) : Prop :=
+  w ≠ none ∨ (seedIndex xs (List.range xs.length)).run b = .ok (none,b)
+
+inductive Schedule (d : Nat) (xs : List SExpr) (b : St) (ty : Check.Ty) (z : St) :
+    Option Check.Ty → Prop where
+  | direct {w} (order : NoSeed xs w b)
+      (steps : Steps d xs none ty b (List.range xs.length) w z) :
+      Schedule d xs b ty z w
+  | seed {i y a} (pick : (seedIndex xs (List.range xs.length)).run b = .ok (some i,b))
+      (checked : (Check.exprAt d xs[i]! none).run b = .ok (y,a))
+      (layout : LayoutEq y.ty ty)
+      (steps : Steps d xs (some (i,y)) ty a (List.range xs.length)
+        (some (Check.siblingTy y.ty)) z) :
+      Schedule d xs b ty z none
+
+/-- Prefix of the loop up to an actual expression check. The selected
+sibling has no second check when the loop reaches its index. -/
+inductive StepPosition (d : Nat) (xs : List SExpr) (pre : Option (Nat × V)) :
+    St → List Nat → Option Check.Ty → Nat → St → Option Check.Ty → Prop where
+  | here {b i is w} (fresh : Fresh pre i) :
+      StepPosition d xs pre b (i::is) w i b w
+  | next {b i is w y a j s t} (fresh : Fresh pre i)
+      (run : (Check.exprAt d xs[i]! w).run b = .ok (y,a))
+      (pos : StepPosition d xs pre a is (some (w.getD y.ty)) j s t) :
+      StepPosition d xs pre b (i::is) w j s t
+  | skip {b i is w y j s t} (hit : pre = some (i,y))
+      (pos : StepPosition d xs pre b is (some (w.getD y.ty)) j s t) :
+      StepPosition d xs pre b (i::is) w j s t
+
+inductive ListPosition (d : Nat) (xs : List SExpr) (b : St) :
+    Option Check.Ty → Nat → St → Option Check.Ty → Prop where
+  | direct {w j s t} (order : NoSeed xs w b)
+      (pos : StepPosition d xs none b (List.range xs.length) w j s t) :
+      ListPosition d xs b w j s t
+  | first {i} (pick : (seedIndex xs (List.range xs.length)).run b = .ok (some i,b)) :
+      ListPosition d xs b none i b none
+  | later {i y a j s t} (pick : (seedIndex xs (List.range xs.length)).run b = .ok (some i,b))
+      (checked : (Check.exprAt d xs[i]! none).run b = .ok (y,a))
+      (pos : StepPosition d xs (some (i,y)) a (List.range xs.length)
+        (some (Check.siblingTy y.ty)) j s t) :
+      ListPosition d xs b none j s t
+
+variable {b z : St} {d i : Nat} {xs : List SExpr} {indices : List Nat}
+  {w first : Option Check.Ty} {pre : Option (Nat × V)} {t ty : Check.Ty}
+  {out vs : List V} {sp : Span} {v : V}
+
+/-- A reused entry points back to the check that selected the seed.
+All other entries have an actual check in the loop. -/
+private theorem Steps.element (steps : Steps d xs pre t b indices w z)
+    (j : Nat) (mem : j ∈ indices) :
+    (∃ y, pre = some (j,y)) ∨
+      ∃ a u y m, StepPosition d xs pre b indices w j a u ∧
+        (Check.exprAt d xs[j]! u).run a = .ok (y,m) ∧ LayoutEq y.ty t := by
+  induction steps with
+  | nil => contradiction
+  | check fresh run shape _ ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact .inr ⟨_,_,_,_,.here fresh,run,shape⟩
+    rcases ih later with hit | ⟨a,u,y,m,pos,checked,layout⟩
+    · exact .inl hit
+    exact .inr ⟨a,u,y,m,.next fresh run pos,checked,layout⟩
+  | reuse hit _ ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact .inl ⟨_,hit⟩
+    rcases ih later with cached | ⟨a,u,y,m,pos,checked,layout⟩
+    · exact .inl cached
+    exact .inr ⟨a,u,y,m,.skip hit pos,checked,layout⟩
+
+/-- Index by source occurrence, including when equal expressions repeat. -/
+theorem Schedule.element (schedule : Schedule d xs b t z w)
+    (j : Nat) (lt : j < xs.length) :
+    ∃ a u y m, ListPosition d xs b w j a u ∧
+      (Check.exprAt d xs[j]! u).run a = .ok (y,m) ∧ LayoutEq y.ty t := by
+  cases schedule with
+  | direct order steps =>
+    rcases steps.element j (List.mem_range.mpr lt) with ⟨_,bad⟩ | ⟨a,u,y,m,pos,run,layout⟩
+    · contradiction
+    exact ⟨a,u,y,m,.direct order pos,run,layout⟩
+  | seed pick checked shape steps =>
+    rcases steps.element j (List.mem_range.mpr lt) with ⟨_,hit⟩ | ⟨a,u,y,m,pos,run,layout⟩
+    · cases hit
+      exact ⟨_,_,_,_,.first pick,checked,shape⟩
+    exact ⟨a,u,y,m,.later pick checked pos,run,layout⟩
+
+private def batch (d : Nat) (xs : List SExpr) (indices : List Nat)
+    (pre : Option (Nat × V)) (first want : Option Check.Ty) (out : List V) :
+    Check.M (List V × Check.Ty) := do
+  let mut t := want
+  let mut out := out
+  for i in indices do
+    let v ← match pre with
+      | some (j, v) => if j == i then pure v else Check.exprAt d xs[i]! t
+      | none => Check.exprAt d xs[i]! t
+    t := t.orElse fun _ => some v.ty
+    out := out ++ [v]
+  if let some f := first then
+    let joined := Check.joinSiblings f (out.map (·.ty))
+    return (out.map (Check.coerce · joined), joined)
+  return (out, t.get!)
+
+private theorem batchCons
+    (run : (batch d xs (i::indices) pre first w out).run b = .ok ((vs,ty),z)) :
+    ∃ y u, ((Fresh pre i ∧ (Check.exprAt d xs[i]! w).run b = .ok (y,u)) ∨
+      (pre = some (i,y) ∧ u = b)) ∧
+      (batch d xs indices pre first (some (w.getD y.ty)) (out ++ [y])).run u =
+        .ok ((vs,ty),z) := by
+  unfold batch at *
+  simp only [List.forIn_cons,bind_assoc,pure_bind] at run
+  cases pre with
+  | none =>
+    simp only [bind_assoc,pure_bind] at run
+    obtain ⟨_,_,checked,tail⟩ := bindRun run
+    exact ⟨_,_,.inl ⟨by simp [Fresh],checked⟩,by cases w <;> exact tail⟩
+  | some p =>
+    obtain ⟨j,p⟩ := p
+    by_cases eq : j = i
+    · subst j
+      simp only [beq_self_eq_true,↓reduceIte,pure_bind] at run
+      exact ⟨p,b,.inr ⟨rfl,rfl⟩,by cases w <;> exact run⟩
+    · simp only [show (j == i) = false from by simp [eq],Bool.false_eq_true,↓reduceIte,bind_assoc,pure_bind] at run
+      obtain ⟨_,_,checked,tail⟩ := bindRun run
+      exact ⟨_,_,.inl ⟨by simpa [Fresh] using eq,checked⟩,by cases w <;> exact tail⟩
+
+private theorem remainingSteps (seed : ∀ f, first = some f → t = Check.siblingTy f)
+    (run : (batch d xs indices pre first (some t) out).run b = .ok ((vs,ty),z)) :
+    LayoutEq t ty ∧ Steps d xs pre ty b indices (some t) z := by
+  induction indices generalizing b out with
+  | nil =>
+    simp only [batch,List.forIn_nil,pure_bind] at run
+    cases first with
+    | none => cases run; exact ⟨fun _ _ => rfl,.nil⟩
+    | some f =>
+      cases run
+      rw [seed _ rfl]
+      exact ⟨fun _ _ => siblingLayout.trans joinLayout.symm,.nil⟩
+  | cons i is ih =>
+    obtain ⟨y,u,head,tail⟩ := batchCons run
+    obtain ⟨shape,rest⟩ := ih tail
+    rcases head with ⟨fresh,checked⟩ | ⟨hit,rfl⟩
+    · exact ⟨shape,.check fresh checked
+        (fun c n => (inferredLayout checked c n).trans (shape c n)) rest⟩
+    · exact ⟨shape,.reuse hit rest⟩
+
+private theorem withoutSeed (nonempty : xs ≠ [])
+    (run : (batch d xs (List.range xs.length) none none none []).run b = .ok ((vs,ty),z)) :
+    Steps d xs none ty b (List.range xs.length) none z := by
+  cases indices : List.range xs.length with
+  | nil =>
+    have len := congrArg List.length indices
+    simp [nonempty] at len
+  | cons i is =>
+    rw [indices] at run
+    obtain ⟨y,u,head,tail⟩ := batchCons run
+    obtain ⟨fresh,checked⟩ := head.resolve_right (by simp)
+    obtain ⟨shape,rest⟩ := remainingSteps (fun _ h => by contradiction) tail
+    exact .check fresh checked shape rest
+
+theorem sameRun (nonempty : xs ≠ [])
+    (run : (Check.sameTypeAt (d+1) xs w).run b = .ok ((vs,ty),z)) :
+    Schedule d xs b ty z w := by
+  rw [Check.sameTypeAt.eq_def] at run
+  dsimp only at run
+  cases w with
+  | some t =>
+    simp only [Option.isNone_some,Bool.false_eq_true,↓reduceIte] at run
+    have pass : (batch d xs (List.range xs.length) none none (some t) []).run b =
+        .ok ((vs,ty),z) := run
+    exact .direct (.inl (by simp)) (remainingSteps (fun _ h => by contradiction) pass).2
+  | none =>
+    simp only [Option.isNone_none,↓reduceIte] at run
+    obtain ⟨choice,u,pick,tail⟩ := bindRun run
+    cases (seedIndexRun (xs := xs) pick).1
+    cases choice with
+    | none =>
+      exact .direct (.inr pick) (withoutSeed nonempty tail)
+    | some j =>
+      simp only [pure_bind] at tail
+      obtain ⟨y,a,checked,pass⟩ := bindRun tail
+      have loop : (batch d xs (List.range xs.length) (some (j,y)) (some y.ty)
+          (some (Check.siblingTy y.ty)) []).run a = .ok ((vs,ty),z) := pass
+      obtain ⟨shape,steps⟩ := remainingSteps (by intro f eq; cases eq; rfl) loop
+      exact .seed pick checked (fun c n => siblingLayout.symm.trans (shape c n)) steps
+
+def seqWant : Option Check.Ty → Option Check.Ty
+  | some (.seq t) => some t
+  | _ => none
+
+def setWant : Option Check.Ty → Option Check.Ty
+  | some (.set t) => some t
+  | _ => none
+
+theorem seqRun {x : SExpr}
+    (run : (Check.exprBodyAt (d+1) (.mk (.seq (x::xs)) sp) w).run b = .ok (v,z)) :
+    ∃ i ty, d = i+1 ∧ v.ty = .seq ty ∧ Schedule i (x::xs) b ty z (seqWant w) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k,List.isEmpty_cons,Bool.false_eq_true,↓reduceIte] at run
+  obtain ⟨⟨vs,ty⟩,u,checked,ret⟩ := bindRun run
+  cases ret
+  cases d with
+  | zero => rw [Check.sameTypeAt] at checked; contradiction
+  | succ i => exact ⟨i,ty,rfl,rfl,sameRun (by simp) checked⟩
+
+theorem setRun {x : SExpr}
+    (run : (Check.exprBodyAt (d+1) (.mk (.set (x::xs)) sp) w).run b = .ok (v,z)) :
+    ∃ i ty, d = i+1 ∧ v.ty = .set ty ∧ Schedule i (x::xs) b ty z (setWant w) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k,List.isEmpty_cons,Bool.false_eq_true,↓reduceIte] at run
+  obtain ⟨⟨vs,ty⟩,u,checked,ret⟩ := bindRun run
+  cases ret
+  cases d with
+  | zero => rw [Check.sameTypeAt] at checked; contradiction
+  | succ i => exact ⟨i,ty,rfl,rfl,sameRun (by simp) checked⟩
+
+theorem seqLayout {st τ} (h : lay st layDepth (.seq ty) = some τ) :
+    ∃ σ, τ = .seq σ ∧ lay st layDepth ty = some σ := by
+  rw [show layDepth = (layDepth-1)+1 from rfl,lay] at h
+  cases elem : lay st (layDepth-1) ty with
+  | none => rw [elem] at h; contradiction
+  | some σ =>
+    rw [elem] at h
+    cases h
+    exact ⟨σ,rfl,layoutMore (Nat.sub_le ..) elem⟩
+
+theorem setLayout {st τ} (h : lay st layDepth (.set ty) = some τ) :
+    ∃ σ, τ = .set σ ∧ lay st layDepth ty = some σ := by
+  rw [show layDepth = (layDepth-1)+1 from rfl,lay] at h
+  cases elem : lay st (layDepth-1) ty with
+  | none => rw [elem] at h; contradiction
+  | some σ =>
+    rw [elem] at h
+    cases h
+    exact ⟨σ,rfl,layoutMore (Nat.sub_le ..) elem⟩
+
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
