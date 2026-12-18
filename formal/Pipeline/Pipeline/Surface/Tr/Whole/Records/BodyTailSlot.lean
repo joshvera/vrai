@@ -108,7 +108,7 @@ theorem RecordedSuffix.returned {g m} {c : ScanCx} {f : FnItem}
   have tables : Pass.During endState c.st := by
     apply Pass.During.trans _ (finish.trans after)
     cases leave
-    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl⟩
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl⟩
   obtain ⟨a,pre,returned⟩ := TailSlot.prefixOf loop
   obtain ⟨start,result⟩ := Index.signatureAt visit
   obtain ⟨le,entry,_⟩ := Index.Safe.enter (Index.Extent.refl _) start enter

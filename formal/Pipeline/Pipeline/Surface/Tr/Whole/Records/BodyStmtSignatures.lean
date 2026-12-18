@@ -33,8 +33,7 @@ theorem pairedSetup (p : Phases w) (unique : Unique p.declared) : Paired p.decla
 
 /-- Keep only the callable consequences of growth. Unlike the pending
 list, these also survive queue pops and restoration of local state. -/
-structure Link (s t : St) : Prop where
-  order : s.callableOrder <:+ t.callableOrder
+structure Link (s t : St) : Prop extends CallFrame s t where
   next : t.callableOrder.Nodup → Paired s → Paired t
   keep : t.callableOrder.Nodup → ∀ {k f home a},
     Declaration s k f home a → Declaration t k f home a
@@ -43,19 +42,19 @@ theorem Link.same (order : t.callableOrder = s.callableOrder) (calls : t.callabl
     (items : t.fnDefs = s.fnDefs) : Link s t := by
   have keep {k f home a} (d : Declaration s k f home a) : Declaration t k f home a :=
     ⟨by rw [items,d.item],by rw [calls,d.callable],d.kind,d.arity⟩
-  refine ⟨by rw [order]; exact List.suffix_refl _,?_,fun _ _ _ _ _ d => keep d⟩
+  refine ⟨.same order calls,?_,fun _ _ _ _ _ d => keep d⟩
   intro _ prior k a hit
   rw [calls] at hit
   obtain ⟨_,_,decl⟩ := prior hit
   exact ⟨_,_,keep decl⟩
 
 theorem Link.trans (x : Link s t) (y : Link t u) : Link s u :=
-  ⟨x.order.trans y.order,
+  ⟨x.toCallFrame.trans y.toCallFrame,
     fun nd h => y.next nd (x.next (y.order.sublist.nodup nd) h),
     fun nd _ _ _ _ h => y.keep nd (x.keep (y.order.sublist.nodup nd) h)⟩
 
 theorem Link.ofEffect (eff : Effect true s t) : Link s t := by
-  refine ⟨eff.order,?_,fun nd => (eff.growth nd).retain⟩
+  refine ⟨eff.calls,?_,fun nd => (eff.growth nd).retain⟩
   intro nd prior k a hit
   have growth := eff.growth nd
   obtain ⟨_,_,fresh,coverage⟩ := growth.enqueue

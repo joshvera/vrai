@@ -166,9 +166,6 @@ inductive Remaining (c : ScanCx) (cap j : Nat) (leaf : Child) : Prop where
       (notPredicate : ¬ ActionPredicate.Form kind)
       (form : (∃ path args fields base, kind = .struct path args fields base) ∨ CompoundForm kind) :
       Remaining c cap j leaf
-  | probe {e k n} (lt : k < cap) (origin : ActionPredicate.Origin c e)
-      (run : ActionPredicate.Probe c e) (lost : ActionPredicate.LostSignature c e)
-      (path : ChildPath k (.job c n (.value e)) j leaf) : Remaining c cap j leaf
   | callee {a : ScanCx} {n mode block k} (lt : k < cap)
       (target : Requirements.CallTarget c.st (.job a n (.block mode block)))
       (path : ChildPath k (.job a n (.block mode block)) j leaf) : Remaining c cap j leaf
@@ -214,7 +211,8 @@ theorem memberChild {cap : Nat} {x y sp k child} (ok : ValueRecording c (.mk (.b
       obtain ⟨_,_,item,rest⟩ := CollectionLiteral.itemRecording hit row path gap
       exact ih (Nat.lt_succ_self _) item rest
 
-theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
+theorem descend {rs} (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
+    (selected : BodyLimits.roots c.st = .ok rs)
     (path : ChildPath i (.job c n (.value e)) j leaf)
     (gap : Frontier p j leaf) (bad : leaf.run j = .error p) :
     Remaining c i j leaf := by
@@ -248,8 +246,8 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
       · obtain ⟨_,_,_,rfl,rfl,edge,rest⟩ := run.dispatch tail gap
         have smaller := Nat.lt_of_succ_lt lt
         have below := Nat.lt_of_lt_of_le smaller le
-        rcases run.follow edge rest gap with ⟨miss,more⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
-        · exact .probe below origin run (origin.missing miss) more
+        rcases run.follow edge rest gap with ⟨miss,_⟩ | ⟨_,_,val,more⟩ | ⟨_,_,_,target,more⟩
+        · exact (origin.noFallback selected miss).elim
         · exact next smaller val more
         exact .callee below target more
       exact next lt hit tail
