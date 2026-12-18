@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 230
+# F0019 expression induction, #440 checkpoint 234
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,58 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 234, ordered pattern bindings
+
+`orderedLookup` follows the statement lane's ordered route. Skips
+spend queue fuel, and expansions descend one checker level.
+For the first alternative it uses restoration of the sibling suffix.
+For a later alternative it carries absence through `laterSibling`.
+At the leaf it reuses `BodyRecords.guardLocalsAt` with the actual
+checked pattern and ordered lookups.
+
+`RowAt.orderedLocals` handles the recorded narrowing to Nat and
+composes with the parent scope. It requires a scanned pattern and
+a route to that leaf with enough depth. There are 15 open obligations.
+
+### Checkpoint 233, missing names in a later sibling's full stack
+
+An ordered pattern uses the record lane's guard proof on the
+actual checker stack. The statement replay's head agreement
+alone says nothing about the temporary stack below that head.
+`siblingAbsent` combines agreement with the saved first stack.
+`laterSibling` follows `Sibling.Visits` to retain this absence
+implication with the checked pattern, indices and table suffix.
+It uses the statement lane's restoration theorem for each suffix.
+There are 15 open obligations.
+
+### Checkpoint 232, one checked row for both directions
+
+`ArmSchedule.selectedFlat` follows `pickedArm` to its pattern hit,
+then uses the statement lane's `checkedRow` to obtain that row's
+indices. It returns `FieldWrites`, forward `Exports` and preservation
+of local absence for the same checker input and arm body. This
+avoids identifying an arm by its body when expressions repeat.
+
+`ArmSchedule.flatHistory` projects the existing flat-history goal,
+including the narrowing case. These results require the checker
+index, registry, table suffix, constructor-name and depth facts.
+They do not exclude arbitrary crossed rows in `ArmContext.flat`.
+Ordered arms and integration into shorthand reads still remain.
+There are 15 open obligations.
+
+### Checkpoint 231, selected alternative payloads
+
+`RowAt.flatLocals` discharges the sibling agreement and write
+premises for a successful flat probe on a checked row. It uses
+`flatRoute` and `Sibling.Route.visit` from the statement lane,
+including the checker depth left after nested alternatives.
+`positionalChecked` and `namedChecked` supply the actual field
+writes. An empty binding list needs only `RowAt.absentBefore`.
+
+The row has to be selected by this probe, with the checker indices,
+depth, constructor table and registry facts in scope. There are
+15 open obligations.
 
 ### Checkpoint 230, reverse visibility across siblings
 

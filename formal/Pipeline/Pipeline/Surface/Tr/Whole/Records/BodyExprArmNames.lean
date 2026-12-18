@@ -46,4 +46,224 @@ theorem RowAt.siblingLocals {start : St}
     exportsOf (frame.1.trans home.symm) (fun x => (agree x).symm) frame.2
   exact (writes.under (some a.body.scopes.tail)).reflects row prev fun _ => back.absent
 
+/-- Only a nonempty binding list can hide a missing checker name.
+Follow the actual probe to a positional or named leaf, including
+later siblings at any depth. -/
+theorem RowAt.flatLocals {ctor : Check.Ctor} {cs}
+    (row : RowAt d arms input target b w pat e a u hint)
+    (prev : ReflectsLocals b c) (flat : flatPattern c input pat = true)
+    (hit : patBinds ctor.name (ctor.fields.map c.patternField) n pat = some (.ok binds))
+    (room : n+2 ≤ d) (valid : ArmIndices c.st input a u hint) (home : a.cur = c.unit)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (names : ConstructorNames c.st input)
+    (table : c.ctorInfo input = .ok cs) (member : (ctor.name,ctor.fields) ∈ cs) :
+    ReflectsLocals u (binds.foldl (fun scope item => scope.bind item.2) c) := by
+  cases binds with
+  | nil => exact fun name absent => prev name (row.absentBefore absent)
+  | cons binding rest =>
+    obtain ⟨_,_,_,_,_,_,_,_,entered⟩ := row.start
+    have empty : locals a = [] := by cases entered; rfl
+    obtain ⟨_,run⟩ := row.pattern
+    obtain ⟨leaf,i,route,single,known,pick⟩ := flatRoute flat hit
+    obtain ⟨j,s,v,last,depth,start,_,check,state,ty,post,agree⟩ :=
+      route.visit empty run room valid.state valid.input valid.tables
+    have cur : s.cur = a.cur := congrArg Prod.fst start
+    have sites := Guard.orderedPrefixes (a := c) registry state ty check (cur.trans home) post
+    have finish := (patternFrame check).1.trans start
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le (show 3 ≤ j by omega)
+    rw [Nat.add_comm 3] at check sites
+    obtain ⟨kind,sp⟩ := leaf
+    cases kind
+    case positional =>
+      rw [flatPattern] at known
+      obtain ⟨_,_,writes⟩ := positionalChecked names table member known unit clear check sites pick
+      exact row.siblingLocals prev writes finish agree
+    case named =>
+      rw [flatPattern] at known
+      obtain ⟨_,_,writes⟩ := namedChecked names table member known unit clear check sites pick
+      exact row.siblingLocals prev writes finish agree
+    case or => exact False.elim (single _ _ rfl)
+    case path =>
+      rw [patBinds] at pick
+      dsimp only at pick
+      split at pick <;> cases pick
+    all_goals rw [patBinds.eq_def] at pick; cases pick
+
+/-- Select once, even if several source arms contain the same body.
+The forward frame and reverse local check refer to this exact row. -/
+theorem ArmSchedule.selectedFlat {sp result cs} {ctor : String × List Check.Field}
+    (schedule : ArmSchedule d arms input sp b w result z)
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input)
+    (dest : Index.Good (Index.extent b) w) (later : Pass.Tables z c.st)
+    (home : b.cur = c.unit) (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (names : ConstructorNames c.st input) (room : n+2 ≤ d)
+    (table : c.ctorInfo input = .ok cs) (flat : flatNames c input arms = true)
+    (member : ctor ∈ cs) (pick : ctorArm ctor.1 (ctor.2.map c.patternField) n arms = .ok (binds,e)) :
+    ∃ p site a u hint m, _root_.Surface.Arm.mk p e site ∈ arms ∧
+      patBinds ctor.1 (ctor.2.map c.patternField) n p = some (.ok binds) ∧
+      RowAt d arms input result.ty b w p e a u hint ∧
+      FieldWrites ctor.2 binds a m ∧ Exports m u ∧
+      (ReflectsLocals b c →
+        ReflectsLocals u (binds.foldl (fun scope item => scope.bind item.2) c)) := by
+  obtain ⟨p,site,mem,hit⟩ := pickedArm pick
+  obtain ⟨a,u,hint,row,valid⟩ := checkedRow schedule state typed dest later mem
+  have known : flatPattern c input p = true := List.all_eq_true.mp flat _ mem
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have empty : locals a = [] := by cases entered; rfl
+  have caller : a.cur = c.unit := by cases entered; exact pre.restore.2.1.trans home
+  obtain ⟨_,run⟩ := row.pattern
+  let k : Check.Ctor := ⟨ctor.1,ctor.2⟩
+  obtain ⟨m,writes,out⟩ := flatWrites (k := k) known hit run room empty valid.state valid.input
+    caller valid.tables registry unit clear names table member
+  exact ⟨p,site,a,u,hint,m,mem,hit,row,writes,out,fun prev =>
+    row.flatLocals (ctor := k) prev known hit room valid caller registry unit clear names table member⟩
+
+theorem ArmSchedule.flatHistory {sp result t}
+    (schedule : ArmSchedule d arms input sp b w result z)
+    (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input)
+    (dest : Index.Good (Index.extent b) w) (later : Pass.Tables z c.st)
+    (home : b.cur = c.unit) (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size)
+    (clear : c.st.opaqueTys = []) (names : ConstructorNames c.st input) (room : n+2 ≤ d) :
+    FlatHistory c d arms input result.ty b w t n := by
+  intro cs ctor binds e table flat member pick
+  rcases origin with rfl | ⟨_,rfl⟩
+  case inr => contradiction
+  obtain ⟨p,_,a,u,hint,m,_,_,row,writes,out,_⟩ := schedule.selectedFlat
+    state typed dest later home registry unit clear names room table flat member pick
+  exact ⟨p,a,u,hint,m,row,writes,out⟩
+
+open BodyBindings (visible)
+
+/-- The first alternative's bindings are still below a later one's
+private scope. Agreement excludes a new hit in the head, and the
+saved caller stack excludes one below it. -/
+theorem siblingAbsent {name : String} (agree : Agrees u z)
+    (outer : u.body.scopes.tail = z.body.scopes) (miss : visible z name = none) :
+    visible u name = none := by
+  have head : (locals z).lookup name = none := by
+    unfold visible at miss
+    unfold locals
+    cases hz : z.body.scopes with
+    | nil => rfl
+    | cons sc rest =>
+      change sc.lookup name = none
+      cases h : sc.lookup name with
+      | none => rfl
+      | some => rw [hz,List.findSome?_cons,h] at miss; contradiction
+  have same := agree name
+  rw [project,project,head] at same
+  have absent : (locals u).lookup name = none := by
+    cases h : (locals u).lookup name <;> simp [h] at same ⊢
+  unfold visible at miss ⊢
+  rw [← outer] at miss
+  unfold locals at absent
+  cases hu : u.body.scopes with
+  | nil => rfl
+  | cons sc rest =>
+    rw [hu] at absent miss
+    change sc.lookup name = none at absent
+    rw [List.findSome?_cons,absent]
+    exact miss
+
+/-- Keep the particular later sibling's full stack for the record
+guard proof. The ordinary replay exposes only its head and header. -/
+theorem laterSibling {first : St} {ps}
+    (steps : Sibling.Visits d input first ps b z) (mem : pat ∈ ps)
+    (stack : z.body.scopes = first.body.scopes)
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input) :
+    ∃ s ip m, s.cur = b.cur ∧ locals s = [] ∧
+      (Check.patternAt d pat input none).run s = .ok (ip,m) ∧
+      Index.State (Index.extent s) s ∧ Index.Good (Index.extent s) input ∧ Pass.Tables m z ∧
+      ∀ name, visible z name = none → visible m name = none := by
+  induction steps with
+  | nil => contradiction
+  | cons enter check agree leave rest ih =>
+    obtain ⟨le,valid,_⟩ := Index.Safe.enter (Index.Extent.refl _) state enter
+    have ty := Index.Bound.more le typed
+    rcases List.mem_cons.mp mem with rfl | more
+    · have tail := (Pass.Safe.leave.tables leave).trans rest.restores.2
+      refine ⟨_,_,_,?_,?_,check,valid,ty,tail,?_⟩
+      · cases enter; rfl
+      · cases enter; rfl
+      intro name miss
+      apply siblingAbsent agree
+      · cases leave
+        exact rest.restores.1.trans stack
+      unfold visible at miss ⊢
+      rwa [← stack]
+    obtain ⟨l₂,s₂,_⟩ := (Index.step d).patternAt _ _ none ty Index.Good.none
+      (Index.Extent.refl _) valid check
+    obtain ⟨l₃,s₃,_⟩ := Index.Safe.leave (Index.Extent.refl _) s₂ leave
+    obtain ⟨s,ip,m,home,ok⟩ :=
+      ih more stack s₃ (Index.Bound.more l₃ (Index.Bound.more l₂ ty))
+    cases enter
+    cases leave
+    exact ⟨s,ip,m,home.trans (congrArg Prod.fst (patternFrame check).1),ok⟩
+
+variable {leaf : _root_.Surface.Pattern} {k : Nat} {Φ : TypedTLA.FnTyEnv}
+  {σ : TypedTLA.Ty} {r : PRes Φ}
+
+/-- At the ordered leaf, the guard proof needs absence in the actual
+checker stack. Each expansion follows the chosen child, never an
+unrelated row with the same expression. -/
+theorem orderedLookup {ip} {v : Open Φ σ}
+    (route : Sibling.Route leaf k n pat) (empty : locals a = [])
+    (run : (Check.patternAt d pat input none).run a = .ok (ip,u)) (room : n ≤ d)
+    (state : Index.State (Index.extent a) a) (typed : Index.Good (Index.extent a) input)
+    (home : a.cur = c.unit) (post : Pass.Tables u c.st) (registry : Guard.Registry c.st)
+    (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
+    (layout : Front.lay c.st Front.layDepth input = some σ)
+    (scan : BodyLimits.pattern c false k input leaf = .ok ())
+    (matched : matchPat .testing k c.deeper leaf input σ v = .ok r) :
+    ∀ name, visible u name = none → r.cx.locals.lookup name = c.locals.lookup name := by
+  induction route generalizing d a u ip with
+  | here =>
+    have sites := Guard.orderedPrefixes registry state typed run home post
+    have look := sites.lookups unit clear room scan
+    exact fun name miss =>
+      (BodyRecords.guardLocalsAt c d run look (c := c.deeper) rfl rfl layout matched name miss).2
+  | skip _ ih => exact ih empty run (by omega) state typed home post
+  | @expand n child ps sp choice _ ih =>
+    cases ps with
+    | nil => contradiction
+    | cons q qs =>
+      cases d with
+      | zero => omega
+      | succ d =>
+        obtain ⟨_,first,head,rest⟩ := Sibling.visits empty run
+        obtain ⟨same,after⟩ := rest.restores
+        rcases List.mem_cons.mp choice with rfl | later
+        · intro name miss
+          apply ih empty head (by omega) state typed home (after.trans post) name
+          unfold visible at miss ⊢
+          rwa [same]
+        obtain ⟨le,valid,_⟩ := (Index.step d).patternAt _ _ none typed Index.Good.none
+          (Index.Extent.refl _) state head
+        obtain ⟨_,_,_,cur,blank,checked,ok,ty,suffix,absent⟩ :=
+          laterSibling rest later same.symm valid (Index.Bound.more le typed)
+        have caller : first.cur = a.cur := congrArg Prod.fst (patternFrame head).1
+        exact fun name miss => ih blank checked (by omega) ok ty (cur.trans (caller.trans home))
+          (suffix.trans post) name (absent name miss)
+
+theorem RowAt.orderedLocals {t} {v : Open Φ σ}
+    (row : RowAt d arms input target b w pat e a u hint) (prev : ReflectsLocals b c)
+    (route : Sibling.Route leaf k n pat) (room : n ≤ d)
+    (valid : ArmIndices c.st input a u hint) (home : b.cur = c.unit)
+    (registry : Guard.Registry c.st) (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
+    (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
+    (layout : Front.lay c.st Front.layDepth input = some σ)
+    (scan : BodyLimits.pattern c false k t leaf = .ok ())
+    (matched : matchPat .testing k c.deeper leaf t σ v = .ok r) :
+    ReflectsLocals u r.cx := by
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have empty : locals a = [] := by cases entered; rfl
+  have caller : a.cur = c.unit := by cases entered; exact pre.restore.2.1.trans home
+  obtain ⟨_,run⟩ := row.pattern
+  rw [(narrowPattern (v := v) (c := c) (p := leaf) (n := k) origin).2] at scan
+  rw [(narrowPattern (v := v) (c := c.deeper) (p := leaf) (n := k) origin).1] at matched
+  have keep := orderedLookup route empty run room valid.state valid.input caller valid.tables
+    registry unit clear layout scan matched
+  exact fun name miss => (keep name miss).trans (prev name (row.absentBefore miss))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
