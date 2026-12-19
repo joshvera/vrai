@@ -1375,6 +1375,52 @@ theorem LaterBranches.snoc {ty pre start mid post test arm x}
   | nil => exact .cons guard branch .nil
   | cons g h _ ih => exact .cons g h (ih guard)
 
+private theorem captureLoop {α β : Type} {xs : List α} {init out : β}
+    {step : α → β → Check.M (ForInStep β)} {k : Focus}
+    (h : State k b) (run : (forIn xs init step).run b = .ok (out,z))
+    (each : ∀ {k : Focus} {x v a u w}, State k a →
+      (step x v).run a = .ok (w,u) → State (save k u) u) :
+    State (save k z) z := by
+  induction xs generalizing b k init with
+  | nil => cases run; exact h.capture rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  | cons x xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨w,u,head,tail⟩ := bindRun run
+    have next := each h head
+    cases w with
+    | done => cases tail; exact next
+    | yield => exact ih (k := save k u) next tail
+
+/-- The closing loop only stamps nested result types. Save the
+observed address after all writes, including repeated stamps. -/
+theorem captureJoin {first last} {k : Focus}
+    (h : State k b) (active : b.record = true)
+    (run : (BodyLayout.Conditions.close sites first vs last).run b = .ok (v,z)) :
+    Snapshot k z := by
+  refine ⟨?_,((closePass.run (b := true) run).record.trans active)⟩
+  unfold BodyLayout.Conditions.close at run
+  cases first
+  all_goals
+    obtain ⟨_,m,fold,more⟩ := bindRun run
+    have pre := captureLoop h fold (by
+      intro k x v a u w held step
+      dsimp only at step
+      repeat' first | split at step | cases step
+      all_goals exact held.capture rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+    obtain ⟨_,_,get,post⟩ := bindRun more
+    cases get
+    dsimp only at post
+    split at post
+    · obtain ⟨⟨⟩,_,loop,ret⟩ := bindRun post
+      cases ret
+      rw [← Array.forIn_toList] at loop
+      refine captureLoop (k := save k m) pre loop ?_
+      intro k x v a u w held step
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at step
+      repeat' first | split at step | cases step
+      all_goals exact held.capture rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    · cases post; exact pre
+
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
 
