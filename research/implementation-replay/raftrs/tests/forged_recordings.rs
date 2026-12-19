@@ -68,7 +68,7 @@ fn a_recording_of_another_model_is_not_replayed() {
 #[test]
 fn the_replay_recipe_passes_a_driver_fault_to_the_binary() {
     let Output { status, stdout, stderr } = Command::new("just")
-        .args(["replay", RECORDING])
+        .args(["replay", "differs", RECORDING])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("RAFTRS_REPLAY_BIN", env!("CARGO_BIN_EXE_raftrs-replay"))
         .env(raftrs_replay::FAULT_ENV, "restart_fresh")
@@ -78,7 +78,7 @@ fn the_replay_recipe_passes_a_driver_fault_to_the_binary() {
     let stdout = String::from_utf8_lossy(&stdout);
     assert_eq!(
         status.code(),
-        Some(2),
+        Some(0),
         "stdout {stdout}, stderr {}",
         String::from_utf8_lossy(&stderr)
     );

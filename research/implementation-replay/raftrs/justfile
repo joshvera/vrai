@@ -30,22 +30,52 @@ spec-pin repo=(home_directory() / "github/conformance-testbed"):
     done
     echo "spec matches {{testbed_rev}}"
 
-# Every adapter test: the walk conforms, #35 diverges, and the recording replays in fresh processes.
-test:
-    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 test --locked --offline -p raftrs-replay
+patch := "patches/0001-ignore-hup-from-a-non-member.patch"
+
+# Every adapter test, for whichever raft-rs the export holds (`just fix` or `just unfix`).
+test *features:
+    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 test --locked --offline -p raftrs-replay {{features}}
+
+# Apply the repair to the export's raft-rs. Fails if it is already applied.
+fix:
+    patch -p1 --forward --batch -d testbed < {{patch}}
+
+# Take the repair back out. Fails if it is not applied.
+unfix:
+    patch -p1 --reverse --batch -d testbed < {{patch}}
+
+# Build the binary as bin/NAME, with the export's raft-rs as it is now and FEATURES.
+build name *features:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo +1.97 build --locked --offline -p raftrs-replay {{features}}
+    mkdir -p bin
+    target="${CARGO_TARGET_DIR:-target}"
+    cp "$target/debug/raftrs-replay" bin/{{quote(name)}}
+    bin/{{quote(name)}} build | tee bin/{{quote(name)}}.build.json
+    shasum -a 256 bin/{{quote(name)}} testbed/vendor/raft-rs/src/raft.rs | tee bin/{{quote(name)}}.sha256
 
 # Drive raft-rs with a schedule and save the failure in OUT, which must be a new file.
 record out schedule="fixtures/removed_campaign.schedule.json":
     cargo +1.97 build --locked --offline -p raftrs-replay
     env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
 
-# Replay a recording in a fresh process: exit 0 reproduced, 1 passed, 2 differs, 3 unreadable.
-# RAFTRS_REPLAY_BIN names a built binary to replay with instead of `cargo run`. RAFTRS_FAULT
-# passes through, so the binary refuses a seeded driver fault.
-replay file="recordings/removed_campaign.json":
+# Replay a recording in a fresh process and require EXPECTED: reproduced, passed or differs.
+# RAFTRS_REPLAY_BIN names the binary (`just build NAME` makes bin/NAME); unset, `cargo run`.
+# RAFTRS_FAULT passes through, so the binary refuses a seeded driver fault.
+replay expected file="recordings/removed_campaign.json":
     #!/usr/bin/env bash
-    set -euo pipefail
+    set -uo pipefail
+    case {{quote(expected)}} in
+        reproduced) want=0 ;; passed) want=1 ;; differs) want=2 ;;
+        *) echo "expected is reproduced, passed or differs" >&2; exit 3 ;;
+    esac
     if [[ -n "${RAFTRS_REPLAY_BIN:-}" ]]; then
-        exec env -u SPOCK_DRIVE_SEED "$RAFTRS_REPLAY_BIN" replay {{quote(file)}}
+        run=("$RAFTRS_REPLAY_BIN")
+    else
+        run=(cargo +1.97 run --locked --offline -q -p raftrs-replay --)
     fi
-    exec env -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- replay {{quote(file)}}
+    env -u SPOCK_DRIVE_SEED "${run[@]}" replay {{quote(file)}} | cut -c1-300
+    got=${PIPESTATUS[0]}
+    if [[ $got -ne $want ]]; then echo "exit $got, expected {{expected}} ($want)" >&2; exit 1; fi
+    echo "{{expected}}"

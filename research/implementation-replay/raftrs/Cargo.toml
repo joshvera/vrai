@@ -10,6 +10,11 @@ description = "Experimental implementation replay: tikv/raft-rs, driven from the
 # The testbed export is a workspace of its own.
 exclude = ["testbed"]
 
+[features]
+# A control for #562 R2: an adapter bug unrelated to raft-rs (every tick given twice). A
+# recording must not replay as reproduced or passed on it.
+control-double-tick = []
+
 [[bin]]
 name = "raftrs-replay"
 path = "src/main.rs"

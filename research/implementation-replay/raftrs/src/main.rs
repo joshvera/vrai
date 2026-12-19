@@ -1,12 +1,14 @@
 //! `raftrs-replay record SCHEDULE OUT`: drive raft-rs with a schedule and save the conformance
 //! failure it leads to as a recording.
 //!
+//! `raftrs-replay build`: print which raft-rs and adapter this binary was built with.
+//!
 //! `raftrs-replay replay FILE`: replay a recording against fresh raft-rs nodes in this process,
 //! print the verdict and exit 0 (reproduced), 1 (passed), 2 (differs) or 3 (unreadable).
 
 use std::process::ExitCode;
 
-use raftrs_replay::{MODEL, RaftRsAdapter, SPEC, Schedule};
+use raftrs_replay::{FIXED, MODEL, RaftRsAdapter, SPEC, Schedule};
 use spock_trace::recording::{Recording, UNREADABLE, replay_command};
 
 fn record(schedule: &str, out: &str) -> Result<(), String> {
@@ -44,6 +46,11 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        Some("build") => {
+            let control = cfg!(feature = "control-double-tick");
+            println!("{}", serde_json::json!({"fixed": FIXED, "control_double_tick": control}));
+            ExitCode::SUCCESS
         }
         _ => replay_command(&args, SPEC, Some(MODEL), RaftRsAdapter::start),
     }

@@ -1,8 +1,11 @@
 //! #562 R1(d): the committed recording of raft-rs #35 replays in fresh processes of the
-//! adapter binary, and the binary never calls another outcome a reproduction.
+//! adapter binary, and the binary never calls another outcome a reproduction. What each build
+//! must say: `reproduced` on the exported raft-rs, `passed` once the repair is applied
+//! (`just fix`), and `differs` on the R2 control's adapter (feature `control-double-tick`).
 
 use std::process::{Command, Output};
 
+use raftrs_replay::FIXED;
 use spock_trace::recording::{Recording, Verdict};
 
 const RECORDING: &str = "recordings/removed_campaign.json";
@@ -24,13 +27,23 @@ fn replay(file: &str, fault: Option<&str>) -> (Option<i32>, Verdict) {
 }
 
 #[test]
-fn the_recorded_failure_reproduces_in_two_fresh_processes() {
+fn the_recording_replays_as_this_build_requires_in_two_fresh_processes() {
     let text = std::fs::read_to_string(RECORDING).unwrap();
     let recording = Recording::from_json(&text).unwrap();
     assert_eq!(recording.failed().step, 57);
     assert_eq!(recording.inputs().last().unwrap().action, "State::campaign_removed");
     for _ in 0..2 {
-        assert_eq!(replay(RECORDING, None), (Some(0), Verdict::Reproduced));
+        let (code, verdict) = replay(RECORDING, None);
+        eprintln!("fixed {FIXED}: exit {code:?}, {verdict:?}");
+        if cfg!(feature = "control-double-tick") {
+            assert_eq!(code, Some(2));
+            let Verdict::Differs { got, .. } = verdict else { panic!("{verdict:?}") };
+            assert!(got.step < 57, "{got:?}");
+        } else if FIXED {
+            assert_eq!((code, verdict), (Some(1), Verdict::Passed { steps: 57 }));
+        } else {
+            assert_eq!((code, verdict), (Some(0), Verdict::Reproduced));
+        }
     }
 }
 
@@ -44,6 +57,7 @@ fn a_driver_fault_in_the_environment_is_not_a_reproduction() {
 
 /// A delivery of a message no node sent stops at that step: the drive offers the recorded
 /// message, and the model disables it.
+#[cfg(not(feature = "control-double-tick"))]
 #[test]
 fn a_recorded_message_never_sent_stops_the_replay_at_its_step() {
     let mut value: serde_json::Value =

@@ -4,6 +4,14 @@
 //! [`spock_trace::drive::Adapter`] for the `wide_removed` model of `spec/raftrs.spock`. The
 //! driver, its vendored raft-rs and the generated types come from that export; this crate adds
 //! only the adapter, so the core spock crates never depend on the testbed.
+//!
+//! A raft-rs panic becomes [`DriverError::Broken`], an adapter failure: #35's panic in
+//! `become_leader`, after a removed node wins, is outside what a recording reproduces. Its
+//! conformance symptom, the campaign itself, is not. The adapter also clears the driver's
+//! Storage operations (`ops`), so this oracle checks states only, less than the testbed's.
+//!
+//! [`FIXED`] says whether this build compiled raft-rs with the repair
+//! (`patches/0001-ignore-hup-from-a-non-member.patch`, applied by `just fix`).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -35,6 +43,8 @@ pub const STEPS: &[&str] = &[
     "State::campaign_removed",
     "State::propose_removed",
 ];
+/// Whether this build's raft-rs carries the repair: `build.rs` reads the exported source.
+pub const FIXED: bool = cfg!(raftrs_fixed);
 /// The driver reads this to seed its own faults. Replay refuses to start with it set.
 pub const FAULT_ENV: &str = "RAFTRS_FAULT";
 
@@ -114,6 +124,11 @@ impl Adapter for RaftRsAdapter {
                 DriverError::Broken(format!("raft-rs panicked on {given}: {why}"))
             })?
             .map_err(driver_error)?;
+        // The R2 control's adapter bug: a tick given twice.
+        #[cfg(feature = "control-double-tick")]
+        if matches!(action, Action::Tick { .. }) {
+            dispatch(&mut self.driver, &action).map_err(driver_error)?;
+        }
         // The drive checks states, not the Storage operations the testbed's own harness logs.
         self.driver.ops.clear();
         Ok(match applied {

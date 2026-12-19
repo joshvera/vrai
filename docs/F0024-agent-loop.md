@@ -245,13 +245,27 @@ spec path or model other than the one the adapter drives.
 The first adapter drives tikv/raft-rs (the conformance testbed's vendor at
 `b33e1041`) in [research/implementation-replay/raftrs](../research/implementation-replay/raftrs),
 outside the spock workspace. Its recording of raft-rs #35 (a removed node
-campaigns) reproduces in fresh processes.
+campaigns) reproduces in fresh processes. The repair is a committed patch
+(`patches/0001-ignore-hup-from-a-non-member.patch`: `hup` ignores a node
+that is no member of its configuration), applied to the gitignored testbed
+export with `just fix`. On the patched build the same recording replays as
+`passed` in a drive session; on the export as pinned it is still
+`reproduced`. A control build whose adapter gives every tick twice, a change
+unrelated to the repair, replays as `differs`. `just replay EXPECTED` fails
+unless the verdict is the one expected.
+
+Two limits of this first adapter. The drive asks an adapter for its inputs
+once, before the first step, so an alphabet that grows with the state
+(raft-rs's messages) has to be read from the recorded schedule itself; a
+second adapter will need the drive to ask again at each step. And a
+raft-rs panic is an adapter error (`runtime`), so #35's own panic, when a
+removed node wins and `become_leader` finds no progress of its own, is out
+of scope: a recording reproduces the conformance symptom, the campaign.
 
 A recording does not yet bind the spec's bytes, the build, or an input
 count or order digest kept apart from the caller: a recording forged whole,
 inputs and trace consistent with each other, still reads. Reset stays the adapter's
-responsibility. Those controls, the repair, and a second adapter are the
-rest of #562.
+responsibility. Those bindings and a second adapter are the rest of #562.
 
 ## 5. Specify what would qualify a backend replacement
 
