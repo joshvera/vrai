@@ -1453,6 +1453,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Anchored.thenPosition,
     ``BodyUse.thenLets,
     ``BodyUse.thenTerm,
+    ``BodyUse.checkedIf,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

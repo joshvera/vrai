@@ -1973,4 +1973,30 @@ theorem BodyUse.thenTerm {Φ Γ τ test p ss tail other raw mid result u hint y 
     exact Nested.sequence (here.finalState.symm ▸ frame) values
       (here.finalState.symm ▸ layout) same suffix inputs
 
+/-- Conditional translation after discharging the entire first
+branch. Only the flattened or marked fallback needs a separate term. -/
+theorem BodyUse.checkedIf {Φ Γ τ test yes other raw mid result u hint y walk j}
+    (here : BodyUse rs (d+1) b (.mk (.if_ test yes (some other)) s)
+      w raw mid result z (n+1) Φ Γ c τ)
+    (go : Descent rs d Φ Γ c) (plain : c.wantAtRec c.unit s = none)
+    (depth : d = j+1) (first : IfFirst j b w test yes other u hint y)
+    (scan : IfScan walk c n test yes other)
+    (read : c.tyAt s = .ok τ) (joined : Front.lay st Front.layDepth y.ty = some τ)
+    (last : ElseRun j b w yes other u hint y)
+    (step : ∀ {i ss tail p a cx v e t k}, yes = .mk ss tail p → j = i+1 →
+      Check.enter.run u = .ok ((),a) → NameVisit i tail hint c a ss (n-1) cx v e t k →
+      ValuePath rs cx i v e t k → ∀ Δ, Descent rs d Φ Δ cx)
+    (fallback : (¬ FinalElse other ∨ ∃ e p q, other = .mk (.block (.mk [] e p)) q ∧
+      c.wantAtRec c.unit q ≠ none) → ∃ t, trAt n Φ Γ c τ other = .ok t) :
+    ∃ t, tr (n+1) Φ Γ c (.mk (.if_ test yes (some other)) s) = .ok ⟨τ,t⟩ := by
+  subst d
+  refine go.ifTerm plain here.toFrame here.path rfl first scan read joined last ⟨?_,fallback⟩ ?_
+  · intro ss tail p eq _
+    subst yes
+    exact here.thenTerm plain first scan joined (fun h => step rfl h)
+  intro i ss tail p a cx v e t k eq smaller enter pos path
+  have history : TypeHistory rs cx := typeHistory here.selected here.scan cx
+  have budget : PathBudget rs cx := (VisitScan.scans here.selected here.scan cx).budgetAt
+  exact ⟨TypeHistory.layouts history here.selected budget,step eq smaller enter pos path⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

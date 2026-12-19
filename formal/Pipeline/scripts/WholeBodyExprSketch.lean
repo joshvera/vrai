@@ -273,12 +273,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨other,rfl,visits⟩ := (budget reached.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
     obtain ⟨j,a,hint,y,depth,first,shape,last⟩ := valueChainRun checked
-    have branches : IfBranches n Φ Γ c target yes other := by
-      sorry -- [branchJoin] destructuring then block, flattened else-if or recorded meet at a stripped wrapper
-    refine ⟨target,rawLayout,go.ifTerm plain reached.toFrame reached.path depth first seen
-      (collectionRead read) ((shape _ _).trans rawLayout) last branches ?_⟩
-    intro i ss tail p m cx z e t k _ _ _ _ _
-    exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
+    refine ⟨target,rawLayout,reached.checkedIf go plain depth first seen
+      (collectionRead read) ((shape _ _).trans rawLayout) last ?_ ?_⟩
+    · intro i ss tail p m cx z e t k _ _ _ _ _
+      exact atScope cx
+    intro fallback
+    sorry -- [branchJoin] flattened else-if or recorded meet at a stripped wrapper
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
     refine ⟨target,rawLayout,reached.checkedBlock plain ?_⟩
