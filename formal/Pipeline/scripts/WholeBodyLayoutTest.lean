@@ -2570,6 +2570,42 @@ open _root_.Surface in
         (done.tyAt.get? (1,184,187)).isNone && (slot done (sum 184)).isNone && done.monoTy.isEmpty do
       throw <| IO.userError s!"wrong declaration owner or cache behavior in pattern (cached={cached})"
   IO.println "Checked scoped pattern alias writes across units on cache miss and hit"
+  -- The generic argument, shorthand constant, explicit value and
+  -- spread each contain a different flattened arithmetic chain.
+  let param := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"T",291,292⟩],⟨291,292⟩⟩ []) ⟨291,292⟩
+  let intTy (i : Nat) := _root_.Surface.TypeExpr.mk
+    (.path ⟨[⟨"Int",i,i+3⟩],⟨i,i+3⟩⟩ []) ⟨i,i+3⟩
+  let cell : _root_.Surface.StructItem :=
+    ⟨⟨"Cell",277,281⟩,[⟨"T",282,283⟩],
+      [⟨⟨"a",288,289⟩,param,⟨288,292⟩⟩,⟨⟨"K",294,295⟩,intTy 297,⟨294,300⟩⟩,
+       ⟨⟨"b",302,303⟩,intTy 305,⟨302,308⟩⟩],[],⟨270,310⟩⟩
+  let range (i : Nat) := _root_.Surface.TypeExpr.mk (.range (num i) (sum (i+4)) true) ⟨i,i+9⟩
+  let k : Check.ConstDef := ⟨⟨⟨"K",318,319⟩,range 320,none,⟨312,330⟩⟩,0,none,0,false⟩
+  let recordState := {start with
+    consts := start.consts.insert "K" k
+    genericStructs := start.genericStructs.insert "Cell" (cell,0)}
+  let spread := _root_.Surface.Expr.mk (.struct ⟨[⟨"Cell",373,377⟩],⟨373,377⟩⟩ []
+    [(⟨"b",380,381⟩,some (sum 383)),(⟨"K",390,391⟩,some (num 393)),
+     (⟨"a",396,397⟩,some (num 399))] none) ⟨373,401⟩
+  let update := _root_.Surface.Expr.mk (.struct ⟨[⟨"Cell",334,338⟩],⟨334,338⟩⟩ [range 341]
+    [(⟨"K",354,355⟩,none),(⟨"b",358,359⟩,some (sum 361))] (some spread)) ⟨334,403⟩
+  let (_,out) ← IO.ofExcept ((Check.exprBodyAt 60 update none).run recordState |>.mapError (·.msg))
+  unless slot out spread == some (.def_ 0) && (slot out update).isNone &&
+      out.constTys.contains "K" && (out.tyAt.get? (0,354,355)).isNone do
+    throw <| IO.userError "missing record spread or unexpected expression stamp for shorthand"
+  for i in [345,324,361,383] do
+    unless slot out (sum i) == some .int && (out.tyAt.get? (0,i,i+3)).isNone &&
+        [i,i+2,i+4].all (fun j => slot out (num j) == some .int) do
+      throw <| IO.userError s!"missing record operand or spurious prefix at {i}"
+  let variant := _root_.Surface.Expr.mk (.struct
+    ⟨[⟨"R",410,411⟩,⟨"None",413,417⟩],⟨410,417⟩⟩ [] [] none) ⟨410,420⟩
+  let (_,tagged) ← IO.ofExcept ((Check.exprBodyAt 60 variant none).run cold |>.mapError (·.msg))
+  let some (.ctor owner 0) := tagged.resAt.get? (0,410,417)
+    | throw <| IO.userError "missing final qualified constructor recording"
+  unless owner == ty && slot tagged (sum 184) == some .int &&
+      (tagged.tyAt.get? (0,184,187)).isNone && (slot tagged variant).isNone do
+    throw <| IO.userError "incorrect alias endpoint or variant wrapper stamp"
+  IO.println "Checked generic record, shorthand constant, explicit field, spread and variant writes"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3837,6 +3873,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Safe.uncoveredAt, ``Early.Safe.uncovered, ``Early.Safe.missing, ``Early.Safe.exhaustive,
     ``Early.Written.arms, ``Early.Written.matching,
     ``Early.AliasWrite.before, ``Early.Written.pattern, ``Early.Written.matchInputs,
+    ``RecordVisit.Ordered.visits, ``RecordVisit.schedule, ``RecordVisit.inputWindow,
+    ``Early.Valid.constantStart, ``Early.Written.constructorLookup, ``Early.AliasWrite.source,
+    ``Early.Written.generic, ``Early.Written.recordHeader, ``Early.Written.pathLookup,
+    ``Early.Written.fieldVisits, ``Early.Written.recordInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
