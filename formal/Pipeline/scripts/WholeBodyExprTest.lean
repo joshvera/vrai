@@ -41,6 +41,19 @@ theorem projectedJoinVacant {g model st} {rs : BodyLimits.RequestRoots st}
     op.unary (by intro bad; contradiction)
   exact (neg.descend fun op => op.component).vacant chain
 
+-- The selected endpoint is inside a container which can be checked
+-- before the element. Both orders preserve all nested join destinations.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem memberBoundJoinVacant {g model st} {rs : BodyLimits.RequestRoots st}
+    {c : Cx} {d b w x lo inc test arm other rows sites last} {p q r : Span}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (pos : Boundary rs c d b (.mk (.binary .in_ x
+      (.mk (.range lo (.mk (.if_ test arm (some other)) p) inc) q)) r) w)
+    (chain : IfChain other rows sites last) :
+    ∀ s ∈ sites.toList, c.wantAtRec c.unit s = none := by
+  have container := (pos.coverJoins history selected).descend fun op => JoinOperand.member (.inr op)
+  exact (container.descend fun op => JoinOperand.range (.inr op)).vacant chain
+
 -- Both range forms are collection elements. The exclusive upper
 -- endpoint is an arithmetic expression and the other range starts below zero.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1541,6 +1554,11 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``JoinOperand.index,
     ``JoinOperand.range,
     ``JoinOperand.field,
+    ``JoinFrame.siblings,
+    ``JoinOperand.paired,
+    ``JoinOperand.compare,
+    ``JoinOperand.member,
+    ``memberBoundJoinVacant,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

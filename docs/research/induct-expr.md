@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 599
+# F0019 expression induction, #440 checkpoint 600
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,61 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 600, branchJoin, membership, paired operands and both comparison orders
+
+Pilot 11 of 30. `JoinOperand.member` reuses `Want.membershipSteps`
+with the intrinsic probe and expected-integer interval. `JoinFrame.siblings`
+uses `Want.pairSteps` at the actual right-operand depth. The two consumers
+are `JoinOperand.paired` via `Want.pairedRun` and `JoinOperand.compare`
+via equality and ordering inversion. The audit exercises a conditional
+inside the upper bound of a membership range. The branchJoin obligation
+still includes arbitrary enclosing visits and stripped alternatives.
+There are ten named obligations, none added.
+
+* At expr `d238f422f`, `BodyExprVisitEdges` supplies both sibling frames
+  from one charged occurrence. `BodyExprPairs.memberRun` records operand
+  positions, but leaves the final checker state existential.
+* At stmt `1aab549bc`, `BodyStmtWindow` supplies both exact interval
+  schedules. The first trial repeated these cases locally. The final
+  proof delegates both schedules. `Conditional.callableArms` in
+  `BodyStmtIfTerms` and `Paths.assignmentArms` in `BodyStmtDefinition` now both consume
+  `BodyExprIfRows`, alongside the callable expression application.
+* At whole-bodies `3593bb8ea`, `BodyEndpointProbeWrite` follows the
+  first type write, which does not exclude a conversion. The expression
+  proof uses the actual conversion frame for each checker interval.
+
+Integration with the statement branch exposed two independent boundaries.
+Statement matches read `SavedAddress.conversion` but constant replay needs
+match indices. `BodyExprConversion` now stops before the constant cache,
+and `BodyExprConstantReplay` imports the earlier layer. The moved proofs
+are byte-identical. A constant assignment provides local prefix bindings
+and cannot construct the arbitrary callable scope of `NameVisit.later`.
+The existing `LetPosition` suffices. The binding induction preserves
+caller equality and supplies the actual scan and fuel at each child.
+The callable projection continues to require the full move.
+The strongest failed trial used a callable move for a constant prefix.
+It required an arbitrary local scope which the constant checker never
+provides.
+
+Existing proof edits in this batch, excluding upstream merges:
+
+* Callable rows changed `IfChain.translate`, `IfChain.operand` and
+  `Boundary.joinVacant`. The shared provider stayed unchanged.
+* `NameVisit.exitInterval` generalized to `LetPosition.exitInterval`,
+  with its audit renamed. `NameVisit.blockInterval` uses the projection.
+* The constant application adapted `namePosition`, `DefinitionSites.namedInput`,
+  `children`, `nameSource`, `inferredSequence`, `closedNames`, `checkedLoop`,
+  `inferredLocalRead`, `inferredLocalTerm` and `scopedNames`. The two
+  internal predicates `CheckedBlock` and `NameTerms` use checker positions.
+* Dependency repairs in `filesOf`, `outside` and `headers` consume the
+  current origin and reserved-row evidence. `finalRow` projects the owner
+  fact. `rhsBoolean` and `binderRecording` handle the added pattern
+  recording parameter. Their theorem statements are unchanged.
+* `NameChildren.terminal`, `nestedName`, `nestedDestructure` and
+  `LetContext.suffix` keep the initial scan source through local binding.
+  `VisitPath.joinReads` uses `markedRead` at the existing metric.
+  Selection, scanning and reachability are unchanged.
 
 ### Checkpoint 599, branchJoin, one charged operand on either side
 

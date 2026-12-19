@@ -2847,4 +2847,50 @@ theorem JoinOperand.field {e f sp} (base : JoinOperand s e) :
   cases last with
   | stored _ _ eq => cases eq; exact saved
   | derived _ _ write => exact saved.trans (BodyExpr.Ordinary.nameRecord (wantPassive _) _ _ write)
+/-- Pair checking can stop short of a full visit on the right.
+Use the intrinsic frame there, and the full frames in reverse order
+when the checker requests a hint from the right operand. -/
+theorem JoinFrame.siblings {k l r} (left : JoinFrame k l) (right : JoinFrame k r)
+    (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.pairAt d l r) := by
+  cases d with
+  | zero => rw [Check.pairAt]; exact Walks.failure _
+  | succ d =>
+    rintro a ⟨_,_⟩ u run
+    exact Want.pairSteps run
+      (fun {_ _ _ _} h => left.value (by omega) h)
+      (fun {_ _ _ _} h => right.value (by omega) h)
+      (fun {_ _ _ _} h => right.inner (by omega) h)
+
+theorem JoinOperand.paired {op l r sp} (kind : Paired op l)
+    (pick : JoinOperand s l ∨ JoinOperand s r) :
+    JoinOperand s (.mk (.binary op l r) sp) := by
+  apply JoinOperand.pair pick (fun _ => rfl) (by rintro (_|j) a u miss <;> cases miss <;> rfl)
+  intro j hint k le left right a v z run
+  obtain ⟨_,_,_,rfl,pair⟩ := Want.pairedRun kind run
+  exact left.siblings right (by omega) pair
+
+theorem JoinOperand.compare {op l r sp} (kind : ComparisonOp op)
+    (pick : JoinOperand s l ∨ JoinOperand s r) :
+    JoinOperand s (.mk (.binary op l r) sp) := by
+  apply JoinOperand.pair pick (fun _ => rfl) (by rintro (_|j) a u miss <;> cases miss <;> rfl)
+  intro j hint k le left right a v z run
+  rcases kind with equal | rfl
+  · obtain ⟨_,_,_,rfl,_,pair⟩ := Binary.equalityRun (by cases equal <;> simp [Binary.Equality]) run
+    exact left.siblings right (by omega) pair
+  · obtain ⟨_,_,_,rfl,_,pair,_⟩ := Binary.orderRun run
+    exact left.siblings right (by omega) pair
+
+theorem JoinOperand.member {l r sp} (pick : JoinOperand s l ∨ JoinOperand s r) :
+    JoinOperand s (.mk (.binary .in_ l r) sp) := by
+  apply JoinOperand.pair pick (fun _ => rfl) (by rintro (_|j) a u miss <;> cases miss <;> rfl)
+  rintro (_|j) hint k le left right a v z run
+  · rw [Check.exprBodyAt.eq_def] at run; contradiction
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.binaryAt (j+1) .in_ l r hint sp).run a = .ok (v,z) at run
+  exact Want.membershipSteps run
+    (fun {_ _ _ _} h => left.value (by omega) h)
+    (fun {_ _ _ _} h => right.value (by omega) h)
+    (fun {_ _ _} h => left.inner (by omega) h)
+    (fun {_ _ _ _} h => Walks.expectedInt h)
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
