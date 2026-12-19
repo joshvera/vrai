@@ -31,6 +31,10 @@ fn ghost() -> bool {
     cfg!(feature = "experimental-ghost-carriers")
 }
 
+fn struct_lets() -> bool {
+    cfg!(feature = "experimental-struct-lets")
+}
+
 fn compat() -> bool {
     cfg!(feature = "experimental-upstream")
 }
@@ -57,7 +61,7 @@ fn probes() -> Vec<Probe> {
             name: "struct pattern in let",
             source: plain("let State { x: y } = self; self", "", ""),
             refusal: "unsupported struct patterns in let bindings",
-            admitted: compat(),
+            admitted: struct_lets(),
         },
         Probe {
             name: "generic function",

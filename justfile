@@ -20,7 +20,7 @@ match-guards-test:
 
 # Keep the opt-in VM separate from the default release binary used by the census.
 result-patterns-test:
-    cd spock && cargo +1.97 build --release --locked -p spock-cli --features spock_types/experimental-upstream --target-dir target/result-patterns
+    cd spock && cargo +1.97 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns
     python3 -B -OO ci/result_patterns_test.py
 
 # Experimental. List translation-rule mutants without building either implementation.
@@ -674,6 +674,7 @@ history-carriers:
 admission-test:
     cd spock && cargo +1.97 test --locked -p spock_types --test admission
     cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-struct-lets --test admission
     cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test admission
     cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
     cd spock && cargo +1.97 test --locked -p spock_engine --test admission

@@ -560,6 +560,11 @@ fn certified_run() -> ExitCode {
 }
 
 fn check(args: CheckArgs) -> ExitCode {
+    #[cfg(feature = "experimental-compat-profile")]
+    eprintln!(
+        "warning: experimental upstream-compatible profile; struct patterns in `let` are admitted \
+         and execution under it is unverified"
+    );
     #[cfg(feature = "experimental-certified-run")]
     if args.experimental_certified_run {
         return certified_run();

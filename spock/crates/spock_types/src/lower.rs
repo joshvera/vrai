@@ -5892,7 +5892,7 @@ impl<'a> Lowerer<'a> {
                 Ok(out)
             }
             PatternKind::Named { path, fields, rest } => {
-                if !cfg!(feature = "experimental-upstream") {
+                if !cfg!(feature = "experimental-struct-lets") {
                     return err(pattern.span, "unsupported struct patterns in let bindings");
                 }
                 if opaque.is_opaque() {
