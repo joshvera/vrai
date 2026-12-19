@@ -80,8 +80,8 @@ separate unless a dependency changes.
 | M1 · Foundational elaborator | From arbitrary raw inputs in the covered grammar, derive structural evidence, correspondence to the original source and lexical scope agreement. Prove production from independent source premises and inversion of successful checks. No supplied matching source tree, checker-success premise for completeness, or client-provided scope proof. Reject bad dead arms and wrong bindings. | Covered rules, producer premises discharged, erased and retained decisions, actual successes and discriminating refusals. Review the missing producer theorem at 30–40 proof checkpoints. If inadequate, revise B before widening. |
 | M2 · Compositional lowering | Use one provider for a callable body and a constant assignment. Derive child order, conversion presence and absence, scope, layout and fuel. Prove typed output and preservation. Hold out one specialization or probe and add it without weakening earlier results. | New obligations for the held-out case, existing proofs disturbed, remaining legacy reads and exact boundary failures. |
 | M3 · First complete model | Derive both `lost_update` outcomes from general frontend proofs, including the one-process safety case and two-process violation with replay. Keep model-specific facts separate from reusable proofs. | Origins and order of retained requests, reachable behavior, failing trace and mutants killed, including swapped actions and dropped duplicate. |
-| M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Preserve previous outputs. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
-| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register, complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, compatibility differences, end-to-end costs and disabled-path Rust comparison. |
+| M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Run the production differential below as each family widens, including all previous families. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
+| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
 
 At **every** milestone report the semantic guarantees and residual
 premises, formerly necessary obligations eliminated, new obligations
@@ -90,6 +90,37 @@ coverage and negative controls, compilation time, peak memory and
 remaining trusted assumptions. Give the exact revision, checks and
 skips. Separate theorem evidence, observed executions and estimates.
 An unmeasured cost stays unmeasured. Review proof milestones independently.
+
+**How to establish verdict compatibility.** B replaces the Lean checker.
+Its correspondence theorem relates raw source rules to its own checked
+trees. That theorem alone says nothing about equivalence to today's
+production verdicts. Keep the unmodified implementation at an identified
+revision as a test oracle. For each family as it widens, and again at M5,
+
+1. Run both frontends on identical exported inputs, choices of model,
+   options and limits. Record revisions, input identities, toolchain,
+   generator revisions and seeds. Include the pinned and current corpora,
+   general fuzz inputs and directed generators for the new rules. Include
+   known successes, failures, and mutants that must change a verdict.
+   Count actual exercises of the family, skips and unsupported inputs.
+   An always-refusing implementation must fail the comparison.
+2. Compare plain and recording outcomes separately. Check first diagnostic
+   or refusal, resolved owner and specialization, result and recorded
+   types, conversions including absence, probe and visit order, and both
+   sides of resource bounds. Compare path resolution spans separately
+   from expression spans, with the exact unit and instance keys. Require
+   a refusal on conflicting recordings even if plain checking succeeds.
+3. Where applicable compare ordered requests including duplicates,
+   unsupported entries, constraints, safety, liveness and refinement
+   verdicts, faults and replayed counterexamples. Retain the differential
+   against unchanged Rust on their shared behavior. A matching aggregate
+   pass count cannot establish agreement per request.
+4. Minimize every difference, keep a regression, and record the cause,
+   affected guarantee and disposition. Fix it or obtain explicit review
+   of the change before cutover. Report untested behavior separately.
+   Finite tests establish observed agreement only. Keep the independent
+   F0028 proofs and the signed-statement obligations above, including
+   human review for any C4 change.
 
 ### M1. Production from raw expressions
 
@@ -145,8 +176,10 @@ For 28 focused inputs (16 successes, 12 rejections), acceptance and
 result type agree with the unpatched reference in both modes with
 distinct expression keys and in plain mode with identical keys. With
 identical keys and recording enabled, 10 of 28 differ. Each is a plain
-success where recording diagnoses two types at one span. The tests
-assert those exact cases and diagnostics. Two additional controls
+success where recording diagnoses two types at one span. These are
+recording refusals. The tests assert those exact cases and diagnostics.
+Separating expression keys did not separate all path resolution keys
+or establish absence of resolution conflicts. Two additional controls
 deliberately expose plain successes outside M1. The reference accepts
 an empty sequence expected at Bool and unary negation of the magnitude
 2⁶³ expected at no particular type. M1 refuses both.
@@ -161,7 +194,14 @@ classification in an expression returning `none`. M2 must derive owner,
 specialization, provider scope, layout and production fuel, test an unseen
 probe or specialization and share the result across both callers.
 No whole-model, corpus or fuzz coverage is added. No Rust execution
-change or runtime speed claim. Independent challenge is pending.
+change or runtime speed claim.
+
+**Review.** scalar35 requested changes at `f75e0cb5f` and found the
+representation adequate to widen to M2. The sole blocker was the M0
+exclusive endpoint example. [The correction](research/f0029-proof-inventory.md)
+at `933034f8f` distinguishes overflow at 2⁶³ from fuel exhaustion and
+success with the upper bound one lower. The suffix, scheduling and
+resolution controls below address the follow-up observations.
 
 **Measurement and reproduction.** Use
 [`experimental-foundation`](../formal/experimental/f0029/justfile) with
@@ -222,6 +262,82 @@ duplicate, missing or mistyped parameter, wrong return and action
 all fail. Seven new theorems, zero previous proof edits, zero new
 conditional translation proofs. The three additional guarded Lean
 checks took 0.71 s summed wall time and peaked at 273.0 MiB.
+
+### M2. Constant assignment and production row controls
+
+**Second consumer.** [Constant](../formal/experimental/f0029/Constant.lean)
+selects a direct initializer by file, item and name, with no parameters.
+`assignment_origin` recovers that exact declaration and proves its
+lexical scope empty. `assigned` specializes `provided` to closed typing
+and evaluation in the empty runtime environment. These are the only
+two new obligations for the second consumer. No changes to the shared
+provider, callable, M1 proofs or translation. [Eleven guards](../formal/experimental/f0029/ConstantControls.lean)
+reuse the callable conditional under four local bindings. The same
+tree without the bindings fails. A selected negative Int faults at Nat
+and succeeds at Int. Missing, mistyped and misidentified declarations
+and a negative literal assigned to Nat fail.
+
+**Flattening and scheduling.** [RowAccount](../formal/experimental/f0029/RowAccount.lean)
+projects a reference schedule, conversion sites and depth costs from
+`Checked`. The comparison driver invokes the same producer separately
+to inspect its evidence. The normal `provide` path still lowers directly.
+The reference [collects the chain](../formal/Surface/Surface/Check/Expr.lean#L2095-L2143),
+can check a later seed before the first guard and stamps every suffix
+with the outer type. M1 checks the guard first and recursively types
+each suffix. For `if p { x } else if q { n } else { n }` with `x : Int`
+and `n : Nat`, M1's suffix is Nat. The reference stamp is Int. The
+projection keeps both, with no conversion anywhere in that example.
+
+Four new proof declarations cover the projection. `stamp_layout` shows
+that the two types of each projected row have equal core layouts.
+`moveSeed`, `seeded_perm` and `Chain.order_perm` prove that rescheduling
+preserves all visits with multiplicity. This does not prove the projected
+order equal to the reference implementation. The tests compare the
+reference's actual typed visits, stamps and conversion table, including
+absence. They separate expression, binder and path spans. Aliasing just
+the paths of `x` and `n` leaves the expression types intact and sets
+`resClash` at `(none,0,99,100)`. A successful local check with this
+conflict requires refusal at the recording boundary. Neither a last
+writer nor a successful structural check resolves it.
+
+**Observed reference bounds.** [RowControls](../formal/experimental/f0029/RowControls.lean)
+and [ProbeControls](../formal/experimental/f0029/ProbeControls.lean) run
+the unmodified reference with the corresponding local scopes. The
+callable uses `blockAt` and `trBlockAt`, the constant uses `exprAt`
+and `trDest`, and the probes use `exprAt` and `tr`. Each pair succeeds
+at the projected budgets and fails one below with the depth and fuel
+errors respectively. Translation also succeeds at 1,000.
+
+| Case | Checker depth | Translator fuel | Distinguishing observation |
+|---|---:|---:|---|
+| Reversed callable join above | 10 | 9 | Visits 2,3,5,6,7,1. Both row stamps Int. |
+| Callable returning Nat with `x` in the second then arm | 10 | 10 | Only site 6 narrows. [Re-entering translation](../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L257-L274) costs one. |
+| Closed constant returning Nat | 25 | 22 | Both integer locals inferred Int. Exactly 3,6,7 narrow. Both row stamps Nat. |
+| Empty, singleton, empty | 12 | 9 | Visits 8,6,2,3,5,7,1. The singleton is checked once. |
+| Held-out empty, empty, block around singleton | 11 | 10 | Visits 8,7,2,3,5,6,1. Checking strips wrapper 9, lowering still pays for it. |
+
+The held-out probe added three guards and zero proof or producer edits.
+It exercises expression scheduling only. Two guards keep the current
+failure to bind a sequence-valued RHS explicit in both consumers.
+The proved producer bound remains M1's structural depth. Reference
+costs above are observations under ordinary nonconflicting keys, fresh
+translation contexts and small chains. No general theorem covers the
+reference recursion or loop limits, diagnostic order, or `SiteConflict`.
+
+**Measurements.** From `f75e0cb5f`, the eight added Lean modules total
+714 lines, 37 guards (15 callable, 11 constant, 8 row and 3 probe)
+and 13 proof declarations (6 shared, 1 callable, 2 constant and
+4 projection). Zero edits to earlier proofs. All 13 axiom reports
+use only `propext`, `Classical.choice`, `Quot.sound` or a subset.
+Use [`experimental-row-controls`](../formal/experimental/f0029/justfile)
+with the same arguments as M1. I syntax-checked the dry run and checked
+the module order. I ran the individual guarded module checks under the
+M1 settings, warnings as errors for all eight. They took 1.94 s summed
+wall time, largest process peak 347.5 MiB. The 73 additional unmodified
+reference dependencies through `Pipeline.Surface.Tr.Expr` took 55.70 s
+and 1,109.4 MiB. No full Pipeline build, corpus or fuzz run, runtime
+benchmark, Rust change or reviewed-statement change. Independent M2
+review remains open.
 
 ### Historical findings and review
 

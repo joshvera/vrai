@@ -165,6 +165,40 @@ experimental-consumers runner out: (experimental-foundation runner out)
     out={{quote(out)}}
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for module in Provider Callable CallableControls; do
+    for module in Provider Callable CallableControls Constant ConstantControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Unmodified reference through Pipeline.Surface.Tr.Expr, in import order.
+experimental-row-controls runner out: (experimental-consumers runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in \
+        Pipeline/Model Pipeline/Layout Pipeline/FreeVars Pipeline/Fx Composed/Act \
+        Composed/Effects Composed/EffectLift Composed/EffectReplay TypedTLA/Temporal \
+        Composed/Lentil Composed/System TypedTLA/Fixpoint TypedTLA/Branching \
+        TypedTLA/Past TypedTLA/Bounded TypedTLA/Refinement Composed/LentilTLA \
+        Composed/Leslie/Sim Composed/TypedTLA Composed/EffectSubst Pipeline/FxLink \
+        Pipeline/Rep Pipeline/Tree Pipeline/Check Pipeline/Search Pipeline/Verify \
+        Pipeline/View Pipeline/Live Pipeline/Fair Pipeline/Closure Cert/Sim \
+        Cert/ObsFair Cert/Compose Cert/Comp Cert/Cert Cert/Progress Cert/ProgressLex \
+        Cert/Live Cert/NodeCert Cert/LiveComplete Cert/FairPath Cert/FairCore \
+        Cert/Marks Cert/ClosureTest Pipeline/MachineClosure Pipeline/Refine \
+        Pipeline/Temp Pipeline/FxModel Pipeline/Replay Pipeline/Constrained \
+        TypedTLA/TypingM TypedTLA/TypeCheck TypedTLA/TypeInfer Pipeline/Typing \
+        Pipeline/FxTyping Surface/Check/Model TypedTLA/Trace TypedTLA/Probability \
+        TypedTLA/BitVec TypedTLA/Symmetry TypedTLA/Constraints TypedTLA/FairCycle \
+        TypedTLA/EPR TypedTLA/Tableau TypedTLA/Structs TypedTLA Pipeline/Surface/Front \
+        Pipeline/Surface/Tr/Base Pipeline/Surface/SeqOps Pipeline/Surface/Limits \
+        Pipeline/Surface/Tr/Cx Pipeline/Surface/Tr/Pattern Pipeline/Surface/Tr/Expr; do
+        package="${module%%/*}"
+        mkdir -p "$(dirname "$out/$module.olean")"
+        (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
+    done
+    for module in RowAccount RowControls ProbeControls; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
