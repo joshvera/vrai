@@ -3119,6 +3119,46 @@ verification remain open. The trusted input boundary is the quoted
 Surface graph. The exporter and shared representation primitives keep
 their earlier qualifications.
 
+### M6 plan for signed integer state (#557)
+
+**First refusal at `a8c2e08d8`.** [Lost update](../spock/specs/lost_update.spock)
+`one_proc` passed `startsOK`. [`unpack`](../formal/experimental/f0029/InductionClaims.lean#L16-L27)
+reaches `x = 0` before generating the assertion. Its literal printer
+omits `Val.int`. Add one case quoting the signed payload with parentheses.
+Keep the existing `Val` columns, including atom-indexed map entries such
+as `reg[a]`. Require the kernel to reconstruct the exact initial row.
+Test zero, negative values and both signed 64-bit endpoints.
+
+**Smallest step through the write.** Extend [symbolic evaluation](../formal/experimental/f0029/InductionColumns.lean#L105)
+with total-map `.len` and addition of a literal to a scalar read.
+Check length against the canonical key domain and normalize finite
+`all` in the antecedent of `no_lost_update`. Thread the actual
+[checked result](../formal/experimental/f0029/ModelSource.lean#L280-L283)
+through [return generation](../formal/experimental/f0029/InductionSteps.lean#L6).
+Prove the integer tag and in-range sum under the enabled guard before
+emitting a successful row. An enabled write at `reg[a] = 2^63 - 1`
+must fault. A disabled write must skip the addition.
+
+**Why a stronger assertion is needed.** With `pc[a] = Write`, `x = 0`
+and `reg[a] = 1`, the original implication holds. Writing gives `Done`
+and `x = 2`, violating it. Check this substitution as a failure of
+induction only. [Exact reachability](../formal/experimental/f0029/LostUpdate.lean#L37-L61)
+excludes that state. On a separate Surface copy keep the original
+request and add `all p: Proc { (self.pc[p] == Read ==> self.x == 0) &&
+(self.pc[p] == Write ==> self.reg[p] == 0) }`. Reading establishes the
+register fact and writing yields exactly one. Require all three obligations
+in stock Lean without model-specific Lean, state enumeration or SMT.
+
+**Coverage forecast.** Among the [28 frontend hits](../formal/experimental/f0029/ModelCensus.lean#L43-L72),
+both `lost_update` selections should reach step
+obligations. Target safety only for strengthened `one_proc`. Keep the
+existing both-read-zero replay for `two_procs`. [Die Harder](../spock/specs/die_harder.spock)
+`three_and_five` gains initial row quoting but still needs comparisons
+and subtraction. Both `asynch_interface.three_data` and `channel.three_data`
+need multiple starts and subtraction. Integer-keyed maps in `simple.five`
+and sequences in both `least_circular_substring` selections remain
+outside this step. Expect zero new full verdicts on unchanged inputs.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
