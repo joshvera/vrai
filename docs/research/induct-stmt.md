@@ -1601,9 +1601,7 @@ unit and exit for a local path. The control checks
 the same position. `ScopedDefinition.term` now consumes this callback for standalone
 blocks. `definitionChild` obtains the unit and `ConstantExit` from
 the committed assignment. A scoped block no longer requires a
-`DefinitionWork` terminal translation. The same local read in a
-conditional arm still needs its unit and exit from the scheduled
-arm visit.
+`DefinitionWork` terminal translation. Conditional arms obtain their unit and exit from the scheduled visit.
 
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
@@ -1710,6 +1708,11 @@ The translation theorem for the enclosing projection remains open.
 and `Pass.During` from the end of the values loop to the end of the
 conditional body. This supplies the two facts needed to transport
 the enclosing assignment's recording evidence to the arm.
+`scopedArm` uses those facts to supply `ArmTerms` at the actual
+loop exit. `ScopedDefinition.ready` uses the same `conditionalValue`
+and `IfRows.translate` as the closed case. The local path case adds
+one arm callback and no checker or fuel induction. The regression
+now classifies the whole conditional, including its nested arm.
 
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals

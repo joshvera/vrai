@@ -1866,6 +1866,23 @@ theorem checkedLoop {ss x pos j outer w v z}
       exact ⟨active,_,_,actual,sites,fun locals pass layout =>
         terms atArg reached eq actual active sites locals pass layout⟩
 
+/-- The checker enters a branch before executing its name loop and
+leaves it before closing the join. Keep both boundaries available to
+the operand proof, independent of the translation's row budget. -/
+def ArmTerms (q : ScanCx) (d : Nat) (parent finish : St) (arm : _root_.Surface.Block)
+    (outer : Option (Nat × Nat × Nat)) : Prop :=
+  ∀ {a u w y}, (values d w (rowStatements arm) (BodyLayout.Conditions.tail arm)).run a =
+    .ok (y,u) → a.record = true → a.cur = parent.cur → Pass.During u finish →
+    NameTerms q d a w (rowStatements arm) (BodyLayout.Conditions.tail arm) outer
+
+theorem closedArm {parent finish arm outer}
+    (ready : ∀ arg, RowInput arm arg → ∀ {a Δ},
+      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ d arg) :
+    ArmTerms q d parent finish arm outer := by
+  obtain ⟨ss,x,pos⟩ := arm
+  intro a u w y _ _ _ _
+  exact closedNames (pos := pos) ready
+
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- The standalone value and a conditional arm share the same
 inferred sequence. Only the surrounding scan consumes different fuel. -/
@@ -1873,20 +1890,18 @@ theorem checkedNames {ss x pos j outer parent finish}
     (names : InferredNames ss)
     (h : CheckedBlock q d c.st ss x σ parent finish)
     (same : q.toCx = scanCx { c with met := outer })
-    (ready : ∀ arg, RowInput (.mk ss x pos) arg → ∀ {a Δ},
-      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ d arg)
+    (ready : ArmTerms q d parent finish (.mk ss x pos) outer)
     (scan : visit depth q n (.block false (.mk ss x pos)) = .ok ()) (bound : n ≤ j) :
     ∃ t, trBlock j .empty Γ c ss x = .ok ⟨σ,t⟩ := by
-  obtain ⟨_,_,_,_,loop,flag,_,_,result,inputs⟩ := h
-  exact checkedLoop names loop flag result inputs same (closedNames ready) scan bound
+  obtain ⟨_,_,_,_,loop,flag,unit,post,result,inputs⟩ := h
+  exact checkedLoop names loop flag result inputs same (ready loop flag unit post) scan bound
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 private theorem checkedThen {ss x pos j outer parent finish}
     (names : InferredNames ss)
     (h : CheckedBlock q d c.st ss x σ parent finish)
     (same : q.toCx = scanCx { c with met := outer })
-    (ready : ∀ arg, RowInput (.mk ss x pos) arg → ∀ {a Δ},
-      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ d arg)
+    (ready : ArmTerms q d parent finish (.mk ss x pos) outer)
     (scan : visit depth q (n-1) (.block false (.mk ss x pos)) = .ok ())
     (positive : 0 < n) (bound : n ≤ j) :
     ∃ t, trBlockAt j .empty Γ c σ ss x = .ok t := by
@@ -1966,8 +1981,7 @@ private theorem checkedRow {outer test yes no pos j ss parent finish}
     (bound : valueBudget q n s ≤ j)
     (cond : Checked q d c.st test .bool) (body : CheckedBlock q (d-1) c.st ss yes σ parent finish)
     (testIH : LeafReady q c Γ d test)
-    (yesIH : ∀ arg, RowInput (.mk ss yes pos) arg → ∀ {a Δ},
-      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ (d-1) arg)
+    (yesIH : ArmTerms q (d-1) parent finish (.mk ss yes pos) outer)
     (alt : expected depth q (valueBudget q n s) no = .ok () →
       ∃ a, trAt (valueBudget q n s) .empty Γ c σ no = .ok a) :
     ∃ t, tr (j+1) .empty Γ c (.mk (.if_ test (.mk ss yes pos) (some no)) s) = .ok ⟨σ,t⟩ := by
@@ -2041,8 +2055,7 @@ theorem remainingRows {outer rows sites last parent finish}
     (absent : ∀ {sp}, Peeled e sp → q.toCx.wantAtRec q.toCx.unit sp = none)
     (tests : ∀ r ∈ rows.toList, ∀ {a}, q.toCx = scanCx { a with met := outer } →
       LeafReady q a Γ d r.1)
-    (blocks : ∀ r ∈ rows.toList, ∀ arg, RowInput r.2 arg → ∀ {a Δ},
-      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ (d-1) arg)
+    (blocks : ∀ r ∈ rows.toList, ArmTerms q (d-1) parent finish r.2 outer)
     (alt : ∀ {a}, q.toCx = scanCx { a with met := outer } →
       LeafReady q a Γ d (BodyExpr.ifElse last))
     (scan : expected depth q n e = .ok ()) :
@@ -2053,8 +2066,7 @@ theorem remainingRows {outer rows sites last parent finish}
     (∀ {sp}, Peeled expr sp → q.toCx.wantAtRec q.unit sp = none) ∧
     (∀ r ∈ rs, InferredNames (rowStatements r.2)) ∧
     (∀ r ∈ rs, ∀ {u}, q.toCx = scanCx { u with met := outer } → LeafReady q u Γ d r.1) ∧
-    (∀ r ∈ rs, ∀ arg, RowInput r.2 arg → ∀ {u Δ},
-      q.toCx = scanCx { u with met := outer } → LeafReady q u Δ (d-1) arg)
+    (∀ r ∈ rs, ArmTerms q (d-1) parent finish r.2 outer)
   refine BodyExpr.IfRows.translate (P := P) chain (by rw [same]; exact ⟨rfl,rfl,rfl⟩) scan
     ⟨same,checks,absent,names,tests,blocks⟩ ?_ ?_
   · intro a i j test ss x pos no s rest ps _ here _ site
@@ -2093,12 +2105,10 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
     (pass : visit depth q n (.value (.mk (.if_ test (.mk ss yes pos) (some no)) s)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
     (cond : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i test)
-    (body : ∀ arg, RowInput (.mk ss yes pos) arg → ∀ {a Δ i},
-      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i arg)
+    (body : ∀ {i mid}, Pass.During mid z → ArmTerms q i b mid (.mk ss yes pos) outer)
     (tests : ∀ r ∈ rows.toList, ∀ {a i}, q.toCx = scanCx { a with met := outer } →
       LeafReady q a Γ i r.1)
-    (blocks : ∀ r ∈ rows.toList, ∀ arg, RowInput r.2 arg → ∀ {a Δ i},
-      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i arg)
+    (blocks : ∀ r ∈ rows.toList, ∀ {i mid}, Pass.During mid z → ArmTerms q i b mid r.2 outer)
     (alt : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i (BodyExpr.ifElse last)) :
     ∃ t, tr n .empty Γ c (.mk (.if_ test (.mk ss yes pos) (some no)) s) = .ok ⟨σ,t⟩ := by
   cases depth with
@@ -2120,6 +2130,9 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
         rw [Check.ifExprAt] at check
         contradiction
       | succ i =>
+        obtain ⟨_,_,actual,post⟩ := expressionInterval run
+        rw [check] at actual
+        cases actual
         have parts := joined rest check active sites (.full ⟨_,.inl run⟩ check)
           (σ := σ) (by rw [same]; exact trace.intrinsicLayout.trans layout)
         obtain ⟨l,t⟩ := parts.row List.mem_cons_self
@@ -2134,9 +2147,9 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
         have bound := operandBudget (c := c) same enough
         rw [show j = j-1+1 by omega]
         refine checkedRow (c := cx) here same pass typed skip bound l t (cond same)
-          (fun arg hit => body arg hit) ?_
+          (body post) ?_
         refine remainingRows (c := cx) rest laterNames same later ?_ (fun r h => tests r h)
-          (fun r h arg hit => blocks r h arg hit) alt
+          (fun r h => blocks r h post) alt
         exact fun peeled => (peeledAbsent check sites (.full ⟨_,.inl run⟩ check) peeled).2
 
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
@@ -2154,10 +2167,10 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     exact conditionalValue rest here later run active sites same pass layout
       (fun eq => ⟨test,fun check flag sub seen ty => it check flag sub eq seen ty⟩)
-      (fun arg h {_ _ _} eq => ⟨yes arg h,fun check flag sub seen ty =>
+      (fun _ => closedArm fun arg h {_ _} eq => ⟨yes arg h,fun check flag sub seen ty =>
         iy arg h check flag sub eq seen ty⟩)
       (fun r h {_ _} eq => ⟨tests r h,fun check flag sub seen ty => its r h check flag sub eq seen ty⟩)
-      (fun r h arg hit {_ _ _} eq => ⟨blocks r h arg hit,fun check flag sub seen ty =>
+      (fun r h {_ _} _ => closedArm fun arg hit {_ _} eq => ⟨blocks r h arg hit,fun check flag sub seen ty =>
         ibs r h arg hit check flag sub eq seen ty⟩)
       (fun eq => ⟨no,fun check flag sub seen ty => ino check flag sub eq seen ty⟩)
   | @block ss x pos _ names inputs form init ih =>
@@ -2715,11 +2728,53 @@ theorem scopedNames {ss tail w v stop outer}
   · exact (closed.ready run active sites same pass layout).1
   exact inferredLocalTerm atArg loop flag unit exitAt run sites rfl locals mem same pass layout
 
+theorem scopedArm {parent finish arm outer}
+    (forms : ScopedInputs (rowStatements arm) (Conditions.tail arm))
+    (unit : parent.cur = q.unit) (endAt : ConstantExit q finish) :
+    ArmTerms q d parent finish arm outer := by
+  intro a u w y loop flag cur post
+  exact scopedNames forms loop flag (cur.trans unit) (endAt.before post)
+
 /-- The local operand case is indexed by the binders preceding it.
 Free names remain outside this case and use the ordinary path work. -/
 inductive ScopedDefinition : SExpr → Prop where
   | block {ss tail pos s} : InferredNames ss → ScopedInputs ss tail →
       ScopedDefinition (.mk (.block (.mk ss tail pos)) s)
+  | conditional {test yes no : SExpr} {ss pos s rows spans last} :
+      BodyExpr.IfChain no rows spans last →
+      InferredNames ss →
+      (∀ r ∈ rows.toList, InferredNames (rowStatements r.2)) →
+      ProductDefinition test → ScopedInputs ss yes →
+      (∀ r ∈ rows.toList, ProductDefinition r.1) →
+      (∀ r ∈ rows.toList, ScopedInputs (rowStatements r.2) (Conditions.tail r.2)) →
+      ProductDefinition (BodyExpr.ifElse last) →
+      ScopedDefinition (.mk (.if_ test (.mk ss yes pos) (some no)) s)
+
+theorem ScopedDefinition.ready {z v w outer} (form : ScopedDefinition e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z e)
+    (unit : b.cur = q.unit) (endAt : ConstantExit q z)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : BodyLimits.Failure.visit depth q n (.value e) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ) :
+    BodyExpr.Ready n .empty Γ c e σ := by
+  cases form with
+  | block names forms =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    refine inferredBlockValue names run active sites same pass layout ?_
+    intro i raw mid a u y eq body enter loop leave
+    subst d
+    exact scopedNames forms loop (by cases enter; exact active) (by cases enter; exact unit)
+      (endAt.block run body leave)
+  | @conditional _ x _ ss pos _ _ _ _ rest here later test yes tests blocks no =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    exact conditionalValue rest here later run active sites same pass layout
+      (fun eq => ⟨test,fun check flag sub seen ty => test.ready check flag sub eq seen ty⟩)
+      (fun post => scopedArm (arm := .mk ss x pos) yes unit (endAt.before post))
+      (fun r h {_ _} eq => ⟨tests r h,fun check flag sub seen ty =>
+        (tests r h).ready check flag sub eq seen ty⟩)
+      (fun r h {_ _} post => scopedArm (blocks r h) unit (endAt.before post))
+      (fun eq => ⟨no,fun check flag sub seen ty => no.ready check flag sub eq seen ty⟩)
 
 theorem ScopedDefinition.term {z v w outer} (form : ScopedDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -2729,15 +2784,12 @@ theorem ScopedDefinition.term {z v w outer} (form : ScopedDefinition e)
     (pass : expected depth q (n+1) e = .ok ())
     (layout : lay c.st layDepth v.ty = some σ) :
     ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
-  cases form with
-  | block names forms =>
-    rw [BodyLimits.Failure.expectedSucc,Conditional.indirect .block] at pass
-    apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
-    refine inferredBlockValue names run active sites same pass layout ?_
-    intro i raw mid a u y eq body enter loop leave
-    subst d
-    exact scopedNames forms loop (by cases enter; exact active) (by cases enter; exact unit)
-      (endAt.block run body leave)
+  have regular : BodyLimits.Failure.immediate q e = false := by
+    cases form with
+    | block => exact Conditional.indirect .block
+    | conditional => exact Conditional.indirect .branch
+  rw [BodyLimits.Failure.expectedSucc,regular] at pass
+  exact (form.ready run active sites unit endAt same pass layout).2
 
 /-- The name slot determines the index. Keep the type's offset even
 when another atom declaration uses the same label. -/

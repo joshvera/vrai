@@ -2861,6 +2861,31 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         ⟨1891,1920⟩
       let branch : SExpr := .mk (.if_ first (.mk [] blank ⟨1881,1887⟩) (some arm)) ⟨1872,1920⟩
       let pair : SExpr := .mk (.tuple [branch,.mk (.bool false) ⟨1922,1927⟩]) ⟨1871,1928⟩
+      have _scopedBranch : BodyStmt.Paths.ScopedDefinition branch := by
+        have chain : BodyExpr.IfChain arm
+            (#[(second,.mk [seedBinding] localPath ⟨1899,1912⟩)] ++ #[])
+            (#[⟨1891,1920⟩] ++ #[]) peeled := .more (.last (by simp [peeled,Expr.k]))
+        refine .conditional chain .nil ?_ (.scalar .literal) ?_ ?_ ?_ ?_
+        · intro r mem
+          simp at mem
+          subst r
+          exact .cons .nil
+        · intro ns arg loc
+          cases loc
+          exact .inl (.empty .set)
+        · intro r mem
+          simp at mem
+          subst r
+          exact .scalar .literal
+        · intro r mem
+          simp at mem
+          subst r
+          exact _operands
+        · change BodyStmt.Paths.ProductDefinition last
+          refine .values (seq := false) (x := .mk (.int 7) ⟨1916,1917⟩) (xs := []) ?_
+          intro x mem
+          obtain rfl := List.mem_singleton.mp mem
+          exact .scalar .integer
       let projection : SExpr := .mk (.component pair 0 ⟨1929,1930⟩) ⟨1871,1930⟩
       let seed := { setup with consts := table.consts.insert "N" ⟨default,0,some projection,0,false⟩ }
       let .ok (_,recorded) := (Check.exprAt 48 projection (some (.set .int))).run seed
@@ -6345,6 +6370,8 @@ private def audited : List Lean.Name := [
   ``BodyExpr.IfRows.assemble,
   ``BodyExpr.IfRows.translate,
   ``BodyStmt.Paths.ScopedDefinition.term,
+  ``BodyStmt.Paths.scopedArm,
+  ``BodyStmt.Paths.ScopedDefinition.ready,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
