@@ -1499,6 +1499,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IfChain.walkJoin,
     ``innerWantWalk,
     ``IfChain.walkJoinInner,
+    ``blockWantVacant,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

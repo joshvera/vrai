@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 588
+# F0019 expression induction, #440 checkpoint 589
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 589, branchJoin, conversion vacancy outside the selected declaration
+
+`blockWantVacant` uses the committed schedule at the selected address.
+The source charge supplies the occurrence budget for the actual block,
+and both surrounding intervals preserve the active conversion slot
+from its empty initial state. The remaining input is preservation
+during that block. This does not require a separate expression check
+at a nested join.
 
 ### Checkpoint 588, branchJoin, intrinsic exits of enclosing conditionals
 

@@ -2425,4 +2425,50 @@ theorem IfChain.walkJoinInner {test arm other rows sites last} {k : Focus}
   obtain ⟨_,body⟩ := chain.joinBody (w := w) mem room fuel
   exact innerWantWalk body
 
+/-- A flattened join need not be a standalone checker call. Charge
+its address to the containing declaration and use its actual block run. -/
+theorem blockWantVacant {g model} {h : History g model st} {i : Nat} {q : BodyHistory.Block}
+    (selected : roots st = .ok rs) (atBlock : At h i q)
+    (cost : Cost s (bodySites q.item) 1)
+    (inside : let k := focus (Mode.ofState q.start) s
+      Room s (bodySites q.item) 1 → ∀ finish,
+        (checkBlock q.sig q.item).run q.start = .ok ((),finish) →
+        Carries (wantPolicy k.key) (Active k) q.start finish) :
+    BodyQuant.wantSlot (focus (Mode.ofState q.start) s).key st = none := by
+  obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp atBlock.position
+  have mem := List.mem_of_getElem? pos
+  obtain ⟨p⟩ := phases h
+  have row := lines p (Pass.unique (roots_distinctDeclarations selected)) mem
+  have room := sourceRoom (roots_spanInjective selected) row.unit row.source s
+  rw [← (row.block _ hit).2.1] at room
+  let m := localMode v.job q.key
+  let k := focus m s
+  have owner : m.owner = none ∨ m.owner = some q.key := by
+    unfold m Mode.owner
+    rw [modeKey]
+    split <;> simp
+  have indexed : Slots.generated v.job = true → m.owner = some q.key := fun gen => monoOwner gen
+  have rules := BodyQuant.wantRules k.key
+  have gaps : Gaps (wantPolicy k.key) (Active (quiet k.key)) p := by
+    apply rules.selected p selected rfl
+    intro off
+    have direct : Slots.generated v.job = false := by
+      apply Bool.eq_false_iff.mpr
+      intro gen
+      exact Option.some_ne_none _ ((indexed gen).symm.trans off)
+    simpa only [k,focus,m,modeUnit] using (chosenFacts row hit cost).2 direct
+  have addr : k.key = ⟨home v.job,m.owner,s,none,none⟩ := by
+    simp only [k,focus,m,modeUnit]
+  obtain ⟨start,pre,_,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
+    selected mem hit cost addr owner indexed
+  have same : Mode.ofState q.start = m := start.mode
+  rw [same] at inside
+  obtain ⟨finish,mid⟩ := inside room _ call start
+  have interval : CommittedInterval (wantPolicy k.key) h.source st := .seq pre (.seq mid (post finish))
+  rw [same,BodyQuant.wantFrame interval]
+  have init := recordingStartOfStable (w := h) (resolvedInputStability h)
+  have plain : h.source.wantAt = ∅ := by rw [init]; rfl
+  have mono : h.source.monoWant = ∅ := by rw [init]; rfl
+  cases own : k.key.owner <;> simp [BodyQuant.wantSlot,own,plain,mono]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
