@@ -181,7 +181,7 @@ theorem nameVisit {tail ss cx m} (pos : NameVisit d tail w c b ss n cx a x hint 
   induction pos with
   | tailValue => exact hit
   | rhs _ read => exact Lexical.optMap (rules.tyAt d) hit read
-  | later head _ ih => exact ih (rules.binding _ _ hit head)
+  | later head _ _ ih => exact ih (rules.binding _ _ hit head)
 
 theorem filterRun {filter} (path : FilterRun d b filter a)
     (hit : P b) : P a := by

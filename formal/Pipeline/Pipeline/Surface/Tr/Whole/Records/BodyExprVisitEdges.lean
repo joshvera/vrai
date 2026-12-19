@@ -270,9 +270,15 @@ theorem names {ss tail cx t k p} (pos : NameVisit i tail w c b ss n cx a e t k)
     | rhs route _ =>
       obtain ⟨⟨_,fit,ok⟩,_⟩ := nameHead rest
       exact nameRhs caller values args route fit ok
-    | later _ _ ih =>
+    | later _ step _ ih =>
       obtain ⟨_,next⟩ := nameHead rest
-      exact ih next caller
+      have eq := BodyStmt.moveCaller step
+      have same := caller.trans (congrArg (fun a : Cx => { a with self := none }) eq.symm)
+      cases step with
+      | name => exact ih next same
+      | pattern complex _ _ _ _ _ =>
+        rw [patternCost complex] at next
+        exact ih next same
 
 end Blocks
 

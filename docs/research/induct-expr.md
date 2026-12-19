@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 546
+# F0019 expression induction, #440 checkpoint 547
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 547, nestedBlock, follow checked pattern moves in later visits
+
+`NameVisit.later` follows the actual binding run and a value
+`BodyStmt.Move`. Names cost one step. Wildcards and tuple bindings
+cost two and carry the matcher's resulting context. The scanner,
+recording and local-visibility proofs follow both moves. The quantifier
+consumer uses `NameVisit.scope`. The nested range control derives the
+name move from the original predicate premises. The expression gate
+verifies 1,533 reports. Eleven named obligations remain.
 
 ### Checkpoint 546, nestedBlock, use the callable scope at nested annotations
 

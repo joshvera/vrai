@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprScope
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
@@ -715,15 +716,8 @@ theorem visitScope (Γ : TyEnv) {actual e w}
     first
       | assumption
       | solve | apply VisitScope.deeper; assumption
-      -- ifThen and blockChild follow a checked prefix of named lets.
       | rename_i pos ih
-        have names {j tail w u ss k cx a y t l} {c : Cx}
-            (p : BodyExpr.NameVisit j tail w c u ss k cx a y t l) :
-            VisitScope c → VisitScope cx := by
-          induction p with
-          | tailValue | rhs => exact id
-          | later _ _ next => exact fun h => next (VisitScope.bind h _)
-        exact names pos ih
+        exact BodyExpr.NameVisit.scope pos ih
       | case arm =>
           rename_i scope _ _ _ _ ih
           cases scope with

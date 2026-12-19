@@ -163,7 +163,7 @@ theorem NameVisit.progress {tail want c b ss fuel cx a y w k}
     have _ih := BodyHistory.Pass.step d
     refine BodyHistory.Pass.Safe.progress ?_ read
     checker_effect
-  | later head _ ih => exact (bindingProgress head).trans ih
+  | later head _ _ ih => exact (bindingProgress head).trans ih
 
 end
 

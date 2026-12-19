@@ -501,7 +501,31 @@ private theorem nestedLetRange {st b : Check.St} {rs : BodyLimits.RequestRoots s
   obtain ⟨_,_,enter,loop,_⟩ := BodyHistory.scopeRun body
   obtain ⟨_,_,values,_⟩ := BodyHistory.bindRun loop
   obtain ⟨_,head,_⟩ := BodyStmt.valuesCons values
-  have child := VisitPath.blockChild path plain enter (.later head .tailValue)
+  obtain ⟨_,_,⟨_,v,_,ann,run,_,pat⟩⟩ := BodyStmt.rhsRun head
+  cases ann
+  obtain ⟨_,_,checked⟩ := predicate.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  have start : Frame st b Γ c := ⟨predicate.frame.scope,predicate.finalState,
+    predicate.frame.unit,predicate.frame.owner,predicate.frame.recording,
+    (predicate.path.indexes history selected).2.1⟩
+  have init := VisitPath.blockChild path plain enter
+    (.rhs (.direct (by intro _ _ h; contradiction)) rfl)
+  have site := ((VisitScan.scans selected predicate.scan c).budgetAt init).1
+  obtain ⟨raw,read,compat⟩ := (root.anchored.blockChild (n := n) enter
+    (.rhs (.direct (by intro _ _ h; contradiction)) rfl)).bindingRead checked selected (start.entered enter) run
+  have slot : c.tyAtRec c.unit rhs.sp = some raw := by
+    unfold Cx.checkTy at read
+    split at read <;> try contradiction
+    cases read
+    assumption
+  obtain ⟨σ,lay⟩ := siteLayout site slot
+  have layout : Pipeline.Surface.Front.lay st Pipeline.Surface.Front.layDepth v.ty = some σ := by
+    rw [← predicate.finalState]
+    exact (compatibleLayout compat).symm.trans lay
+  have next := ((start.entered enter).transport (exprPreserves run)).namedLet path.matchScope pat layout
+  have child := VisitPath.blockChild path plain enter (.later (Γ := Γ)
+    (Δ := Γ.extend (c.name name.text) σ) (cost := 1) (next := c.bind name.text) head
+    (.name (by intro h; contradiction) (by intro h; contradiction) next.scope) .tailValue)
   have tail := root.letTail enter head
   obtain ⟨_,_,checked⟩ := tail.checked
   rw [Check.exprAt] at checked
@@ -1388,6 +1412,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitPath.enterScope,
     ``CallableScope.afterLet,
     ``NameReads.scopedReplay,
+    ``valueMoveScope,
+    ``NameVisit.scope,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

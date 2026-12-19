@@ -312,7 +312,7 @@ theorem NameVisit.indices {tail ss cx m} (pos : NameVisit d tail w c b ss n cx a
   induction pos with
   | tailValue => exact valid
   | rhs _ read => exact BodyLayout.StatementSlot.inputStart valid.1 read
-  | later head _ ih =>
+  | later head _ _ ih =>
     have safe : ∀ i stmt, Index.Safe i (BodyStmt.binding d stmt) := by
       have _ih := Index.step d
       intro i stmt

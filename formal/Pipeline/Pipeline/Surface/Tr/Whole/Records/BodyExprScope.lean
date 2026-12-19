@@ -254,17 +254,55 @@ theorem ArmContext.sameCaller {t σ arms p e k cx} (scope : ArmContext c t σ ar
   scope.preserves (fun a => BodyStmt.caller a = BodyStmt.caller c)
     (fun h => h) (fun h _ => h) rfl
 
+/-- A checked value move preserves the caller and the namespace
+reserved for tuple slots, including aliases installed by matchBinding. -/
+theorem valueMoveScope {Γ j m stmt cost Δ next}
+    (move : BodyStmt.Move Γ c j m false stmt cost Δ next)
+    (h : c.active = [c.key] ∧ c.recs = [] ∧ BodyStmt.Separate c ∧
+      BodyStmt.TupleTargets c ∧ BodyStmt.Spare c) :
+    next.active = [next.key] ∧ next.recs = [] ∧ BodyStmt.Separate next ∧
+      BodyStmt.TupleTargets next ∧ BodyStmt.Spare next := by
+  obtain ⟨active,recs,sep,slots,spare⟩ := h
+  have same := BodyStmt.moveCaller move
+  have owner : next.active = [next.key] ∧ next.recs = [] := by
+    change (BodyStmt.caller next).active = [(BodyStmt.caller next).key] ∧
+      (BodyStmt.caller next).recs = []
+    rw [same]
+    exact ⟨active,recs⟩
+  refine ⟨owner.1,owner.2,?_⟩
+  cases move with
+  | name => exact ⟨sep.bind _,slots.bind _,spare.bind _⟩
+  | pattern _ _ _ _ run _ => exact ⟨sep.binding run,slots.binding run,spare.binding run⟩
+
+theorem NameVisit.scope {i tail w a ss cx u y t k}
+    (pos : NameVisit i tail w c a ss n cx u y t k) :
+    (c.active = [c.key] ∧ c.recs = [] ∧ BodyStmt.Separate c ∧
+      BodyStmt.TupleTargets c ∧ BodyStmt.Spare c) →
+    (cx.active = [cx.key] ∧ cx.recs = [] ∧ BodyStmt.Separate cx ∧
+      BodyStmt.TupleTargets cx ∧ BodyStmt.Spare cx) := by
+  induction pos with
+  | tailValue | rhs => exact id
+  | later _ move _ ih => exact fun h => ih (valueMoveScope move h)
+
 theorem NameVisit.caller {i tail w a ss cx u y t k}
     (pos : NameVisit i tail w c a ss n cx u y t k) : cx.unit = c.unit ∧ cx.key = c.key := by
   induction pos with
   | tailValue | rhs => exact ⟨rfl,rfl⟩
-  | later _ _ ih => exact ih
+  | later _ move _ ih =>
+    have same := BodyStmt.moveCaller move
+    have unit := congrArg Cx.unit same
+    have key := congrArg Cx.key same
+    exact ⟨ih.1.trans unit,ih.2.trans key⟩
 
 private theorem Room.nameVisit {i tail w a ss cx u y t k}
     (pos : NameVisit i tail w c a ss n cx u y t k) (room : Room c) : Room cx := by
   induction pos with
   | rhs | tailValue => exact room
-  | later _ _ ih => exact ih (room.bind _)
+  | later _ move _ ih =>
+    apply ih
+    cases move with
+    | name => exact room.bind _
+    | pattern _ _ _ _ run _ => exact room.binding run
 
 private theorem roomAt {actual i b e w} (path : VisitPath rs c actual i b e w n) : Room c := by
   induction path with

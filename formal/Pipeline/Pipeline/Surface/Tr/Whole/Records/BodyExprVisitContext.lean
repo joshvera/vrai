@@ -49,9 +49,9 @@ private theorem NameVisit.callerEq {tail w ss cx y t k}
   induction pos with
   | tailValue => rfl
   | rhs _ read => exact (annotationPreserves read).callerEq
-  | @later _ _ _ x q p ann e s _ _ _ _ _ _ _ head _ ih =>
+  | @later _ _ _ p ann e s _ _ _ _ _ _ _ _ _ _ _ head _ _ ih =>
     have ctx := headContext (step := false) (d := d)
-      (stmt := .let_ (.mk (.path ⟨[x],q⟩) p) ann e s) head
+      (stmt := .let_ p ann e s) head
     simp only [BodyStmt.binding] at head
     obtain ⟨_,_,read,rest⟩ := bindRun head
     obtain ⟨_,_,checked,pat⟩ := bindRun rest

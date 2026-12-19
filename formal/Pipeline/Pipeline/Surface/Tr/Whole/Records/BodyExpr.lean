@@ -1437,7 +1437,10 @@ theorem NamedLets.translate {ss tail}
     obtain ⟨_,term⟩ := route.term (v := y) reads (by rw [frame.finalState]; exact layout) record ready
     have next := (current.transport (exprPreserves rhs)).namedLet visit.matchScope pat layout
     have later : NameReads (cx.bind x.text) ss := fun mem => reads (List.mem_cons_of_mem _ mem)
-    obtain ⟨t,done⟩ := ih (n := j+extra+1) later rest next (fun pos => children (.later head pos))
+    obtain ⟨t,done⟩ := ih (n := j+extra+1) later rest next (fun pos =>
+      children (.later (Γ := Γ) (Δ := Γ.extend (cx.name x.text) σ) (cost := 1)
+        (next := cx.bind x.text) head
+        (.name (by intro h; contradiction) (by intro h; contradiction) next.scope) pos))
     exact ⟨_,BodyStmt.valueName q p s term done⟩
 
 theorem Descent.namedBlock {ss tail p}

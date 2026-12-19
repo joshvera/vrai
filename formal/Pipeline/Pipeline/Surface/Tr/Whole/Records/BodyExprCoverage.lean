@@ -1496,7 +1496,7 @@ theorem NameVisit.sameCaller (pos : NameVisit d tail w c b ss n cx a e t k) :
     BodyStmt.caller cx = BodyStmt.caller c := by
   induction pos with
   | tailValue | rhs => rfl
-  | later _ _ ih => exact ih
+  | later _ move _ ih => exact ih.trans (BodyStmt.moveCaller move)
 
 /-- The annotation fixes the input state and hint for a right-hand side.
 Every later visit starts after the exact binding selected by the path. -/
@@ -1513,7 +1513,7 @@ theorem NameVisit.checked (pos : NameVisit d tail w c b ss n cx a e t k)
     rw [read] at ann
     cases ann
     exact ⟨_,_,expr⟩
-  | later head _ ih =>
+  | later head _ _ ih =>
     obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
     rw [head] at first
     cases first
@@ -1527,7 +1527,7 @@ theorem NameVisit.cost (pos : NameVisit d tail w c b ss n cx a e t k)
     rw [suffixCons,statements]
     exact Cost.seq (Cost.seq growsVisit
       (Cost.seq (growsOpt fun _ => growsVisit) (slot.cost i))) growsSuffix
-  | later _ _ ih => rw [suffixCons]; exact Cost.seq growsStmt (ih slot)
+  | later _ _ _ ih => rw [suffixCons]; exact Cost.seq growsStmt (ih slot)
 
 private theorem afterBinding {stmt i} {f : Focus}
     (run : (BodyStmt.binding d stmt).run b = .ok ((),z))
@@ -1578,7 +1578,7 @@ theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
     obtain ⟨saved,snap⟩ := slot.keep pre onChild rhs expr
     exact ⟨afterValues rest (back.none growsSuffix)
       ((Slots.step d).letPatternAt _ _ _ saved pat).1,snap⟩
-  | later head pos ih =>
+  | later head _ pos ih =>
     obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
     rw [head] at first
     cases first

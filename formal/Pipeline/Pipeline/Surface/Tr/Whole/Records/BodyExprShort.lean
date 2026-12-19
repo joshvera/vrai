@@ -351,23 +351,10 @@ theorem NameVisit.locals {tail ss cx e t}
   | tailValue => exact ⟨plain,prev⟩
   | rhs _ read =>
     exact ⟨(BodyBindings.annotationPass read).structLets.trans plain,prev.annotation read⟩
-  | @later c b n x q p ann e s ss m cx a y hint k head _ ih =>
-    apply ih ((BodyStmt.headEffect (step := false) (d := d)
-      (stmt := .let_ (.mk (.path ⟨[x],q⟩) p) ann e s) (b := b) (u := m) head).structLets.trans plain)
-    obtain ⟨_,_,⟨_,_,_,read,rhs,_,pat⟩⟩ := BodyStmt.rhsRun head
-    have start := (prev.annotation read).restore (exprPreserves rhs).1
-    have mode := (((step d).exprAt _ _).run (b := true) rhs).structLets.trans
-      ((BodyBindings.annotationPass read).structLets.trans plain)
-    intro name absent
-    rw [BodyBindings.patternVisible mode pat] at absent
-    cases d with
-    | zero => rw [Check.letPatternAt] at pat; contradiction
-    | succ =>
-      by_cases same : name = x.text
-      · simp [BodyBindings.writes,BindingOrigin.name,Check.pathText,same] at absent
-      simp [BodyBindings.writes,BindingOrigin.name,Check.pathText,Ne.symm same] at absent
-      simp only [Cx.bind,Cx.bindVar,List.lookup_cons,beq_eq_false_iff_ne.mpr same]
-      exact start _ absent
+  | @later _ b _ p ann e s _ m _ _ _ _ _ _ _ _ _ head move _ ih =>
+    exact ih ((BodyStmt.headEffect (step := false) (d := d)
+      (stmt := .let_ p ann e s) (b := b) (u := m) head).structLets.trans plain)
+      (prev.valueMove plain head move)
 
 /-- Record a first disagreement at an arm, with its original
 checker row and the target scope chosen for the same expression. -/

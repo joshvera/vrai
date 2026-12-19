@@ -1063,10 +1063,11 @@ inductive NameVisit (d : Nat) (tail : SExpr) (want : Option Check.Ty) :
       (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
       NameVisit d tail want c b (.let_ p ann e s :: ss) n
         c u e w (n-2-extra)
-  | later {c : Cx} {b n x q p ann e s ss m cx a y w k}
-      (head : (BodyStmt.binding d (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s)).run b = .ok ((),m))
-      (pos : NameVisit d tail want (c.bind x.text) m ss (n-1) cx a y w k) :
-      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss) n cx a y w k
+  | later {c : Cx} {b n p ann e s ss m cx a y w k Γ cost Δ next}
+      (head : (BodyStmt.binding d (.let_ p ann e s)).run b = .ok ((),m))
+      (move : BodyStmt.Move Γ c (n-3) m false (.let_ p ann e s) cost Δ next)
+      (pos : NameVisit d tail want next m ss (n-cost) cx a y w k) :
+      NameVisit d tail want c b (.let_ p ann e s :: ss) n cx a y w k
 
 /-- Keep the reverse name correspondence produced by the same arm
 selection as the scan. A flat pick alone does not identify the source

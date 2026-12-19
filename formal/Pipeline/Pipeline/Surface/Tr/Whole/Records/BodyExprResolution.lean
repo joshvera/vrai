@@ -592,7 +592,7 @@ theorem NameVisit.exitInterval (pos : NameVisit d tail w c b ss n cx a e t k)
     cases ann
     exact .ofFull expr ((intervalOf pat ((Pass.step d).letPatternAt _ _ _)).trans
       ((remainingValues rest).trans post))
-  | later head _ ih =>
+  | later head _ _ ih =>
     obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
     rw [head] at first
     cases first
