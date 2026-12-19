@@ -1508,7 +1508,9 @@ inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
 first component even if `Wrap` is also a constructor. Match arms and
 `require let` still test constructors.
 
-Spock gates struct `let` patterns on `experimental-upstream`. Both default
+Spock gates struct `let` patterns on `experimental-struct-lets` (the CLI's
+`experimental-compat-profile` feature; `experimental-upstream` implies it). The profile prints a warning
+that execution under it is unverified, and the default build is unchanged. Both default
 checkers refuse the whole `order_pipeline` file because one action uses
 that feature. The experimental `pipeline verdict --experimental-struct-lets`
 enables the same binding form for a safety comparison. `just result-patterns-test`

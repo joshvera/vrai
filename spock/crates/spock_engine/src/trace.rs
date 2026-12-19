@@ -971,8 +971,7 @@ impl Session {
                 ops: true,
                 por: false,
                 exhaustive_from: None,
-                #[cfg(feature = "experimental-history-goals")]
-                history: None,
+                observation: None,
             },
         ) {
             Ok(compiled) => compiled,

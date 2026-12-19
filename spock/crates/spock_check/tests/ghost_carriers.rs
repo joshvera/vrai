@@ -1,5 +1,5 @@
 //! F0027. The monitor executes, but only the real handler is a driver operation.
-#![cfg(feature = "experimental-upstream")]
+#![cfg(feature = "experimental-ghost-carriers")]
 
 use spock_engine::{Options, Outcome, check, trace, validate};
 use spock_ir::{ActionId, Event, OpSeen, Program, Seen, Trace, Value};

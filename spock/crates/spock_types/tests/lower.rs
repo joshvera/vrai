@@ -512,9 +512,12 @@ fn errors_say_what_is_wrong() {
         ),
         "`|...|` closure syntax was replaced by `fn(...) { ... }`; run `spock fmt` to migrate automatically"
     );
+    let covers = if cfg!(feature = "experimental-ghost-carriers") { "covers, " } else { "" };
     assert_eq!(
         error("", "colour = 3;"),
-        "a model has no setting colour; it has init, next, assumptions, invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, rankings, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
+        format!(
+            "a model has no setting colour; it has init, next, assumptions, {covers}invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, rankings, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
+        )
     );
 }
 

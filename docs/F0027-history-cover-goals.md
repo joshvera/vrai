@@ -1,7 +1,9 @@
 # F0027 History cover goals
 
 Draft for [#419](https://github.com/vrai-lang/vrai/issues/419), through M4.
-Ghost carriers and the `covers` setting require the `experimental-upstream` Cargo feature.
+Ghost carriers and the `covers` setting require the `experimental-ghost-carriers` Cargo feature,
+which `experimental-history-goals` enables. It admits no other upstream syntax; `experimental-upstream` is a
+separate comparison flag (`crates/spock_types/tests/admission.rs`).
 The experimental history family requires the `experimental-history-goals`
 Cargo feature and explicit opt-in with `--experimental-history-goals` and `--cover history`. Ordinary
 cover families, case IDs and models without `covers` keep their behavior.
@@ -163,7 +165,7 @@ At `4f12c5fa`, a local `spock_types::load` probe used
 [ok_keyed_ok1](../spock/crates/spock_types/tests/typed_cases/ok_keyed_ok1.spock)
 with `logs` renamed to `#logs`. The unchanged control loaded in both builds.
 Default lowering rejects even the declaration (`unsupported ghost fields`).
-With `experimental-upstream`, initialization and a step updating only
+With `experimental-ghost-carriers`, initialization and a step updating only
 `n` load. Calling `self.#logs[k].append(self.n)` fails in
 `lower/ghost.rs` at `Step::Bind` with “action call argument cannot depend
 on a ghost `#field`”. Adding a subsequent `require` instead hits “require
