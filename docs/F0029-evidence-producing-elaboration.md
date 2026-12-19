@@ -81,7 +81,50 @@ separate unless a dependency changes.
 | M2 · Compositional lowering | Use one provider for a callable body and a constant assignment. Derive child order, conversion presence and absence, scope, layout and fuel. Prove typed output and preservation. Hold out one specialization or probe and add it without weakening earlier results. | New obligations for the held-out case, existing proofs disturbed, remaining legacy reads and exact boundary failures. |
 | M3 · First complete model | Derive both `lost_update` outcomes from general frontend proofs, including the one-process safety case and two-process violation with replay. Keep model-specific facts separate from reusable proofs. | Origins and order of retained requests, reachable behavior, failing trace and mutants killed, including swapped actions and dropped duplicate. |
 | M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Run the production differential below as each family widens, including all previous families. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
+| M4.5 · [Automated certification](https://github.com/vrai-lang/vrai/issues/556) | After the 42-model cohort and before M5, pass the blind ten-model challenge below with the opt-in driver. | Per round report certification coverage, models requiring zero model-specific Lean, peak RSS, wall time, artifact size and trusted assumptions. |
 | M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence as **SI-05** ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Account for values, faults, refusals and model verdicts at the original requests. Tests for isolated, combined, reordered and repeated instances and the three #551 corruptions supplement the general theorem. SI-05 remains open. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
+| M6 · [User-supplied inductive invariants](https://github.com/vrai-lang/vrai/issues/557) | Fix supported invariant and expression families before implementation. Generate initialization, step preservation and safety obligations from surface invariants. Discharge them with checked proofs and report each unresolved obligation. Invariant discovery is outside scope. | Count generated, discharged and open obligations by family. Exercise failing obligations. Use the hand proofs for Bakery, Bosco, Chameneos and the snapshot store as references. |
+| M7 · [Parametric verification](https://github.com/vrai-lang/vrai/issues/517) | Link user-supplied invariants and rankings to the source and prove safety and fair liveness for every N in a documented family, one family at a time, in Lean without SMT. Prove one corpus model and reject a noninductive mutant with the failing obligation. | Report quantified parameters, domain restrictions, fairness assumptions, ranking and invariant obligations, counterexamples and trust per family. Count finite instances separately. |
+
+M4 expands the corpus. M4.5 establishes automated **finite** certification
+before [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549).
+Neither M6 nor M7 blocks M4.5 or M5. M7 does not block M6. All earlier
+completeness, preservation, review and compatibility requirements remain
+in force.
+
+**Stopping rule.** When repeated attempts yield no new evidence, stop that
+line of work. Record the limitation, revision, minimal reproducer, observed
+failure or open obligation and resource measurements. Escalate for a
+decision before spending more effort on it. Keep the input in the counts
+and continue independent work.
+
+**M4.5 protocol and driver.** Commit the protocol before building the
+driver. Freeze the integrated frontend and publish the grammar and resource
+envelope before an independent model author prepares ten unseen models.
+The set exercises concurrency, collections, generic functions, multiple
+starts, conversions, generated predicates and deliberate violations. Fix
+the expected outcomes before the run. Keep every model in the denominator
+and forbid substitutions after seeing results. Passing requires all ten
+expected verdicts with zero model-specific Lean and zero model-specific
+frontend changes. Independently check the artifacts and verify rejection
+of corrupted certificates and traces. Minimize each failure into a
+regression, repair the general abstraction and repeat on a fresh holdout.
+
+An experimental flag selects a driver that chooses a strategy, generates
+the certificate or trace and checks it with stock Lean, reusing the
+integrated frontend, [chunked checking](https://github.com/vrai-lang/vrai/issues/553)
+and replay. Ordinary Rust checking stays unchanged. Return one of four
+outcomes, counting each separately.
+
+* Certified safe.
+* Certified violation with a replayable trace.
+* Unsupported, identifying the first specific reason.
+* Inconclusive, naming the exhausted resource or remaining obligation.
+
+For every batch from M4 onward, report how many models required zero
+model-specific Lean. Count even a hand-written application theorem as
+model-specific Lean. At `c6b223e16`, **0 of 23** full verdicts meet that
+automation test. User-supplied inductive obligations belong to M6.
 
 At **every** milestone report the semantic guarantees and residual
 premises, formerly necessary obligations eliminated, new obligations
@@ -2298,6 +2341,67 @@ took 92.99 s summed, peaking at 10456.7 MiB. On the earlier
 including the full Life and Simple Regular comparisons and the Bosco
 controls. I reused exported raw graphs and built production libraries.
 I did not rebuild Rust, the full Pipeline or all prior certificates.
+
+### M4 follow-up. Medium least circular substring
+
+**Review of the previous batch.** Fleet reviewer scalar35 reported READY
+at `c6b223e16` for 23/26 (18 safe, five violations). Across the six
+changes since `679064755`, the proof-body total is **13 edits across 11
+declarations**. The edits include a scope change to `Selected.exact` for
+linked inputs. Per-change counts and statement changes above still apply.
+The earlier regression checks were selective. A rebuild of every cohort
+module and certificate at one commit is required before opening the
+42-model cohort.
+
+**Result.** The medium verdict raises the total to **24/26** (19 safe,
+five violations). This model required hand-written Lean (0/1 automatic). [`medium_safe`](../formal/experimental/f0029/SubstringMedium.lean)
+proves `Safe medium.model ∧ medium.source.safe`. It uses the original
+raw graph, evidence, nonempty exact initialization, resolved predicates,
+action and preservation theorem. The previous conditional theorem and
+full production differential remain available. The frontend and inputs are unchanged.
+The production comparison was not repeated in this batch.
+
+**Why it fits.** Directly extrapolating the small path check to 1,007,232
+visits suggested about 20 CPU hours. The new check represents the failure
+table as a function of natural keys. Zero encodes NIL. It rejects invalid
+indices and updates, an empty modulus, illegal register values
+and depth exhaustion. The proof establishes exact domains, contents and
+reads through each sorted map update. Kernel conversion identifies the
+complete ordered result and error bit of all 13 source actions. The
+simulation proves the compact step has exactly this singleton result
+with checked arithmetic, including the final self-loop. The increment
+equation keeps the counter as an integer until specialization because a
+direct proof under the natural-number cast exceeded kernel recursion depth.
+
+The kernel checks generated character bounds once per word and evaluates
+the actual source correctness request at the final rotation. The proofs
+show the other fields do not affect either observation, establish the
+type invariant at every step and discharge correctness at every earlier
+label. [`path_sound`](../formal/experimental/f0029/SubstringReduction.lean)
+transfers each successful run to the existing `covers` checker. Path fuel
+is 132. The length split and ternary subdivisions cover every word from
+the exact initial-state theorem, including the empty word. No assumption
+of determinism, correctness of Booth's algorithm or success of external
+search enters the verdict.
+
+The [controls](../formal/experimental/f0029/SubstringChecks.lean) reject
+the wrong index for `10`, the later equal minimum for `11`, a character
+outside the alphabet, a short run and illegal division, lookup and write
+contexts. The test accepts index one on `10`.
+
+
+**Checks and cost.** The 22 new modules in `experimental-medium` passed
+through `delivery-v2/lane_lean.py` on the pinned toolchain with one thread,
+`-M16384`, warnings as errors and the shared 16 GiB guard. There are 61 new
+named theorems and no edits to existing proof bodies or statements.
+The kernel checked 1,093 words of lengths zero through six together and
+12 partitions of 729 words each for lengths seven and eight, 9,841 in
+all. The sum of per-module wall times was 2,735.78 s, excluding existing
+dependencies and failed development runs. The largest process reached
+7,344.5 MiB RSS. The final assembly took 0.56 s and 911.2 MiB.
+The axiom reports for `all_words` and `medium_safe` list only
+`propext`, `Classical.choice` and `Quot.sound`. No native decision,
+solver, production compatibility theorem or Rust change is involved.
 
 ### Historical findings and review
 

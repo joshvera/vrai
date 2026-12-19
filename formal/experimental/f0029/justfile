@@ -711,6 +711,27 @@ experimental-substring runner modules:
         build "$module"
     done
 
+# After experimental-substring. Each nonempty prefix file checks 729 words.
+experimental-medium runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    mkdir -p "$modules/SpockIR" "$modules/Pipeline/IR"
+    (cd ../../SpockIR && build SpockIR/Syntax && build SpockIR/Value && build SpockIR/Order)
+    (cd ../../Pipeline && build Pipeline/IR/Values)
+    for module in SourceBool SubstringMachine SubstringTable SubstringPredicates SubstringBounds \
+        SubstringLabels SubstringStep SubstringReduction SubstringChecks SubstringShort \
+        SubstringSeven{0..2} SubstringEight{0..2}{0..2} SubstringMedium; do
+        build "$module"
+    done
+
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
     #!/usr/bin/env bash
