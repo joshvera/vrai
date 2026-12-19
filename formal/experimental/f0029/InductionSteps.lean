@@ -4,6 +4,7 @@ namespace F0029.Induction.Columns
 open Machine TypedTLA
 
 partial def resultTerm : Cell → String
+  | .checked r => r
   | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
   | .pair a b => app "pairR" (resultTerm a) (resultTerm b)
   | .table vs =>
@@ -11,6 +12,21 @@ partial def resultTerm : Cell → String
       "(pushRow " ++ atom i ++ " " ++ resultTerm v ++ " " ++ tail ++ ")") "(some [])"
     app "finishRows" rows
   | v => app "EvalRes.ok" v.raw
+
+/-- Bind each fallible expression only in the proof of its enabled return.
+The step equation still contains the original, possibly failing evaluation. -/
+partial def discharge : Cell → StateM Code Cell
+  | .pair a b => return .pair (← discharge a) (← discharge b)
+  | .table vs => return .table (← vs.mapM discharge)
+  | .checked r => do
+    let i := toString (← get).length
+    let name := "result" ++ i
+    let eq := "success" ++ i
+    modify (· ++ ["obtain ⟨" ++ name ++ ", " ++ eq ++ "⟩ : ∃ v, " ++ r ++
+      " = .ok v := by simp_all [inv, addLiteral, Raw.literal]",
+      "rw [" ++ eq ++ "]"])
+    return .value name
+  | v => return v
 
 structure TreeProof where
   raw : String
@@ -40,12 +56,14 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
   match act with
   | .give e =>
     let post ← symbolic n ρ e
-    let next := tuple post.fields
-    return ⟨app "retR" (resultTerm post),
-      if safety then ["exact AllResults.give trivial"] else
+    let (result,checks) := (discharge post).run []
+    let next := tuple result.fields
+    let prep := if checks.isEmpty then [] else checks ++ ["try simp only [pairR_ok, pushOk, finishOk]"]
+    return ⟨app "retR" (resultTerm post),prep ++
+      (if safety then ["exact AllResults.give trivial"] else
       ["refine giveRow cols " ++ next ++ " ?_ ?_",
        "· change dom " ++ next ++ "; prove_domain h",
-       "· change inv " ++ next ++ "; prove_invariant"],[],1⟩
+       "· change inv " ++ next ++ "; prove_invariant"]),[],1⟩
   | .require a b =>
     let (r,_) ← (← symbolic n ρ a).test
     let sub ← transition safety n row ρ path b

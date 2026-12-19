@@ -21,7 +21,7 @@ macro "prove_domain " hh:ident : tactic => `(tactic| (
 macro "prove_invariant" : tactic => `(tactic| (
   simp only [inv,mem_canonSet,List.mem_append,List.mem_singleton, List.mem_filter, decide_eq_true_eq,
     forall_and, and_imp, _root_.and_true] at *
-  simp_all
+  simp_all [addLiteral, Raw.literal]
   repeat' apply And.intro
   all_goals
     first

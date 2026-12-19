@@ -65,9 +65,9 @@ theorem or_left (p : Prop) [Decidable p] (b : EvalRes) :
   simp [hp,orR]
   split <;> simp_all
 
-theorem imp_left (p : Prop) [Decidable p] (r : EvalRes) :
-    impR (.ok (.bool (decide p))) r = .ok (.bool true) ↔ (p → r = .ok (.bool true)) := by
-  by_cases h : p <;> simp [h,impR]
+theorem imp_left (b : Bool) (r : EvalRes) :
+    impR (.ok (.bool b)) r = .ok (.bool true) ↔ (b = true → r = .ok (.bool true)) := by
+  cases b <;> simp [impR]
   split <;> simp_all
 
 theorem every_iff {f : Val → EvalRes} {xs : List Val} :
@@ -111,8 +111,8 @@ theorem test_and (p q : Prop) [Decidable p] [Decidable q] :
       .ok (.bool (decide (p ∧ q))) := by
   by_cases h : p <;> simp [h,andR]
 
-theorem test_true (p : Prop) [Decidable p] :
-    (.ok (.bool (decide p)) : EvalRes) = .ok (.bool true) ↔ p := by simp
+theorem test_true (b : Bool) :
+    (.ok (.bool b) : EvalRes) = .ok (.bool true) ↔ b = true := by simp
 
 def clause : List Bool → Machine.Term → Machine.Term
   | [], a => a
@@ -134,6 +134,13 @@ def stepAt (c : Checked g n) (path : List Bool) (v t : Val) : Outcomes :=
   | .over x _ b => b.run c.source.size ((Source.bind v).extend x t)
   | _ => ([],true)
 
+
+/-- The sum is an evaluation result until the branch establishes a
+successful checked addition. A non-integer read faults as in Term.evalIn. -/
+def addLiteral (v : Val) (k : Int) : EvalRes :=
+  match v with
+  | .int i => Raw.literal (i + k)
+  | _ => .err
 
 def pushRow (k : Val) (v : EvalRes) (vs : Option (List (Val × Val))) :=
   match v,vs with

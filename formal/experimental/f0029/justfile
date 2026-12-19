@@ -936,7 +936,7 @@ experimental-induction-modules runner modules: (experimental-finite runner modul
 
 # Fresh output path and a single selected Surface model. Each failed phase
 # names the outstanding obligations. A rejection needs a separate theorem.
-experimental-induction runner modules dump source name out:
+experimental-induction runner modules dump source name out witness="" evidence="prove":
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
@@ -945,12 +945,16 @@ experimental-induction runner modules dump source name out:
     source={{quote(source)}}
     name={{quote(name)}}
     out={{quote(out)}}
+    witness={{quote(witness)}}
+    evidence={{quote(evidence)}}
+    [[ -n "$witness" || "$evidence" = prove ]]
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
     [[ "$source" = /* && "$out" = /private/tmp/* && "$out" != *:* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     mkdir "$out"
-    cp Induction{Input,Base,Safety,Advance,Refute}.lean "$out/"
+    cp Induction{Input,Base,Safety,Advance,Refute,Sample,Substitution,Fault,Replay}.lean "$out/"
+    if [[ -n "$witness" ]]; then cp "$witness" "$out/witness.json"; fi
     printf '%s' "$name" > "$out/selection"
     (cd "$(dirname "$source")" && "$dump" "$(basename "$source")") > "$out/surface.json"
     cd "$out"
@@ -964,7 +968,28 @@ experimental-induction runner modules dump source name out:
     }
     check InductionInput || finish "unresolved initialization safety preservation (InductionInput)" 1
     check InductionBase || finish "unresolved initialization safety preservation (InductionBase)" 1
-    check InductionSafety || finish "unresolved safety preservation (InductionSafety)" 1
+    if [[ -n "$witness" ]]; then
+        check InductionSample || finish "unresolved witness (InductionSample)" 1
+    fi
+    case "$evidence" in
+        replay)
+            check InductionReplay || finish "unresolved replay (InductionReplay)" 1
+            finish "proved initialization, replayed invariant violation" 0 ;;
+        prove|fault|substitution) ;;
+        *) finish "unknown evidence request" 1 ;;
+    esac
+    if ! check InductionSafety; then
+        case "$evidence" in
+            fault)
+                check InductionFault || finish "unresolved step fault (InductionFault)" 1
+                finish "proved initialization, refuted safety at start, preservation unresolved" 0 ;;
+            substitution)
+                check InductionSubstitution || finish "unresolved substitution (InductionSubstitution)" 1
+                finish "proved initialization, refuted preservation, safety unresolved" 0 ;;
+        esac
+        finish "unresolved safety preservation (InductionSafety)" 1
+    fi
+    [[ "$evidence" = prove ]] || finish "expected open safety obligation" 1
     if check InductionAdvance; then
         finish "proved initialization safety preservation" 0
     fi
@@ -992,3 +1017,30 @@ experimental-induction-pilot runner modules dump out:
     grep -Fx '(1, some ("State", "no_open"))' "$out/bad/InductionRefute.log"
     run "$specs/tcommit.spock" three_rms commit
     grep -Fx "proved initialization safety preservation" "$out/commit/result"
+
+# Fixed #557 inputs. Each named receipt requires the corresponding kernel proof.
+experimental-induction-signed runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    source="$(cd ../../../spock/specs && pwd)/lost_update.spock"
+    python3 -B signed_cases.py "$source" "$out"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} \
+            "$2" "$3" "$out/$1" "$out/$1.json" "$4"
+        grep -Fx "$5" "$out/$1/result"
+    }
+    prove() {
+        run "$1" "$out/$1.spock" one_proc prove "proved initialization safety preservation"
+    }
+    prove strong
+    run weak "$source" one_proc substitution "proved initialization, refuted preservation, safety unresolved"
+    grep -Fx '(0, some ("State", "no_lost_update"))' "$out/weak/InductionSubstitution.log"
+    run overflow "$out/overflow.spock" one_proc fault "proved initialization, refuted safety at start, preservation unresolved"
+    prove disabled
+    prove negative
+    prove minimum
+    run two "$source" two_procs replay "proved initialization, replayed invariant violation"
+    grep -Fx '(0, some ("State", "no_lost_update"))' "$out/two/InductionReplay.log"

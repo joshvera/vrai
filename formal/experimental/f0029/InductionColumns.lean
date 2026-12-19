@@ -24,6 +24,7 @@ inductive Cell where
   | range (size : Nat)
   | choice (p : String) (a b : Cell)
   | card (xs : String)
+  | checked (result : String)
 
 partial def Cell.raw : Cell → String
   | .pair l r => app "Val.pair" l.raw r.raw
@@ -34,6 +35,8 @@ partial def Cell.raw : Cell → String
   | .range n => app "Val.set" (list ((List.range n).map atom))
   | .card xs => "(Val.int (canonSet " ++ xs ++ ").length)"
   | .choice p a b => "(if " ++ p ++ " then " ++ a.raw ++ " else " ++ b.raw ++ ")"
+  -- Only return generation may bind the result after proving success.
+  | .checked _ => "missingColumn"
   | .predicate _ p => app "Val.bool" (app "decide" p)
 
 partial def Cell.fields : Cell → List String
@@ -123,6 +126,13 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .right a => do
     let .pair _ v ← symbolic n ρ a | throw "right projection"
     return v
+  | .len a => do
+    let .table vs ← symbolic n ρ a | throw "length of non-total map"
+    return .value (app "Val.int" (toString vs.length))
+  | .add a (.piece p) => do
+    let .ok (.int k) := p.eval (fun _ => none) | throw "expected closed integer addend"
+    let .value v ← symbolic n ρ a | throw "expected scalar read"
+    return .checked (app "addLiteral" v ("(" ++ toString k ++ ")"))
   | .index a k => do
     let .table vs ← symbolic n ρ a | throw "expected total map"
     let .elt i ← symbolic n ρ k | throw "dynamic map index"

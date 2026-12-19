@@ -15,6 +15,7 @@ partial def bounds : Cell → List String
 
 partial def literal : Val → Build String
   | .bool b => return app "Val.bool" (toString b)
+  | .int i => return app "Val.int" ("(" ++ toString i ++ ")")
   | .atom i => return atom i
   | .inl v => return app "Val.inl" (← literal v)
   | .inr v => return app "Val.inr" (← literal v)
@@ -37,7 +38,7 @@ structure Condition where
   lemmas : Code := []
   rules : List String := []
 
-def parts := "both_true, and_true, or_left, imp_left, test_true, test_not, test_and, empty_card, _root_.and_true, true_and, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, forall_const"
+def parts := "bothOk, Bool.and_eq_true, decide_eq_true_eq, both_true, and_true, or_left, imp_left, test_true, test_not, test_and, empty_card, _root_.and_true, true_and, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, forall_const"
 
 def suffixId (base : String) (path : List Bool) :=
   base ++ String.join (path.map fun b => if b then "R" else "L")

@@ -3190,6 +3190,96 @@ zero handwritten model-specific Lean, zero reachable-state enumeration,
 no SMT and the frozen M4b driver. Stop and escalate repeated failures
 without new evidence with the first failing goal and reproducer.
 
+### M6 signed integer results for [#557](https://github.com/vrai-lang/vrai/issues/557)
+
+All seven outcomes fixed at `3d09f3f71` checked. **Four strengthened
+one-process inputs have inductive source and core safety proofs.**
+The unmodified one-process request is true on reachable states but
+fails preservation on arbitrary asserted states. The overflow copy
+has a reachable step fault. The two-process result is a replay. The
+existing M3 verdicts stand. No new unchanged corpus verdicts.
+
+| Input | Checked result after successful initialization | Wall s | CPU s | Peak MiB |
+| --- | --- | ---: | ---: | ---: |
+| Strengthened, register 0 | Both observations, preservation and local safety | 3.85 | 3.49 | 1,055.9 |
+| Original `one_proc` | Refuted preservation at occurrence 0 | 3.68 | 3.47 | 1,049.5 |
+| Original predicate, start in Write at maximum | Refuted local safety, source and core unsafe | 4.51 | 4.09 | 1,053.9 |
+| Strengthened, register `2^63 - 1` | Safe, write disabled on entry | 3.73 | 3.54 | 1,053.8 |
+| Strengthened, register `-1` | Safe | 3.64 | 3.44 | 1,053.8 |
+| Strengthened, register `-2^63` | Safe | 3.98 | 3.64 | 1,056.3 |
+| Original `two_procs` | Five-state clean replay at occurrence 0 | 3.43 | 3.25 | 1,092.6 |
+
+**What changed.** Before the change the strengthened input passed
+`InductionInput` and failed at `InductionBase` with `unsupported initial data`.
+The [initializer](../formal/experimental/f0029/InductionClaims.lean)
+now quotes signed payloads in the existing value columns. The
+[generator](../formal/experimental/f0029/InductionColumns.lean) uses
+the width of a total atom table for length. Kernel equality checks
+the actual canonical domain length in the observation equation.
+[Return proofs](../formal/experimental/f0029/InductionSteps.lean)
+carry a checked addition as an evaluation result through the step
+equation. Only under the branch guard may the proof extract a successful
+value. This requires the integer tag and signed 64-bit range check.
+The two facts in `State::phases` are supplied in
+[Surface copies](../formal/experimental/f0029/signed_cases.py). Reading
+establishes register zero at Write, so the enabled sum is exactly one.
+[Sample checks](../formal/experimental/f0029/InductionSample.lean)
+verify the declared request order, singleton initial row and, on each
+strengthened input, the exact fault-free first read overwriting the
+register. No reachability search or handwritten model-specific Lean.
+
+**Where induction stops.** The original assertion leaves the register
+unconstrained at Write. The attempt to prove that its increment always
+returns a value failed on both weak inputs. Separate kernel proofs settle
+different questions.
+
+- [Substitution](../formal/experimental/f0029/InductionSubstitution.lean)
+  proves that the representable row `(0, Write, 1)` satisfies the assertion
+  and steps without fault to `(2, Done, 1)`, where occurrence 0 is false.
+  Local safety remains undischarged. This supplies no path from a start.
+- [Fault](../formal/experimental/f0029/InductionFault.lean) checks the
+  overflow copy's true initial observations, empty successor list and
+  step error in both semantics. Error replay refutes both global safety
+  claims. Universal preservation was blocked by the failed safety phase.
+- [Replay](../formal/experimental/f0029/InductionReplay.lean) checks the
+  supplied history with both reads before either write. The last value
+  is one for two processes. Neither universal step obligation was
+  attempted on this replay-only selection.
+
+**Proof accounting.** Six new explicit theorems. Two existing experimental
+statements generalized to Booleans (`imp_left` and `test_true`). Only
+`imp_left` changed its proof text. The shared preservation tactic and
+generated observation and return scripts changed too. In particular,
+the first Boolean normalization left nested conjunctions open in
+transaction commit. Generalizing `test_true` restored that proof.
+Each positive integer run generates five theorems (two base, two
+safety, one preservation) over two instantiated returns. No existing
+model-specific proof, production code, corpus file or finite driver
+changed.
+
+**Checks.** Use `experimental-induction-modules` then
+`experimental-induction-signed` and `experimental-induction-pilot`
+with the same arguments as the pilot and distinct fresh output paths.
+The optional witness and evidence kind select the claim to check.
+A failed tactic never certifies a negative outcome. Across the seven
+integer inputs 32 guarded phases succeeded and two failed as described
+above. They took 26.81 s wall and 24.92 s CPU including failed attempts.
+Six shared induction modules cost 3.34 s wall and 938.7 MiB peak on
+prebuilt dependencies. The three pilot regressions reproduced both
+safe results and the `no_open` refutation in 35.69 s wall, 1,458.8 MiB
+peak. Four further attempts failed as required when the expected
+maximum register was changed to zero, the substitution post-value to
+three, the middle read state removed or an error asserted at the clean
+original start.
+
+All 90 leaf-file copies matched the nine shared templates. Accepted
+terminal proofs used only the pilot axiom allowlist. The same stock
+kernel, 16 GiB guard and import boundary apply. The recipe setup,
+guarded Lean calls and receipt checks ran separately under the lane
+lock restriction. Times exclude export and orchestration. No SMT, native
+decisions, full Pipeline build or repository-wide axiom audit. This
+covers the fixed expression forms and supplied strengthening only.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
