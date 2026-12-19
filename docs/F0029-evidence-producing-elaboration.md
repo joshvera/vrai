@@ -1618,6 +1618,77 @@ the symbolic equations under the original 16 GiB guard. The batch adds
 
 No Rust, full Pipeline or full cohort rebuild in this batch.
 
+### M4 follow-up. A full verdict for `simple_regular.eight`
+
+**16/26 full verdicts**, twelve safe and four replayed violations. The
+snapshot store, Bosco and Bakery remain partial. Seven selections remain
+refused. The grammar and semantics are unchanged.
+
+[The eight-process proof](../formal/experimental/f0029/RegularSafety.lean)
+checks the exact initialization, ordered successors with their fault flag
+and four ordered predicate results by kernel conversion against the
+resolved source. Each process has five possible phases. Its program
+counter and register determine the phase before completion. At completion
+the phase also records the Boolean choice of answer, encoded as 0 or 1.
+A configuration represents all three maps in the original state.
+
+The induction invariant says that at least one process has yet to finish
+or has finished with one. Each write leaves the writer unfinished. A
+read of one supplies a witness directly. A read of zero requires the left
+neighbor to be unfinished, and that neighbor is distinct even at the
+wraparound. This proves the invariant for every successor. Each unfinished
+process can advance, and once all finish the terminating branch can
+stutter. The result covers the assumption, generated bounds, `p_correct`,
+`type_ok`, `inv`, fault freedom and deadlock freedom in both semantics.
+The invariant gives a sufficient set of configurations, without an
+exact reachability count or a liveness claim.
+
+[Controls](../formal/experimental/f0029/RegularControls.lean) replace the
+raw read domain with `{0}`. All eight processes can then finish with zero.
+The kernel replays 24 moves, checks earlier truth and fault freedom, and
+refutes safety at raw requests 0 and 2 (core indices 1 and 3). The executable
+guard rejects the trace on the original and distinguishes these failures
+from the generated bounds and `type_ok`. Separate kernel checks exercise
+both read answers during an overlapping write at process 7 and the
+terminating self-loop when all eight have finished with one.
+
+The [Simple Regular comparison](../formal/experimental/f0029/RegularCompare.lean)
+matched type, policy, assumptions and initialization. Ordered successors,
+faults and predicates matched on all 390,625 configurations of five
+phases at eight positions. This executable test includes unreachable
+configurations, including all eight finished with zero.
+
+**Bakery differential.** The [original nested draws](../formal/experimental/f0029/BakeryCompare.lean)
+at `N = 2`, `MAX_NAT = 2` produced the same 655,200 initial entries in
+order with no fault after the `iinv` filter. This closes scalar35's
+remaining initialization comparison gap at full size. It is an executable
+observation. The Bakery kernel result still covers only selected witnesses.
+
+**Verification.** The [experimental recipes](../formal/experimental/f0029/justfile)
+`experimental-regular` and `experimental-bakery-initial` reuse
+`experimental-cohort`. The shared [Boolean operations](../formal/experimental/f0029/SourceBool.lean)
+move two definitions from Life and add implication for Simple Regular.
+The batch adds 26 named theorems and one guard, with no edits to existing
+proof bodies. The seven new axiom reports use only `propext`,
+`Classical.choice` and `Quot.sound`. I checked both rendered scripts
+and `experimental-life` with `bash -n` and ran the affected leaves
+directly through `delivery-v2/lane_lean.py` on Lean 4.37.0,
+`-j1 -M16384` and warnings as errors. The unchanged `Pipeline.SymEval`
+was reused.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `SourceBool` | 0.21 | 244.1 |
+| `RegularSafety` | 2.33 | 1,288.2 |
+| `RegularControls` | 7.47 | 3,385.3 |
+| `RegularCompare` | 450.45 | 957.1 |
+| `LifeSafety` recheck | 2.65 | 1,180.1 |
+| `LifeControls` recheck | 4.31 | 1,821.2 |
+| `BakeryCompare` | 214.43 | 910.7 |
+
+The separate Life comparison has unchanged inputs and was not
+repeated. No Rust, full Pipeline or full cohort rebuild.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

@@ -1,5 +1,6 @@
 import CohortLarge
 import Pipeline.SymEval
+import SourceBool
 
 /- Every Boolean map on the selected domain is a start. Use the domain as
 an invariant, leaving all 16 values symbolic. The equations proved with
@@ -81,20 +82,6 @@ def asPair : Val → EvalRes
   | _ => .err
 
 def readBit (es : Table) (v : Val) := ofOpt (mapLookup es v)
-
--- Preserve the matching order in Term.eval, including the case where
--- a false bounds check suppresses a failing lookup.
-def andR (a b : EvalRes) : EvalRes :=
-  match a with
-  | .ok (.bool false) => .ok (.bool false)
-  | .ok (.bool true) => match b with | .ok (.bool v) => .ok (.bool v) | _ => .err
-  | _ => .err
-
-def orR (a b : EvalRes) : EvalRes :=
-  match a with
-  | .ok (.bool true) => .ok (.bool true)
-  | .ok (.bool false) => match b with | .ok (.bool v) => .ok (.bool v) | _ => .err
-  | _ => .err
 
 def inside (x y : Val) : EvalRes :=
   let le := fun a b => notR (intR (fun i j => .ok (.bool (decide (i < j)))) (.ok b) (.ok a))

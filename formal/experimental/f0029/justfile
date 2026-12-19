@@ -558,7 +558,10 @@ experimental-nbacc runner modules:
     done
 
 # Reuse the raw exports and model proofs from experimental-cohort.
-experimental-life runner modules:
+experimental-life runner modules: (_experimental-symbolic runner modules 'Life')
+experimental-regular runner modules: (_experimental-symbolic runner modules 'Regular')
+
+_experimental-symbolic runner modules family:
     #!/usr/bin/env bash
     set -euo pipefail
     runner={{quote(runner)}}
@@ -570,9 +573,23 @@ experimental-life runner modules:
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
     }
     (cd ../../Pipeline && build Pipeline/SymEval)
-    build LifeSafety
-    build LifeControls
-    build LifeCompare
+    build SourceBool
+    family={{quote(family)}}
+    [[ "$family" = Life || "$family" = Regular ]]
+    build "${family}Safety"
+    build "${family}Controls"
+    build "${family}Compare"
+
+# Compare the full nested draws, filters and faults after experimental-cohort.
+experimental-bakery-initial runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/BakeryCompare.olean" -DwarningAsError=true BakeryCompare.lean
 
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
