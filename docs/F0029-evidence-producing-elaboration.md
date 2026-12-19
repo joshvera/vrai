@@ -794,6 +794,16 @@ and passed the dry-run syntax check. Module time was 33.85 s combined,
 for the kernel application module. The census took 6.00 s. These are
 compilation costs including proof checking. No Rust or full CI run.
 
+**Review correction.** At `ef53d21ed` the two-manager check established
+replay alone. Only the three-manager mutant explicitly checked that
+execution was fault-free. I reproduced the distinction by adding an
+overflow to the abort guard just when consistency fails. On the same
+two-manager trace both violation and error replay succeed, and the
+clean-trace check fails. The domain loop now requires a clean replay
+on both failing sizes. The guarded `TwoPhaseControls` rerun passed all
+15 guards, including the simultaneous-fault control. The independent
+review found no other material issue. No proof or production change.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

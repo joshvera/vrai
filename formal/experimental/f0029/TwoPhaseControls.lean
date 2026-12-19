@@ -78,7 +78,27 @@ def malformed := Term.inr .bool (.ascribe .bool (.int 1))
   compare (relabel g (·.take n))
 
 #guard [1,2,3].all fun n =>
-  (result (relabel premature (·.take n)) "three_rms").any fun m =>
-    if n == 1 then verifyK m 32 else replayInv m (findBad m 32) 0
+  (produce (relabel premature (·.take n)) "three_rms").any fun c =>
+    let m := c.model
+    let tr := findBad m 32
+    if n == 1 then verifyK m 32 else replayInv m tr 0 && c.clean tr
+
+-- Add a fault exactly when consistency fails, in a separate next
+-- branch. The previously found trace still replays at index zero.
+def faultAtViolation := change premature "tm_abort" fun f =>
+  match f.body with
+  | .mk [.require cond s] e b =>
+    let ok := _root_.Surface.Expr.mk (.method (.mk .selfValue s) ⟨"consistent",s⟩ []) s
+    let plus := _root_.Surface.Expr.mk (.binary .add
+      (.mk (.int 9223372036854775807) s) (.mk (.int 1) s)) s
+    let test := _root_.Surface.Expr.mk (.binary .eq plus (.mk (.int 0) s)) s
+    let guard' := _root_.Surface.Expr.mk (.binary .and (.mk (.binary .or ok test) s) cond) s
+    {f with body := .mk [.require guard' s] e b}
+  | _ => f
+
+#guard (result (relabel premature (·.take 2)) "three_rms").any fun m =>
+  let tr := findBad m 32
+  (produce (relabel faultAtViolation (·.take 2)) "three_rms").any fun c =>
+    replayInv c.model tr 0 && replayErr c.model tr && !c.clean tr
 
 end F0029.TwoPhase
