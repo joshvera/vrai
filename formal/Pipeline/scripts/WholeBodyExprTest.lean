@@ -1488,6 +1488,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitPath.joinReads,
     ``SavedAddress.inactiveWant,
     ``SavedAddress.plainOfActive,
+    ``joinWant,
+    ``wantCalls,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

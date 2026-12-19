@@ -2237,4 +2237,29 @@ theorem SavedAddress.plainOfActive {q node}
     simp only [mode,Bool.false_eq_true,↓reduceIte] at active other <;>
     rw [active,other] <;> rfl
 
+open BodyHistory.RecordingFrame
+open BodyHistory.Slots (Focus Good)
+open BodyQuant (wantPolicy wantValues wantPassive)
+
+/-- The closing loop installs types even at the protected span, but
+neither the ordinary nor the keyed conversion map changes. -/
+theorem joinWant {sites first vs last v r}
+    (run : (BodyLayout.Conditions.close sites first vs last).run b = .ok (v,z)) :
+    CommittedInterval (wantPolicy r) b z := by
+  refine .checked run ?_
+  intro a x u check
+  have keep : Lexical.Keeps (fun t => t.wantAt = a.wantAt ∧ t.monoWant = a.monoWant)
+      (BodyLayout.Conditions.close sites first vs last) := by
+    unfold BodyLayout.Conditions.close
+    lexical_effect
+  exact keep (s := a) ⟨rfl,rfl⟩ check
+
+/-- Use the shared checker induction for guards, blocks and terminal
+expressions, at the checker's fixed depth for all flattened rows. -/
+theorem wantCalls (k : Focus) (fuel : d+2 ≤ checkDepth) :
+    BlockCalls (wantPolicy k.key) k d := by
+  refine BlockCalls.ofBelow ?_ (wantPassive _) (wantValues _)
+  intro mode i le e w _ good
+  exact Ordinary.intrinsic (wantPassive _) (wantValues _) mode i (by omega) e w good
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
