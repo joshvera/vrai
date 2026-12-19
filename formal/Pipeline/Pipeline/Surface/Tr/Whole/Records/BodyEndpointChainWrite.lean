@@ -43,16 +43,29 @@ theorem Written.singleInput {kind} (hit : Written u t b z) (valid : Valid b)
   · exact full (Slice.single form valid) run Index.Good.none hit
   exact (hit.changed rfl).elim
 
+/-- The first visit may be the domain of a membership test, or the
+intrinsic probe of the element. Cut in checker order, retaining both
+slots in the source expression's original coordinate system. -/
+theorem Written.orderedPair (hit : Written u t b z) (valid : Valid b)
+    (order : Pair x y e ∨ Pair y x e)
+    (first : ValueRun d b x w a) (good : Index.Good (extent b) w)
+    {dest} (last : ValueRun i a y dest z) (want : Index.Good (extent a) dest) :
+    ChildWrite u t b z e x ∨ ChildWrite u t b z e y := by
+  have parts : Slice b z e b a x ∧ Slice b z e a z y := by
+    rcases order with forward | reverse
+    · exact Slice.sibling forward valid (valueInterval first good) (valueInterval last want)
+    exact (Slice.reverse reverse valid (valueInterval first good) (valueInterval last want)).symm
+  rcases hit.cut a with early | late
+  · exact .inl ⟨_,_,_,_,parts.1,good,first,early⟩
+  exact .inr ⟨_,_,_,_,parts.2,want,last,late⟩
+
 /-- Cut at the actual left exit. The right visit can be full or intrinsic. -/
 theorem Written.joined (hit : Written u t b z) (valid : Valid b) (pair : Pair l r e)
     (left : (Check.exprAt d l w).run b = .ok (v,a)) (good : Index.Good (extent b) w)
     {dest} (right : ValueRun i a r dest z) (want : Index.Good (extent a) dest) :
     ChildWrite u t b z e l ∨ ChildWrite u t b z e r := by
-  obtain ⟨lo,hi⟩ := Slice.sibling pair valid
-    (interval left good) (valueInterval right want)
-  rcases hit.cut a with early | late
-  · exact .inl (full lo left good early)
-  exact .inr ⟨_,_,_,_,hi,want,right,late⟩
+  obtain ⟨_,first⟩ := ValueRun.full left
+  exact hit.orderedPair valid (.inl pair) first good right want
 
 theorem Written.indexInputs (hit : Written u t b z) (valid : Valid b)
     (body : (Check.exprBodyAt (d+1) (.mk (.index l r) s) w).run b = .ok (v,z)) :
@@ -90,15 +103,37 @@ theorem Written.pair (hit : Written u t b z) (valid : Valid b)
       · exact Index.Good.none
       exact Index.Good.some (((Index.step d).exprAt _ _ Index.Good.none
         (Index.Extent.refl _) valid rhs).2.2 : Index.Good (extent a) v.ty)
-    obtain ⟨lo,hi⟩ := Slice.reverse (.binary (op := op) (sp := s)) valid
-      (interval rhs Index.Good.none) (interval lhs good)
-    rcases hit.cut a with early | late
-    · exact .inr (full hi rhs Index.Good.none early)
-    exact .inl (full lo lhs good late)
+    obtain ⟨_,first⟩ := ValueRun.full rhs
+    obtain ⟨_,last⟩ := ValueRun.full lhs
+    exact (hit.orderedPair valid (.inr .binary) first Index.Good.none last good).symm
   | @sibling d b a z v out lhs rhs =>
     have base := ((Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid lhs).2.2
     obtain ⟨_,_,right,want⟩ := EndpointRegion.intrinsicRight base rhs
     exact hit.joined valid .binary lhs Index.Good.none right want
+
+theorem Written.membership (hit : Written u t b z) (valid : Valid b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) s) w).run b = .ok (v,z)) :
+    ChildWrite u t b z (.mk (.binary .in_ l r) s) l ∨
+    ChildWrite u t b z (.mk (.binary .in_ l r) s) r := by
+  have order := StatementSlot.MemberOrder.checked valid body
+  clear body
+  induction order with
+  | context check _ ih =>
+    cases BodyExpr.contextState check
+    exact ih hit valid
+  | forward lhs rhs first last =>
+    obtain ⟨_,right⟩ := ValueRun.full rhs
+    exact hit.joined valid .binary lhs first right last
+  | reverse rhs lhs want =>
+    obtain ⟨_,first⟩ := ValueRun.full rhs
+    obtain ⟨_,last⟩ := ValueRun.full lhs
+    exact (hit.orderedPair valid (.inr .binary) first Index.Good.none last want).symm
+  | @probe b a z v p d w dest lhs rhs first last =>
+    cases d with
+    | zero => rw [Check.exprInnerAt] at lhs; contradiction
+    | succ =>
+      obtain ⟨_,right⟩ := ValueRun.full rhs
+      exact hit.orderedPair valid (.inl .binary) ⟨_,.inr lhs⟩ first right last
 
 open BodyExpr.Lexical in
 private theorem binaryState (run : (Check.binaryValuesAt d op p q s).run b = .ok (v,z)) :
@@ -164,6 +199,14 @@ theorem Written.spine (hit : Written u t b z) (valid : Valid b)
       obtain ⟨_,pos,child⟩ := ih early valid first rfl
       exact ⟨_,.prior (join first) pos,child.under lo⟩
     exact ⟨_,.last,full hi run good late⟩
+
+/-- Conjunction and disjunction skip same-operator left prefixes.
+Implication checks even a nested implication as its own operand. -/
+theorem Written.logical (hit : Written u t b z) (valid : Valid b) (logic : BodyExpr.Logical op)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ x, Position (op ≠ .implies) op l r x ∧ ChildWrite u t b z (.mk (.binary op l r) s) x := by
+  obtain ⟨_,_,_,tree⟩ := BodyExpr.logicRun logic body
+  exact hit.spine valid (Spine.logical tree) (by omega) rfl
 
 private theorem operandVisit {pair}
     (base : Index.Good (extent a) p)

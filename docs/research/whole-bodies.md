@@ -1752,3 +1752,42 @@ index proof or the shared cut. The layout controls check recording
 order, skipped prefixes, the Boolean map key and the i8 lower bound.
 
 Next, locate first writes in logical chains and membership checks.
+
+### First writes in logical chains and membership
+
+At whole-bodies `3804edd67`, pair inference and membership can
+check the right operand first. Membership can also keep just the
+intrinsic check of a fixed-width element. Neither case requires a
+translated environment.
+
+* On induct-expr `aba407d7e`, `BodyExprCoverage.MemberOrder.stages`
+  recovers the two orders and the intrinsic probe from a member
+  trace. The local `BodyReplayMember.MemberOrder.checked` already
+  gives `MemberOrder l r b z` from valid entry indices and a body
+  run, with good expectations at each actual entry.
+* On induct-quant `4d5a8f26c`, `BodyQuantProbe.ProbeOrder` indexes
+  the literal probe and inferred and known domains by both values
+  and the domain expectation. First writes need only the intervals.
+* On induct-stmt `8abf55e1e`, `BodyStmtDefinitionSites.DefinitionSites.logical`
+  gives two Bool visits for implication or an unflattened left side.
+  The local `BodyExprOperands.logicRun` also covers flattened chains.
+  On induct-records `f4d45856f`, no matching membership or logical
+  schedule occurs in the record modules.
+
+`BodyEndpointChainWrite.Written.orderedPair` takes a source pair
+in either order, two consecutive `ValueRun` intervals with good
+expectations, valid indices and a first write. It returns a
+`ChildWrite` in one interval. The shared checker state between the
+visits determines the side. After converting ordinary pair inference,
+membership needed no changes to that cut. The context query leaves
+the state unchanged by `BodyExpr.contextState`. The literal case
+uses the intrinsic visit directly when the checker keeps it.
+
+`Written.logical` uses `BodyReplaySpine.Spine.logical` and the same
+`Written.spine` as arithmetic, with zero edits to either proof.
+The position permits a skipped left prefix only for conjunction
+and disjunction. Layout controls check both subtrees, all three
+logical operators, both membership orders, Int and u8 literal sets,
+and rejection at the first out-of-range literal.
+
+Next, combine the operator cases into exhaustive binary descent.

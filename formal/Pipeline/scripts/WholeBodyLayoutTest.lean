@@ -2907,6 +2907,45 @@ open _root_.Surface in
   for closed in [false,true] do
     let _ ← literal (.range (sum 912) (sum 922) closed) none [912,922]
   IO.println "Checked projection, unary, index and range writes including the fixed-width negation shortcut"
+  -- Flatten only a same-operator left prefix. The right subtree
+  -- always gets a full visit, even with the same operator.
+  let flag (i : Nat) := _root_.Surface.Expr.mk (.bool true) ⟨i,i+4⟩
+  for op in [_root_.Surface.BinaryOp.and,.or,.implies] do
+    let left := _root_.Surface.Expr.mk (.binary op (flag 912) (flag 922)) ⟨912,926⟩
+    let right := _root_.Surface.Expr.mk (.binary op (flag 942) (flag 952)) ⟨942,956⟩
+    let st ← literal (.binary op left right) none []
+    let actual := st.typed.toList.map fun (_,sp,_) => sp
+    let expected := [(flag 912).sp,(flag 922).sp] ++ (if op == .implies then [left.sp] else []) ++
+      [(flag 942).sp,(flag 952).sp,right.sp]
+    unless actual == expected && slot st right == some .bool &&
+        slot st left == (if op == .implies then some .bool else none) do
+      throw <| IO.userError "wrong logical chain order or skipped implication operand"
+  let domain := _root_.Surface.Expr.mk (.set [sum 942]) ⟨940,949⟩
+  let range := _root_.Surface.Expr.mk (.range (sum 942) (sum 952) false) ⟨940,959⟩
+  let emptySet := _root_.Surface.Expr.mk (.set []) ⟨940,942⟩
+  let numbers := _root_.Surface.Expr.mk (.set [num 942,num 946]) ⟨940,948⟩
+  let byte := _root_.Surface.Expr.mk (.bitVec "1u8") ⟨912,915⟩
+  for (x,dom,ty,chains,elementFirst) in
+      [(sum 912,domain,Check.Ty.int,[942,912],false),(sum 912,range,.int,[942,952,912],false),
+       (sum 912,emptySet,.int,[912],true),(sum 912,numbers,.int,[912],true),
+       (byte,numbers,.bv false 8,[],true)] do
+    let st ← literal (.binary .in_ x dom) none chains
+    let actual := st.typed.toList.filterMap fun (_,sp,_) =>
+      if sp == x.sp || sp == dom.sp then some sp else none
+    let expected := if elementFirst then [x.sp,dom.sp] else [dom.sp,x.sp]
+    unless actual == expected && slot st x == some ty && slot st dom == some (.set ty) do
+      throw <| IO.userError "membership lost the checker order or element type"
+    if dom.sp == numbers.sp then
+      unless [942,946].all (fun i => slot st (num i) == some ty) do
+        throw <| IO.userError "membership literal ignored the element probe"
+  let wide := _root_.Surface.Expr.mk (.int 256) ⟨946,949⟩
+  let badSet := _root_.Surface.Expr.mk (.set [num 942,wide]) ⟨940,950⟩
+  let badMember := _root_.Surface.Expr.mk (.binary .in_ byte badSet) ⟨910,990⟩
+  let .error bad := (Check.exprBodyAt 70 badMember none).run start
+    | throw <| IO.userError "u8 membership accepted 256 in a literal set"
+  unless bad.span == wide.sp && bad.msg.contains "does not fit" do
+    throw <| IO.userError s!"wrong membership literal diagnostic: {bad.msg}"
+  IO.println "Checked logical prefix writes and membership in domain, context and literal probe order"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4205,6 +4244,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Operand.Single.schedule, ``StatementSlot.Slice.single, ``Operand.rangeVisits,
     ``Early.Written.singleInput, ``Early.Written.joined,
     ``Early.Written.indexInputs, ``Early.Written.rangeInputs,
+    ``Early.Written.orderedPair, ``Early.Written.logical, ``Early.Written.membership,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
