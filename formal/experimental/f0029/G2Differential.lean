@@ -15,6 +15,18 @@ private def duplicated : Layout :=
 #guard (duplicated.tagFor "Done" (some "Other")).isNone
 #guard (duplicated.tagFor "Done" (some "Client")).map Tag.owner == some "Client"
 
+-- An unused binding must still check its RHS against the annotation.
+private def checkedLet (ty : String) : Bool := Id.run do
+  let sp := _root_.Surface.Span.mk 0 1
+  let stmt := _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"x",sp⟩],sp⟩) sp)
+    (some (.mk (.path ⟨[⟨ty,sp⟩],sp⟩ []) sp)) (.mk (.int 1) sp) sp
+  let some v := expression duplicated false [] (some .bool)
+    (.mk (.block (.mk [stmt] (.mk (.bool true) sp) sp)) sp) | return false
+  return (checkGlobal ⟨"f",[],.bool,v⟩).isSome
+
+#guard checkedLet "Int"
+#guard !checkedLet "Bool"
+
 private def rejectBadLink (g : _root_.Surface.Graph) (n : String) : IO Unit := do
   let [f,d] := g.files | return
   if (produce {g with files := [f,{d with path := "other/" ++ d.path}]} n).isSome then

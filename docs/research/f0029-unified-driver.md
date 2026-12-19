@@ -376,8 +376,21 @@ second used installation digest
 The two subjects matched exactly and passed the driver's inventory check
 against the original inductive request. Timings exclude CLI overhead.
 The lane's nested CLI invocation could not open the guard's slot file.
-An installed host receipt and the expanded 51-case suite remain separate
-checks.
+
+**G1 installed product acceptance.** The host ran
+`experimental-driver-test` with optimized Python on the verified installation
+for `ee8a163eb`. All 51 cases passed (exit 0, log SHA-256
+`484fd51db397707f6bf4eed02071a068bb6f3923036e8de9756e938bb7056550`).
+With the unchanged independent protocol and its three surface invariants,
+the installed CLI certified `safe` by fixed induction in 16.136 s,
+exit 0, peak verifier phase 1,229,160,448 bytes. The report names
+`induction` and `stock_lean_kernel`, receipt
+`8d953ad2064f261a4a1f8796385e8d150bb5426cbff51dc89e11882e7902d5d0`.
+On `broken_early_ack` the same strategy left `InductionAdvance` open
+(8.193 s, incomplete, exit 15, no receipt). Auto certifies the violation
+by replay. These are installed binary observations. The shared induction
+extension followed the initial blind refusal, so this rerun counts as
+product regression evidence and stays separate from the G3 blind challenge.
 
 **Proof changes since G1.** Three new reusable theorems in
 [InductionRules](../../formal/experimental/f0029/InductionRules.lean#L189-L223)

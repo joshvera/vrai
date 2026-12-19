@@ -182,6 +182,8 @@ def hint (l : Layout) : Expr → Option Shape
       (← l.records.lookup key).lookup f.text
   | .mk (.setOf (.mk (.path ⟨[x],_⟩) _) [.mk (.mk (.path ⟨[y],_⟩) _) (.in_ d) _] _) _ =>
     if x.text == y.text then hint l d else none
+  | .mk (.setOf (.mk (.path ⟨[x],_⟩) _) [.mk (.mk (.path ⟨[y],_⟩) _) (.type t) _] _) _ =>
+    if x.text == y.text then (column l t).map Shape.set else none
   | .mk (.method (.mk .selfValue _) m _) _ => (l.methods.find? (·.key == m.text)).map Function.result
   | .mk (.range ..) _ => some (.set .int)
   | .mk (.binary .union a _) _ | .mk (.binary .intersect a _) _
@@ -189,7 +191,9 @@ def hint (l : Layout) : Expr → Option Shape
   | .mk (.index e _) _ => element (hint l e)
   | .mk (.call (.mk (.path ⟨[f],_⟩) _) _) _ => (l.functions.find? (·.key == f.text)).map Function.result
   | .mk (.binary .concat e _) _ => hint l e
-  | .mk (.method e m _) _ => if ["update","push","slice"].contains m.text then hint l e else none
+  | .mk (.method e m _) _ =>
+    if m.text == "subsets" then (hint l e).map Shape.set
+    else if ["update","push","slice"].contains m.text then hint l e else none
   | .mk (.path ⟨[x],_⟩) _ => l.hints.lookup x.text <|> (l.constants.find? (·.key == x.text)).map Function.result
   | _ => none
 
@@ -335,15 +339,28 @@ def setBody (xs : List Iter) (guard value : Term) : Option Term :=
   | i :: tail => do
     return .flatten (.collectSet i.key i.values (.flag true) (i.body (← setBody tail guard value)))
 
+-- An annotation must be representable by its shape alone. Do not erase a range.
+def localType (l : Layout) : TypeExpr → Option Shape
+  | .mk (.tuple [x,y]) _ => do return .pair (← localType l x) (← localType l y)
+  | .mk (.path ⟨[s],_⟩ [x]) _ => do
+    guard (s.text == "Set")
+    return .set (← localType l x)
+  | .mk (.path ⟨[x],_⟩ []) _ =>
+    if x.text == "Int" then some .int else if x.text == "Bool" then some .bool
+    else atomShape l.atom l.more x.text
+  | _ => none
+
 def localBindings (visit : Reader) (l : Layout) (receiver : Bool) (locals : List String)
     (stmts : List Stmt) : Option (Layout × List String × List (String × Term)) := do
   let mut ctx := l
   let mut names := locals
   let mut bound := []
   for s in stmts do
-    let .let_ pat none rhs _ := s | none
-    let v ← visit ctx receiver names none rhs
-    let t := hint ctx rhs
+    let .let_ pat ann rhs _ := s | none
+    let expected ← ann.mapM (localType ctx)
+    let value ← visit ctx receiver names expected rhs
+    let v := expected.elim value (fun t => Term.ascribe t value)
+    let t := expected <|> hint ctx rhs
     let (keys,defs,hs) ← match pat with
       | .mk (.path ⟨[x],_⟩) _ => some ([x.text],[(x.text,v)],t.toList.map (x.text,·))
       | .mk (.tuple [.mk (.path ⟨[x],_⟩) _,.mk (.path ⟨[y],_⟩) _]) _ => do
@@ -612,8 +629,9 @@ def visit : Nat → Reader
         return .piece (.inline e)
       return .select (← expression l receiver locals none cond) (← expression l receiver locals want yes)
         (← expression l receiver locals want no)
-    | e@(.mk (.if_ c (.mk [] a _) (some b)) _) => do
+    | e@(.mk (.if_ c yes@(.mk ss v sp) (some b)) _) => do
       if shared l locals e then return .piece (.inline e)
+      let a := if ss.isEmpty then v else Expr.mk (.block yes) sp
       return .select (← expression l receiver locals (some .bool) c)
         (← expression l receiver locals want a) (← expression l receiver locals want b)
     | .mk (.call (.mk (.genericPath ⟨[owner],_⟩ [ty] (some member)) _) args) _ => do

@@ -111,11 +111,14 @@ def statements (receiver : Bool) (tail : Continue) :
   | .let_ (.mk (.path ⟨[x],_⟩) _) none e _ :: rest, l, xs => do
     guard (variableName l x.text)
     let ctx := l.shadow [x.text]
+    let domain := match e with
+      | .mk (.call (.mk (.path ⟨[f],_⟩) _) [.mk none d]) _ => if f.text == "one_of" then some d else none
+      | _ => none
+    let t := domain.elim (hint l e) (fun d => element (hint l d))
     let next ← statements receiver tail rest {ctx with
       stateLocals := if localRecord l e then x.text :: ctx.stateLocals else ctx.stateLocals
-      hints := (hint l e).toList.map (x.text,·) ++ ctx.hints.filter (·.1 != x.text)} (x.text :: xs)
-    if let .mk (.call (.mk (.path ⟨[f],_⟩) _) [.mk none d]) _ := e then
-      if f.text == "one_of" then return .over x.text (← expression l receiver xs none d) next
+      hints := t.toList.map (x.text,·) ++ ctx.hints} (x.text :: xs)
+    if let some d := domain then return .over x.text (← expression l receiver xs none d) next
     return .letVal x.text (← actionValue l receiver xs e) next
   | .let_ (.mk (.tuple [.mk (.path ⟨[x],_⟩) _, .mk (.path ⟨[y],_⟩) _]) _) none e _ :: rest, l, xs => do
     guard (variableName l x.text && variableName l y.text && x.text != y.text)
@@ -212,9 +215,20 @@ def resolveInline (items : List Item) (h : Frame.Input)
   let mut l ← environment h items s imported
   let state ← need .declarations (pack Shape.pair (l.columns.map Prod.snd))
   let generated ← need .bounds (stateBounds l s.fields)
-  for f in globals do
-    let decl ← need (.function f.name.text) (resolveValue l false f)
-    l := {l with functions := l.functions ++ [decl]}
+  -- Declarations may refer forward. A successful pass removes at least one
+  -- pending definition. Only resolveValue can create a direct recursive edge.
+  let mut pending := globals
+  for _ in globals do
+    let mut later := []
+    for f in pending do
+      if let some decl := resolveValue l false f then
+        l := {l with functions := l.functions ++ [decl]}
+      else later := f :: later
+    if later.isEmpty then break
+    if later.length == pending.length then throw (.function (← need .declarations pending.head?).name.text)
+    pending := later.reverse
+  let ordered ← globals.mapM fun f => need (.function f.name.text) (l.functions.find? (·.key == f.name.text))
+  l := {l with functions := ordered}
   for f in fs do
     if f.kind == .fn && f.selfParam.isNone then
       if let some decl := scopedValue l false f then
