@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyEndpointExprWrite
 
-/-! F0019, #440. Locate the first ordinary type write in a binary
+/-! F0019, #440. Locate the first ordinary type write in an operand
 check. A folded left prefix has no expression wrapper. Its operands
 can still write, including a sibling checked only for its raw type. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Early
@@ -35,16 +35,54 @@ private theorem valueInterval (run : ValueRun d b x w z) (good : Index.Good (ext
   · exact interval check good
   exact intrinsicInterval check good
 
-private theorem joined (hit : Written u t b z) (valid : Valid b)
+theorem Written.singleInput {kind} (hit : Written u t b z) (valid : Valid b)
+    (form : Single kind x)
+    (body : (Check.exprBodyAt (d+1) (.mk kind s) w).run b = .ok (v,z)) :
+    ChildWrite u t b z (.mk kind s) x := by
+  rcases form.schedule body with ⟨_,run⟩ | ⟨rfl,_⟩
+  · exact full (Slice.single form valid) run Index.Good.none hit
+  exact (hit.changed rfl).elim
+
+/-- The first visit may be the domain of a membership test, or the
+intrinsic probe of the element. Cut in checker order, retaining both
+slots in the source expression's original coordinate system. -/
+theorem Written.orderedPair (hit : Written u t b z) (valid : Valid b)
+    (order : Pair x y e ∨ Pair y x e)
+    (first : ValueRun d b x w a) (good : Index.Good (extent b) w)
+    {dest} (last : ValueRun i a y dest z) (want : Index.Good (extent a) dest) :
+    ChildWrite u t b z e x ∨ ChildWrite u t b z e y := by
+  have parts : Slice b z e b a x ∧ Slice b z e a z y := by
+    rcases order with forward | reverse
+    · exact Slice.sibling forward valid (valueInterval first good) (valueInterval last want)
+    exact (Slice.reverse reverse valid (valueInterval first good) (valueInterval last want)).symm
+  rcases hit.cut a with early | late
+  · exact .inl ⟨_,_,_,_,parts.1,good,first,early⟩
+  exact .inr ⟨_,_,_,_,parts.2,want,last,late⟩
+
+/-- Cut at the actual left exit. The right visit can be full or intrinsic. -/
+theorem Written.joined (hit : Written u t b z) (valid : Valid b) (pair : Pair l r e)
     (left : (Check.exprAt d l w).run b = .ok (v,a)) (good : Index.Good (extent b) w)
     {dest} (right : ValueRun i a r dest z) (want : Index.Good (extent a) dest) :
-    ChildWrite u t b z (.mk (.binary op l r) s) l ∨
-    ChildWrite u t b z (.mk (.binary op l r) s) r := by
-  obtain ⟨lo,hi⟩ := Slice.sibling (.binary (op := op) (sp := s)) valid
-    (interval left good) (valueInterval right want)
-  rcases hit.cut a with early | late
-  · exact .inl (full lo left good early)
-  exact .inr ⟨_,_,_,_,hi,want,right,late⟩
+    ChildWrite u t b z e l ∨ ChildWrite u t b z e r := by
+  obtain ⟨_,first⟩ := ValueRun.full left
+  exact hit.orderedPair valid (.inl pair) first good right want
+
+theorem Written.indexInputs (hit : Written u t b z) (valid : Valid b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.index l r) s) w).run b = .ok (v,z)) :
+    ChildWrite u t b z (.mk (.index l r) s) l ∨
+    ChildWrite u t b z (.mk (.index l r) s) r := by
+  obtain ⟨_,_,_,_,base,domain,key⟩ := BodyExpr.indexRun body
+  obtain ⟨_,right⟩ := ValueRun.full key
+  exact hit.joined valid .index base Index.Good.none right (indexExpected valid base domain)
+
+theorem Written.rangeInputs {closed} (hit : Written u t b z) (valid : Valid b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.range l r closed) s) w).run b = .ok (v,z)) :
+    ChildWrite u t b z (.mk (.range l r closed) s) l ∨
+    ChildWrite u t b z (.mk (.range l r closed) s) r := by
+  obtain ⟨_,_,_,lo,hi⟩ := rangeVisits body
+  obtain ⟨_,right⟩ := ValueRun.full hi
+  exact hit.joined valid .range lo (Index.Good.some (Index.Nominal.scalar trivial))
+    right (Index.Good.some (Index.Nominal.scalar trivial))
 
 /-- Pair inference may visit the right operand first. The context
 queries and compatibility test cannot be the source of the slot. -/
@@ -65,15 +103,37 @@ theorem Written.pair (hit : Written u t b z) (valid : Valid b)
       · exact Index.Good.none
       exact Index.Good.some (((Index.step d).exprAt _ _ Index.Good.none
         (Index.Extent.refl _) valid rhs).2.2 : Index.Good (extent a) v.ty)
-    obtain ⟨lo,hi⟩ := Slice.reverse (.binary (op := op) (sp := s)) valid
-      (interval rhs Index.Good.none) (interval lhs good)
-    rcases hit.cut a with early | late
-    · exact .inr (full hi rhs Index.Good.none early)
-    exact .inl (full lo lhs good late)
+    obtain ⟨_,first⟩ := ValueRun.full rhs
+    obtain ⟨_,last⟩ := ValueRun.full lhs
+    exact (hit.orderedPair valid (.inr .binary) first Index.Good.none last good).symm
   | @sibling d b a z v out lhs rhs =>
     have base := ((Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid lhs).2.2
     obtain ⟨_,_,right,want⟩ := EndpointRegion.intrinsicRight base rhs
-    exact joined hit valid lhs Index.Good.none right want
+    exact hit.joined valid .binary lhs Index.Good.none right want
+
+theorem Written.membership (hit : Written u t b z) (valid : Valid b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) s) w).run b = .ok (v,z)) :
+    ChildWrite u t b z (.mk (.binary .in_ l r) s) l ∨
+    ChildWrite u t b z (.mk (.binary .in_ l r) s) r := by
+  have order := StatementSlot.MemberOrder.checked valid body
+  clear body
+  induction order with
+  | context check _ ih =>
+    cases BodyExpr.contextState check
+    exact ih hit valid
+  | forward lhs rhs first last =>
+    obtain ⟨_,right⟩ := ValueRun.full rhs
+    exact hit.joined valid .binary lhs first right last
+  | reverse rhs lhs want =>
+    obtain ⟨_,first⟩ := ValueRun.full rhs
+    obtain ⟨_,last⟩ := ValueRun.full lhs
+    exact (hit.orderedPair valid (.inr .binary) first Index.Good.none last want).symm
+  | @probe b a z v p d w dest lhs rhs first last =>
+    cases d with
+    | zero => rw [Check.exprInnerAt] at lhs; contradiction
+    | succ =>
+      obtain ⟨_,right⟩ := ValueRun.full rhs
+      exact hit.orderedPair valid (.inl .binary) ⟨_,.inr lhs⟩ first right last
 
 open BodyExpr.Lexical in
 private theorem binaryState (run : (Check.binaryValuesAt d op p q s).run b = .ok (v,z)) :
@@ -113,7 +173,7 @@ theorem Written.defaultPair (hit : Written u t b z) (valid : Valid b)
       have ty : Index.Good (extent mid) base.ty :=
         ((Index.step i).exprAt _ _ left (Index.Extent.refl _) valid lhs).2.2
       obtain ⟨_,right⟩ := ValueRun.full rhs
-      exact joined hit valid lhs left right (Index.Good.some (Index.Good.operand ty))
+      exact hit.joined valid .binary lhs left right (Index.Good.some (Index.Good.operand ty))
     obtain ⟨_,_,check,post⟩ := bindRun run
     cases binaryState post
     exact hit.pair valid (Pieces.orderOf check)
@@ -139,6 +199,14 @@ theorem Written.spine (hit : Written u t b z) (valid : Valid b)
       obtain ⟨_,pos,child⟩ := ih early valid first rfl
       exact ⟨_,.prior (join first) pos,child.under lo⟩
     exact ⟨_,.last,full hi run good late⟩
+
+/-- Conjunction and disjunction skip same-operator left prefixes.
+Implication checks even a nested implication as its own operand. -/
+theorem Written.logical (hit : Written u t b z) (valid : Valid b) (logic : BodyExpr.Logical op)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ x, Position (op ≠ .implies) op l r x ∧ ChildWrite u t b z (.mk (.binary op l r) s) x := by
+  obtain ⟨_,_,_,tree⟩ := BodyExpr.logicRun logic body
+  exact hit.spine valid (Spine.logical tree) (by omega) rfl
 
 private theorem operandVisit {pair}
     (base : Index.Good (extent a) p)
@@ -224,5 +292,80 @@ theorem Written.arithmetic (hit : Written u t b z) (valid : Valid b)
       intro x y sp eq
       rw [eq] at same
       cases op <;> contradiction
+
+/-- Use the checker families to describe when the left operand can
+itself be a skipped accumulator. Implication always visits both sides. -/
+def Flattens (op : BinaryOp) : Prop :=
+  BodyExpr.Arithmetic op ∨ Chain.Typed op ∨ (BodyExpr.Logical op ∧ op ≠ .implies)
+
+private theorem directStop (direct : Direct op l) (flat : Flattens op) :
+    ∀ x y sp, l ≠ .mk (.binary op x y) sp := by
+  rintro x y sp rfl
+  rcases flat with arith | typed | ⟨logic,_⟩
+  · cases arith <;> contradiction
+  · cases typed <;> contradiction
+  · rcases logic with rfl | rfl | rfl <;> contradiction
+
+/-- Locate a real visit for every operator. Neither the operator
+classification nor the selected position is a caller premise. -/
+theorem Written.binary (hit : Written u t b z) (valid : Valid b)
+    (good : Index.Good (extent b) w)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ x, Position (Flattens op) op l r x ∧ ChildWrite u t b z (.mk (.binary op l r) s) x := by
+  by_cases member : op = .in_
+  · subst op
+    rcases hit.membership valid body with left | right
+    · refine ⟨_,.first ?_,left⟩
+      rintro (arith | typed | ⟨logic,_⟩)
+      · cases arith
+      · cases typed
+      · rcases logic with h | h | h <;> contradiction
+    exact ⟨_,.last,right⟩
+  cases ValueRecording.Paired.binary (l := l) (r := r) member with
+  | logic logic =>
+    have eq : Flattens op = (op ≠ .implies) := by
+      apply propext
+      refine ⟨?_,fun h => .inr (.inr ⟨logic,h⟩)⟩
+      rintro (arith | typed | ⟨_,h⟩) rfl
+      · cases arith
+      · cases typed
+      · exact h rfl
+    rw [eq]
+    exact hit.logical valid logic body
+  | arithmetic kind _ =>
+    rw [eq_true (show Flattens op from .inl kind)]
+    exact hit.arithmetic valid good (.arithmetic kind) body
+  | chain kind =>
+    rw [eq_true (show Flattens op from .inr (.inl kind))]
+    obtain ⟨_,run⟩ := Chain.checked kind body
+    exact hit.typedChain valid good kind run
+  | direct ordinary =>
+    obtain ⟨_,run⟩ := ordinary.defaultRun body
+    rcases hit.defaultPair valid good run with left | right
+    · exact ⟨_,.first (directStop ordinary),left⟩
+    exact ⟨_,.last,right⟩
+
+theorem ChildWrite.finish (child : ChildWrite u t b a e x) (run : ValueRun d b e w z)
+    (body : (Check.exprBodyAt d e w).run b = .ok (v,a)) : ChildWrite u t b z e x := by
+  obtain ⟨_,_,_,_,part,good,visit,hit⟩ := child
+  exact ⟨_,_,_,_,part.finish run body,good,visit,hit⟩
+
+/-- At a full or intrinsic check, either the wrapper recorded the
+first type or a strictly smaller operand did. Keep the original
+parent exit in the slice even when expectedV narrowed the result. -/
+theorem Written.binaryValue (hit : Written u t b z) (valid : Valid b)
+    (good : Index.Good (extent b) w) (run : ValueRun d b (.mk (.binary op l r) s) w z) :
+    (∃ raw a m, (Check.exprBodyAt d (.mk (.binary op l r) s) w).run b = .ok (raw,a) ∧
+      (Check.exprInnerAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (raw,m) ∧
+      RootWrite u t b a m (.mk (.binary op l r) s) raw) ∨
+    ∃ x, Position (Flattens op) op l r x ∧ sizeOf x < sizeOf (Expr.mk (.binary op l r) s) ∧
+      ChildWrite u t b z (.mk (.binary op l r) s) x := by
+  obtain ⟨_,_,_,body,inner,_,child | root⟩ := hit.value run
+  · cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ =>
+      obtain ⟨_,pos,write⟩ := child.binary valid good body
+      exact .inr ⟨_,pos,pos.smaller,write.finish run body⟩
+  exact .inl ⟨_,_,_,body,inner,root⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Early

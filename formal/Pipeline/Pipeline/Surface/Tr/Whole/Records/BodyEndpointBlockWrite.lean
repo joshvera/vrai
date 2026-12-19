@@ -7,31 +7,11 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Early
 open _root_.Surface BodyHistory Conditions
 open _root_.Surface.Check (St V)
 open BodyHistory.Index (extent)
-open BodyExpr.Lexical (Keeps)
 
 variable {b a m z : St} {u d : Nat} {s t : Span} {e x : Expr}
   {w : Option Check.Ty} {v : V} {q : _root_.Surface.Block}
 
 open BodyStmt (values valuesCons)
-
-section
-variable {r : St}
-local notation "Tracks" => Keeps (fun s => entries s = entries r)
-
-theorem Safe.bind {name ty plain} : Tracks (Check.bind name ty plain) := by
-  unfold Check.bind; early_type_effect
-
-theorem Safe.structFields a : Tracks (Check.structFields a) := by
-  unfold Check.structFields; early_type_effect
-
-theorem Safe.structPattern a b c d e f : Tracks (Check.structPattern a b c d e f) := by
-  unfold Check.structPattern; early_type_effect
-
-theorem Safe.letPattern (n : Nat) p ty plain : Tracks (Check.letPatternAt n p ty plain) := by
-  induction n generalizing p ty plain <;> rw [Check.letPatternAt.eq_def] <;>
-    dsimp only <;> early_type_effect
-
-end
 
 /-- Keep the actual block suffix for an annotation. In particular the
 type visit starts before the initializer, in the scope of earlier lets. -/
@@ -77,7 +57,7 @@ theorem Written.sequence {ss tail}
         · obtain ⟨child,dest⟩ := inputWindow (r := r) (s := s) (pos := pos)
             part.valid read pat rest
           exact input.input (part.trans child) dest expr
-        exact (bind.changed (Safe.letPattern (r := after) _ _ _ _ rfl pat)).elim
+        exact (bind.changed (Safe.letPatternAt (r := after) _ _ _ _ rfl pat)).elim
     obtain ⟨next,dest⟩ := nextWindow (z := m) (ss := ss) (t := tail) (s := s) part.valid head good
     exact ih later (part.trans next) dest rest
 

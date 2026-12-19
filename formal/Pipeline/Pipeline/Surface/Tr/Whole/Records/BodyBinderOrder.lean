@@ -35,16 +35,19 @@ variable {b a z : St} {bs : List Binder} {p : Pattern} {s : Span} {e : Expr}
 the actual recording tables as well as the two protected source slots. -/
 structure Passage (b z : St) : Prop extends Quiet b z where
   trail : Index.TypeTrail b z
+  unchanged : z.tyAt = b.tyAt
 
 theorem Passage.enter (run : Check.enter.run b = .ok ((),a)) : Passage b a := by
-  refine ⟨NamedDispatch.quiet Pass.Safe.enter (fun {_ _} => Safe.enter) run,?_⟩
-  cases run
-  exact Index.Extent.trail (Index.Extent.refl (Index.extent b))
+  refine ⟨NamedDispatch.quiet Pass.Safe.enter (fun {_ _} => Safe.enter) run,?_,?_⟩
+  all_goals cases run
+  · exact Index.Extent.trail (Index.Extent.refl (Index.extent b))
+  rfl
 
 theorem Passage.leave (run : Check.leave.run b = .ok ((),a)) : Passage b a := by
-  refine ⟨NamedDispatch.quiet Pass.Safe.leave (fun {_ _} => Safe.leave) run,?_⟩
-  cases run
-  exact Index.Extent.trail (Index.Extent.refl (Index.extent b))
+  refine ⟨NamedDispatch.quiet Pass.Safe.leave (fun {_ _} => Safe.leave) run,?_,?_⟩
+  all_goals cases run
+  · exact Index.Extent.trail (Index.Extent.refl (Index.extent b))
+  rfl
 
 inductive Step : St → Node → St → Prop where
   | part {b a d w x v} (run : (Part.run d w x).run b = .ok (v,a))
@@ -54,7 +57,7 @@ inductive Step : St → Node → St → Prop where
       (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w) :
       Step b (.binder (.mk p (.in_ e) s)) a
   | type {b a d w t te p s} (run : (Check.domainWantAt d (.type te) w).run b = .ok (t,a))
-      (trail : Index.TypeTrail b a) :
+      (valid : Index.State (Index.extent b) b) (trail : Index.TypeTrail b a) :
       Step b (.binder (.mk p (.type te) s)) a
 
 inductive Visits : St → List Node → St → Prop where
@@ -100,7 +103,7 @@ theorem domainWant (valid : Index.State (Index.extent b) b)
   cases dom with
   | type =>
     have grow := (Index.step d).domainWantAt _ _ dest (Index.Extent.refl _) valid run
-    exact .type run (Index.Extent.trail grow.1)
+    exact .type run valid (Index.Extent.trail grow.1)
   | in_ e =>
     cases d with
     | zero => rw [Check.domainWantAt] at run; contradiction
@@ -133,12 +136,13 @@ private def Finish (acc : Acc) (t : Check.Ty) (f : M (ForInStep Acc)) :=
 private theorem finishStep {acc : Acc} {f : M (ForInStep Acc)}
     (index : ∀ {n}, Index.Good n acc → Index.Good n t → Index.Safe n f)
     (eff : Pass.Safe f) (slots : ∀ {names} {k : FocusAt names}, Slots.Safe k f)
+    (same : ∀ {r : St}, BodyExpr.Lexical.Keeps (fun s => s.tyAt = r.tyAt) f)
     (yielded : ∀ b a result, f.run b = .ok (result,a) → ∃ acc, result = .yield acc) :
     Finish acc t f := by
   intro b valid init good out a run
   obtain ⟨le,ready,hit⟩ := index init good (Index.Extent.refl _) valid run
   obtain ⟨_,rfl⟩ := yielded _ _ _ run
-  exact ⟨⟨_,rfl,hit⟩,ready,NamedDispatch.quiet eff (@slots) run,Index.Extent.trail le⟩
+  exact ⟨⟨_,rfl,hit⟩,ready,NamedDispatch.quiet eff (@slots) run,Index.Extent.trail le,same rfl run⟩
 
 private theorem oneValue {acc : Acc} {g : Check.Ty → M (ForInStep Acc)}
     (next : ∀ t, Finish acc t (g t)) :
@@ -158,7 +162,7 @@ private theorem oneType {acc : Acc} {g : Check.Ty → M (ForInStep Acc)} {te}
   have dest : Index.Good (Index.extent b) (none : Option Check.Ty) := by checker_index
   obtain ⟨le,ready,good⟩ := (Index.step d).domainWantAt _ _ dest (Index.Extent.refl _) valid first
   obtain ⟨eq,final,post⟩ := next t ready (Index.Bound.more le init) good last
-  exact ⟨eq,final,.cons (.type first (Index.Extent.trail le)) (.skip post .nil)⟩
+  exact ⟨eq,final,.cons (.type first valid (Index.Extent.trail le)) (.skip post .nil)⟩
 
 set_option maxHeartbeats 2500000 in
 theorem binders {out} (valid : Index.State (Index.extent b) b)
@@ -185,6 +189,7 @@ theorem binders {out} (valid : Index.State (Index.extent b) b)
       · intro n init good; checker_index
       · checker_effect
       · intro names k; checker_slots
+      · intro r; early_type_effect
       intro b a result checked
       repeat' first | split at checked | (obtain ⟨_,_,_,checked⟩ := bindRun checked)
       all_goals first | contradiction | cases checked; exact ⟨_,rfl⟩

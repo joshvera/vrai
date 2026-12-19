@@ -61,14 +61,16 @@ theorem Single.region (form : Single kind x) (reg : Region c b z (.mk kind sp) f
   intro mode m k h active room
   exact site.protect h active (child m room)
 
-theorem Single.visit {w v} (form : Single kind x)
-    (scan : ∀ n, kind ≠ .unary .neg (.mk (.int n) x.sp))
+/-- Unary checking visits the operand through the exact body exit,
+except when the fixed-width probe accepts a negated literal directly. -/
+theorem Single.schedule {w v} (form : Single kind x)
     (body : (Check.exprBodyAt (d+1) (.mk kind sp) w).run b = .ok (v,z)) :
-    ∃ a, (Check.exprAt d x none).run b = .ok (a,z) := by
+    (∃ a, (Check.exprAt d x none).run b = .ok (a,z)) ∨
+    (z = b ∧ ∃ n, kind = .unary .neg (.mk (.int n) x.sp)) := by
   cases form with
   | component =>
     obtain ⟨_,_,run,_⟩ := BodyExpr.componentRun body
-    exact ⟨_,run⟩
+    exact .inl ⟨_,run⟩
   | @unary op x =>
     rw [Check.exprBodyAt.eq_def] at body
     cases op
@@ -76,22 +78,41 @@ theorem Single.visit {w v} (form : Single kind x)
       show (UnaryOp.not == .neg) = false from rfl,Bool.false_eq_true,↓reduceIte] at body
     case' neg =>
       split at body
-      · rename_i n eq
-        obtain ⟨k,pos⟩ := x
-        change k = .int n at eq
-        subst k
-        exact False.elim (scan n rfl)
+      case' h_1 n eq =>
+        obtain ⟨_,_,probe,rest⟩ := bindRun body
+        unfold Check.bvWant at probe
+        split at probe
+        · split at probe
+          · cases probe
+            cases rest
+            obtain ⟨k,pos⟩ := x
+            change k = .int n at eq
+            subst k
+            exact .inr ⟨rfl,n,rfl⟩
+          · obtain ⟨_,_,_,bad⟩ := bindRun probe
+            obtain ⟨_,_,failed,_⟩ := bindRun bad
+            contradiction
+        cases probe
+        replace body := rest
     all_goals
       obtain ⟨a,u,run,rest⟩ := bindRun body
       split at rest
-      · cases rest; exact ⟨_,run⟩
+      · cases rest; exact .inl ⟨_,run⟩
       obtain ⟨_,_,meet,done⟩ := bindRun rest
       unfold Check.expectTy at meet
       split at meet
-      · cases meet; cases done; exact ⟨_,run⟩
+      · cases meet; cases done; exact .inl ⟨_,run⟩
       · obtain ⟨_,_,_,rest⟩ := bindRun meet
         obtain ⟨_,_,_,bad⟩ := bindRun rest
         contradiction
+
+theorem Single.visit {w v} (form : Single kind x)
+    (scan : ∀ n, kind ≠ .unary .neg (.mk (.int n) x.sp))
+    (body : (Check.exprBodyAt (d+1) (.mk kind sp) w).run b = .ok (v,z)) :
+    ∃ a, (Check.exprAt d x none).run b = .ok (a,z) := by
+  rcases form.schedule body with run | ⟨_,n,eq⟩
+  · exact run
+  exact (scan n eq).elim
 
 theorem Single.form (h : Single kind x) : ValueOperands.Form kind := by
   cases h <;> constructor

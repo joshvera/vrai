@@ -1627,3 +1627,205 @@ slot. It also rejects an Int target for a Bool
 action and checks a negative lookup skips the arguments.
 
 Next, locate first writes in comprehension and quantifier binders.
+
+### First writes in binder scopes
+
+At whole-bodies `3593bb8ea`, a comprehension needs the first write
+among domains, filter and result, even though the result comes first
+in the source walk. A quantifier needs the same cut with a block in
+place of the filter and result. Both use `BinderVisit.Schedule`.
+
+* On induct-quant `4d5a8f26c`, `BodyQuantBinderPath.Path.atDomain`
+  recovers a checked prefix, a value-domain run and a `PartSlice`
+  for a given binder position. Here the table change must identify
+  that position and can occur in a type domain instead.
+* On induct-stmt `2eddf32c4`, `BodyStmtOrdinaryStmt.advance_bindersAt`
+  gives `Safe k (Check.bindersAt (n+1) a b)` from `Step n` and
+  `Good k a`. On induct-expr `aba407d7e`, `BodyExprCache.Safe.binders`
+  gives `Retains (Check.binders a b)` for a cached type. Neither
+  selects the writing child.
+* On induct-records `f4d45856f`, `BodyRecordingDomains.Walks.bindersAt`
+  derives `Walks policy k (Check.bindersAt (d+1) bs seq)` from
+  passivity, source coverage and domain and pattern walks. It needs
+  separate evidence to exclude writes between domain visits.
+
+`BodyBinderOrder.Passage.unchanged` proves equality of ordinary
+expression type tables between visits. A protected slot alone cannot
+supply that equality. Scope, pattern and local bindings can change.
+The shared binding proofs now live in `BodyArgumentEffects`, where
+the effect tactic finds `Safe.letPatternAt` by the checker name.
+`Step.type` retains valid entry indices for later type descent.
+The random outcome and binder prefix proofs supply the stronger
+passage from their original runs.
+
+In `BodyEndpointBinderWrite`, `Written.binderSchedule` takes a
+`Written u t b z` and a `Schedule b z root xs` to
+`BinderInput u t b z root`. It gives either an ordinary child or
+annotation via `InputWrite`, or the exact type run with its prefix,
+valid entry and occurrence in the walk. The finiteness query cannot
+supply a write. The collection and quantifier clients each apply
+this proof once. Adding the map client changed neither client nor
+the common proof. Its only split is the existing single versus tuple
+key schedule. The layout gate checks that only a tuple key receives
+a value stamp, filter order, block lets, type and value domains,
+and refusal of a sequence domain by a universal quantifier.
+
+Next, locate first writes in tuple, set, sequence and map literals.
+
+### First writes in collection literals
+
+At whole-bodies `65d4b553f`, the existing endpoint proof starts with
+an element in the source list. First-write localization instead starts
+with an empty slot before the parent check and an occupied slot after
+it. Both need the actual checker order, including a set or sequence
+whose first item needs context.
+
+* On induct-expr `aba407d7e`, `BodyExprCoverage.Anchored.elements`
+  yields `Enclosed rs c d a xs[j]! t` from a position, child run and
+  schedule. On induct-records `f4d45856f`,
+  `BodyRecordValueSlot.ValueSlot.element` lifts a given tuple child
+  slot through its checked prefix. Both already know the child.
+* On induct-stmt `1aab549bc`,
+  `BodyStmtOrdinaryNodes.advance_sameTypeAt` gives
+  `Safe k (Check.sameTypeAt (n+1) a b)` from `Step n` and `Good k a`.
+  A protected address does not identify the writing interval.
+* On induct-quant `4d5a8f26c`, `BodyQuantCases.LiteralTree.collection`
+  yields `Ready (n+1) Φ Γ c e τ` for reached, scanned literal trees.
+  A checker-only first write can precede both judgments.
+
+`BodyCollectionSlots.Operand.Elements.order` takes the literal shape,
+valid entry indices, a valid expectation and a successful body check.
+It gives `∃ ys, xs.Perm ys ∧ Order b ys z`. Context search preserves
+the entire state by `BodyExpr.contextState`. The seed itself runs
+once and can write. Tuple and map checks reuse `Tuple.order` and
+`Map.order`. Empty inputs admit no writing visit.
+
+`EndpointValue.element` now uses that order for all four forms.
+`BodyEndpointCollectionWrite.Written.literalInputs` uses the same
+order with `Written.ordered` and `StatementSlot.Slice.item` to find
+a child with a first write. Adding the map pair conclusion needed
+only membership in the flattened row list, with zero changes to the
+shared proof. A repeated expression may belong to more than one row.
+The layout gate compares inferred and supplied expectations, checks
+key and value alternation with a repeated span, and rejects a wrong
+second value at its own span.
+
+Next, locate first writes in tuple projections, unary operands,
+indices and expression ranges.
+
+### First writes in projections, unary operands, indices and ranges
+
+At whole-bodies `8bde67a04`, a successful body check can record an
+operand even when the scanner treats the expression as a literal.
+The first-write proof needs the checker exit, while name descent
+needs an actual child visit when a scanner edge exists.
+
+* On induct-expr `aba407d7e`, the local import `BodyExprProjection`
+  already supplies `componentRun` (base visit through the body exit)
+  and `indexRun` (base, domain and key visit through that exit).
+  `BodyExprOperands.negativeRun` gives `Negative d b x v`, which
+  forgets the exit state.
+* On induct-stmt `1aab549bc`, `BodyStmtDefinitionSites.DefinitionSites.single`
+  gives `DefinitionSites c b mid x` given a parent visit and body.
+  On induct-records `f4d45856f`, `BodyRecordValueSlot.ValueSlot.component`
+  lifts an existing operand slot into a projection. Neither locates
+  the first writer.
+* On induct-quant `4d5a8f26c`, `BodyQuant.rangeValue` proves a range
+  translation given both translated endpoints. Here neither endpoint
+  has a translation yet.
+
+`BodySingleSlots.Operand.Single.schedule` gives a full operand visit
+ending at the body exit or an unchanged state for a negated literal.
+`Single.visit` excludes that alternative by syntax. The new
+`Written.singleInput` excludes it by the changed slot alone.
+`BodyReplaySlice.Slice.single` supplies the same interval for that
+proof and `ChildVisit.single`.
+
+`BodyOperandSlots.Operand.rangeVisits` recovers two consecutive Int
+visits from the body run alone. It replaces five local inversions.
+`BodyEndpointChainWrite.Written.joined` now takes a `Pair l r e`
+instead of fixing a binary operator. Given valid indices, good
+expectations and a first write, it returns `ChildWrite` for one
+side. After applying it to indices, adding both range forms needed
+only the endpoint visits and Int validity, with no edits to the
+index proof or the shared cut. The layout controls check recording
+order, skipped prefixes, the Boolean map key and the i8 lower bound.
+
+Next, locate first writes in logical chains and membership checks.
+
+### First writes in logical chains and membership
+
+At whole-bodies `3804edd67`, pair inference and membership can
+check the right operand first. Membership can also keep just the
+intrinsic check of a fixed-width element. Neither case requires a
+translated environment.
+
+* On induct-expr `aba407d7e`, `BodyExprCoverage.MemberOrder.stages`
+  recovers the two orders and the intrinsic probe from a member
+  trace. The local `BodyReplayMember.MemberOrder.checked` already
+  gives `MemberOrder l r b z` from valid entry indices and a body
+  run, with good expectations at each actual entry.
+* On induct-quant `4d5a8f26c`, `BodyQuantProbe.ProbeOrder` indexes
+  the literal probe and inferred and known domains by both values
+  and the domain expectation. First writes need only the intervals.
+* On induct-stmt `8abf55e1e`, `BodyStmtDefinitionSites.DefinitionSites.logical`
+  gives two Bool visits for implication or an unflattened left side.
+  The local `BodyExprOperands.logicRun` also covers flattened chains.
+  On induct-records `f4d45856f`, no matching membership or logical
+  schedule occurs in the record modules.
+
+`BodyEndpointChainWrite.Written.orderedPair` takes a source pair
+in either order, two consecutive `ValueRun` intervals with good
+expectations, valid indices and a first write. It returns a
+`ChildWrite` in one interval. The shared checker state between the
+visits determines the side. After converting ordinary pair inference,
+membership needed no changes to that cut. The context query leaves
+the state unchanged by `BodyExpr.contextState`. The literal case
+uses the intrinsic visit directly when the checker keeps it.
+
+`Written.logical` uses `BodyReplaySpine.Spine.logical` and the same
+`Written.spine` as arithmetic, with zero edits to either proof.
+The position permits a skipped left prefix only for conjunction
+and disjunction. Layout controls check both subtrees, all three
+logical operators, both membership orders, Int and u8 literal sets,
+and rejection at the first out-of-range literal.
+
+Next, combine the operator cases into exhaustive binary descent.
+
+### Exhaustive binary descent
+
+At whole-bodies `13f01a1b7`, the first-write proofs cover individual
+operator families. The expression induction needs a smaller child at
+the actual checker exit. A declaration may supply just the body
+run, while an operand supplies a full or intrinsic `ValueRun`.
+
+* On induct-stmt `4c86c0085`, `BodyStmtDefinition.ProductDefinition.binary`
+  builds the parent from definitions of both operands. Here the
+  parent check supplies the evidence for one operand.
+* On induct-expr `aba407d7e`, `BodyExprConstantArithmetic.ConstantNumber.binary`
+  gives both numeric children from a constant layout and arithmetic
+  operator. On induct-quant `4d5a8f26c`, `BodyQuantArithmetic.ChainInputs`
+  indexes an arithmetic spine by its accumulator and translated
+  environment. Neither is available at the first type write.
+* On induct-records `f4d45856f`, `BodyRecordModel.temporalBinary`
+  preserves `ModelInputs` across a temporal check. Ordinary expression
+  checking also has reverse visits and intrinsic probes.
+
+`BodyEndpointChainWrite.Written.binary` uses the existing
+`BodyValueDescent.ValueRecording.Paired.binary` classification after
+separating membership. Given a successful body check, valid entry
+indices, a good expectation and an empty-to-occupied slot, it yields
+`∃ x, Position (Flattens op) op l r x ∧ ChildWrite u t b z e x`.
+Adding membership and direct comparisons required no changes to
+the chain proofs or the classification. `BodyReplaySpine.Position.smaller`
+proves strict source size decrease even across a left fold that
+keeps its checker depth.
+
+`Written.binaryValue` applies that result at both full and intrinsic
+exits. It returns the wrapper's actual `RootWrite` or a smaller
+operand with the slice extended through the wrapper by
+`ChildWrite.finish`. The layout gate checks all 21 operators at
+all three exits and rejects xor on Int operands.
+
+Next, distinguish scalar leaves from ordinary and generic path
+lookups that can enter declaration types.

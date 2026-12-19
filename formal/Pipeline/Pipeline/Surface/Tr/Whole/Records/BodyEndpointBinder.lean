@@ -21,7 +21,7 @@ theorem BinderVisit.Visits.trail {b z xs} (visits : BinderVisit.Visits b xs z) :
     | part run valid dest => exact Index.Extent.trail (Part.growth valid dest run).1
     | value run valid dest =>
       exact Index.Extent.trail ((Index.step _).exprAt _ _ dest (Index.Extent.refl _) valid run).1
-    | type _ trail => exact trail
+    | type _ _ trail => exact trail
 
 variable {cut : Check.St} {c : ScanCx} {root : Expr} {p : Part}
 

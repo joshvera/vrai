@@ -85,10 +85,7 @@ theorem ChildVisit.single (form : Single kind x)
   intro d b v w z valid _ body
   obtain ⟨_,operand⟩ := form.visit scan body
   obtain ⟨_,run⟩ := ValueRun.full operand
-  refine ⟨_,_,_,_,⟨⟨.refl _,.refl _,rfl,valid,?_⟩,?_⟩,Index.Good.none,run⟩
-  · intro y cost
-    obtain ⟨whole,child,proper⟩ := form.enclose (sp := sp) (y := y) cost
-    exact ⟨whole,proper,fun n room => ⟨⟨_,child n room⟩,fun _ => ⟨id,id⟩⟩⟩
+  refine ⟨_,_,_,_,⟨Slice.single form valid,?_⟩,Index.Good.none,run⟩
   intro pos site
   have walks (m : Nat) : walk (m+1) (.expr (.mk kind sp)) =
       (do BodyLimits.Occurrence.add .expression sp; walk m (.expr x)) := by

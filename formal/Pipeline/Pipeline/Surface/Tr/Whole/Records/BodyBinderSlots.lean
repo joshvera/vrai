@@ -28,7 +28,7 @@ theorem Step.progress (step : Step b n a) : Pass.Progress true b a := by
     | expr => exact ((Pass.step d).exprAt _ _).progress run
     | block => exact ((Pass.step d).blockAt _ _).progress run
   | value run _ dest => exact (interval run dest).progress
-  | @type _ d _ _ _ _ _ run _ => exact ((Pass.step d).domainWantAt _ _).progress run
+  | @type _ d _ _ _ _ _ run _ _ => exact ((Pass.step d).domainWantAt _ _).progress run
 
 theorem Step.safeAt {names} {k : FocusAt names} (step : Step b n a)
     (off : child k (walk m n)) (h : State k b) : State k a := by
@@ -38,7 +38,7 @@ theorem Step.safeAt {names} {k : FocusAt names} (step : Step b n a)
     | expr => exact ((Slots.step d).exprAt _ _ (child.expr (d := m) off) h run).1
     | block => exact ((Slots.step d).blockAt _ _ (child.block (d := m) off) h run).1
   | @value _ d _ _ _ _ _ run _ _ => exact ((Slots.step d).exprAt _ _ off.binder.2 h run).1
-  | @type _ d _ _ _ _ _ run _ => exact ((Slots.step d).domainWantAt _ _ off.binder.2 h run).1
+  | @type _ d _ _ _ _ _ run _ _ => exact ((Slots.step d).domainWantAt _ _ off.binder.2 h run).1
 
 theorem Step.safe (step : Step b n a)
     (off : child k (walk m n)) (h : State k b) : State k a :=
@@ -236,44 +236,45 @@ theorem Schedule.domains {bs q e s} (schedule : Schedule b z root (inputs bs ++ 
 variable {bs : List Binder} {s : Span} {e : Expr} {g : Option Expr}
     {seq : Bool} {q : Quant} {body : _root_.Surface.Block}
 
+theorem collectionSchedule {d w v} (valid : Index.State (Index.extent b) b)
+    (dest : Index.Good (Index.extent b) w)
+    (run : (Check.exprBodyAt (d+1) (.mk (collect seq e bs g) s) w).run b = .ok (v,z)) :
+    Schedule b z (.mk (collect seq e bs g) s) (inputs bs ++ result g e) := by
+  refine ⟨comprehension valid dest run,
+    .expr e :: (inputs bs ++ g.toList.map Node.expr),[],?_,?_⟩
+  · simp only [result,List.append_nil,← List.append_assoc]
+    exact List.perm_append_comm (l₁ := [Node.expr e])
+  intro m
+  cases seq <;> cases g <;> simp only [collect,Bool.false_eq_true,↓reduceIte] <;> rw [BodyLimits.Occurrence.visit] <;>
+    simp [Expr.sp,inputs,List.forM_append,List.forM_map]
+
 theorem collection :
     let root := Expr.mk (collect seq e bs g) s
     Domains root bs ∧ CheckedPart root (.expr e) ∧ ∀ f, g = some f → CheckedPart root (.expr f) := by
-  have schedule : ∀ {d b v w z}, Index.State (Index.extent b) b → Index.Good (Index.extent b) w →
-      (Check.exprBodyAt (d+1) (.mk (collect seq e bs g) s) w).run b = .ok (v,z) →
-      Schedule b z (.mk (collect seq e bs g) s) (inputs bs ++ result g e) := by
-    intro d b v w z valid dest run
-    refine ⟨comprehension valid dest run,
-      .expr e :: (inputs bs ++ g.toList.map Node.expr),[],?_,?_⟩
-    · simp only [result,List.append_nil,← List.append_assoc]
-      exact List.perm_append_comm (l₁ := [Node.expr e])
-    intro m
-    cases seq <;> cases g <;> simp only [collect,Bool.false_eq_true,↓reduceIte] <;> rw [BodyLimits.Occurrence.visit] <;>
-      simp [Expr.sp,inputs,List.forM_append,List.forM_map]
   refine ⟨?_,?_,?_⟩
   · intro p x loc hit d b v w z valid dest run
-    exact (schedule valid dest run).domains hit
+    exact (collectionSchedule valid dest run).domains hit
   · intro d b v w z valid dest run
-    exact (schedule valid dest run).select (List.mem_append_right _ (by simp [result])) .expr
+    exact (collectionSchedule valid dest run).select (List.mem_append_right _ (by simp [result])) .expr
   rintro f rfl d b v w z valid dest run
-  exact (schedule valid dest run).select (List.mem_append_right _ (by simp [result])) .expr
+  exact (collectionSchedule valid dest run).select (List.mem_append_right _ (by simp [result])) .expr
+
+theorem quantifiedSchedule {d w v} (valid : Index.State (Index.extent b) b)
+    (run : (Check.exprBodyAt (d+1) (.mk (.quant q bs body) s) w).run b = .ok (v,z)) :
+    Schedule b z (.mk (.quant q bs body) s) (inputs bs ++ [.block body]) := by
+  refine ⟨quantifier valid run,inputs bs ++ [.block body],[],by simp,?_⟩
+  intro m
+  rw [BodyLimits.Occurrence.visit]
+  simp [Expr.sp,inputs,List.forM_append,List.forM_map]
 
 theorem quantified :
     let root := Expr.mk (.quant q bs body) s
     Domains root bs ∧ CheckedPart root (.block body) := by
-  have schedule : ∀ {d b v w z}, Index.State (Index.extent b) b →
-      (Check.exprBodyAt (d+1) (.mk (.quant q bs body) s) w).run b = .ok (v,z) →
-      Schedule b z (.mk (.quant q bs body) s) (inputs bs ++ [.block body]) := by
-    intro d b v w z valid run
-    refine ⟨quantifier valid run,inputs bs ++ [.block body],[],by simp,?_⟩
-    intro m
-    rw [BodyLimits.Occurrence.visit]
-    simp [Expr.sp,inputs,List.forM_append,List.forM_map]
   constructor
   · intro p x loc hit d b v w z valid _ run
-    exact (schedule valid run).domains hit
+    exact (quantifiedSchedule valid run).domains hit
   intro d b v w z valid _ run
-  exact (schedule valid run).select (List.mem_append_right _ List.mem_cons_self) .block
+  exact (quantifiedSchedule valid run).select (List.mem_append_right _ List.mem_cons_self) .block
 
 end BinderVisit
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

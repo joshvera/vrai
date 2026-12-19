@@ -18,11 +18,12 @@ private theorem after {α} [Index.Bound α] [Support α] {f : M α} {g : α → 
     (valid : Index.State (Index.extent b) b) (run : (f >>= g).run b = .ok (v,z))
     (index : Index.Safe (Index.extent b) f)
     (eff : Pass.Safe f) (slots : ∀ {names} {k : FocusAt names}, Slots.Safe k f)
+    (same : ∀ {r : St}, BodyExpr.Lexical.Keeps (fun s => s.tyAt = r.tyAt) f)
     (tail : ∀ x a, Index.extent b ≤ Index.extent a → Index.State (Index.extent a) a →
       (g x).run a = .ok (v,z) → Visits a xs z) : Visits b xs z := by
   obtain ⟨x,a,hit,rest⟩ := bindRun run
   obtain ⟨le,ok,_⟩ := index (Index.Extent.refl _) valid hit
-  exact .skip ⟨NamedDispatch.quiet eff (@slots) hit,Index.Extent.trail le⟩ (tail x a le ok rest)
+  exact .skip ⟨NamedDispatch.quiet eff (@slots) hit,Index.Extent.trail le,same rfl hit⟩ (tail x a le ok rest)
 
 private theorem mapValue {t : Check.Ty} (valid : Index.State (Index.extent b) b)
     (dest : Index.Good (Index.extent b) vw)
@@ -53,11 +54,13 @@ private theorem singleKey {q : _root_.Surface.Path} {sp dom pos name}
   · checker_index
   · checker_effect
   · intro names k; checker_slots
+  · intro r; early_type_effect
   intro _ j more valid2 rest
   apply after valid2 rest
   · checker_index
   · checker_effect
   · intro names k; checker_slots
+  · intro r; early_type_effect
   intro _ y later valid3 endRun
   exact mapValue valid3 (by checker_index) endRun
 
@@ -106,11 +109,13 @@ private theorem tupleMap {names : List String} (valid : Index.State (Index.exten
   · checker_index
   · checker_effect
   · intro names k; checker_slots
+  · intro r; early_type_effect
   intro _ j more valid2 rest
   apply after valid2 rest
   · checker_index
   · checker_effect
   · intro names k; checker_slots
+  · intro r; early_type_effect
   intro _ y later valid3 endRun
   exact mapValue valid3 (by checker_index) endRun
 
@@ -136,12 +141,12 @@ theorem mapOrder (valid : Index.State (Index.extent b) b)
         rw [same] at eq
         contradiction
 
-private theorem mapParts (valid : Index.State (Index.extent b) b)
+theorem mapSchedule (valid : Index.State (Index.extent b) b)
     (dest : Index.Good (Index.extent b) w)
     (run : (Check.exprBodyAt (d+1) (.mk (.mapOf key e bs) s) w).run b = .ok (v,z)) :
     let root := Expr.mk (.mapOf key e bs) s
-    (∀ {p x loc}, Binder.mk p (.in_ x) loc ∈ bs → Selected b z root (.expr x)) ∧
-    Selected b z root (.expr e) ∧ (∀ xs, key.k = .tuple xs → Selected b z root (.expr key)) := by
+    (Schedule b z root (inputs bs ++ [.expr e]) ∧ ∀ xs, key.k ≠ .tuple xs) ∨
+      Schedule b z root (inputs bs ++ [.expr key,.expr e]) := by
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [Expr.k] at run
   cases d with
@@ -158,14 +163,24 @@ private theorem mapParts (valid : Index.State (Index.extent b) b)
         refine ⟨visits,_,[.expr key],?_,order⟩
         exact (List.Perm.cons _ (List.perm_append_comm (l₁ := [Node.expr e]))).trans
           (List.perm_append_comm (l₁ := [Node.expr key]))
-      exact ⟨fun hit => schedule.domains hit,schedule.select (List.mem_append_right _ List.mem_cons_self) .expr,
-        fun xs eq => False.elim (single xs eq)⟩
+      exact .inl ⟨schedule,single⟩
     have schedule : Schedule b z (.mk (.mapOf key e bs) s) (inputs bs ++ [.expr key,.expr e]) := by
       refine ⟨visits,_,[],?_,order⟩
       rw [List.append_nil]
       exact List.perm_append_comm (l₁ := [Node.expr key,.expr e])
-    exact ⟨fun hit => schedule.domains hit,schedule.select (List.mem_append_right _ (.tail _ List.mem_cons_self)) .expr,
-      fun _ _ => schedule.select (List.mem_append_right _ List.mem_cons_self) .expr⟩
+    exact .inr schedule
+
+private theorem mapParts (valid : Index.State (Index.extent b) b)
+    (dest : Index.Good (Index.extent b) w)
+    (run : (Check.exprBodyAt (d+1) (.mk (.mapOf key e bs) s) w).run b = .ok (v,z)) :
+    let root := Expr.mk (.mapOf key e bs) s
+    (∀ {p x loc}, Binder.mk p (.in_ x) loc ∈ bs → Selected b z root (.expr x)) ∧
+    Selected b z root (.expr e) ∧ (∀ xs, key.k = .tuple xs → Selected b z root (.expr key)) := by
+  rcases mapSchedule valid dest run with ⟨schedule,single⟩ | schedule
+  · exact ⟨fun hit => schedule.domains hit,schedule.select (List.mem_append_right _ List.mem_cons_self) .expr,
+      fun xs eq => False.elim (single xs eq)⟩
+  exact ⟨fun hit => schedule.domains hit,schedule.select (List.mem_append_right _ (.tail _ List.mem_cons_self)) .expr,
+    fun _ _ => schedule.select (List.mem_append_right _ List.mem_cons_self) .expr⟩
 
 theorem map :
     let root := Expr.mk (.mapOf key e bs) s

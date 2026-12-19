@@ -30,6 +30,19 @@ theorem interval (run : (Check.exprAt d e want).run b = .ok (v,z))
   · exact ((Index.step d).exprAt _ _ expect (Index.Extent.refl _) h run).2.1
   · exact ((Slots.step d).exprAt _ _ good h run).1
 
+/-- Both range forms visit the lower and then the upper endpoint
+with the same Int expectation. The upper exit is the body exit. -/
+theorem rangeVisits {closed w sp}
+    (body : (Check.exprBodyAt (d+1) (.mk (.range l r closed) sp) w).run b = .ok (v,z)) :
+    ∃ a lo hi, (Check.exprAt d l (some .int)).run b = .ok (lo,a) ∧
+      (Check.exprAt d r (some .int)).run a = .ok (hi,z) := by
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  obtain ⟨_,_,first,rest⟩ := bindRun body
+  obtain ⟨_,_,last,done⟩ := bindRun rest
+  cases done
+  exact ⟨_,_,_,first,last⟩
+
 inductive Pair : Expr → Expr → Expr → Prop where
   | binary {l r : Expr} {sp : Span} : Pair l r (.mk (.binary op l r) sp)
   | index {l r : Expr} {sp : Span} : Pair l r (.mk (.index l r) sp)

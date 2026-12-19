@@ -2794,6 +2794,158 @@ open _root_.Surface in
   unless err.span.lo == 752 && err.span.hi == 757 && err.msg.contains "Bool" && err.msg.contains "Int" do
     throw <| IO.userError s!"steps_to failed outside the target check: {err.msg}"
   IO.println "Checked direct action arguments and ordered enabled and steps_to writes"
+  let named (name : String) (i : Nat) : _root_.Surface.Path := ⟨[⟨name,i,i+1⟩],⟨i,i+1⟩⟩
+  let localAt (name : String) (i : Nat) :=
+    _root_.Surface.Expr.mk (.path (named name i)) ⟨i,i+1⟩
+  let first := _root_.Surface.Binder.mk (.mk (.path (named "i" 796)) ⟨796,797⟩)
+    (.type (range 800)) ⟨796,809⟩
+  let second (seq : Bool) :=
+    let items := [sum 824]
+    let domain := _root_.Surface.Expr.mk (if seq then .seq items else .set items) ⟨823,830⟩
+    _root_.Surface.Binder.mk (.mk (.path (named "j" 816)) ⟨816,817⟩) (.in_ domain) ⟨816,830⟩
+  let guard := _root_.Surface.Expr.mk (.binary .eq (localAt "j" 846) (sum 850)) ⟨846,855⟩
+  let ordered (kind : ExprKind) (expected : List Nat) : IO Check.St := do
+    let root := _root_.Surface.Expr.mk kind ⟨760,900⟩
+    let (_,st) ← IO.ofExcept ((Check.exprBodyAt 70 root none).run start |>.mapError (·.msg))
+    let writes := st.typed.toList.filterMap fun (_,sp,_) =>
+      if sp.hi == sp.lo + 5 then some sp.lo else none
+    unless writes == expected && (slot st root).isNone &&
+        st.body.scopes.map List.length == start.body.scopes.map List.length &&
+        expected.all (fun i => slot st (sum i) == some .int &&
+          (st.tyAt.get? (0,i,i+3)).isNone) do
+      throw <| IO.userError s!"binder visits {writes} did not retain chains in order {expected}"
+    return st
+  -- The result appears first in source but the filter is checked first.
+  for seq in [false,true] do
+    let bs := [first,second seq]
+    let st ← ordered (BinderVisit.collect seq (sum 774) bs (some guard)) [804,824,850,774]
+    unless slot st (localAt "j" 846) == some .int && st.patTy.get? (0,816,817) == some .int do
+      throw <| IO.userError "comprehension filter lost its second binder"
+  let single := localAt "j" 762
+  let st ← ordered (.mapOf single (sum 774) [second false]) [824,774]
+  unless (slot st single).isNone do throw <| IO.userError "map binder acquired a key expression stamp"
+  let pair := _root_.Surface.Expr.mk (.tuple [localAt "i" 762,localAt "j" 765]) ⟨761,767⟩
+  let st ← ordered (.mapOf pair (sum 774) [first,second false]) [804,824,774]
+  unless (slot st pair).isSome && slot st (localAt "j" 765) == some .int do
+    throw <| IO.userError "tuple key was skipped in the binder scope"
+  let stmt := _root_.Surface.Stmt.let_ (.mk .wild ⟨836,837⟩) none (sum 838) ⟨834,844⟩
+  for q in [_root_.Surface.Quant.all,.exists_,.choose,.sum] do
+    let isSum := match q with | .sum => true | _ => false
+    let tail := if isSum then sum 850 else guard
+    let _ ← ordered (.quant q [first,second isSum] (.mk [stmt] tail ⟨831,856⟩)) [804,824,838,850]
+  let invalid := _root_.Surface.Expr.mk (.quant .all [second true] (.mk [] guard ⟨831,856⟩)) ⟨760,900⟩
+  let .error bad := (Check.exprBodyAt 70 invalid none).run start
+    | throw <| IO.userError "universal quantifier accepted a sequence domain"
+  unless bad.span == (⟨823,830⟩ : Span) && bad.msg.contains "takes a set" do
+    throw <| IO.userError s!"wrong failing binder in quantifier: {bad.msg}"
+  IO.println "Checked ordered binder writes in set, sequence, both map forms and all four quantifiers"
+  let literal (kind : ExprKind) (want : Option Check.Ty) (chains : List Nat) : IO Check.St := do
+    let root := _root_.Surface.Expr.mk kind ⟨910,990⟩
+    let (_,st) ← IO.ofExcept ((Check.exprBodyAt 70 root want).run start |>.mapError (·.msg))
+    let actual := st.typed.toList.filterMap fun (_,sp,_) =>
+      if sp.hi == sp.lo + 5 then some sp.lo else none
+    unless actual == chains && (slot st root).isNone && chains.all (fun i =>
+        slot st (sum i) == some .int && (st.tyAt.get? (0,i,i+3)).isNone) do
+      throw <| IO.userError s!"literal chain visits {actual} differ from {chains} or stamped a prefix"
+    return st
+  let _ ← literal (.tuple [sum 912,sum 922]) (some (.tuple [.int,.int])) [912,922]
+  -- The empty first item needs context. Only inference moves the
+  -- second item ahead of it, and the seed is checked exactly once.
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨912,914⟩
+  let seed := _root_.Surface.Expr.mk (.seq [sum 922]) ⟨921,928⟩
+  let last := _root_.Surface.Expr.mk (.seq [sum 932]) ⟨931,938⟩
+  let items := [empty,seed,last]
+  for (kind,ty) in [(ExprKind.set items,Check.Ty.set (.seq .int)),(.seq items,.seq (.seq .int))] do
+    for want in [none,some ty] do
+      let st ← literal kind want [922,932]
+      let visits := st.typed.toList.filterMap fun (_,sp,_) =>
+        if items.any (·.sp == sp) then some sp.lo else none
+      let expected := if want.isSome then [912,921,931] else [921,912,931]
+      unless visits == expected && slot st empty == some (.seq .int) do
+        throw <| IO.userError s!"context-dependent literal visits {visits} differ from {expected}"
+  let rows := [(sum 942,sum 952),(sum 962,sum 972)]
+  let _ ← literal (.map rows) none [942,952,962,972]
+  let _ ← literal (.map [(sum 942,sum 952),(sum 962,sum 942)]) (some (.map .int .int))
+    [942,952,962,942]
+  for (kind,ty) in [(ExprKind.tuple [],Check.Ty.tuple []),(.set [],.set .int),(.seq [],.seq .int),
+      (.map [],.map .int .int),(.set [],.map .int .int)] do
+    let st ← literal kind (some ty) []
+    unless st.typed.isEmpty && st.tyAt.isEmpty do
+      throw <| IO.userError "empty literal body wrote an element type"
+  let badMap := _root_.Surface.Expr.mk
+    (.map [(sum 942,sum 952),(sum 962,.mk (.bool true) ⟨972,976⟩)]) ⟨910,990⟩
+  let .error bad := (Check.exprBodyAt 70 badMap none).run start
+    | throw <| IO.userError "second map value ignored the first value's Int type"
+  unless bad.span == (⟨972,976⟩ : Span) && bad.msg.contains "Int" && bad.msg.contains "Bool" do
+    throw <| IO.userError s!"map rejected the wrong entry: {bad.msg}"
+  IO.println "Checked tuple, set, sequence and map writes in inferred and supplied literal order"
+  let tuple := _root_.Surface.Expr.mk (.tuple [sum 912,sum 922]) ⟨911,928⟩
+  let projection ← literal (.component tuple 1 ⟨929,930⟩) none [912,922]
+  unless slot projection tuple == some (.tuple [.int,.int]) do
+    throw <| IO.userError "tuple projection lost its base type"
+  let _ ← literal (.unary .neg (sum 912)) none [912]
+  let test := _root_.Surface.Expr.mk (.binary .eq (sum 912) (num 920)) ⟨911,922⟩
+  let _ ← literal (.unary .not test) none [912]
+  -- The I8 minimum fits only after negation. The fixed-width probe
+  -- bypasses the magnitude visit, while the ordinary Int check visits it.
+  let magnitude := _root_.Surface.Expr.mk (.int 128) ⟨913,916⟩
+  let plain ← literal (.unary .neg magnitude) none []
+  let signed ← literal (.unary .neg magnitude) (some (.bv true 8)) []
+  unless slot plain magnitude == some .int && signed.tyAt.isEmpty && signed.typed.isEmpty do
+    throw <| IO.userError "unexpected magnitude recording for -128 at Int or i8"
+  let tooLow := _root_.Surface.Expr.mk (.unary .neg (.mk (.int 129) ⟨913,916⟩)) ⟨912,916⟩
+  let .error bad := (Check.exprBodyAt 70 tooLow (some (.bv true 8))).run start
+    | throw <| IO.userError "-129 accepted at i8"
+  unless bad.span == tooLow.sp && bad.msg.contains "does not fit" do
+    throw <| IO.userError s!"wrong fixed-width diagnostic: {bad.msg}"
+  let _ ← literal (.index (.mk (.seq [sum 912]) ⟨911,918⟩) (sum 922)) none [912,922]
+  let keyed := _root_.Surface.Expr.mk (.map [(.mk (.bool true) ⟨912,916⟩,sum 922)]) ⟨911,928⟩
+  let key := _root_.Surface.Expr.mk (.binary .eq (sum 932) (num 940)) ⟨931,942⟩
+  let indexed ← literal (.index keyed key) none [922,932]
+  unless slot indexed key == some .bool do
+    throw <| IO.userError "map index lost the Boolean key type"
+  for closed in [false,true] do
+    let _ ← literal (.range (sum 912) (sum 922) closed) none [912,922]
+  IO.println "Checked projection, unary, index and range writes including the fixed-width negation shortcut"
+  -- Flatten only a same-operator left prefix. The right subtree
+  -- always gets a full visit, even with the same operator.
+  let flag (i : Nat) := _root_.Surface.Expr.mk (.bool true) ⟨i,i+4⟩
+  for op in [_root_.Surface.BinaryOp.and,.or,.implies] do
+    let left := _root_.Surface.Expr.mk (.binary op (flag 912) (flag 922)) ⟨912,926⟩
+    let right := _root_.Surface.Expr.mk (.binary op (flag 942) (flag 952)) ⟨942,956⟩
+    let st ← literal (.binary op left right) none []
+    let actual := st.typed.toList.map fun (_,sp,_) => sp
+    let expected := [(flag 912).sp,(flag 922).sp] ++ (if op == .implies then [left.sp] else []) ++
+      [(flag 942).sp,(flag 952).sp,right.sp]
+    unless actual == expected && slot st right == some .bool &&
+        slot st left == (if op == .implies then some .bool else none) do
+      throw <| IO.userError "wrong logical chain order or skipped implication operand"
+  let domain := _root_.Surface.Expr.mk (.set [sum 942]) ⟨940,949⟩
+  let range := _root_.Surface.Expr.mk (.range (sum 942) (sum 952) false) ⟨940,959⟩
+  let emptySet := _root_.Surface.Expr.mk (.set []) ⟨940,942⟩
+  let numbers := _root_.Surface.Expr.mk (.set [num 942,num 946]) ⟨940,948⟩
+  let byte := _root_.Surface.Expr.mk (.bitVec "1u8") ⟨912,915⟩
+  for (x,dom,ty,chains,elementFirst) in
+      [(sum 912,domain,Check.Ty.int,[942,912],false),(sum 912,range,.int,[942,952,912],false),
+       (sum 912,emptySet,.int,[912],true),(sum 912,numbers,.int,[912],true),
+       (byte,numbers,.bv false 8,[],true)] do
+    let st ← literal (.binary .in_ x dom) none chains
+    let actual := st.typed.toList.filterMap fun (_,sp,_) =>
+      if sp == x.sp || sp == dom.sp then some sp else none
+    let expected := if elementFirst then [x.sp,dom.sp] else [dom.sp,x.sp]
+    unless actual == expected && slot st x == some ty && slot st dom == some (.set ty) do
+      throw <| IO.userError "membership lost the checker order or element type"
+    if dom.sp == numbers.sp then
+      unless [942,946].all (fun i => slot st (num i) == some ty) do
+        throw <| IO.userError "membership literal ignored the element probe"
+  let wide := _root_.Surface.Expr.mk (.int 256) ⟨946,949⟩
+  let badSet := _root_.Surface.Expr.mk (.set [num 942,wide]) ⟨940,950⟩
+  let badMember := _root_.Surface.Expr.mk (.binary .in_ byte badSet) ⟨910,990⟩
+  let .error bad := (Check.exprBodyAt 70 badMember none).run start
+    | throw <| IO.userError "u8 membership accepted 256 in a literal set"
+  unless bad.span == wide.sp && bad.msg.contains "does not fit" do
+    throw <| IO.userError s!"wrong membership literal diagnostic: {bad.msg}"
+  IO.println "Checked logical prefix writes and membership in domain, context and literal probe order"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -2818,6 +2970,46 @@ open _root_.Surface in
           (root :: skipped).all (fun x => (slot body x).isNone) do
         throw <| IO.userError s!"{Check.opText op} wrote a skipped prefix or missed an operand"
   IO.println "Checked first writes at arithmetic operands across flattened and typed chains"
+  -- Compare all three exits. Only the intrinsic and full checks
+  -- record the wrapper. Even a folded chain must record every leaf.
+  let check (op : _root_.Surface.BinaryOp) (l r : SExpr) (ty : Check.Ty)
+      (children : List SExpr) : IO Unit := do
+    let root := bin op l r
+    let visits := children.map (·.sp)
+    for (work,wrapper) in [(Check.exprBodyAt 40 root none,false),
+        (Check.exprInnerAt 41 root none,true),(Check.exprAt 42 root none,true)] do
+      let (v,st) ← IO.ofExcept (work.run start |>.mapError (·.msg))
+      let seen := st.typed.toList.map fun (_,sp,_) => sp
+      let expected := if wrapper then visits ++ [root.sp] else visits
+      unless v.ty == ty && seen == expected && (slot st root == if wrapper then some ty else none) &&
+          children.all (fun child => (slot st child).isSome) do
+        throw <| IO.userError s!"wrong {Check.opText op} write order {repr seen}, expected {repr expected}"
+  for op in [_root_.Surface.BinaryOp.add,.sub,.mul,.div,.rem] do
+    check op (bin op a b) c .int [a,b,c]
+  let flag (x : SExpr) := _root_.Surface.Expr.mk (.bool true) x.sp
+  for op in [_root_.Surface.BinaryOp.and,.or,.implies,.eq,.ne] do
+    let left := bin op (flag a) (flag b)
+    let prior := if op == .and || op == .or then [] else [left]
+    check op left (flag c) .bool ([flag a,flag b] ++ prior ++ [flag c])
+  let byte := _root_.Surface.Expr.mk (.bitVec "1u8") ⟨15,18⟩
+  for op in [_root_.Surface.BinaryOp.lt,.le,.gt,.ge,.xor,.shl,.shr] do
+    let bits := op == .xor || op == .shl || op == .shr
+    check op a byte (if bits then .bv false 8 else .bool) [byte,a]
+  let wrap (seq : Bool) (x : SExpr) :=
+    _root_.Surface.Expr.mk (if seq then .seq [x] else .set [x]) ⟨x.sp.lo-1,x.sp.hi+1⟩
+  for op in [_root_.Surface.BinaryOp.union,.intersect,.concat] do
+    let seq := op == .concat
+    let xs := wrap seq a
+    let ys := wrap seq b
+    let zs := wrap seq c
+    check op (bin op xs ys) zs (if seq then .seq .int else .set .int) [a,xs,b,ys,c,zs]
+  check .in_ a (wrap false b) .bool [a,b,wrap false b]
+  let invalid := bin .xor a (.mk (.int 1) b.sp)
+  let .error bad := (Check.exprAt 42 invalid none).run start
+    | throw <| IO.userError "xor accepted untyped Int operands"
+  unless bad.span == invalid.sp && bad.msg.contains "doesn't apply" do
+    throw <| IO.userError s!"unexpected xor rejection: {bad.msg}"
+  IO.println "Checked body, intrinsic and full write order for all 21 binary operators"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4053,7 +4245,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.arithmetic,
     ``Conditions.nextWindow, ``Conditions.finalWindow, ``Conditions.inputWindow,
     ``Early.Safe.defOf, ``Early.Safe.showTy, ``Early.Safe.showQ, ``Early.Safe.bind,
-    ``Early.Safe.structFields, ``Early.Safe.structPattern, ``Early.Safe.letPattern,
+    ``Early.Safe.structFields, ``Early.Safe.structPattern, ``Early.Safe.letPatternAt, ``Early.Safe.notePat,
     ``Early.Written.input, ``Early.Written.sequence, ``Early.Written.scoped, ``Early.Written.block,
     ``Early.Written.insertion, ``Early.Written.visits, ``Early.Written.closing, ``Early.Written.conditional,
     ``ValueArms.Schedule.unchanged, ``ValueArms.permuted, ``ValueArms.scopedWindow,
@@ -4083,6 +4275,18 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ActionPredicate.directSchedule, ``ActionPredicate.enabledWindow, ``ActionPredicate.stepsWindows,
     ``Early.Written.directProbe, ``Early.Written.probeUnder,
     ``Early.Written.enabledInputs, ``Early.Written.stepsInputs,
+    ``BinderVisit.collectionSchedule, ``BinderVisit.quantifiedSchedule, ``BinderVisit.mapSchedule,
+    ``Early.Safe.go, ``Early.Safe.finite, ``Early.Written.typeDomain, ``Early.Written.binderVisits,
+    ``Early.Written.binderSchedule, ``Early.Written.collectionInputs, ``Early.Written.quantifiedInputs,
+    ``Early.Written.mapInputs,
+    ``Operand.Same.Search.unchanged, ``Operand.Same.order, ``Operand.Elements.order,
+    ``Early.Written.literalInputs, ``Early.Written.mapLiteralInputs,
+    ``Operand.Single.schedule, ``StatementSlot.Slice.single, ``Operand.rangeVisits,
+    ``Early.Written.singleInput, ``Early.Written.joined,
+    ``Early.Written.indexInputs, ``Early.Written.rangeInputs,
+    ``Early.Written.orderedPair, ``Early.Written.logical, ``Early.Written.membership,
+    ``StatementSlot.Position.smaller, ``Early.Written.binary,
+    ``Early.ChildWrite.finish, ``Early.Written.binaryValue,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

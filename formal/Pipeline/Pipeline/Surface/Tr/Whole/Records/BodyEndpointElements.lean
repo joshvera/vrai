@@ -40,26 +40,16 @@ theorem EndpointRegion.inferred {d want result} (region : EndpointRegion c cut b
     (dest : Index.Good (extent b) want)
     (run : (Check.sameTypeAt d xs want).run b = .ok (result,z)) (hit : x ∈ xs) :
     EndpointValue c cut x := by
-  obtain ⟨_,_,pre,perm,order⟩ := Same.ordered region.valid dest run
-  have frame := StatementSlot.searchFrame pre
-  have owner := PathVisit.inactiveOwner fun {_} _ h => frame.safe h
-  exact (region.after frame.progress owner (pre.indices region.valid)).element order
-    (perm.mem_iff.mp hit)
+  obtain ⟨_,perm,order⟩ := Same.order region.valid dest run
+  exact region.element order (perm.mem_iff.mp hit)
 
 namespace EndpointValue
 
 theorem element {kind} (seen : EndpointValue c cut (.mk kind s))
     (form : Elements kind xs) (hit : x ∈ xs) : EndpointValue c cut x := by
   obtain ⟨_,_,_,_,_,body,good,region⟩ := seen.body
-  cases form with
-  | set =>
-    obtain ⟨_,_,dest,run⟩ := Same.setRun hit good body
-    exact region.inferred dest run hit
-  | seq =>
-    obtain ⟨_,_,dest,run⟩ := Same.seqRun hit good body
-    exact region.inferred dest run hit
-  | tuple => exact region.element (Tuple.order region.valid good body) hit
-  | map => exact region.element (Map.order region.valid good body) hit
+  obtain ⟨_,perm,order⟩ := form.order region.valid good body
+  exact region.element order (perm.mem_iff.mp hit)
 
 theorem collection {lit : CollectionLiteral} {i n j leaf err}
     (seen : EndpointValue c cut (.mk lit.kind s))

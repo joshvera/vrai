@@ -29,6 +29,13 @@ structure Slice (b z : St) (e : Expr) (a u : St) (x : Expr) : Prop where
 
 namespace Slice
 
+theorem single {kind} (form : Single kind x) (valid : Index.State (Index.extent b) b) :
+    Slice b z (.mk kind s) b z x := by
+  refine ⟨.refl _,.refl _,rfl,valid,?_⟩
+  intro y cost
+  obtain ⟨whole,child,proper⟩ := form.enclose (sp := s) (y := y) cost
+  exact ⟨whole,proper,fun n room => ⟨⟨_,child n room⟩,fun _ => ⟨id,id⟩⟩⟩
+
 theorem trans (outer : Slice b z e a u x) (inner : Slice a u x m p y) : Slice b z e m p y := by
   refine ⟨outer.pre.trans inner.pre,inner.post.trans outer.post,
     inner.owner.trans outer.owner,inner.valid,?_⟩

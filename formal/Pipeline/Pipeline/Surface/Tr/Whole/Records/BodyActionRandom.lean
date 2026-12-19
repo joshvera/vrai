@@ -36,7 +36,7 @@ theorem random (valid : Index.State (Index.extent b) b) (dest : Index.Good (Inde
       (Index.Extent.refl _) start bound
     have ty := Index.Bound.more more (Index.Bound.more grow (Index.Bound.more le dest))
     exact .skip ⟨NamedDispatch.quiet (Pass.Safe.bind _ _ _) (fun {_ _} => Safe.bind _ _ _) bound,
-      Index.Extent.trail more⟩
+      Index.Extent.trail more,by cases bound; rfl⟩
       (.cons (.part (x := .block body) check entry (Index.Good.some ty)) .nil)
   intro m
   rw [BodyLimits.Occurrence.visit]
