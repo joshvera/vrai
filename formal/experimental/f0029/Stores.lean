@@ -11,16 +11,16 @@ elab "snapshot_input%" : term => quoteGraph AtomInputs.keyValueStore
 def kv : _root_.Surface.Graph := kv_input%
 def snapshot : _root_.Surface.Graph := snapshot_input%
 
-def bindings (h : Frame.Header) : List (String × List String) :=
-  (h.carrier.text,h.labels.map (·.text)) :: h.more.map fun d => (d.name.text,d.labels.map (·.text))
+def bindings (h : Frame.Input) : List (String × List String) :=
+  h.domains.map fun d => (d.name.text,d.labels.map (·.text))
 
-#guard (Frame.produce kv "three_keys").toOption.any fun c =>
-  bindings c.header == [("Key",["A","B","C"]),("Val",["X","Y","Z"])] &&
-  c.header.invs.isEmpty && c.header.deadlock
+#guard (Frame.selectInput kv "three_keys").any fun c =>
+  bindings c == [("Key",["A","B","C"]),("Val",["X","Y","Z"])] &&
+  c.invs.isEmpty && c.deadlock
 
-#guard (Frame.produce snapshot "small").toOption.any fun c =>
-  bindings c.header == [("Key",["k1","k2"]),("Val",["v1","v2"]),("TxId",["t1","t2","t3"])] &&
-  c.header.invs.map Frame.Ref.key == [("State","tx_lifecycle")] && c.header.deadlock
+#guard (Frame.selectInput snapshot "small").any fun c =>
+  bindings c == [("Key",["k1","k2"]),("Val",["v1","v2"]),("TxId",["t1","t2","t3"])] &&
+  c.invs.map Frame.Ref.key == [("State","tx_lifecycle")] && c.deadlock
 
 #guard (produce kv "three_keys").isSome
 #guard (produce snapshot "small").isSome

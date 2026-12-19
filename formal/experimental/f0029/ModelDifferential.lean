@@ -1,0 +1,53 @@
+import LostUpdateDifferential
+import DrawSamples
+
+/- Observations of production, never a premise or an import of a verdict. -/
+namespace F0029.LostUpdate.Differential
+open Machine TypedTLA Pipeline
+
+def closed (m : Model) := m.assumes.map (m.ev (fun _ => none))
+
+def samePolicy (a b : Model) : Bool :=
+  a.plain && b.plain && a.deadlock == b.deadlock && a.invs.length == b.invs.length &&
+  decide (closed a = closed b) && (closed a).all isTrue
+
+def stepAt (a b : Model) (v : Val) : Bool :=
+  decide (a.evA (Model.env v) a.next = b.evA (Model.env v) b.next) &&
+  decide (observations a v = observations b v)
+
+-- CohortWitness proves these particular starts on the raw fixtures.
+-- Dropping the domain size for a separate run is only a differential.
+def probes (path : String) : List Val :=
+  if path == "specs/game_of_life.spock" then Draws.grids.map Prod.snd
+  else if path == "specs/bakery.spock" then Draws.tickets.map Prod.snd
+  else []
+
+def reduced (g : _root_.Surface.Graph) := Machine.Controls.transform g fun
+  | .const x (.mk (.int _) s) sp =>
+    .const x (.mk (.int (if x.text == "MAX_NAT" then 0 else 1)) s) sp
+  | e => e
+
+def reducedAgree (g : _root_.Surface.Graph) (n : String) : Bool := Id.run do
+  let small := reduced g
+  let some c := produce small n | return false
+  let some (t,b) := reference small n | return false
+  return plain small n && decide (t = c.source.plan.state.core) && samePolicy c.model b &&
+    !(c.model.evA (fun _ => none) c.model.init).1.isEmpty && agree c.model b 4
+
+def compareSelection (g : _root_.Surface.Graph) (n : String) (a b : Model) : Bool := Id.run do
+  unless samePolicy a b do return false
+  let vs := probes g.entry
+  if !vs.isEmpty then
+    return vs.all (fun v =>
+      let r := a.evA (Model.env v) a.next
+      !r.2 && !r.1.isEmpty && (observations a v).all isTrue &&
+        stepAt a b v && r.1.all (stepAt a b)) && reducedAgree g n
+  if ["specs/bosco.spock","specs/nbacc_ray97.spock","specs/simple_regular.spock"].contains g.entry then
+    let r := a.evA (fun _ => none) a.init
+    let xs := (SearchK.search a 1).toList
+    return !r.2 && !r.1.isEmpty && decide (r = b.evA (fun _ => none) b.init) &&
+      decide (xs = (SearchK.search b 1).toList) && xs.all (stepAt a b)
+  let fuel := if ["specs/kvstore.spock","specs/key_value_store.spock"].contains g.entry then 4 else 32
+  return agree a b fuel
+
+end F0029.LostUpdate.Differential

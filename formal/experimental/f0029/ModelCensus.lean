@@ -1,4 +1,4 @@
-import LostUpdateDifferential
+import ModelDifferential
 import Study
 
 namespace F0029.LostUpdate.Differential
@@ -6,35 +6,60 @@ open Machine
 
 /-- Count coverage separately. Unsupported inputs contribute no evidence
 for agreement. Fail if the replacement admits an unexpected input. -/
-def census (file : String) (expected : List (String × String)) : IO Unit := do
+def census (file : String) (expected : List (String × String))
+    (refusals : List (String × String) := []) : IO Unit := do
   let inputs ← Study.load file
   let mut accepted := 0
   let mut recorded := 0
+  let mut outside := []
   let mut hits := []
   for (g,n) in inputs do
     let p := plain g n
     let r := (Surface.Check.checkModel g n true).toOption.isSome
     if p then accepted := accepted + 1
     if r then recorded := recorded + 1
+    if refusals.contains (g.entry,n) then
+      unless p && r && (reference g n).isSome && (produce g n).isNone do
+        throw (IO.userError s!"changed refusal for {g.entry} {n}")
+      outside := (g.entry,n) :: outside
     if let some c := produce g n then
       let key := (g.entry,n)
       hits := key :: hits
       let some (t,m) := reference g n | throw (IO.userError s!"no translation for {key}")
-      let fuel := if ["specs/kvstore.spock","specs/key_value_store.spock"].contains g.entry then 4 else 32
-      unless p && r && decide (t = c.source.plan.state.core) && agree c.model m fuel do
+      unless p && r && decide (t = c.source.plan.state.core) && compareSelection g n c.model m do
         throw (IO.userError s!"different verdict or behavior for {key}")
-  IO.println s!"{file} total={inputs.size} plain={accepted} recorded={recorded} compared={hits.length} skipped={inputs.size - hits.length} hits={hits}"
-  unless hits.length == expected.length && expected.all hits.contains do
+  IO.println s!"{file} total={inputs.size} plain={accepted} recorded={recorded} compared={hits.length} refusedInCohort={outside.length} skipped={inputs.size - hits.length} hits={hits}"
+  unless outside.length == refusals.length && refusals.all outside.contains &&
+      hits.length == expected.length && expected.all hits.contains do
     throw (IO.userError "unexpected coverage")
 
 def scan (study suffix : String) : IO Unit := do
-  let expected := ("specs/kvstore.spock","three_keys") ::
-    ("specs/key_value_store.spock","small") :: ("specs/two_phase.spock","three_rms") ::
-    ("specs/asynch_interface.spock","three_data") ::
-    ("specs/channel.spock","three_data") :: ("specs/tcommit.spock","three_rms") ::
-    ["one_proc","two_procs"].map ("specs/lost_update.spock",·)
-  census (study ++ "/corpus.jsonl") expected
-  census (suffix ++ "/pinned.jsonl") expected
+  let refusals := [("specs/fifo.spock","three_messages"),
+    ("specs/least_circular_substring.spock","small"),
+    ("specs/least_circular_substring.spock","medium"),
+    ("specs/btree.spock","mc"),
+    ("specs/chameneos.spock","four"),
+    ("specs/ewd840.spock","json"),
+    ("specs/queens.spock","four")]
+  -- die_harder is a collateral hit. It does not count toward the 26.
+  let expected := [("specs/hanoi.spock","three_disks"),
+    ("specs/hanoi.spock","five_disks"),
+    ("specs/missionaries_and_cannibals.spock","three_each"),
+    ("specs/consensus.spock","inductive"),
+    ("specs/dining_philosophers.spock","anim"),
+    ("specs/simple.spock","five"),
+    ("specs/simple_regular.spock","eight"),
+    ("specs/game_of_life.spock","four_by_four"),
+    ("specs/nbacc_ray97.spock","two"),
+    ("specs/bosco.spock","four"),
+    ("specs/bakery.spock","two_procs"),
+    ("specs/die_harder.spock","three_and_five")] ++
+    [("specs/kvstore.spock","three_keys"), ("specs/key_value_store.spock","small"),
+     ("specs/two_phase.spock","three_rms"), ("specs/asynch_interface.spock","three_data"),
+     ("specs/channel.spock","three_data"), ("specs/tcommit.spock","three_rms"),
+     ("specs/lost_update.spock","one_proc"), ("specs/lost_update.spock","two_procs")]
+  census (study ++ "/corpus.jsonl") expected refusals
+  census (suffix ++ "/pinned.jsonl") expected refusals
   census (study ++ "/fuzz.jsonl") []
   census (study ++ "/focused.jsonl") []
 

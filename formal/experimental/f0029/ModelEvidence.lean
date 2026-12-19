@@ -33,6 +33,19 @@ inductive Value : Context → Term → Shape → Type where
   | update : Value Γ a (.map k t) → Value Γ b k → Value Γ c t →
       Value Γ (.update a b c) (.map k t)
   | len : Value Γ a (.map k t) → Value Γ (.len a) .int
+  | atomAt (i : Nat) : Value Γ (.atomAt i) .atom
+  | emptyMap (k t : Shape) : Value Γ (.emptyMap k t) (.map k t)
+  | times : Value Γ a .int → Value Γ b .int → Value Γ (.times a b) .int
+  | quot : Value Γ a .int → Value Γ b .int → Value Γ (.quot a b) .int
+  | rem : Value Γ a .int → Value Γ b .int → Value Γ (.rem a b) .int
+  | power : Value Γ a (.set k) → Value Γ (.power a) (.set (.set k))
+  | flatten : Value Γ a (.set (.set k)) → Value Γ (.flatten a) (.set k)
+  | keys : Value Γ a (.map k t) → Value Γ (.keys a) (.set k)
+  | allMaps : Value Γ a (.set k) → Value Γ b (.set t) → Value Γ (.allMaps a b) (.set (.map k t))
+  | collectSet (x : String) : Value Γ d (.set k) → Value (Context.extend Γ x k) p .bool →
+      Value (Context.extend Γ x k) a t → Value Γ (.collectSet x d p a) (.set t)
+  | pick (x : String) : Value Γ d (.set k) → Value (Context.extend Γ x k) p .bool →
+      Value Γ (.pick x d p) k
   | primary : Value Γ .primary (.set .atom)
   | carrier (name : String) (count : Nat) : Value Γ (.carrier name count) (.set (.named name .atom))
   | diff : Value Γ a (.set t) → Value Γ b (.set t) → Value Γ (.diff a b) (.set t)
@@ -53,6 +66,8 @@ inductive Body : Context → Step → Shape → Type where
   | require : Value Γ a .bool → Body Γ b t → Body Γ (.require a b) t
   | call (method x : String) : Value Γ a k → Body (Context.extend Γ x k) b t →
       Body Γ (.call method x k a b) t
+  | letVal (x : String) : Value Γ a k → Body (Context.extend Γ x k) b t →
+      Body Γ (.letVal x a b) t
   | either : Body Γ a t → Body Γ b t → Body Γ (.either a b) t
   | over (x : String) : Value Γ d (.set k) → Body (Context.extend Γ x k) a t → Body Γ (.over x d a) t
 
@@ -127,6 +142,32 @@ def infer (Γ : Context) : (e : Term) → Result Γ e
   | .len a => do
     let ⟨.map _ _, v⟩ ← infer Γ a | none
     return ⟨_, .len v⟩
+  | .atomAt i => some ⟨_, .atomAt i⟩
+  | .emptyMap k t => some ⟨_, .emptyMap k t⟩
+  | .times a b => do return ⟨_, .times (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
+  | .quot a b => do return ⟨_, .quot (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
+  | .rem a b => do return ⟨_, .rem (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
+  | .power a => do
+    let ⟨.set _,v⟩ ← infer Γ a | none
+    return ⟨_, .power v⟩
+  | .flatten a => do
+    let ⟨.set (.set _),v⟩ ← infer Γ a | none
+    return ⟨_, .flatten v⟩
+  | .keys a => do
+    let ⟨.map _ _,v⟩ ← infer Γ a | none
+    return ⟨_, .keys v⟩
+  | .allMaps a b => do
+    let ⟨.set _,v⟩ ← infer Γ a | none
+    let ⟨.set _,w⟩ ← infer Γ b | none
+    return ⟨_, .allMaps v w⟩
+  | .collectSet x d p a => do
+    let ⟨.set k,v⟩ ← infer Γ d | none
+    let h ← expect .bool (infer (Γ.extend x k) p)
+    let ⟨_,w⟩ ← infer (Γ.extend x k) a
+    return ⟨_, .collectSet x v h w⟩
+  | .pick x d p => do
+    let ⟨.set k,v⟩ ← infer Γ d | none
+    return ⟨_, .pick x v (← expect .bool (infer (Γ.extend x k) p))⟩
   | .primary => some ⟨_,.primary⟩
   | .carrier name count => some ⟨_,.carrier name count⟩
   | .diff a b => do
@@ -166,6 +207,9 @@ def check (Γ : Context) (t : Shape) : (b : Step) → Option (Body Γ b t)
   | .require a b => do return .require (← expect .bool (infer Γ a)) (← check Γ t b)
   | .call key x k a b => do
     return .call key x (← expect k (infer Γ a)) (← check (Γ.extend x k) t b)
+  | .letVal x a b => do
+    let ⟨k,v⟩ ← infer Γ a
+    return .letVal x v (← check (Γ.extend x k) t b)
   | .either a b => do return .either (← check Γ t a) (← check Γ t b)
   | .over x d a => do
     let ⟨.set k, v⟩ ← infer Γ d | none
@@ -180,7 +224,7 @@ theorem Body.complete (v : Body Γ a t) : check Γ t a = some v := by
   induction v with
   | give h => simp [check, h.complete, expect]
   | require h _ ih | call _ _ h _ ih => simp [check, h.complete, expect, ih]
-  | over _ h _ ih => simp [check, h.complete, ih]
+  | letVal _ h _ ih | over _ h _ ih => simp [check, h.complete, ih]
   | _ => simp_all [check]
 
 end F0029.Machine

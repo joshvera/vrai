@@ -1,4 +1,5 @@
 import ModelSource
+import ModelInputs
 
 namespace F0029.Machine
 open Surface
@@ -23,6 +24,9 @@ structure Program where
   functions : List Function
   predicates : List (String × Term)
   generated : Option Term
+  constants : List Function := []
+  methods : List Function := []
+  ranges : List (String × Term) := []
 
 /-- Injection into a declaration-ordered sum. A nullary constructor
 uses false for its unit. A named payload is checked before injection. -/
@@ -63,6 +67,12 @@ structure Layout where
   more : List (String × Nat) := []
   columns : List (String × Shape) := []
   functions : List Function := []
+  methods : List Function := []
+  constants : List Function := []
+  ranges : List (String × Term) := []
+  labels : List (String × Term) := []
+  hints : List (String × Shape) := []
+  payloadChecks : List (String × Term) := []
   tests : List (String × Term) := []
   family : Option Family := none
   -- Only declarations known to be scalar are eligible for a whole
@@ -92,18 +102,21 @@ def atomShape (atom : String) (more : List (String × Nat)) (key : String) : Opt
 
 def scalar (l : Layout) (t : TypeExpr) : Option Shape := do
   let id ← bare t
+  if (l.ranges.lookup id).isSome then return .int
   if id == "Int" then return .int
   if id == "Bool" then return .bool
   atomShape l.atom l.more id <|> l.variants.lookup id
 
 def column (l : Layout) : TypeExpr → Option Shape
+  | .mk (.tuple [x,y]) _ => do return .pair (← column l x) (← column l y)
+  | .mk (.range ..) _ => some .int
   | .mk (.path ⟨[m],_⟩ [v]) _ => do
     if m.text == "Option" then return .sum .bool (← column l v)
     guard (m.text == "Set")
     return .set (← column l v)
   | .mk (.path ⟨[m],_⟩ [k,v]) _ => do
     guard (m.text == "Map")
-    return .map (← atomShape l.atom l.more (← bare k)) (← column l v)
+    return .map (← column l k) (← column l v)
   | t => scalar l t
 
 def fieldShape (l : Layout) : TypeExpr → Option Shape
@@ -126,21 +139,36 @@ def project (field : String) (root : Term) : List String → Option Term
 def variableName (l : Layout) (x : String) : Bool :=
   x != "self" && x != "None" && x != "Some" && !x.startsWith "#" && !x.isEmpty && (l.tags.lookup x).isNone
 
+def nonemptySet (head : Term) : List Term → Term
+  | [] => .singleton head
+  | x :: xs => .insert head (nonemptySet x xs)
+
 def binder (l : Layout) : Binder → Option (String × Term)
   | .mk (.mk (.path ⟨[x],_⟩) _) (.type t) _ => do
     guard (variableName l x.text)
     let a ← bare t
+    if let some d := l.ranges.lookup a then return (x.text,d)
+    if a == "Bool" then return (x.text,nonemptySet (.flag false) [.flag true])
+    let tags := l.tags.filter (·.2.owner == a)
+    if let hd :: tl := tags then
+      guard (tags.all (fun (_,c) => c.positional.isEmpty && c.field.isNone))
+      return (x.text,nonemptySet (hd.2.inject (.flag false)) (tl.map (·.2.inject (.flag false))))
     if a == l.atom then return (x.text,.primary)
     return (x.text,.carrier a (← l.more.lookup a))
   | _ => none
 
 def element : Option Shape → Option Shape
-  | some (.map _ v) | some (.sum .bool v) => some v
+  | some (.set v) | some (.map _ v) | some (.sum .bool v) => some v
   | _ => none
 
 def hint (l : Layout) : Expr → Option Shape
   | .mk (.field (.mk .selfValue _) f) _ => l.columns.lookup f.text
+  | .mk (.range ..) _ => some (.set .int)
+  | .mk (.binary .union a _) _ | .mk (.binary .intersect a _) _
+  | .mk (.binary .sub a _) _ => hint l a
   | .mk (.index e _) _ => element (hint l e)
+  | .mk (.method e m _) _ => if m.text == "update" then hint l e else none
+  | .mk (.path ⟨[x],_⟩) _ => l.hints.lookup x.text <|> (l.constants.find? (·.key == x.text)).map Function.result
   | _ => none
 
 /-- Closed variant names and single-field constructors. A pun must
@@ -165,10 +193,6 @@ def literal (l : Layout) (locals : List String) : Expr → Option Term
       | _ => none
     return c.inject (.ascribe c.arg v)
   | _ => none
-
-def nonemptySet (head : Term) : List Term → Term
-  | [] => .singleton head
-  | x :: xs => .insert head (nonemptySet x xs)
 
 /-- Select by file, declaration and member before binding any actual.
 The provider reads the signature, substitutes T and proves the origin. -/
@@ -220,117 +244,82 @@ def sharedResult (scalars : List String) : Expr → Bool
   | .mk (.int _) _ | .mk (.bool _) _ | .mk (.unary .neg _) _ | .mk (.seq _) _ => true
   | _ => false
 
-mutual
-/-- Resolve a helper in the callee's scope, before inserting it into
-the caller. Never let a free name accidentally capture the dispatcher. -/
-def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Option Shape) :
-    Expr → Option Term
-  | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _)
-  | e@(.mk (.block _) _) | e@(.mk (.seq _) _) => do
-    guard (shared l locals e)
-    return .piece (.inline e)
-  | e@(.mk (.path ⟨[x],_⟩) _) => do
-    if x.text == "None" then
-      let some (.sum .bool t) := want | none
-      return .inl t (.flag false)
-    literal l locals e
-  | e@(.mk (.struct ..) _) => literal l locals e
-  | .mk (.unary .not e) _ => do return .negate (← expression l receiver locals none e)
-  | .mk (.set []) _ => do
-    let some (.set t) := want | none
-    return .emptySet t
-  | .mk (.set (x :: xs)) _ => do
-    return nonemptySet (← literal l locals x) (← xs.mapM (literal l locals))
-  | .mk (.method (.mk .selfValue _) m []) _ => do
-    guard receiver
-    l.tests.lookup m.text
-  | .mk (.field (.mk (.field (.mk .selfValue _) parent) _) f) _ => do
-    guard (receiver && l.outer.map Prod.fst == some parent.text)
-    project f.text (.name "self") l.fields
-  | .mk (.field (.mk .selfValue _) f) _ => do
-    guard (receiver && l.outer.isNone)
-    project f.text (.name "self") l.fields
-  | .mk (.binary .lt x y) _ => do
-    return .lt (← expression l receiver locals (some .int) x)
-      (← expression l receiver locals (some .int) y)
-  | .mk (.binary op x y) _ => do
-    let a ← expression l receiver locals (hint l y) x
-    let b ← expression l receiver locals (hint l x) y
-    match op with
-    | .add => return .add a b
-    | .sub => match hint l x with
-      | some (.set _) => return .diff a b
-      | _ => return .sub a b
-    | .eq => return .eq a b
-    | .ne => return .negate (.eq a b)
-    | .in_ => return .member a b
-    | .union => return .union a b
-    | .intersect => return .inter a b
-    | .and => return .conj a b
-    | .or => return .disj a b
-    | .implies => return .implies a b
-    | _ => none
-  | .mk (.index t k) _ => do
-    return .index (← expression l receiver locals none t) (← expression l receiver locals none k)
-  | .mk (.method t m []) _ => do
-    let v ← expression l receiver locals none t
-    if m.text == "is_empty" then return .eq (.card v) (.int 0)
-    guard (m.text == "len")
-    return .len v
-  | .mk (.method t m [.mk none k,.mk none v]) _ => do
-    guard (m.text == "update")
-    return .update (← expression l receiver locals none t) (← expression l receiver locals none k)
-      (← expression l receiver locals (element (hint l t)) v)
-  | .mk (.quant .all [.mk (.mk (.path ⟨[x],_⟩) _) (.in_ d) _] (.mk [] e _)) _ => do
-    guard (variableName l x.text)
-    return .all x.text (← expression l receiver locals none d)
-      (← expression (l.shadow [x.text]) receiver (x.text :: locals) none e)
-  | .mk (.quant .all bs (.mk [] e _)) _ => do
-    let ds ← bs.mapM (binder l)
-    let xs := ds.map Prod.fst
-    guard (!xs.isEmpty && distinct xs)
-    return ds.foldr (fun (x,d) b => Term.all x d b) (← expression (l.shadow xs) receiver (xs ++ locals) none e)
-  | .mk (.mapOf (.mk (.path ⟨[k],_⟩) _) e [b]) _ => do
-    let (x,d) ← binder l b
-    guard (k.text == x)
-    return .tabulate x d (← expression (l.shadow [x]) receiver (x :: locals) (element want) e)
-  | e@(.mk (.if_ cond (.mk [] yes _) (some (.mk (.block (.mk [] no _)) _))) _) => do
-    if shared l locals e && ((want.bind Shape.scalar?).isSome || sharedResult l.scalarNames e) then
-      return .piece (.inline e)
-    return .select (← expression l receiver locals none cond) (← expression l receiver locals want yes)
-      (← expression l receiver locals want no)
-  | e@(.mk (.if_ ..) _) => do
-    guard (shared l locals e)
-    return .piece (.inline e)
-  | .mk (.call (.mk (.genericPath ⟨[owner],_⟩ [ty] (some member)) _) args) _ => do
-    let t ← target l owner member ty
-    bindInstance l t (← actuals l receiver locals args t.context.body.params) want
-  | .mk (.call (.mk (.path ⟨[id],_⟩) _) []) _ => do
-    let f ← l.functions.find? (·.key == id.text)
-    guard f.params.isEmpty
-    return .ascribe f.result f.body
-  | .mk (.call (.mk (.path ⟨[id],_⟩) _) [.mk none a]) _ => do
-    if id.text == "Some" then
-      return .inr .bool (← expression l receiver locals (element want) a)
-    if let some c := l.tags.lookup id.text then
-      let [t] := c.positional | none
-      return c.inject (.ascribe t (← expression l receiver locals (some t) a))
-    let f ← l.functions.find? (·.key == id.text)
-    let [(x,t)] := f.params | none
-    return .bind x (.ascribe t (← expression l receiver locals (some t) a)) (.ascribe f.result f.body)
-  | .mk (.call (.mk (.path ⟨[id],_⟩) _) [.mk none a,.mk none b]) _ => do
-    let c ← l.tags.lookup id.text
-    let [t,u] := c.positional | none
-    return c.inject (.ascribe c.arg (.join (← expression l receiver locals (some t) a)
-      (← expression l receiver locals (some u) b)))
-  | .mk (.match_ e [.mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _,
-      .mk (.mk (.path ⟨[n],_⟩) _) b _]) _ => do
-    guard (s.text == "Some" && n.text == "None" && variableName l x.text)
-    return .casesOnSum (← expression l receiver locals none e) "#none"
-      (← expression l receiver locals want b) x.text (← expression (l.shadow [x.text]) receiver (x.text :: locals) want a)
-  | _ => none
+abbrev Reader := Layout → Bool → List String → Option Shape → Expr → Option Term
 
-def actuals (l : Layout) (receiver : Bool) (xs : List String) :
+def interval (lo hi : Term) (inclusive : Bool) : Term :=
+  if inclusive then .range lo hi else
+    .bind "#lo" lo (.bind "#hi" hi
+      (.select (.eq (.name "#hi") (.int (-9223372036854775808))) (.emptySet .int)
+        (.range (.name "#lo") (.sub (.name "#hi") (.int 1)))))
+
+def minMax (s : Term) (least : Bool) : Term :=
+  let x := Term.name "#x"
+  let y := Term.name "#y"
+  .bind "#set" s (.pick "#x" (.name "#set") (.all "#y" (.name "#set")
+    (.negate (if least then .lt y x else .lt x y))))
+
+def applyFn (visit : Reader) (l : Layout) (receiver : Bool) (locals : List String)
+    (f : Function) (args : List Arg) : Option Term := do
+  guard (args.length == f.params.length)
+  let actual ← (f.params.zip args).mapM fun
+    | ((x,t),.mk none a) => do return (x,Term.ascribe t (← visit l receiver locals (some t) a))
+    | _ => none
+  let useArgs := actual.foldr (fun (x,_) b => Term.bind x (.name ("#actual." ++ x)) b)
+    (Term.ascribe f.result f.body)
+  return actual.foldr (fun (x,v) b => Term.bind ("#actual." ++ x) v b) useArgs
+
+structure Iter where
+  key : String
+  values : Term
+  projections : List (String × Term) := []
+
+def Iter.body (i : Iter) (e : Term) := i.projections.foldr (fun (x,v) b => Term.bind x v b) e
+
+def iterations (visit : Reader) (l : Layout) (receiver : Bool) (locals : List String)
+    (bs : List Binder) : Option (Layout × List String × List Iter) := do
+  guard (!bs.isEmpty)
+  let mut bound := []
+  let mut iters := []
+  let mut here := l
+  for b in bs do
+    let .mk pat d _ := b
+    let vals ← match d with
+      | .type _ => (binder here b).map Prod.snd
+      | .in_ e => visit here receiver (bound ++ locals) none e
+    let (keys,iter) ← match pat with
+      | .mk (.path ⟨[x],_⟩) _ => some ([x.text], {key := x.text, values := vals : Iter})
+      | .mk (.tuple [.mk (.path ⟨[x],_⟩) _, .mk (.path ⟨[y],_⟩) _]) _ =>
+        let key := "#pair." ++ toString iters.length
+        some ([x.text,y.text], ⟨key,vals,[(x.text,.left (.name key)),(y.text,.right (.name key))]⟩)
+      | _ => none
+    guard (keys.all (variableName l) && distinct (keys ++ bound))
+    here := here.shadow keys
+    bound := keys ++ bound
+    iters := iter :: iters
+  return (here,bound ++ locals,iters.reverse)
+
+def setBody (xs : List Iter) (guard value : Term) : Option Term :=
+  match xs with
+  | [] => none
+  | [i] => some (.collectSet i.key i.values (i.body guard) (i.body value))
+  | i :: tail => do
+    return .flatten (.collectSet i.key i.values (.flag true) (i.body (← setBody tail guard value)))
+
+def localBindings (visit : Reader) (l : Layout) (receiver : Bool) (locals : List String)
+    (stmts : List Stmt) : Option (Layout × List String × List (String × Term)) := do
+  let mut ctx := l
+  let mut names := locals
+  let mut bound := []
+  for s in stmts do
+    let .let_ (.mk (.path ⟨[x],_⟩) _) none rhs _ := s | none
+    guard (variableName l x.text)
+    let v ← visit ctx receiver names none rhs
+    bound := (x.text,v) :: bound
+    names := x.text :: names
+    ctx := ctx.shadow [x.text]
+  return (ctx,names,bound.reverse)
+
+def actuals (expression : Reader) (l : Layout) (receiver : Bool) (xs : List String) :
     List Arg → List Param → Option (List Term)
   | [], [] => some []
   | .mk none e :: rest, .mk _ ty _ :: ps => do
@@ -340,9 +329,192 @@ def actuals (l : Layout) (receiver : Bool) (xs : List String) :
         | some env => some (Term.piece (.argument ⟨e,dst,l.scalarParams,env,Raw.Provider.scope_iff.mp h⟩))
         | none => none
       else expression l receiver xs (some (ofScalar dst)) e
-    return a :: (← actuals l receiver xs rest ps)
+    return a :: (← actuals expression l receiver xs rest ps)
   | _, _ => none
-end
+
+def caseLabels (l : Layout) (arms : List Arm) : Option (List (Term × Expr)) := do
+  let rows ← arms.mapM fun
+    | .mk pat body _ => do
+      let ps := match pat with | .mk (.or ps) _ => ps | _ => [pat]
+      guard (!ps.isEmpty)
+      ps.mapM fun
+        | .mk (.path ⟨[x],_⟩) _ => do
+          let c ← l.tags.lookup x.text
+          guard (c.field.isNone && c.positional.isEmpty)
+          return (c,body)
+        | _ => none
+  let cs := rows.flatten
+  let owner := (← cs.head?).1.owner
+  guard (!owner.isEmpty && cs.all (·.1.owner == owner) && distinct (cs.map (·.1.name)) &&
+    cs.length == (l.tags.filter (·.2.owner == owner)).length)
+  return cs.map fun (c,v) => (Term.eq (.name "#case") (c.inject (.flag false)),v)
+
+-- Syntax budget only. Exhaustion refuses the input before evidence or search.
+def visit : Nat → Reader
+  | 0 => fun _ _ _ _ _ => none
+  | fuel + 1 => fun l receiver locals want input =>
+    let expression := visit fuel
+    match input with
+    | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _)
+    | e@(.mk (.seq _) _) => do
+      guard (shared l locals e)
+      return .piece (.inline e)
+    | e@(.mk (.block (.mk stmts v _)) _) => do
+      if shared l locals e then return .piece (.inline e)
+      let (ctx,ys,defs) ← localBindings expression l receiver locals stmts
+      return defs.foldr (fun (x,a) b => Term.bind x a b) (← expression ctx receiver ys want v)
+    | e@(.mk (.path ⟨[x],_⟩) _) => do
+      if x.text == "None" then
+        let some (.sum .bool t) := want | none
+        return .inl t (.flag false)
+      if !locals.contains x.text then
+        if let some c := l.constants.find? (·.key == x.text) then return .ascribe c.result c.body
+        if let some a := l.labels.lookup x.text then return a
+      literal l locals e
+    | e@(.mk (.struct ..) _) => literal l locals e
+    | .mk (.unary .not e) _ => do return .negate (← expression l receiver locals none e)
+    | .mk (.set []) _ => do
+      let some (.set t) := want | none
+      return .emptySet t
+    | .mk (.set (x :: xs)) _ => do
+      let visit := expression l receiver locals (element want)
+      return nonemptySet (← visit x) (← xs.mapM visit)
+    | .mk (.method (.mk .selfValue _) m args) _ => do
+      guard receiver
+      if let some f := l.methods.find? (·.key == m.text) then return ← applyFn expression l receiver locals f args
+      guard args.isEmpty
+      l.tests.lookup m.text
+    | .mk (.field (.mk (.field (.mk .selfValue _) parent) _) f) _ => do
+      guard (receiver && l.outer.map Prod.fst == some parent.text)
+      project f.text (.name "self") l.fields
+    | .mk (.field (.mk .selfValue _) f) _ => do
+      guard (receiver && l.outer.isNone)
+      project f.text (.name "self") l.fields
+    | .mk (.binary .lt x y) _ => do
+      return .lt (← expression l receiver locals (some .int) x)
+        (← expression l receiver locals (some .int) y)
+    | .mk (.binary op x y) _ => do
+      let a ← expression l receiver locals (hint l y) x
+      let b ← expression l receiver locals (hint l x) y
+      match op with
+      | .add => return .add a b
+      | .mul => return .times a b
+      | .div => return .quot a b
+      | .rem => return .rem a b
+      | .ge => return .negate (.lt a b)
+      | .gt => return .lt b a
+      | .le =>
+        if let some (.set k) := hint l x then return .eq (.diff a b) (.emptySet k)
+        return .negate (.lt b a)
+      | .sub => match hint l x with
+        | some (.set _) => return .diff a b
+        | _ => match y with
+          | .mk (.set _) _ => return .diff a b
+          | _ => return .sub a b
+      | .eq => return .eq a b
+      | .ne => return .negate (.eq a b)
+      | .in_ => return .member a b
+      | .union => return .union a b
+      | .intersect => return .inter a b
+      | .and => return .conj a b
+      | .or => return .disj a b
+      | .implies => return .implies a b
+      | _ => none
+    | .mk (.index t k) _ => do
+      return .index (← expression l receiver locals none t) (← expression l receiver locals none k)
+    | .mk (.method t m []) _ => do
+      let v ← expression l receiver locals none t
+      if m.text == "is_empty" then return .eq (.card v) (.int 0)
+      if m.text == "subsets" then return .power v
+      if m.text == "keys" then return .keys v
+      if m.text == "min" || m.text == "max" then return minMax v (m.text == "min")
+      guard (m.text == "len")
+      if let some (.set _) := hint l t then return .card v
+      if let .mk (.setOf ..) _ := t then return .card v
+      if let .mk (.binary .intersect ..) _ := t then return .card v
+      return .len v
+    | .mk (.method t m [.mk none k,.mk none v]) _ => do
+      guard (m.text == "update")
+      return .update (← expression l receiver locals none t) (← expression l receiver locals none k)
+        (← expression l receiver locals (element (hint l t)) v)
+    | .mk (.range lo hi incl) _ => do
+      return interval (← expression l receiver locals (some .int) lo)
+        (← expression l receiver locals (some .int) hi) incl
+    | .mk (.tuple [a,b]) _ => do
+      return .join (← expression l receiver locals none a) (← expression l receiver locals none b)
+    | .mk (.component e i _) _ => do
+      guard (i < 2)
+      let v ← expression l receiver locals none e
+      return if i == 0 then .left v else .right v
+    | .mk (.setOf e bs pred) _ => do
+      let (ctx,ys,it) ← iterations expression l receiver locals bs
+      let p ← match pred with
+        | none => some (Term.flag true)
+        | some f => expression ctx receiver ys (some .bool) f
+      setBody it p (← expression ctx receiver ys (element want) e)
+    | .mk (.map entries) _ => do
+      let some (.map k t) := want | none
+      let pairs ← entries.mapM fun (x,v) => do
+        return (← expression l receiver locals (some k) x, ← expression l receiver locals (some t) v)
+      return pairs.foldl (fun m (x,v) => Term.update m x v) (.emptyMap k t)
+    | .mk (.quant q bs (.mk stmts e _)) _ => do
+      let (ctx,ys,it) ← iterations expression l receiver locals bs
+      let (ctx,ys,defs) ← localBindings expression ctx receiver ys stmts
+      let v := defs.foldr (fun (x,a) b => Term.bind x a b) (← expression ctx receiver ys (some .bool) e)
+      let all := fun (b : Term) => it.foldr (fun i a => Term.all i.key i.values (i.body a)) b
+      match q with
+      | .all => return all v
+      | .exists_ => return .negate (all (.negate v))
+      | .choose =>
+        let [i] := it | none
+        guard i.projections.isEmpty
+        return .pick i.key i.values v
+      | _ => none
+    | .mk (.mapOf (.mk (.path ⟨[k],_⟩) _) e [b]) _ => do
+      let (ctx,ys,[i]) ← iterations expression l receiver locals [b] | none
+      guard (k.text == i.key)
+      return .tabulate k.text i.values (← expression ctx receiver ys (element want) e)
+    | e@(.mk (.if_ cond (.mk [] yes _) (some (.mk (.block (.mk [] no _)) _))) _) => do
+      if shared l locals e && ((want.bind Shape.scalar?).isSome || sharedResult l.scalarNames e) then
+        return .piece (.inline e)
+      return .select (← expression l receiver locals none cond) (← expression l receiver locals want yes)
+        (← expression l receiver locals want no)
+    | e@(.mk (.if_ c (.mk [] a _) (some b)) _) => do
+      if shared l locals e then return .piece (.inline e)
+      return .select (← expression l receiver locals (some .bool) c)
+        (← expression l receiver locals want a) (← expression l receiver locals want b)
+    | .mk (.call (.mk (.genericPath ⟨[owner],_⟩ [ty] (some member)) _) args) _ => do
+      let t ← target l owner member ty
+      bindInstance l t (← actuals expression l receiver locals args t.context.body.params) want
+    | .mk (.call (.mk (.path ⟨[id],_⟩) _) args) _ => do
+      if id.text == "maps" then
+        let [.mk none d,.mk none r] := args | none
+        return .allMaps (← expression l receiver locals none d) (← expression l receiver locals none r)
+      if id.text == "Some" then
+        let [.mk none a] := args | none
+        return .inr .bool (← expression l receiver locals (element want) a)
+      if let some c := l.tags.lookup id.text then
+        guard (!args.isEmpty && c.positional.length == args.length)
+        let fields ← (c.positional.zip args).mapM fun
+          | (t,.mk none e) => expression l receiver locals (some t) e
+          | _ => none
+        return c.inject (.ascribe c.arg (← pack Term.join fields))
+      let f ← l.functions.find? (·.key == id.text)
+      applyFn expression l receiver locals f args
+    | .mk (.match_ e [.mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _,
+        .mk (.mk (.path ⟨[n],_⟩) _) b _]) _ => do
+      guard (s.text == "Some" && n.text == "None" && variableName l x.text)
+      return .casesOnSum (← expression l receiver locals none e) "#none"
+        (← expression l receiver locals want b) x.text (← expression (l.shadow [x.text]) receiver (x.text :: locals) want a)
+    | .mk (.match_ e arms) _ => do
+      let cases ← caseLabels l arms
+      let rows ← cases.mapM fun (test,b) => do return (test,← expression l receiver locals want b)
+      let (_,v) :: rest := rows.reverse | none
+      return .bind "#case" (← expression l receiver locals none e)
+        (rest.foldl (fun no (test,yes) => Term.select test yes no) v)
+    | _ => none
+
+def expression : Reader := visit 256
 
 def assignments (l : Layout) (receiver : Bool) (locals : List String)
     (fields : List (Ident × Option Expr)) : Option Step := do
@@ -531,16 +703,45 @@ def declarations (l : Layout) (state : Shape) (generated : Option Term)
   let predicates ← (rest.filter (·.kind == .fn)).mapM (predicate l)
   let helpers ← (rest.filter (·.kind == .action)).foldlM (fun hs f => do
     return hs ++ [← helper {l with tests := predicates} hs f]) []
-  return ⟨l.owner,state,init,← dispatch l helpers [] next,helpers,l.functions,predicates,generated⟩
+  return ⟨l.owner,state,init,← dispatch l helpers [] next,helpers,l.functions,predicates,generated,l.constants,l.methods,l.ranges⟩
 
-def generatedCheck (l : Layout) (fields : List FieldDecl) : Option (Option Term) := do
-  let tests ← fields.mapM fun f => do
-    match f.ty with
-    | .mk (.range (.mk (.int lo) _) (.mk (.int hi) _) true) _ =>
-      let v ← project f.name.text (.name "self") l.fields
-      return some (Term.member v (.range (.int lo) (.int hi)))
-    | _ => return none
-  return pack Term.conj (tests.filterMap id)
+/-- A range in a type has closed endpoints. In particular a body local
+called N cannot rebind N inside the declaration of its parameter type. -/
+def bound (l : Layout) (a b : Expr) (incl : Bool) : Option Term := do
+  let read := fun e => expression l false [] (some .int) e
+  return interval (.ascribe .int (← read a)) (.ascribe .int (← read b)) incl
+
+/-- A range nested under a collection is checked at every stored key
+and value. The synthetic binder at each nesting level is fresh. -/
+def invariant (l : Layout) (depth : Nat) (e : Term) : TypeExpr → Option (Option Term)
+  | .mk (.range (.mk (.int lo) _) (.mk (.int hi) _) true) _ =>
+    some (some (.member e (.range (.int lo) (.int hi))))
+  | .mk (.range lo hi incl) _ => do return some (.member e (← bound l lo hi incl))
+  | .mk (.path ⟨[id],_⟩ []) _ =>
+    some (((l.ranges.lookup id.text).map (Term.member e)) <|>
+      ((l.payloadChecks.lookup id.text).map (Term.bind "#variant" e)))
+  | .mk (.path ⟨[id],_⟩ [t]) _ => do
+    let x := "#field." ++ toString depth
+    let pred ← invariant l (depth+1) (.name x) t
+    if id.text == "Set" then return pred.map (Term.all x e)
+    guard (id.text == "Option")
+    return pred.map (Term.casesOnSum e "#unused" (.flag true) x)
+  | .mk (.path ⟨[id],_⟩ [k,v]) _ => do
+    guard (id.text == "Map")
+    let x := "#key." ++ toString depth
+    let a ← invariant l (depth+1) (.name x) k
+    let b ← invariant l (depth+1) (.index e (.name x)) v
+    return (pack Term.conj (a.toList ++ b.toList)).map (Term.all x (.keys e))
+  | .mk (.tuple [x,y]) _ => do
+    let a ← invariant l (depth+1) (.left e) x
+    let b ← invariant l (depth+1) (.right e) y
+    return pack Term.conj (a.toList ++ b.toList)
+  | _ => none
+
+def stateBounds (l : Layout) (fields : List FieldDecl) : Option (Option Term) := do
+  let checks ← fields.mapM fun f => do
+    invariant l 0 (← project f.name.text (.name "self") l.fields) f.ty
+  return pack Term.conj (checks.filterMap id)
 
 def tag (atom : String) (more : List (String × Nat)) (c : CtorDecl) : Option Tag := do
   match c.payload with
@@ -618,7 +819,7 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
   guard (distinct l.fields)
   let columns ← fields.mapM (fun f => fieldShape l f.ty)
   let state ← pack Shape.pair columns
-  let generated ← generatedCheck l fields
+  let generated ← stateBounds l fields
   -- An omitted invariant list can request deadlock freedom alone.
   -- A present empty list cannot silently replace a named request.
   guard (generated.isSome || !h.invs.isEmpty || (h.deadlock && match h.tail with

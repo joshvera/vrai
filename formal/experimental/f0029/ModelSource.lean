@@ -113,6 +113,17 @@ inductive Term where
   | index (table key : Term)
   | update (table key value : Term)
   | len (table : Term)
+  | atomAt (i : Nat)
+  | emptyMap (k t : Shape)
+  | times (a b : Term)
+  | quot (a b : Term)
+  | rem (a b : Term)
+  | power (a : Term)
+  | flatten (a : Term)
+  | keys (a : Term)
+  | allMaps (a b : Term)
+  | collectSet (x : String) (d p a : Term)
+  | pick (x : String) (d p : Term)
   | primary
   | carrier (key : String) (size : Nat)
   | diff (x y : Term)
@@ -134,6 +145,7 @@ inductive Step where
   | give (state : Term)
   | require (condition : Term) (tail : Step)
   | call (method formal : String) (param : Shape) (argument : Term) (body : Step)
+  | letVal (x : String) (value : Term) (body : Step)
   | either (first second : Step)
   | over (x : String) (domain : Term) (body : Step)
 
@@ -155,6 +167,22 @@ def rows (f : Val → EvalRes) : List Val → Option (List (Val × Val))
     match f v, rows f vs with
     | .ok w, some rest => some ((v,w) :: rest)
     | _, _ => none
+
+def buildSet (p f : Val → EvalRes) : List Val → Option (List Val)
+  | [] => some []
+  | x :: xs => match p x with
+    | .ok (.bool false) => buildSet p f xs
+    | .ok (.bool true) => match f x, buildSet p f xs with
+      | .ok y, some ys => some (y :: ys)
+      | _, _ => none
+    | _ => none
+
+def selectFirst (p : Val → EvalRes) : List Val → EvalRes
+  | [] => .err
+  | x :: xs => match p x with
+    | .ok (.bool false) => selectFirst p xs
+    | .ok (.bool true) => .ok x
+    | _ => .err
 
 def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
   | .piece p => p.eval ρ
@@ -233,6 +261,47 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
     match a.eval n ρ with
     | .ok (.map m) => .ok (.int (canonSet (mapDomain m)).length)
     | _ => .err
+  | .atomAt i => .ok (.atom i)
+  | .emptyMap _ _ => .ok (.map [])
+  | .times a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.int x), .ok (.int y) => Raw.literal (x*y)
+    | _, _ => .err
+  | .quot a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.int x), .ok (.int y) => if y = 0 then .err else Raw.literal (Int.tdiv x y)
+    | _, _ => .err
+  | .rem a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.int x), .ok (.int y) => if y = 0 then .err else Raw.literal (Int.tmod x y)
+    | _, _ => .err
+  | .power a =>
+    match a.eval n ρ with
+    | .ok (.set xs) => .ok (.set (powersetVals (canonSet xs)))
+    | _ => .err
+  | .flatten a =>
+    match a.eval n ρ with
+    | .ok (.set xs) => match flattenSets xs with | some vs => .ok (.set (canonSet vs)) | none => .err
+    | _ => .err
+  | .keys a =>
+    match a.eval n ρ with
+    | .ok (.map xs) => .ok (.set (canonSet (mapDomain xs)))
+    | _ => .err
+  | .allMaps a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.set xs), .ok (.set ys) => .ok (.set (mapsVals (canonSet xs) (canonSet ys)))
+    | _, _ => .err
+  | .collectSet x d p a =>
+    match d.eval n ρ with
+    | .ok (.set vs) =>
+      match buildSet (fun v => p.eval n (ρ.extend x v)) (fun v => a.eval n (ρ.extend x v)) vs with
+      | some xs => .ok (.set (canonSet xs))
+      | none => .err
+    | _ => .err
+  | .pick x d p =>
+    match d.eval n ρ with
+    | .ok (.set vs) => selectFirst (fun v => p.eval n (ρ.extend x v)) (sortVals vs)
+    | _ => .err
   | .primary => .ok (.set (domain (List.range n)))
   | .carrier _ count => .ok (.set (domain (List.range count)))
   | .diff a b =>
@@ -289,7 +358,7 @@ def Step.run (n : Nat) (ρ : ValEnv) : Step → Outcomes
     | .ok (.bool true) => b.run n ρ
     | .ok (.bool false) => ([],false)
     | _ => ([],true)
-  | .call _ x _ arg b =>
+  | .letVal x arg b | .call _ x _ arg b =>
     match arg.eval n ρ with
     | .ok v => b.run n (ρ.extend x v)
     | .err => ([],true)

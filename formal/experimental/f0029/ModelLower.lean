@@ -43,6 +43,17 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
   | .index a b => .mapIdx (a.emit n) (b.emit n)
   | .update a b c => .mapUpdate (a.emit n) (b.emit n) (c.emit n)
   | .len a => .setCard (.mapDom (a.emit n))
+  | .atomAt i => .atomLit i
+  | .emptyMap _ _ => .mapEmpty
+  | .times a b => .mul (a.emit n) (b.emit n)
+  | .quot a b => .div (a.emit n) (b.emit n)
+  | .rem a b => .mod (a.emit n) (b.emit n)
+  | .power a => .powerset (a.emit n)
+  | .flatten a => .bigUnion (a.emit n)
+  | .keys a => .mapDom (a.emit n)
+  | .allMaps a b => .setMaps (a.emit n) (b.emit n)
+  | .collectSet x d p a => .comp x (d.emit n) (p.emit n) (a.emit n)
+  | .pick x d p => .choose x (d.emit n) (p.emit n)
   | .primary => atoms (List.range n)
   | .carrier _ count => atoms (List.range count)
   | .diff a b => .setDiff (a.emit n) (b.emit n)
@@ -58,7 +69,7 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
 def Body.emit (n : Nat) : Body Γ a t → Action
   | .give s => .ret (s.emit n)
   | .require e b => .req (e.emit n) (b.emit n)
-  | .call _ x a b => .letAct x (a.emit n) (b.emit n)
+  | .letVal x a b | .call _ x a b => .letAct x (a.emit n) (b.emit n)
   | .either a b => .any [a.emit n, b.emit n]
   | .over x d b => .oneOf x (d.emit n) (b.emit n)
 
@@ -94,6 +105,17 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.co
   | index _ _ a b => exact .mapIdx a b
   | update _ _ _ a b c => exact .mapUpdate a b c
   | len _ a => exact .setCard (.mapDom a)
+  | atomAt => exact .atomLit
+  | emptyMap => exact .mapEmpty
+  | times _ _ l r => exact .mul l r
+  | quot _ _ l r => exact .div l r
+  | rem _ _ l r => exact .mod l r
+  | power _ h => exact .powerset h
+  | flatten _ h => exact .bigUnion h
+  | keys _ h => exact .mapDom h
+  | allMaps _ _ l r => exact .setMaps l r
+  | collectSet _ _ _ _ d p b => rw [Context.core_extend] at p b; exact .comp d p b
+  | pick _ _ _ d h => rw [Context.core_extend] at h; exact .choose d h
   | primary => exact atoms_typed
   | carrier => exact atoms_typed
   | diff _ _ l r => exact .setDiff l r
@@ -112,7 +134,7 @@ theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ.core (b.emit n) 
   induction b with
   | give h => exact .ret h.typed
   | require h _ ih => exact .req h.typed ih
-  | call _ _ h _ ih => rw [Context.core_extend] at ih; exact .letAct h.typed ih
+  | letVal _ h _ ih | call _ _ h _ ih => rw [Context.core_extend] at ih; exact .letAct h.typed ih
   | either _ _ l r => exact .anyCons l (.anyCons r .anyNil)
   | over _ d _ h => rw [Context.core_extend] at h; exact .oneOf d.typed h
 
@@ -125,6 +147,32 @@ theorem every_eq (f : Val → EvalRes) (xs : List Val) : evalForallList f xs = e
   | cons x xs ih =>
     simp only [evalForallList, every, ih]
     cases f x with
+    | err => rfl
+    | ok v =>
+      cases v <;> try rfl
+      rename_i b
+      cases b <;> rfl
+
+theorem buildSet_eq (p f : Val → EvalRes) (xs : List Val) :
+    evalCompList p f xs = buildSet p f xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [evalCompList, buildSet, ih]
+    cases p x with
+    | err => rfl
+    | ok v =>
+      cases v <;> try rfl
+      rename_i b
+      cases b <;> rfl
+
+theorem selectFirst_eq (p : Val → EvalRes) (xs : List Val) :
+    evalChooseSorted p xs = selectFirst p xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [evalChooseSorted, selectFirst, ih]
+    cases p x with
     | err => rfl
     | ok v =>
       cases v <;> try rfl
@@ -189,7 +237,8 @@ theorem Value.preserves (v : Value Γ e t) :
     | err => rfl
     | ok x => cases x <;> try rfl
               simp only [canon_idem]
-  | _ => simp_all only [emit, Term.eval, evalM, Raw.literal_correct, atoms_eval, every_eq, rows_eq] <;> try rfl
+  | _ => simp_all only [emit, Term.eval, evalM, Raw.literal_correct, atoms_eval, every_eq, rows_eq,
+      buildSet_eq, selectFirst_eq] <;> try rfl
 
 theorem Body.preserves (v : Body Γ a t) :
     evalActionM cfg ρ (v.emit n) = a.run n ρ := by

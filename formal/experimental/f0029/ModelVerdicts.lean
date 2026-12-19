@@ -33,7 +33,8 @@ theorem exact_reach {tr : List Val} (ok : verifyK c.model fuel = true)
 /-- Stricter than replay alone. No action or predicate faults anywhere
 on the trace and every predicate is true at every earlier state. -/
 def clean (tr : List Val) : Bool :=
-  !(c.model.evA (fun _ => none) c.model.init).2 &&
+  (c.model.assumes.all (fun e => isTrue (c.model.ev (fun _ => none) e)) &&
+    !(c.model.evA (fun _ => none) c.model.init).2) &&
   tr.all (fun v => !(c.model.evA (Model.env v) c.model.next).2 &&
     c.model.invs.all (fun e => match c.model.ev (Model.env v) e with
       | .ok (.bool _) => true
@@ -41,6 +42,7 @@ def clean (tr : List Val) : Bool :=
   tr.tail.all (fun v => c.model.invs.all (fun e => isTrue (c.model.ev (Model.env v) e)))
 
 structure Clean (tr : List Val) : Prop where
+  assumptions : ∀ r ∈ c.source.assumptions, r = .ok (.bool true)
   initial : c.source.initial.2 = false
   steps : ∀ v ∈ tr, (c.source.successors v).2 = false
   boolean : ∀ v ∈ tr, ∀ r ∈ c.source.observations v, ∃ b, r = .ok (.bool b)
@@ -49,7 +51,9 @@ structure Clean (tr : List Val) : Prop where
 theorem clean_sound (h : c.clean tr = true) : c.Clean tr := by
   simp only [clean, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, isTrue_iff,
     c.initial, c.successors] at h
-  refine ⟨h.1.1, fun v mem => (h.1.2 v mem).1, ?_, fun v mem => (c.holds v).mp (h.2 v mem)⟩
+  have ha : ∀ r ∈ c.source.assumptions, r = .ok (.bool true) := by
+    simpa [← c.assumptions] using h.1.1.1
+  refine ⟨ha,h.1.1.2, fun v mem => (h.1.2 v mem).1, ?_, fun v mem => (c.holds v).mp (h.2 v mem)⟩
   intro v mem r hr
   rw [← c.observations v] at hr
   obtain ⟨φ,hφ,rfl⟩ := List.mem_map.mp hr
