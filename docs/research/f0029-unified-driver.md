@@ -157,6 +157,26 @@ tests passed 75 report checks and six CLI controls. The times cover
 one pass, excluding installation, CLI binding and the repeated verifier.
 The nested guard restriction at checkpoint 3 still applies.
 
+### Checkpoint 5. Family replay
+
+For a positive-size family, a witness contains the finite failure
+artifact with the original Surface graph plus `carrier` and `size`.
+The trace itself must be for that size. [DriverReplay](../../formal/experimental/f0029/DriverReplay.lean)
+rebuilds the exact member, proves its size, selection and unchanged
+declarations, and applies the same finite replay theorem, including
+earlier clean states and first-failure order. The verifier checks
+the carrier and size and the typed receipt binds the nonzero size.
+Instance replays cannot supply one. A family replay cannot prove safety.
+
+The M7 mutant's five-state path at N = 2 passed direct kernel verification.
+The same path with the original protocol's own graph failed at
+`Finite.accepts`. N = 0 failed the positivity proof. The supervisor
+also rejected a crossed carrier and changed size. A separate regression
+found that multiline Lean goals violated the report's single-line text
+rule. The normalized open safety goal passed the text check. Guarded
+Rust tests passed 76 report tests, six CLI controls and 11 strict units.
+These component checks retain the checkpoint 3 integration caveat.
+
 ## One request
 
 Under the `experimental-certified-run` feature, extend `spock check`

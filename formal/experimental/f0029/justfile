@@ -1219,7 +1219,7 @@ experimental-driver-install runner modules dump cli out:
     mkdir "$dir"
     cp {{quote(dump)}} "$dir/surface_ast_dump"
     cp driver.py Finite{Generate,Verify}.lean "$dir/"
-    cp Driver{Select,Probe,Result,Universal}.lean Induction{Input,Base,Safety,Advance}.lean \
+    cp Driver{Select,Probe,Result,Universal,Replay}.lean Induction{Input,Base,Safety,Advance}.lean \
         Parametric{Input,Base,Step}.lean "$dir/"
     for leaf in DriverInput FiniteSearch InductionProgress ParametricGenerator; do
         test -f "$modules/$leaf.olean"

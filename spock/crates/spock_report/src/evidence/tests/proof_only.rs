@@ -107,6 +107,7 @@ fn replay_refutes_only_its_actual_occurrence() {
         key: Box::new(key),
         origin: run.model.clone(),
         trace: digest('d'),
+        size: None,
         slot: 1,
     };
     let bytes = output(&inventory, &candidate);
@@ -266,6 +267,7 @@ fn an_unchanged_violation_cannot_move_to_an_inventory_with_different_siblings() 
         key: Box::new(inventory.requests()[0].key.clone()),
         origin: run.model.clone(),
         trace: digest('d'),
+        size: None,
         slot: 0,
     };
     let bytes = output(&inventory, &candidate);
@@ -336,6 +338,7 @@ fn a_verified_counterexample_keeps_the_unresolved_sibling_visible() {
         key: Box::new(inventory.requests()[0].key.clone()),
         origin: run.model.clone(),
         trace: digest('d'),
+        size: None,
         slot: 0,
     };
     let report =
@@ -355,6 +358,7 @@ fn replay_of_a_required_check_needs_its_own_policy_and_preserves_named_goals() {
     let attack = |failure| Conclusion::RequiredViolation {
         origin: run.model.clone(),
         trace: digest('a'),
+        size: None,
         failure,
     };
     candidate.conclusion = attack(FailureKind::Deadlock);
@@ -405,8 +409,41 @@ fn an_induction_certificate_cannot_change_domain_or_claim_a_replay() {
             key: Box::new(inventory.requests()[0].key.clone()),
             origin: run.model.clone(),
             trace: digest('d'),
+            size: None,
             slot: 0,
         };
         assert!(checked(violation).is_err());
     }
+}
+
+#[test]
+fn family_replay_needs_the_checked_positive_size_and_matching_domain() {
+    use crate::evidence::Name;
+    let (mut run, inventory, mut candidate) = fixture();
+    run.certification.as_mut().unwrap().strategy = text("replay");
+    candidate.identity = run.clone();
+    candidate.domain = Domain::PositiveAtoms { carrier: Name::parse("Actor").unwrap() };
+    let violation = |size| Conclusion::Violation {
+        key: Box::new(inventory.requests()[0].key.clone()),
+        origin: run.model.clone(),
+        trace: digest('d'),
+        slot: 0,
+        size: std::num::NonZeroU64::new(size),
+    };
+    candidate.conclusion = violation(2);
+    let bytes = output(&inventory, &candidate);
+    assert_eq!(
+        verify(&run, &inventory, candidate.clone(), &bytes).unwrap().exit_code(),
+        EXIT_VIOLATION
+    );
+    let mut malformed = serde_json::to_value(&candidate).unwrap();
+    malformed["conclusion"]["size"] = 0.into();
+    assert!(serde_json::from_value::<Candidate>(malformed).is_err());
+    candidate.conclusion = violation(3);
+    assert!(verify(&run, &inventory, candidate.clone(), &bytes).is_err());
+    candidate.conclusion = violation(0);
+    assert!(verify(&run, &inventory, candidate.clone(), &output(&inventory, &candidate)).is_err());
+    candidate.conclusion = violation(2);
+    candidate.domain = Domain::Instance;
+    assert!(verify(&run, &inventory, candidate.clone(), &output(&inventory, &candidate)).is_err());
 }

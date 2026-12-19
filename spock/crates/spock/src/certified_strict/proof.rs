@@ -97,8 +97,6 @@ fn refusal(
         "only state invariant requests are supported"
     } else if !local.program.model.fairness.is_empty() {
         "fairness is outside the safety fragment"
-    } else if strategy == Strategy::Replay && args.family.is_some() {
-        "family replay requires a checked instance"
     } else if strategy != Strategy::Inductive && !local.program.model.inductive.is_empty() {
         "explicit strengthening requires induction"
     } else {

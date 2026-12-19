@@ -70,6 +70,30 @@ def finite_cases(cli: Path, out: Path) -> None:
         assert not any(row["status"] == "refuted" for row in report["claims"])
 
 
+def family_path(surface: dict, model: str, plan: dict) -> dict:
+    # The M7 data use chronological writes and sum tags. Propose full
+    # states. The kernel independently checks all starts, edges and slots.
+    def tag(path: list) -> dict:
+        value = {"flag": {"b": False}}
+        for bit in reversed(path):
+            value = {"inr" if bit else "inl": {"v": value}}
+        return value
+
+    def state(rows: list) -> dict:
+        return {"map": {"entries": [[{"atom": {"id": i}}, tag(p)]
+                                   for i, p in enumerate(rows)]}}
+
+    size = plan["size"]
+    rows = [plan["initial"]] * size
+    path = [state(rows)]
+    for index, label in plan["writes"]:
+        rows[index] = label
+        path.append(state(rows))
+    reason = dict(invariant=dict(owner="State", member="consistent", occurrence=0, slot=0))
+    return dict(surface=surface, selection=model, carrier="RM", size=size,
+                evidence=dict(failure=dict(reason=reason, trace=path[::-1])))
+
+
 def induction_cases(cli: Path, out: Path) -> None:
     lost = SPECS / "lost_update.spock"
     store = SPECS / "key_value_store.spock"
@@ -104,6 +128,19 @@ def induction_cases(cli: Path, out: Path) -> None:
     parametric_control(commit, out)
     mutant = check(cli, out / "mutant.spock", "three_rms", 15, "--family", "RM")
     assert "ParametricStep" in mutant["evidence"]["conclusion"]["obligation"]
+    plan = json.loads((out / "witness.json").read_text())
+    path = out / "family.json"
+    for source, expected in [(out / "mutant.spock", 1), (commit, 150)]:
+        sample = check(cli, source, "three_rms", 1 if expected == 1 else 0, strategy="finite")
+        data = family_path(sample["artifact"]["surface"], "three_rms", plan)
+        path.write_text(json.dumps(data))
+        answer = check(cli, source, "three_rms", expected, "--family", "RM", "--witness", str(path))
+        if expected == 1:
+            assert answer["evidence"]["conclusion"]["size"] == 2
+            assert answer["evidence"]["method"] == "replay"
+        data["size"] = 0
+        path.write_text(json.dumps(data))
+        check(cli, source, "three_rms", 150, "--family", "RM", "--witness", str(path))
 
 
 if __name__ == "__main__":

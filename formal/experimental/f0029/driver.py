@@ -72,7 +72,7 @@ def check_request(q: dict) -> None:
     require(selection(q) in q["surface"]["models"], "selection")
     limit = q["limits"]["states"]
     require(q["limits"]["memory_mib"] == 16384 and q["limits"]["threads"] == 1, "guard")
-    if strategy(q) == "parametric":
+    if strategy(q) == "parametric" or (strategy(q) == "replay" and q["domain"] != "instance"):
         require(q["domain"]["positive_atoms"]["carrier"] and limit is None
                 and not q["inductive"], "wrong family")
         return
@@ -91,7 +91,7 @@ def prepare(work: Path, q: dict) -> None:
     (work / "surface.json").write_bytes(encode(q["surface"]))
     (work / "selection").write_text(selection(q))
     (work / "limit").write_text(str(q["limits"]["states"]))
-    carrier = q["domain"]["positive_atoms"]["carrier"] if strategy(q) == "parametric" else ""
+    carrier = q["domain"]["positive_atoms"]["carrier"] if q["domain"] != "instance" else ""
     (work / "family").write_text(carrier)
 
 
@@ -115,7 +115,12 @@ def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = F
         diagnostic = proc.stdout.decode(errors="replace")
         if (status["exit"] == 1 and status["stop_reason"] is None
                 and "error: unsolved goals" in diagnostic):
-            raise OpenObligation(leaf + ": " + diagnostic.split("error: unsolved goals", 1)[1][:800])
+            # Rust's Text requires a single line. Retain the first actual goal.
+            goal = diagnostic.split("error: unsolved goals", 1)[1].split("\n'F0029.", 1)[0]
+            detail = " ".join(goal.split())
+            if len(detail) > 800:
+                detail = detail[:380] + " ... " + detail[-400:]
+            raise OpenObligation(f"{leaf}: {detail}".strip())
     if proc.returncode:
         raise ValueError(f"{leaf} exit {proc.returncode}: "
                          + (proc.stdout + proc.stderr)[-1600:].decode(errors="replace"))
@@ -154,6 +159,16 @@ def safe(q: dict) -> dict:
 
 
 def finite(q: dict, artifact: dict, checked: dict | None = None) -> dict:
+    extra = {}
+    if q["domain"] != "instance":
+        artifact = artifact.copy()
+        size, carrier = artifact.pop("size"), artifact.pop("carrier")
+        require(strategy(q) == "replay" and type(size) is int and size > 0
+                and carrier == q["domain"]["positive_atoms"]["carrier"], "invalid family member")
+        if checked is not None:
+            require(checked["size"] == size and checked["carrier"] == carrier,
+                    "family replay on a different instance")
+        extra["size"] = size
     require(set(artifact) == {"surface", "selection", "evidence"}
             and encode(artifact["surface"]) == encode(q["surface"])
             and artifact["selection"] == selection(q), "artifact subject mismatch")
@@ -177,7 +192,7 @@ def finite(q: dict, artifact: dict, checked: dict | None = None) -> dict:
         require(checked["candidate"] == "failure" and checked["traceStates"] == len(trace)
                 and encode(cause) == encode(checked["failure"]), "kernel diagnosis mismatch")
         cause = checked["failure"]
-    common = dict(origin=q["identity"]["model"], trace=digest(encode(trace)))
+    common = dict(origin=q["identity"]["model"], trace=digest(encode(trace)), **extra)
     if isinstance(cause, dict) and "invariant" in cause:
         ref = cause["invariant"]
         i = ref["occurrence"]
@@ -226,7 +241,7 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
         if result["outcome"] == "inconclusive":
             return dict(conclusion=dict(status="inconclusive", obligation=result["reason"]),
                         artifact=None)
-        require(result["outcome"] == "candidate", "no finite proposal")
+        require(result["outcome"] == "candidate", "no proposal")
         if inductive:
             try:
                 artifact, _ = induction(work, q, proposing=True)
@@ -243,10 +258,17 @@ def verify(work: Path, q: dict, artifact: dict) -> tuple[dict, list]:
         checked, metrics = induction(work, q, proposing=False)
         require(encode(checked) == encode(artifact), "wrong induction subject")
         return safe(q), metrics
-    (work / "candidate.json").write_bytes(encode(artifact))
-    metrics = run_leaf(work, "FiniteVerify")
+    payload = artifact.copy()
+    if q["domain"] != "instance":
+        (work / "size").write_text(str(payload.pop("size")))
+        payload.pop("carrier")
+        phases = ["InductionSelect", "ParametricInput", "DriverReplay"]
+    else:
+        phases = ["FiniteVerify"]
+    (work / "candidate.json").write_bytes(encode(payload))
+    metrics = [run_leaf(work, leaf, module=leaf != phases[-1]) for leaf in phases]
     summary = decode((work / "claim.json").read_bytes())
-    return finite(q, artifact, summary), [metrics]
+    return finite(q, artifact, summary), metrics
 
 
 def main(phase: str) -> None:

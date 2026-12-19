@@ -92,11 +92,15 @@ pub enum Conclusion {
         origin: ModelKey,
         trace: Digest,
         slot: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size: Option<std::num::NonZeroU64>,
     },
     RequiredViolation {
         origin: ModelKey,
         trace: Digest,
         failure: FailureKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size: Option<std::num::NonZeroU64>,
     },
     Unsupported {
         reason: Text,
@@ -282,9 +286,16 @@ pub fn assess(
             || !matches!(
                 (strategy, &candidate.domain),
                 (Some("finite" | "replay" | "inductive"), Domain::Instance)
-                    | (Some("parametric"), Domain::PositiveAtoms { .. })
+                    | (Some("parametric" | "replay"), Domain::PositiveAtoms { .. })
             )
         {
+            return Err(reject(Rejection::Identity));
+        }
+    }
+    if let Conclusion::Violation { size, .. } | Conclusion::RequiredViolation { size, .. } =
+        &candidate.conclusion
+    {
+        if size.is_some() != matches!(candidate.domain, Domain::PositiveAtoms { .. }) {
             return Err(reject(Rejection::Identity));
         }
     }
