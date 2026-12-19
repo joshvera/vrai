@@ -69,7 +69,8 @@ def choicesFor (l : Layout) (v : TypeItem) (ctors : List CtorDecl) : Option Layo
     let side := if tags.length == 2 then some (i == 1) else none
     (c.name,{c with owner := key, side := side, inject := Term.brand key ∘ c.inject})
   let all := constructors ++ l.tags
-  guard (distinct (["self","Some","None"] ++ all.map Prod.fst ++ l.labels.map Prod.fst ++
+  guard (distinct (constructors.map Prod.fst))
+  guard (distinct (["self","Some","None"] ++ (all.map Prod.fst).eraseDups ++ l.labels.map Prod.fst ++
     l.constants.map Function.key))
   let check ← variantTest l (.unbrand key (.name "#variant")) ctors
   return {l with

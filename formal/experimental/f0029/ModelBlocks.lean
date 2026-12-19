@@ -76,7 +76,7 @@ def requestMatch (l : Layout) (xs : List String) (receiver : Bool) (p : Pattern)
       let some (.sum .bool t) := hint l e | none
       some ([t], Term.casesOnSum v "#absent" (.emptySet t) "#present" (.singleton (.name "#present")))
     else do
-      let tag ← l.tags.lookup id.text
+      let tag ← l.tagFor id.text
       guard (!tag.positional.isEmpty)
       let family := (l.tags.filter (·.2.owner == tag.owner)).map Prod.snd
       let values ← matching tag (.unbrand tag.owner v) family

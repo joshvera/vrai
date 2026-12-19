@@ -144,6 +144,11 @@ def project (field : String) (root : Term) : List String → Option Term
   | x :: y :: rest =>
     if field == x then some (.left root) else project field (.right root) (y :: rest)
 
+/-- A bare constructor must be unique. Never use declaration order to break a tie. -/
+def Layout.tagFor (l : Layout) (x : String) (owner : Option String := none) : Option Tag := do
+  let [(_,c)] := l.tags.filter (fun (n,c) => n == x && owner.all (· == c.owner)) | none
+  return c
+
 def variableName (l : Layout) (x : String) : Bool :=
   x != "self" && x != "None" && x != "Some" && !x.startsWith "#" && !x.isEmpty && (l.tags.lookup x).isNone
 
@@ -193,11 +198,15 @@ resolve to a local. The payload annotation comes from the declaration. -/
 def literal (l : Layout) (locals : List String) : Expr → Option Term
   | e@(.mk (.path ⟨[x],_⟩) _) => do
     if locals.contains x.text then return .piece (.inline e)
-    let c ← l.tags.lookup x.text
+    let c ← l.tagFor x.text
+    guard (c.field.isNone && c.positional.isEmpty)
+    return c.inject (.flag false)
+  | .mk (.path ⟨[o,x],_⟩) _ => do
+    let c ← l.tagFor x.text (some o.text)
     guard (c.field.isNone && c.positional.isEmpty)
     return c.inject (.flag false)
   | .mk (.struct ⟨[x],_⟩ [] [(k,value)] none) _ => do
-    let c ← l.tags.lookup x.text
+    let c ← l.tagFor x.text
     guard (c.field == some k.text && c.positional.isEmpty)
     let v ← match value with
       | none => do
@@ -371,7 +380,7 @@ def caseLabels (l : Layout) (arms : List Arm) : Option (List (Term × Expr)) := 
       guard (!ps.isEmpty)
       ps.mapM fun
         | .mk (.path ⟨[x],_⟩) _ => do
-          let c ← l.tags.lookup x.text
+          let c ← l.tagFor x.text
           guard (c.field.isNone && c.positional.isEmpty)
           return (c,body)
         | _ => none
@@ -409,6 +418,14 @@ def recordField (l : Layout) (t : Shape) (e : Term) (k : String) : Option Term :
   let cols ← l.records.lookup key
   project k (.unbrand key e) (cols.map Prod.fst)
 
+def injectArgs (read : Reader) (l : Layout) (receiver : Bool) (locals : List String)
+    (c : Tag) (args : List Arg) : Option Term := do
+  guard (!args.isEmpty && c.positional.length == args.length)
+  let fields ← (c.positional.zip args).mapM fun
+    | (t,.mk none e) => read l receiver locals (some t) e
+    | _ => none
+  return c.inject (.ascribe c.arg (← pack Term.join fields))
+
 def visit : Nat → Reader
   | 0 => fun _ _ _ _ _ => none
   | fuel + 1 => fun l receiver locals want input =>
@@ -437,6 +454,7 @@ def visit : Nat → Reader
         if let some c := l.constants.find? (·.key == x.text) then return .ascribe c.result c.body
         if let some a := l.labels.lookup x.text then return a
       literal l locals e
+    | e@(.mk (.path ⟨[_,_],_⟩) _) => literal l locals e
     | e@(.mk (.struct ⟨[id],_⟩ [] fields base) _) => do
       if let some cols := l.records.lookup id.text then
         return ← subrecord expression l receiver locals id.text cols fields base
@@ -602,6 +620,8 @@ def visit : Nat → Reader
       let t ← target l owner member ty
       bindInstance l t (← actuals expression l receiver locals args t.context.body.params) want
     | .mk (.call (.mk (.path ⟨[owner,id],_⟩) _) args) _ => do
+      if let some c := l.tagFor id.text (some owner.text) then
+        return ← injectArgs expression l receiver locals c args
       guard (owner.text == l.owner)
       let f ← l.functions.find? (·.key == (owner.text ++ "::" ++ id.text))
       applyFn expression l receiver locals f args
@@ -612,12 +632,8 @@ def visit : Nat → Reader
       if id.text == "Some" then
         let [.mk none a] := args | none
         return .inr .bool (← expression l receiver locals (element want) a)
-      if let some c := l.tags.lookup id.text then
-        guard (!args.isEmpty && c.positional.length == args.length)
-        let fields ← (c.positional.zip args).mapM fun
-          | (t,.mk none e) => expression l receiver locals (some t) e
-          | _ => none
-        return c.inject (.ascribe c.arg (← pack Term.join fields))
+      if let some c := l.tagFor id.text then
+        return ← injectArgs expression l receiver locals c args
       let f ← l.functions.find? (·.key == id.text)
       applyFn expression l receiver locals f args
     | .mk (.match_ e [.mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _,
@@ -733,7 +749,7 @@ on the two alternatives. A mismatch disables the branch. -/
 def requiredPattern (l : Layout) (xs : List String) (p : Pattern) (rhs tail : Expr) : Option Step := do
   let .mk (.positional ⟨[s],_⟩ [.mk (.positional ⟨[id],_⟩ args) _]) _ := p | none
   guard (s.text == "Some")
-  let c ← l.tags.lookup id.text
+  let c ← l.tagFor id.text
   let right ← c.side
   let names ← args.mapM fun
     | .mk (.path ⟨[x],_⟩) _ => do

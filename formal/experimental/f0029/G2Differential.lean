@@ -5,6 +5,16 @@ import Pipeline.Surface.Tr.Model
 namespace F0029.G2
 open Machine Pipeline TypedTLA
 
+private def duplicated : Layout :=
+  let tag := fun owner => ("Done", {
+    name := "Done", field := none, arg := .bool, inject := Term.brand owner, owner := owner : Machine.Tag })
+  { atom := "", variants := [], owner := "State", outer := none, fields := [],
+    tags := [tag "Loop",tag "Client"] }
+
+#guard (duplicated.tagFor "Done").isNone
+#guard (duplicated.tagFor "Done" (some "Other")).isNone
+#guard (duplicated.tagFor "Done" (some "Client")).map Tag.owner == some "Client"
+
 def compare (g : _root_.Surface.Graph) (n : String) : IO Unit := do
   let key := g.entry ++ " " ++ n
   let some c := produce g n | throw (IO.userError s!"{key}: replacement refused")
