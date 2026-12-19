@@ -169,6 +169,8 @@ model m {
     assert_eq!(oracle_n, opt_n);
 }
 
+// The source destructures a struct in `let`, which only the compatibility flag admits.
+#[cfg(any(not(feature = "experimental-ghost-carriers"), feature = "experimental-upstream"))]
 #[test]
 fn dead_ghost_coi_shrinks_state_space_and_unlocks_por_with_exact_parity() {
     // Two disjoint observable counters (x, y) both increment a shared `#ops` ghost counter and
@@ -224,7 +226,7 @@ model m {
     invariants = [State::bounds];
 }
 "#;
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-ghost-carriers") {
         let err = spock_types::load("parity.spock", src, Some("m")).unwrap_err();
         assert_eq!(err.message, "unsupported ghost fields");
         return;
@@ -331,7 +333,7 @@ model m {{ init = S::init; next = S::step; invariants = [S::ok]; }}
 "#
         );
         let loaded = spock_types::load("coi_err.spock", &src, Some("m"));
-        if fname.starts_with('#') && !cfg!(feature = "experimental-upstream") {
+        if fname.starts_with('#') && !cfg!(feature = "experimental-ghost-carriers") {
             assert_eq!(loaded.unwrap_err().message, "unsupported ghost fields", "{label}");
             continue;
         }

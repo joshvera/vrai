@@ -37,7 +37,7 @@ fn refuses(source: &str, reason: &str) {
 
 #[test]
 fn keyed_results_can_feed_ghost_updates_without_committing() {
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-ghost-carriers") {
         refuses(SOURCE, "unsupported ghost fields");
         return;
     }
@@ -46,7 +46,7 @@ fn keyed_results_can_feed_ghost_updates_without_committing() {
     assert_eq!(program.validate(), Ok(()));
 }
 
-#[cfg(feature = "experimental-upstream")]
+#[cfg(feature = "experimental-ghost-carriers")]
 #[test]
 fn ghost_results_cannot_escape_through_aliases_or_choices() {
     for (from, to, reason) in [
@@ -63,13 +63,13 @@ fn ghost_results_cannot_escape_through_aliases_or_choices() {
     refuses(&branch, "condition");
 }
 
-#[cfg(feature = "experimental-upstream")]
+#[cfg(feature = "experimental-ghost-carriers")]
 #[test]
 fn a_monitor_cannot_block_the_workload() {
     refuses(&SOURCE.replace("{ (Book", "{ require self.last == 0; (Book"), "ghost operation");
 }
 
-#[cfg(feature = "experimental-upstream")]
+#[cfg(feature = "experimental-ghost-carriers")]
 #[test]
 fn a_shared_real_carrier_cannot_lose_its_commit_mark() {
     let mixed = SOURCE
@@ -78,7 +78,7 @@ fn a_shared_real_carrier_cannot_lose_its_commit_mark() {
     refuses(&mixed, "both ghost and real");
 }
 
-#[cfg(feature = "experimental-upstream")]
+#[cfg(feature = "experimental-ghost-carriers")]
 #[test]
 fn generic_ghost_calls_follow_the_same_rules_before_handler_substitution() {
     let source = SOURCE
@@ -91,7 +91,7 @@ fn generic_ghost_calls_follow_the_same_rules_before_handler_substitution() {
     refuses(&source.replace("self.n + 1", "previous"), "non-ghost");
 }
 
-#[cfg(feature = "experimental-upstream")]
+#[cfg(feature = "experimental-ghost-carriers")]
 #[test]
 fn scalar_ghost_handler_can_read_its_own_ghost_fields() {
     let source = SOURCE

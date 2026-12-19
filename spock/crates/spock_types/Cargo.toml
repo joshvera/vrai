@@ -9,8 +9,12 @@ repository.workspace = true
 
 [features]
 experimental-certified-run = []
+# Ghost carriers and the `covers` setting, which the history family needs and nothing else.
+experimental-ghost-carriers = []
+# Struct patterns in `let`, the only upstream form the compatibility profile admits.
+experimental-struct-lets = []
 # Development comparison only. Source agreement for these forms is pending.
-experimental-upstream = []
+experimental-upstream = ["experimental-struct-lets"]
 
 [dependencies]
 spock_ir = { workspace = true }

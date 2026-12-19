@@ -195,6 +195,6 @@ describe('the manifest', () => {
     assert(existsSync(join(extension, manifest.main)), manifest.main + ' must be built');
     const setting = manifest.contributes.configuration.properties['spock.server.path'];
     assert.equal(setting.default, 'spock');
-    assert.deepEqual(manifest.contributes.commands.map((c: { command: string }) => c.command), ['spock.restartServer']);
+    assert.deepEqual(manifest.contributes.commands.map((c: { command: string }) => c.command), ['spock.restartServer', 'spock.checkModel', 'spock.showCounterexample', 'spock.counterexampleNext', 'spock.counterexamplePrevious']);
   });
 });

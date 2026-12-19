@@ -6,7 +6,7 @@ fn refuses(source: &str, reason: &str) {
     assert!(d.message.contains(reason), "expected {reason}, got {}", d.message);
 }
 
-#[cfg(not(feature = "experimental-upstream"))]
+#[cfg(not(feature = "experimental-ghost-carriers"))]
 #[test]
 fn setting_requires_experimental_feature_even_when_empty() {
     refuses(
@@ -16,11 +16,11 @@ fn setting_requires_experimental_feature_even_when_empty() {
             action step(self) -> State { self }
         }
         model m { init = State::init; next = State::step; covers = []; }",
-        "experimental-upstream",
+        "experimental-ghost-carriers",
     );
 }
 
-#[cfg(feature = "experimental-upstream")]
+#[cfg(feature = "experimental-ghost-carriers")]
 mod enabled {
     use super::*;
     use spock_ir::{CarrierPath, Program};
