@@ -87,7 +87,18 @@ fn imported_declaration_never_uses_a_local_namesake() {
     let (d, text) = pair(&[("lib.spock", LIB), ("main.spock", &src)], &["check"], 1);
     assert_eq!(d["claim"]["module"], "lib.spock");
     assert!(text.contains("lib.spock"));
-    assert!(d["span"].is_null());
+    assert_eq!(d["span"]["file"], "lib.spock");
+    assert_eq!(d["span"]["lo"], LIB.find("fn ok").unwrap() + 3);
+    assert_eq!(d["span"]["line"], 5);
+    assert!(text.contains("lib.spock:5:5"));
+    let graph = d["source"]["graph"].as_str().unwrap();
+    assert_eq!(graph.len(), 64);
+    let edited = format!("// λ\n{LIB}");
+    let (changed, _) = pair(&[("lib.spock", &edited), ("main.spock", &src)], &["check"], 1);
+    assert_ne!(changed["source"]["graph"], graph);
+    assert_eq!(changed["source"]["files"]["main.spock"], d["source"]["files"]["main.spock"]);
+    assert_ne!(changed["source"]["files"]["lib.spock"], d["source"]["files"]["lib.spock"]);
+    assert_eq!(changed["span"]["line"], 6);
 }
 
 #[test]
@@ -99,7 +110,10 @@ fn failed_bound_is_not_an_execution() {
     let (d, text) = pair(&[("main.spock", &src)], &["prove"], 15);
     assert_eq!(d["code"], "prove.overflow_bound");
     assert_eq!(d["detail"]["action"], "State::inc");
-    assert!(d["claim"].is_null() && d["span"].is_null());
+    assert_eq!(d["claim"]["kind"], "action");
+    assert_eq!(d["claim"]["member"], "inc");
+    assert_eq!(d["span"]["precision"], "declaration");
+    assert_eq!(d["span"]["lo"], src.find("action inc").unwrap() + 7);
     assert_eq!(d["values"][0]["data"], i64::MAX.to_string());
     assert!(text.contains("pre.x = 9223372036854775807"));
 }
