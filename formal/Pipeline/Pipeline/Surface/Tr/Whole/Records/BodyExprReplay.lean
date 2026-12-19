@@ -699,7 +699,7 @@ theorem Items.replayTuple {d xs vs ts z depth} {mark : Option (Nat × Nat × Nat
       obtain ⟨σ,_,head,tail,rfl⟩ := layoutCons layout
       obtain ⟨edge,seen,replay⟩ := children .here frame facts
       obtain ⟨t,term⟩ := (replay (mark := mark) (k := q) .free edge run
-        (rest.interval.trans later) (layoutMore (Nat.le_of_succ_le le) head) seen (by omega)).1
+        (rest.interval.toDuring.trans later) (layoutMore (Nat.le_of_succ_le le) head) seen (by omega)).1
       have step := ((BodyHistory.Pass.step d).exprAt _ _).progress (b := true) run
       obtain ⟨terms,more,types⟩ := ih (frame.transport (exprPreserves run)) (facts.advance step) later
         (Nat.lt_of_succ_lt_succ room) (Nat.le_of_succ_le_succ fits)
@@ -855,8 +855,7 @@ theorem ReplayOperand.negSource {w} (hint : ReplayHint w) {value p}
   cases d with
   | zero => contradiction
   | succ d =>
-    simp only [_root_.Surface.Expr.k,show (UnaryOp.neg == .neg) = true from rfl,
-      Bool.true_and,↓reduceIte] at raw
+    simp only [_root_.Surface.Expr.k] at raw
     obtain ⟨opt,u,probe,rest⟩ := BodyHistory.bindRun raw
     cases hint <;> cases probe
     all_goals
@@ -1003,7 +1002,7 @@ theorem IfFirst.replayGuard {g model yes other w hint u r v z}
   have edge := parent.anchored.ifGuard start guard
   have fr := frame.transport start.preserves
   exact ProjectionReplay.guard (child start fr (facts.advance start.progress)) checked selected fr edge guard
-    (step.during.trans (after.trans later)) scan room
+    (step.during.trans (after.toDuring.trans later)) scan room
 
 /-- An empty then-block enters a scope after the guard and leaves
 it before any later branch. The scanner and translator each pay for
@@ -1030,7 +1029,7 @@ theorem IfFirst.replayThen {test p other w hint u r v z}
       rw [Check.exprBodyAt.eq_def]; exact checked)
   have edge := parent.anchored.ifThen first enter (.tailValue (n := n))
   have post := (BodyHistory.Pass.Safe.leave.progress (b := true) leave).during.trans
-    (after.trans later)
+    (after.toDuring.trans later)
   have fr := (frame.transport first.preserves).entered enter
   have step := ((BodyHistory.Pass.step (d+1)).exprAt _ _).progress (b := true) guard
   have ctx := ((facts.advance start.progress).advance step).advance
@@ -1062,8 +1061,9 @@ theorem IfFirst.selfHints {w test p other u hint r id}
     cases seed with
     | direct => rfl
     | search probe =>
-      have head : (#[(test,Block.mk [] (.mk .selfValue s) p)] ++ rows)[0]! =
-          (test,Block.mk [] (.mk .selfValue s) p) := by simp [getElem!_def,← Array.getElem?_toList]
+      have head : (#[(test,_root_.Surface.Block.mk [] (.mk .selfValue s) p)] ++ rows)[0]! =
+          (test,_root_.Surface.Block.mk [] (.mk .selfValue s) p) := by
+        simp [getElem!_def,← Array.getElem?_toList]
       rw [head] at probe
       change Except.ok (ε := Check.Diag) (false,b) = _ at probe
       cases probe
@@ -1169,7 +1169,7 @@ theorem ElsePosition.replayElse {g model w u hint r t result test yes other v z}
   have fr := frame.transport (pos.preserves first)
   have edge := parent.anchored.terminalElse first stop pos
   exact ProjectionReplay.terminal (child fr (facts.advance (pos.progress first))) hintOk
-    checked selected fr edge run (pos.afterCheck first stop body later run) noBits
+    checked selected fr edge run ((pos.afterCheck first stop body run).toDuring.trans later) noBits
     ((align _ _).trans layout) scan.tail room plain
 
 /-- Rebuild a conditional from the three checks at their own states.
