@@ -236,6 +236,62 @@ theorem Boundary.followed (root : Boundary rs c d b e w)
         obtain ⟨_,expr⟩ := returnedValue ordinary miss run
         exact ⟨_,_,expr,post⟩
 
+/-- From the expression body to either the intrinsic exit or the
+full exit, only recording and expected-value checks remain. -/
+theorem ExitHistory.value (exit : BodyLayout.ValueRun d b e w z)
+    (body : (Check.exprBodyAt d e w).run b = .ok (v,a)) : ExitHistory a z := by
+  have inner {r u} (run : (Check.exprInnerAt (d+1) e w).run b = .ok (r,u)) :
+      ExitHistory a u := by
+    rw [Check.exprInnerAt.eq_def] at run
+    dsimp -zeta only at run
+    obtain ⟨_,_,hit,last⟩ := bindRun run
+    rw [body] at hit
+    cases hit
+    exact .checked last (by checker_effect) (by check_log)
+  obtain ⟨_,full | raw⟩ := exit
+  · rw [Check.exprAt] at full
+    obtain ⟨_,_,first,last⟩ := bindRun full
+    exact (inner first).trans (.checked last (Pass.Safe.expectedV _ _ _)
+      (BodyStmt.Log.Safe.expectedV _ _ _))
+  exact inner raw
+
+set_option maxHeartbeats 1200000 in
+theorem ExitHistory.scrutinee {arms sv}
+    (body : (Check.exprBodyAt (d+1) (.mk (.match_ e arms) sp) w).run b = .ok (v,z))
+    (first : (Check.exprAt d e none).run b = .ok (sv,a)) : ExitHistory a z := by
+  rw [Check.exprBodyAt.eq_def] at body
+  dsimp only [Expr.k] at body
+  obtain ⟨_,_,checked,rest⟩ := bindRun body
+  rw [first] at checked
+  cases checked
+  have _ih := BodyStmt.Log.step d
+  exact .checked rest (by have _ih := Pass.step d; checker_effect) (by check_log)
+
+theorem ExitHistory.fields {fs gs}
+    (rows : BodyRecords.RowChecks d fs b gs z) : ExitHistory b z := by
+  induction rows with
+  | nil => exact .refl _
+  | cons _ checked _ ih =>
+    apply ExitHistory.trans _ ih
+    cases checked with
+    | explicit run => exact .checked run ((Pass.step d).exprAt _ _) ((BodyStmt.Log.step d).exprAt _ _)
+    | shorthand run _ =>
+      exact .checked run ((Pass.step d).pathExprAt _ _) ((BodyStmt.Log.step d).pathExprAt _ _)
+
+theorem ExitHistory.initializers {fs gs}
+    (rows : Initializers d fs b gs z) : ExitHistory b z := by
+  induction rows with
+  | nil => exact .refl _
+  | cons _ run _ ih =>
+    exact (ExitHistory.checked run ((Pass.step d).exprAt _ _)
+      ((BodyStmt.Log.step d).exprAt _ _)).trans ih
+
+set_option maxHeartbeats 900000 in
+theorem ExitHistory.close {sites first vs last}
+    (run : (BodyLayout.Conditions.close sites first vs last).run b = .ok (v,z)) :
+    ExitHistory b z :=
+  .checked run BodyLayout.Conditions.closePass (by unfold BodyLayout.Conditions.close; check_log)
+
 /-- The depth index is that of the full wrapper. This statement
 also applies to probes that stop just after intrinsic typing. -/
 structure ExitInterval (st : St) (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) : Prop where
@@ -246,7 +302,7 @@ theorem ExitInterval.ofFull (run : (Check.exprAt d e w).run b = .ok (v,z))
   constructor
   rintro i y u rfl body
   have exit : BodyLayout.ValueRun i b e w z := ⟨_,.inl run⟩
-  exact (exit.afterBody body).1.during.trans post
+  exact (ExitHistory.value exit body).toDuring.trans post
 
 theorem ExitInterval.ofInner (run : (Check.exprInnerAt (d+1) e w).run b = .ok (v,z))
     (post : Pass.During z st) : ExitInterval st (d+2) b e w := by
@@ -254,7 +310,7 @@ theorem ExitInterval.ofInner (run : (Check.exprInnerAt (d+1) e w).run b = .ok (v
   intro i y u eq body
   cases eq
   have exit : BodyLayout.ValueRun d b e w z := ⟨_,.inr run⟩
-  exact (exit.afterBody body).1.during.trans post
+  exact (ExitHistory.value exit body).toDuring.trans post
 
 theorem ExitInterval.body (later : ExitInterval st (d+2) b e w)
     (path : ValuePath rs c (d+2) b e w n) :
@@ -320,7 +376,7 @@ theorem IntervalGap.scrutinee {arms} (gap : IntervalGap rs d b e none)
     (parent : ValuePath rs c (d+3) b (.mk (.match_ e arms) sp) w n) : False := by
   obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
   obtain ⟨_,_,run,_⟩ := matchRun body
-  exact gap.missing (.ofFull run ((BodyLayout.MatchSlot.valueAfter body run).trans post))
+  exact gap.missing (.ofFull run ((ExitHistory.scrutinee body run).toDuring.trans post))
 
 theorem IntervalGap.indexed (gap : IntervalGap rs d b l none)
     (parent : ValuePath rs c (d+3) b (.mk (.index l r) sp) w n) : False := by
@@ -634,7 +690,7 @@ variable {other last : SExpr} {yes : _root_.Surface.Block}
 
 private theorem closeInterval (done : Closing sites b z) : Pass.During b z := by
   obtain ⟨_,_,_,_,run⟩ := done
-  exact intervalOf run closePass
+  exact (ExitHistory.close run).toDuring
 
 /-- Inference can have checked a later branch before the first
 guard. The first then-block itself is still pending. -/
@@ -651,11 +707,11 @@ theorem IfPrefix.blockAfter {r}
     cases prior with
     | none =>
       obtain ⟨_,_,alt,done⟩ := bindRun finish
-      exact (intervalOf alt ((Pass.step d).exprAt _ _)).trans (intervalOf done closePass)
+      exact (intervalOf alt ((Pass.step d).exprAt _ _)).trans ((ExitHistory.close done).toDuring)
     | some =>
       obtain ⟨_,_,skip,done⟩ := bindRun finish
       cases skip
-      exact intervalOf done closePass
+      exact (ExitHistory.close done).toDuring
   rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
     List.range_succ_eq_map,BodyLayout.Conditions.loop,List.forIn_cons] at steps
   obtain ⟨_,_,row,rest⟩ := bindRun steps
@@ -791,7 +847,7 @@ theorem IntervalGap.argument {i m} (gap : IntervalGap rs d a e t)
   | written field =>
     obtain ⟨body,_,route,_,_,_,run,rest⟩ := field
     have post := (gap.parents (by omega) parent).after rfl body
-    refine gap.missing (.ofFull run (rest.progress.during.trans ?_))
+    refine gap.missing (.ofFull run ((ExitHistory.fields rest).toDuring.trans ?_))
     cases route with
     | named _ _ _ _ note => exact (intervalOf note (Pass.Safe.noteRes _ _)).trans post
     | record _ _ finish =>
@@ -800,7 +856,7 @@ theorem IntervalGap.argument {i m} (gap : IntervalGap rs d a e t)
       | update check => exact (intervalOf check ((Pass.step d).exprAt _ _)).trans post
   | initializer body _ term _ _ run rest =>
     have post := (gap.parents (by omega) parent).after rfl body
-    exact gap.missing (.ofFull run (rest.progress.during.trans (term.interval.trans post)))
+    exact gap.missing (.ofFull run ((ExitHistory.initializers rest).toDuring.trans (term.interval.trans post)))
   | spread body _ run =>
     exact gap.missing (.ofFull run ((gap.parents (by omega) parent).after rfl body))
   | fallback first last pos =>

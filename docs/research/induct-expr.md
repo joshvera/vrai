@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 553
+# F0019 expression induction, #440 checkpoint 554
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 554, nestedBlock, retain generic instances through enclosing checks
+
+`ExitHistory.value` covers the intrinsic and full expression exits.
+The match scrutinee, remaining row checks, explicit initializers and
+conditional closing checks now retain generic lookups too. The gate
+verifies 1,554 expression reports. Eleven named obligations remain.
 
 ### Checkpoint 553, nestedBlock, retain generic instances across statement boundaries
 
