@@ -2972,4 +2972,29 @@ theorem JoinSpine.chain {op l r sp} (kind : Logical op ∨ Arithmetic op)
     (fun x leaf {_ _ _ _} h => (leaves (.left flat leaf)).value (by omega) h)
     (fun {_ _ _ _} h => (leaves (.right flat)).value (by omega) h)
 
+/-- Forget only the fuel index. Both leaves of an inferred first
+pair and the right sibling of each later row use the same spine. -/
+theorem typedChainLeaf {op x e cost} (kind : TypedOp op)
+    (leaf : Want.TypedLeaf op w e x cost) : Want.ChainLeaf op e x := by
+  have flat : op ≠ _root_.Surface.BinaryOp.implies := by cases kind <;> intro bad <;> contradiction
+  induction leaf with
+  | start atomic side =>
+    rcases side with rfl | rfl
+    · exact .left flat (.first (.inr atomic))
+    · exact .right flat
+  | left _ ih => exact .left flat ih
+  | later => exact .right flat
+
+theorem JoinSpine.typed {op l r sp} (kind : TypedOp op)
+    (spine : JoinSpine op s (.mk (.binary op l r) sp)) :
+    JoinOperand s (.mk (.binary op l r) sp) := by
+  apply spine.actual
+  intro k j hint le leaves a v z run
+  obtain ⟨i,rfl,tree⟩ := TypedOp.recover kind run
+  apply Want.typedSteps kind tree
+  intro x cost leaf
+  have frame := leaves (typedChainLeaf kind leaf)
+  exact ⟨fun {_ _ _ _} h => frame.value (by omega) h,
+    fun {_ _ _ _} h => frame.inner (by omega) h⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

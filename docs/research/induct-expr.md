@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 601
+# F0019 expression induction, #440 checkpoint 602
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 602, branchJoin, typed leaves under skipped accumulators
+
+Pilot 13 of 30. The typed case adds `typedChainLeaf` and
+`JoinSpine.typed` without editing the frozen binary proof at
+`1bf52e240`. The first maps each checked `Want.TypedLeaf` to its
+`Want.ChainLeaf` position. The second applies `TypedOp.recover`
+and `Want.typedSteps` at the original depths, including the
+intrinsic probe when the first pair must be inferred. Both cases
+use `JoinSpine.actual` for the enclosing wrapper.
+
+`typedLeafJoinVacant` checks a conditional as the right input to a
+skipped subtraction inside another subtraction, starting at the
+committed statement boundary with an arbitrary hint. Ten obligations
+remain, none added. The general path induction remains open.
 
 ### Checkpoint 601, branchJoin, vacancy at the leaves of a flattened operator
 

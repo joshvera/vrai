@@ -54,6 +54,20 @@ theorem memberBoundJoinVacant {g model st} {rs : BodyLimits.RequestRoots st}
   have container := (pos.coverJoins history selected).descend fun op => JoinOperand.member (.inr op)
   exact (container.descend fun op => JoinOperand.range (.inr op)).vacant chain
 
+-- The inner subtraction is a skipped accumulator, so the checked
+-- conditional is a leaf of the outer fold, even with no operand hint.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem typedLeafJoinVacant {g model st} {rs : BodyLimits.RequestRoots st}
+    {c : Cx} {d b w x y test arm other rows sites last} {p q r : Span}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (pos : Boundary rs c d b (.mk (.binary .sub
+      (.mk (.binary .sub x (.mk (.if_ test arm (some other)) p)) q) y) r) w)
+    (chain : IfChain other rows sites last) :
+    ∀ s ∈ sites.toList, c.wantAtRec c.unit s = none := by
+  have flat : Surface.BinaryOp.sub ≠ Surface.BinaryOp.implies := by intro bad; contradiction
+  exact ((pos.coverJoins history selected).descend fun op =>
+    JoinSpine.typed .sub (.extend flat (.inl (.extend flat (.inr op))))).vacant chain
+
 -- Both range forms are collection elements. The exclusive upper
 -- endpoint is an arithmetic expression and the other range starts below zero.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1563,6 +1577,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``JoinSpine.extend,
     ``JoinSpine.actual,
     ``JoinSpine.chain,
+    ``typedChainLeaf,
+    ``JoinSpine.typed,
+    ``typedLeafJoinVacant,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
