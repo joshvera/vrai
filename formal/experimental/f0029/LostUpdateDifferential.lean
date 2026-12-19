@@ -56,4 +56,18 @@ def altered (seed : Nat) :=
 
 #guard (List.range 64).all (fun seed => compareBoth (altered seed))
 
+-- A lexical name can carry a model type outside the scalar slice.
+-- Updating the selected Proc must preserve both verdicts and the replay.
+def procKey := changeRecord graph "read" "reg" fun
+  | .mk (.method r m [.mk none p,v]) sp =>
+    let key := Raw.branch (.mk (.bool true) ⟨9001,9002⟩) p
+      (.mk (.block (.mk [] p ⟨9003,9004⟩)) ⟨9003,9004⟩) ⟨9005,9006⟩ ⟨9000,9007⟩
+    .mk (.method r m [.mk none key,v]) sp
+  | e => e
+
+#guard ["one_proc","two_procs"].all fun n => plain procKey n && (reference procKey n).isSome
+#guard compareBoth procKey && (produce procKey "one_proc").any (fun c => agree c.model one.model) &&
+  (produce procKey "two_procs").any (fun c =>
+    agree c.model two.model && c.clean bothReadZero && replayInv c.model bothReadZero 0)
+
 end F0029.LostUpdate.Differential

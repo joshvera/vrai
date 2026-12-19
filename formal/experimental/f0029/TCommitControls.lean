@@ -56,4 +56,20 @@ def wrongResult := change graph "can_commit" fun f =>
 
 #guard (readSource wrongResult "three_rms").isSome && (Machine.Controls.result wrongResult "three_rms").isNone
 
+-- Quantified atom locals require the same routing as action parameters.
+def managerKey := change graph "consistent" fun f =>
+  match f.body with
+  | .mk [] (.mk (.quant .all bs (.mk [] (.mk (.unary .not (.mk (.binary .and
+      (.mk (.binary .eq (.mk (.index tbl key) ix) tag) eqsp) right) conj)) neg) body)) s) b =>
+    let k := Raw.branch (.mk (.bool true) ⟨9001,9002⟩) key
+      (.mk (.block (.mk [] (Raw.path ⟨"rm2",⟨9003,9004⟩⟩ ⟨9003,9004⟩ ⟨9003,9004⟩)
+        ⟨9003,9005⟩)) ⟨9003,9005⟩) ⟨9006,9007⟩ ⟨9000,9008⟩
+    let left := _root_.Surface.Expr.mk (.binary .eq (.mk (.index tbl k) ix) tag) eqsp
+    let e := _root_.Surface.Expr.mk (.unary .not (.mk (.binary .and left right) conj)) neg
+    {f with body := .mk [] (.mk (.quant .all bs (.mk [] e body)) s) b}
+  | _ => f
+
+#guard plain managerKey "three_rms" && (reference managerKey "three_rms").isSome
+#guard compareCommit managerKey
+
 end F0029.Commit

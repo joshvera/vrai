@@ -53,20 +53,33 @@ structure Target where
   context : Raw.Provider.Context
   origin : Raw.Provider.Origin (Raw.Provider.specialize graph) key context
 
+/-- The subset of the caller's parameters available to a scalar
+argument, before any of the callee's formals come into scope. -/
+structure Argument where
+  value : Surface.Expr
+  dst : Raw.Scalar
+  params : List Surface.Param
+  env : Raw.Env
+  formals : Raw.Provider.Formals params env
+
 inductive Site where
   | inline (e : Surface.Expr)
+  | argument (actual : Argument)
   | instanceBody (target : Target)
 
 def Site.raw : Site → Surface.Expr
   | .inline e => e
+  | .argument a => a.value
   | .instanceBody t => t.context.body.value
 
 def Site.hint : Site → Option Raw.Ty
   | .inline _ => none
+  | .argument a => some (.scalar a.dst)
   | .instanceBody t => some (.scalar t.context.dst)
 
 def Site.eval (ρ : ValEnv) : Site → EvalRes
   | .inline e => Raw.observeRaw (fun _ => false) false ρ e
+  | .argument a => Raw.observeRaw (Raw.naturals a.env) (Raw.natHint (some (.scalar a.dst))) ρ a.value
   | .instanceBody t =>
     Raw.observeRaw (Raw.naturals t.context.env) (Raw.natHint (some (.scalar t.context.dst)))
       ρ t.context.body.value

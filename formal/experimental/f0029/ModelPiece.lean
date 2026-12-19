@@ -15,10 +15,12 @@ def Context.raw (Γ : Context) : Raw.Env := fun x => (Γ x).bind Shape.scalar?
 
 def Site.scope (Γ : Context) : Site → Raw.Env
   | .inline _ => Γ.raw
+  | .argument a => a.env
   | .instanceBody d => d.context.env
 
 def Site.result : Site → Raw.Ty → Shape
   | .inline _, t => ofRaw t
+  | .argument a, _ => ofScalar a.dst
   | .instanceBody d, _ => ofScalar d.context.dst
 
 -- Check only the selected formals. The caller can have additional
@@ -28,6 +30,7 @@ def supplied (Γ : Context) (ps : List Surface.Param) := ps.all fun
 
 def Site.ready (Γ : Context) : Site → Bool
   | .inline _ => true
+  | .argument a => supplied Γ a.params
   | .instanceBody d => supplied Γ d.context.body.params
 
 theorem formal_lookup (ps : Raw.Provider.Formals params env) (h : supplied Γ params = true)
@@ -55,6 +58,8 @@ theorem Site.includes (s : Site) (h : s.ready Γ = true) (x : String) (k : Kind)
     rw [Context.core,ht]
     cases t <;> try contradiction
     all_goals cases Option.some.inj eq; rfl
+  | argument a =>
+    rw [Context.core, formal_lookup a.formals h found, Option.map_some, core_scalar]
   | instanceBody d =>
     rw [Context.core, formal_lookup d.origin.parameters h found, Option.map_some, core_scalar]
 
@@ -144,6 +149,10 @@ theorem Site.core_result (s : Site) (v : Raw.Checked env s.hint s.raw t) :
   | inline => cases t with
     | scalar k => exact core_scalar k
     | seqInt => rfl
+  | argument a =>
+    rw [Raw.Provider.declared_shape v.origin (show (Site.argument a).hint =
+      some (.scalar a.dst) from rfl)]
+    exact core_scalar _
   | instanceBody d =>
     rw [Raw.Provider.declared_shape v.origin (show (Site.instanceBody d).hint =
       some (.scalar d.context.dst) from rfl)]
@@ -165,7 +174,7 @@ theorem Piece.preserves (p : Piece Γ s t) :
   | raw _ _ c =>
     rw [emit, c.in_model]
     cases s with
-    | instanceBody => rfl
+    | argument | instanceBody => rfl
     | inline => exact c.unhinted rfl _ _ _
 
 #print axioms piece_iff

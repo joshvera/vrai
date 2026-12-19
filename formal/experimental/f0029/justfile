@@ -322,6 +322,8 @@ experimental-integration runner modules study:
         for limit in (7, 8):
             test = f'Pick::<Nat>::select_value(false, true, self.count) < Pick::<Int>::select_value(false, true, {limit})'
             export(f'less{limit}', variant(old, test))
+        export('parametric', variant('x: Int) -> T', 'x: T) -> T')
+               .replace('self.done, true, self.count', 'self.done, true, 2'))
     PY
     build() {
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"

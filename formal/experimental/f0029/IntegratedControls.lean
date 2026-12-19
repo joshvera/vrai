@@ -36,6 +36,25 @@ def captured := change staged "select_value" fun f =>
 
 #guard (readSource captured "checked").isSome && refused captured
 
+-- Here the formal itself is T. The instantiated Nat destination must
+-- reach the literal, so the method reads an already-natural x.
+elab "parametric_input%" : term => quoteGraph IntegratedInput.parametric
+
+def parametric : Graph := parametric_input%
+
+#guard compare parametric && (produce parametric "checked").any fun c =>
+  agree good.model c.model && match decisions c.proof.next with
+    | [n,i] => n.result == .nat && n.locals[2]? == some (some .nat) &&
+      n.casts.isEmpty && i.result == .int && i.locals[2]? == some (some .int) && i.casts.isEmpty
+    | _ => false
+
+def badActual := LostUpdate.Controls.changeRecord parametric "tick" "count" fun
+  | .mk (.call f [p,q,.mk none (.mk _ s)]) sp =>
+    .mk (.call f [p,q,.mk none (.mk (.unary .neg (.mk (.int 1) s)) s)]) sp
+  | e => e
+
+#guard (readSource badActual "checked").isSome && refused badActual
+
 def changeCall (edit : Ident → Ident → List Arg → Ident × Ident × List Arg) :=
   LostUpdate.Controls.changeRecord graph "tick" "count" fun
     | .mk (.call (.mk (.genericPath ⟨[o],p⟩ ts (some m)) u) args) s =>

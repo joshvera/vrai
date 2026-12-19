@@ -65,6 +65,18 @@ structure Layout where
   functions : List Function := []
   tests : List (String × Term) := []
   family : Option Family := none
+  -- Only declarations known to be scalar are eligible for a whole
+  -- raw subtree. Model binders still use ordinary structural selection.
+  scalarParams : List Param := []
+
+def Layout.inCallable (l : Layout) (ps : List Param) : Layout :=
+  {l with scalarParams := ps.filter fun | .mk _ t _ => (Raw.Provider.scalar t).isSome}
+
+def Layout.shadow (l : Layout) (xs : List String) : Layout :=
+  {l with scalarParams := l.scalarParams.filter fun | .mk x _ _ => !xs.contains x.text}
+
+def Layout.scalarNames (l : Layout) : List String :=
+  l.scalarParams.map fun | .mk x _ _ => x.text
 
 def bare : TypeExpr → Option String
   | .mk (.path ⟨[id],_⟩ []) _ => some id.text
@@ -259,18 +271,18 @@ def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Opt
   | .mk (.quant .all [.mk (.mk (.path ⟨[x],_⟩) _) (.in_ d) _] (.mk [] e _)) _ => do
     guard (variableName l x.text)
     return .all x.text (← expression l receiver locals none d)
-      (← expression l receiver (x.text :: locals) none e)
+      (← expression (l.shadow [x.text]) receiver (x.text :: locals) none e)
   | .mk (.quant .all bs (.mk [] e _)) _ => do
     let ds ← bs.mapM (binder l)
     let xs := ds.map Prod.fst
     guard (!xs.isEmpty && distinct xs)
-    return ds.foldr (fun (x,d) b => Term.all x d b) (← expression l receiver (xs ++ locals) none e)
+    return ds.foldr (fun (x,d) b => Term.all x d b) (← expression (l.shadow xs) receiver (xs ++ locals) none e)
   | .mk (.mapOf (.mk (.path ⟨[k],_⟩) _) e [b]) _ => do
     let (x,d) ← binder l b
     guard (k.text == x)
-    return .tabulate x d (← expression l receiver (x :: locals) (element want) e)
+    return .tabulate x d (← expression (l.shadow [x]) receiver (x :: locals) (element want) e)
   | e@(.mk (.if_ cond (.mk [] yes _) (some (.mk (.block (.mk [] no _)) _))) _) => do
-    if shared l locals e then return .piece (.inline e)
+    if shared l l.scalarNames e then return .piece (.inline e)
     return .select (← expression l receiver locals none cond) (← expression l receiver locals want yes)
       (← expression l receiver locals want no)
   | e@(.mk (.if_ ..) _) => do
@@ -278,7 +290,7 @@ def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Opt
     return .piece (.inline e)
   | .mk (.call (.mk (.genericPath ⟨[owner],_⟩ [ty] (some member)) _) args) _ => do
     let t ← target l owner member ty
-    bindInstance l t (← actuals l receiver locals args) want
+    bindInstance l t (← actuals l receiver locals args t.context.body.params) want
   | .mk (.call (.mk (.path ⟨[id],_⟩) _) []) _ => do
     let f ← l.functions.find? (·.key == id.text)
     guard f.params.isEmpty
@@ -301,14 +313,21 @@ def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Opt
       .mk (.mk (.path ⟨[n],_⟩) _) b _]) _ => do
     guard (s.text == "Some" && n.text == "None" && variableName l x.text)
     return .casesOnSum (← expression l receiver locals none e) "#none"
-      (← expression l receiver locals want b) x.text (← expression l receiver (x.text :: locals) want a)
+      (← expression l receiver locals want b) x.text (← expression (l.shadow [x.text]) receiver (x.text :: locals) want a)
   | _ => none
 
-def actuals (l : Layout) (receiver : Bool) (xs : List String) : List Arg → Option (List Term)
-  | [] => some []
-  | .mk none e :: rest => do
-    return (← expression l receiver xs none e) :: (← actuals l receiver xs rest)
-  | _ => none
+def actuals (l : Layout) (receiver : Bool) (xs : List String) :
+    List Arg → List Param → Option (List Term)
+  | [], [] => some []
+  | .mk none e :: rest, .mk _ ty _ :: ps => do
+    let dst ← Raw.Provider.scalar ty
+    let a ← if shared l l.scalarNames e then do
+        match h : Raw.Provider.scope l.scalarParams with
+        | some env => some (Term.piece (.argument ⟨e,dst,l.scalarParams,env,Raw.Provider.scope_iff.mp h⟩))
+        | none => none
+      else expression l receiver xs (some (ofScalar dst)) e
+    return a :: (← actuals l receiver xs rest ps)
+  | _, _ => none
 end
 
 def assignments (l : Layout) (receiver : Bool) (locals : List String)
@@ -318,9 +337,9 @@ def assignments (l : Layout) (receiver : Bool) (locals : List String)
   let values ← l.fields.mapM fun name => do
     match fields.find? (·.1.text == name) with
     | some (_, some e) => expression l receiver locals (l.columns.lookup name) e
-    | some (_, none) =>
+    | some (id, none) =>
       guard (locals.contains name)
-      return Term.name name
+      return .piece (.inline (Raw.path id id.span id.span))
     | none =>
       guard receiver
       project name (.name "self") l.fields
@@ -347,9 +366,9 @@ def record (l : Layout) (receiver : Bool) (locals : List String) : Expr → Opti
 def introduce (l : Layout) (locals : List String) (b : Binder) :
     Option (String × (Step → Step)) := do
   match b with
-  | .mk (.mk (.path ⟨[x],_⟩) _) (.in_ (.mk (.range (.mk (.int a) _) (.mk (.int z) _) true) _)) _ =>
+  | .mk (.mk (.path ⟨[x],_⟩) _) (.in_ (.mk (.range lo@(.mk (.int a) _) hi@(.mk (.int z) _) true) _)) _ =>
     guard (variableName l x.text && !locals.contains x.text && decide (a ≤ z))
-    return (x.text,Step.over x.text (.range (.int a) (.int z)))
+    return (x.text,Step.over x.text (.range (.piece (.inline lo)) (.piece (.inline hi))))
   | _ =>
     let (x,d) ← binder l b
     guard (!locals.contains x)
@@ -381,7 +400,7 @@ def global (l : Layout) (f : FnItem) : Option Function := do
   let ps ← parameters l f.params
   let t ← column l f.ret
   let .mk [] e _ := f.body | none
-  return ⟨f.name.text,ps,t,← expression l false (ps.map Prod.fst) (some t) e⟩
+  return ⟨f.name.text,ps,t,← expression (l.inCallable f.params) false (ps.map Prod.fst) (some t) e⟩
 
 /-- Evaluate actuals in the caller before introducing any callee formal.
 Synthetic names belong to a reserved namespace unreachable by locals. -/
@@ -453,7 +472,7 @@ def choices (l : Layout) (hs : List Helper) (xs : List String) : Block → Optio
 def helper (l : Layout) (hs : List Helper) (f : FnItem) : Option Helper := do
   guard (f.kind == .action && bare f.ret == some l.owner)
   let ps ← parameters l f.params
-  return ⟨f.name.text,ps,← choices l hs (ps.map Prod.fst) f.body⟩
+  return ⟨f.name.text,ps,← choices (l.inCallable f.params) hs (ps.map Prod.fst) f.body⟩
 
 def predicate (l : Layout) (f : FnItem) : Option (String × Term) := do
   guard (f.kind == .fn && bare f.ret == some "Bool" && f.params.isEmpty)
