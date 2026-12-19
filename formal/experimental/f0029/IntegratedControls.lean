@@ -1,4 +1,4 @@
-import Integrated
+import IntegratedOrder
 import LostUpdateDifferential
 
 namespace F0029.Integrated
@@ -90,5 +90,18 @@ def counts : List Int :=
 #guard (produce (varied (-1) false) "checked").any fun c =>
   let tr := state 0 (-1) true :: stuck
   Pipeline.replayInv c.model tr 0 && c.clean tr && !Pipeline.replayErr c.model stuck
+
+-- New mixed Nat/Int comparison, false at equality. Both the selected
+-- arm and the call order matter when a numeric conversion can fail.
+#guard compare seven && compare eight && !agree strict.model loose.model
+#guard !Pipeline.replayInv loose.model path 0 && !Pipeline.replayErr strict.model path
+
+def wrongOperand := change seven "consistent" fun f =>
+  match f.body with
+  | .mk [] (.mk (.binary .lt a (.mk _ u)) t) s =>
+    {f with body := .mk [] (.mk (.binary .lt a (.mk (.bool true) u)) t) s}
+  | _ => f
+
+#guard (readSource wrongOperand "checked").isSome && refused wrongOperand
 
 end F0029.Integrated

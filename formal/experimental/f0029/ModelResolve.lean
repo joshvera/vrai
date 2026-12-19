@@ -225,6 +225,9 @@ def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Opt
   | .mk (.field (.mk .selfValue _) f) _ => do
     guard (receiver && l.outer.isNone)
     project f.text (.name "self") l.fields
+  | .mk (.binary .lt x y) _ => do
+    return .lt (← expression l receiver locals (some .int) x)
+      (← expression l receiver locals (some .int) y)
   | .mk (.binary op x y) _ => do
     let a ← expression l receiver locals (hint l y) x
     let b ← expression l receiver locals (hint l x) y

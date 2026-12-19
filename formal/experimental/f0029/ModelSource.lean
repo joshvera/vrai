@@ -95,6 +95,7 @@ inductive Term where
   | implies (x y : Term)
   | sub (x y : Term)
   | range (lo hi : Term)
+  | lt (x y : Term)
   | add (x y : Term)
   | index (table key : Term)
   | update (table key value : Term)
@@ -198,6 +199,10 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
   | .range a b =>
     match a.eval n ρ, b.eval n ρ with
     | .ok (.int x), .ok (.int y) => .ok (.set (makeRangeSet x y))
+    | _, _ => .err
+  | .lt a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.int x), .ok (.int y) => .ok (.bool (decide (x < y)))
     | _, _ => .err
   | .add a b =>
     match a.eval n ρ, b.eval n ρ with

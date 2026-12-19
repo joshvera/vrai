@@ -38,6 +38,7 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
   | .implies a b => .imp (a.emit n) (b.emit n)
   | .sub a b => .sub (a.emit n) (b.emit n)
   | .range a b => .rangeSet (a.emit n) (b.emit n)
+  | .lt a b => .lt (a.emit n) (b.emit n)
   | .add a b => .add (a.emit n) (b.emit n)
   | .index a b => .mapIdx (a.emit n) (b.emit n)
   | .update a b c => .mapUpdate (a.emit n) (b.emit n) (c.emit n)
@@ -88,6 +89,7 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.co
   | implies _ _ l r => exact .imp l r
   | sub _ _ l r => exact .subOp l r
   | range _ _ l r => exact .rangeSet l r
+  | lt _ _ l r => exact .lt l r
   | add _ _ l r => exact .add l r
   | index _ _ a b => exact .mapIdx a b
   | update _ _ _ a b c => exact .mapUpdate a b c

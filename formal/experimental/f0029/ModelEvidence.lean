@@ -27,6 +27,7 @@ inductive Value : Context → Term → Shape → Type where
   | implies : Value Γ a .bool → Value Γ b .bool → Value Γ (.implies a b) .bool
   | sub : Value Γ a .int → Value Γ b .int → Value Γ (.sub a b) .int
   | range : Value Γ a .int → Value Γ b .int → Value Γ (.range a b) (.set .int)
+  | lt : Value Γ a .int → Value Γ b .int → Value Γ (.lt a b) .bool
   | add : Value Γ a .int → Value Γ b .int → Value Γ (.add a b) .int
   | index : Value Γ a (.map k t) → Value Γ b k → Value Γ (.index a b) t
   | update : Value Γ a (.map k t) → Value Γ b k → Value Γ c t →
@@ -113,6 +114,8 @@ def infer (Γ : Context) : (e : Term) → Result Γ e
     return ⟨_, .sub (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
   | .range a b => do
     return ⟨_, .range (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
+  | .lt a b => do
+    return ⟨_, .lt (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
   | .add a b => do
     return ⟨_, .add (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
   | .index a b => do
