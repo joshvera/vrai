@@ -2761,6 +2761,59 @@ dry-run and their export, guarded checks, receipt generation and
 regression assertions executed separately. The nested recipe launch,
 full Pipeline and repository-wide axiom audit were not run.
 
+#### M4b independent holdout result
+
+**Certified violation, matching the sealed expectation.** An independent
+author who had not seen the driver supplied `holdout.spock`, selection
+`head_on`. The input SHA-256 was verified before export and again after
+the run. The worktree was clean at the frozen driver revision
+`c081d96cea853316f61f720df673ae5c7aa215b4`. One invocation used the
+unchanged `experimental-certified` phases described above, a fresh
+directory, cap 1,024, no recheck and the original 16 GiB guard. The
+manifest was opened only after the result was recorded. No retries,
+tuning, model-specific Lean, proof edits or frontend changes.
+
+The kernel certified a fault-free violation of `State::no_head_on` in
+six distinct trace states and five transitions, with no earlier bad
+observation. The generated bound occupies slot 0. `State::single_green`
+is the first declared invariant and passes on this trace.
+`State::no_head_on` is source occurrence 1 and core slot 2 (zero-based).
+The model disables deadlock checking and has no assumptions. Reading
+the recorded states in chronological order gives `arrive(0)`,
+`enter(0)`, `arrive(1)`, `flip(1)`, `enter(1)`. The light changes while
+the first car is still on the bridge. Each direction then has one car
+on the bridge although only direction 1 has a green light.
+
+The manifest matched the input digest, file, selection, property
+order, failing property and both trace lengths. Its separate checker
+at `167730db3287c4fea1401cb87222b70ad4220310` reported 32 distinct
+states and 63 generated at depth 6 when it stopped. The pilot receipt
+counts trace states only. There is no comparison of search counts,
+full reachable count or proof of shortest length.
+
+| Guarded phase | Wall s | CPU s | Peak MiB | Exit |
+| --- | ---: | ---: | ---: | ---: |
+| Generation | 0.319748 | 0.257511 | 488.56 | 0 |
+| Kernel verification | 1.504398 | 1.431379 | 877.92 | 0 |
+
+Combined guarded wall time was 1.824146 s, excluding export and
+orchestration. The 25,655-byte candidate includes the Surface export.
+The verifier printed only `propext`, `Classical.choice` and `Quot.sound`.
+Both Lean leaf files matched the frozen templates byte for byte.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Input | `0931fdd5abf11f8c0df8e3f32e6d091dbcbec49876ddb2de4eb93efaed590e49` |
+| Author manifest | `735078cfef9d021dfe9850687c7ee7c7c89ded847a1ecd64eb4d97eba0f1e704` |
+| Candidate | `8aa5e3b3e5940f2caeca806fce61a03251ea8b837c82d9c41232b850b8576539` |
+
+The pilot now has 8/8 existing selections, 2/2 changed-size inputs
+and 1/1 independently authored input with zero model-specific Lean.
+The holdout counts toward [#558](https://github.com/vrai-lang/vrai/issues/558)
+only. M4a stays at 25/26 full verdicts. The ten fresh inputs for
+[#556](https://github.com/vrai-lang/vrai/issues/556) remain separate.
+Fleet review is pending.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
