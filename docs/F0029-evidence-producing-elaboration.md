@@ -1758,6 +1758,68 @@ without editing existing proof bodies. All eleven axiom reports list only
 
 No Rust, full Pipeline or full cohort rebuild in this batch.
 
+### M4 follow-up. A full verdict for `key_value_store.small`
+
+**Fleet review of the previous batch.** scalar35 marked `679064755`
+READY at 17/26, confirming the four additional verdicts, 90 new
+theorems and zero existing proof-body edits.
+
+**18/26 full verdicts**, fourteen safe and four replayed violations.
+[Bakery](../formal/experimental/f0029/BakeryCompare.lean) still has
+a partial verdict here. Seven coverage gaps remain.
+
+[Snapshot safety](../formal/experimental/f0029/SnapSafety.lean) pairs
+the existing `small` translation theorem with safety over all reachable
+source and core states. It covers both keys, both values and all three
+transaction IDs, including initialization, `tx_lifecycle`, fault freedom
+and deadlock freedom. No search bound, symmetry assumption or snapshot
+database enters the theorem. The earlier disk run remains a measurement
+of a partial exploration. This theorem gives no exact state count.
+
+[Step equations](../formal/experimental/f0029/SnapStep.lean) reduce the
+resolved actions at arbitrary table contents. They retain choice order,
+the conflict test, merge and notification comprehensions, and faults.
+[Closure](../formal/experimental/f0029/SnapInvariant.lean) tracks the
+domain of active transactions, agreement outside written and missed keys,
+and cleanup for closed IDs. On commit, a changed key comes from the
+committer's writes, which join every remaining transaction's missed set.
+Opening the first ID when empty or rolling back an active one witnesses
+progress. [AllResults](../formal/experimental/f0029/AllResults.lean)
+separates closure and fault freedom from existence of a step.
+
+[Two kernel replays](../formal/experimental/f0029/SnapControls.lean)
+break the two clauses independently. Rollback retaining written keys
+fails in three moves. Dropping notifications to other transactions fails
+in four. Both reach the requested false predicate without evaluation
+faults or earlier failures. The original rejects both traces and admits
+the four-move trace with notifications, which the silent mutant rejects.
+
+[Production comparison](../formal/experimental/f0029/SnapCompare.lean)
+matched initialization, type and policy, the three traces and 7,776
+synthetic views. For each ID alone or with all others open, vary the
+store and its snapshot independently over all nine tables each, and its
+written and missed sets over all four subsets each. Ordered successors,
+faults and observations agreed. This experiment does not establish
+production equivalence or reachability of the synthetic inputs.
+
+**Verification.** I syntax-checked the rendered
+[`experimental-snapshot-safety`](../formal/experimental/f0029/justfile)
+recipe and checked its six new modules directly with
+`delivery-v2/lane_lean.py`, Lean 4.37.0, `-j1 -M16384` and warnings as
+errors. The previous dependencies were reused. 29 new theorems, zero
+existing proof-body edits, nine axiom reports limited to `propext`,
+`Classical.choice` and `Quot.sound`. No Rust, full Pipeline or full cohort
+rebuild in this batch.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `AllResults` | 0.52 | 895.8 |
+| `SnapStep` | 2.19 | 1400.8 |
+| `SnapInvariant` | 0.51 | 921.7 |
+| `SnapSafety` | 1.72 | 1210.1 |
+| `SnapControls` | 7.96 | 1590.8 |
+| `SnapCompare` | 9.40 | 953.9 |
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
