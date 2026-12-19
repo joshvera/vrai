@@ -1316,6 +1316,176 @@ through the lane guard, using existing dependencies.
   acceptance is claimed. The next widening is the 26-model cohort in
   [#548](https://github.com/vrai-lang/vrai/issues/548).
 
+**Subsequent fleet review.** scalar35 marked #553 READY at
+`57cf539a2`, independently reproducing 79 chunks, 27,813 cross-chunk
+transitions and 303,966 snapshot keys. The request store has no user
+invariants. Its theorem establishes nonempty, fault-free initialization,
+step error freedom and deadlock freedom on reachable states. The snapshot
+database occupied 51.59 MiB on disk. Its exploration remains incomplete.
+
+### M4. The 26-model cohort in [#548](https://github.com/vrai-lang/vrai/issues/548)
+
+**19 of 26** selected models have a kernel-checked typed frontend result.
+**13** have full verdicts, nine safe and four replayed violations.
+Four more have local safety at every initial state and two have checked
+examples of initial states with local safety. Seven have a checked first
+refusal. This accounts for all candidates under M4. It leaves 13 verdicts
+open. The changes are `25c40e5c5` and `03cdf8b35`, relative to
+`57cf539a2`. The replacement refused all 18 additions before this change.
+
+The original eight retain their results. Both handshake models, TCommit,
+two-phase commit, one-process lost update and the request store are safe.
+Two-process lost update has a clean violation. The snapshot store has
+local safety at all starts. The [additional graphs](../formal/experimental/f0029/CohortRaw.lean)
+are quoted Surface syntax. No production translation or search outcome
+is an input to the frontend.
+
+| Additional selection | Strongest kernel result beyond typing and load |
+| --- | --- |
+| `consensus.inductive` | Safety by `verifyK`. The observed search has four states. Deadlock checking is off. |
+| `dining_philosophers.anim` | [P5 safety](../formal/experimental/f0029/CohortSafety.lean), 58 certificate entries in one chunk. Generated bounds and deadlock, no user invariant or liveness claim. |
+| `simple.five` | P5 safety, 723 entries in 12 chunks. Both named invariants and generated bounds. |
+| `hanoi.three_disks`, `hanoi.five_disks` | [Clean replays](../formal/experimental/f0029/CohortReplay.lean) of 7 and 31 moves. Raw request 0, `not_solved`, is core index 1 after the generated check. |
+| `missionaries_and_cannibals.three_each` | A clean 11-move replay reaches false `solution` at core index 0. |
+| `simple_regular.eight`, `nbacc_ray97.two`, `bosco.four` | [Global and local obligations at every start](../formal/experimental/f0029/CohortInitial.lean). Observed 1, 16 and 8 starts. NBACC requests no user invariant. |
+| `bakery.two_procs`, `game_of_life.four_by_four` | [Three original starts each](../formal/experimental/f0029/CohortWitness.lean), all satisfying the local obligations with at least one successor. No exhaustive initialization or global safety claim. Game of Life requests no user invariant. |
+
+Search supplies literal candidates. P5 proves closure against the entire
+tree. Its entry count gives an upper bound on reachable states. The replay theorem
+requires true assumptions, fault-free initialization and steps, Boolean
+predicate evaluations, earlier truth, the actual failed occurrence and
+a trace in both semantics. It proves neither shortest paths nor fairness.
+For the two large draws, [`witness_sound`](../formal/experimental/f0029/MapWitness.lean)
+uses `mem_mapsVals` to check the exact ordered domain and every proposed
+value before entering the body. Every draw must be consumed. The result
+proves membership without evaluating the whole product. Other choices
+may still fault. Incorrect domains, missing draws and extra draws fail.
+
+**Seven [first refusals](../formal/experimental/f0029/CohortRefusals.lean).**
+Both production checks and translation succeeded on all seven. Each row
+has a kernel check of the diagnostic and that the replacement returned
+no checked model. No rejected model contributes a partial safety result.
+
+| Selection | First stop and missing semantics | Requests withheld |
+| --- | --- | --- |
+| `fifo.three_messages` | Frame. A state constraint needs constrained reachability and `SafeC`. Dropping the filter changes the graph. | 1 constraint |
+| `ewd840.json` | Multiple units. The imported termination detector needs its own binding for `N`, qualified owner and state projection. | 1 assumption, 1 invariant |
+| `least_circular_substring.small` and `.medium` | Field `b` needs `Seq<Char>` with element bounds. Recursive string generation also lies outside the fragment. | 2 invariants each |
+| `queens.four` | Field `todo` needs `Set<Seq<Col>>`. Its placement function is recursive. | 1 assumption, 3 invariants |
+| `btree.mc` | Field `to_split` needs `Seq<Node>`, including bounds on stored elements. | 3 assumptions, 5 invariants |
+| `chameneos.four` | Action `meet` needs option payload binding across an action match. Its invariant also calls recursive `total_met`. | 1 assumption, 1 invariant |
+
+**Frontend guarantees.** The 11 additions retain 21 constant declarations,
+13 ordered assumption occurrences, 15 invariant occurrences and nine
+generated predicates. [Prepared](../formal/experimental/f0029/CohortPrepared.lean)
+and the [larger instances](../formal/experimental/f0029/CohortLarge.lean)
+pin the selected inputs, names, offsets, lengths, deadlock policy, load
+success, typing and safety equivalence. The [frame proof](../formal/experimental/f0029/ModelInputs.lean)
+reconstructs the exact model entries including spans and the absent,
+single and list assumption forms. [Resolution](../formal/experimental/f0029/ModelBlocks.lean)
+chooses the declaration grammar before checking. A failed derivation
+cannot fall through to a second checker. [Evidence](../formal/experimental/f0029/ModelCheck.lean)
+checks closed constants, range aliases including unused endpoints,
+methods, actions and requested predicates. It extends the same completeness
+theorem for derivations of a resolved source. The [meaning proof](../formal/experimental/f0029/ModelMeaning.lean)
+aligns each closed request by index, including duplicates, and retains
+exact ordered outcomes and the safety equivalence.
+
+[`Checked.load_eq`](../formal/experimental/f0029/ModelLoad.lean) aligns
+constant results and the first failure before initialization. A failed
+constant takes priority over false or faulting assumptions. The entry
+action forces even unused constants. The implementation inlines closed
+expressions and can evaluate them again. It computes result lists before
+selecting the first diagnostic. F0028's once-only evaluation in dependency
+order, general overrides and full source correspondence remain open.
+Only dependencies available in declaration order are supported. The
+source interpreter is independent of emitted code, but shares resolution,
+value layout and collection primitives. In particular the proof begins
+after name and overload resolution. It does not establish that every
+resolution decision matches production. Unrequested methods outside the
+fragment can be omitted, including `anim`'s enabledness predicate.
+A missing requested predicate or unresolved call refuses the model.
+Expression and action syntax budgets of 256 and 128 are experimental
+refusal limits, with no production fuel equivalence claim.
+
+**Obligation count.** The 28 changed implementation and recipe files add
+1,927 lines and remove 178. Relative to #553 there are 44 new named
+theorems, nine existing proof bodies edited, none deleted and 31 net new
+guards. No per-model recovery proof or production recording table was
+needed.
+
+| Family | Added obligations and edits |
+| --- | --- |
+| Selection and declarations | Five frame reconstruction proofs and one ordering proof. Edited `read_complete` and `derive_complete`. The evidence gatherer handles each new list. |
+| Expressions and actions | Eleven value constructors for labeled atoms, empty maps, three arithmetic operations, powerset, flattening, map keys, finite maps, comprehension and choice. One action-local binding constructor. Each needs source evaluation, evidence, inference, emission, typing and preservation. Two new list lemmas cover filtering and ordered choice. Edited `Body.complete`, `Value.typed`, `Body.typed` and `Value.preserves`. Existing induction handles the remaining cases. |
+| Assumptions and loading | Six new proofs for closed typing, evaluation, occurrence indexing and loading. Edited `Checked.typed`, `safe_iff` and `clean_sound`. |
+| Draws and instances | Three general witness lemmas, one sample theorem and two applications. The other 24 new theorems cover preparation, refusals, replays, closed trees, safety and initial obligations. No existing model theorem changed. |
+
+**Differential and controls.** [The census](../formal/experimental/f0029/ModelCensus.lean)
+checked both production modes on each export. The [comparison](../formal/experimental/f0029/ModelDifferential.lean)
+includes state type, policy, ordered assumptions and invariant results,
+successors and faults. All 20 active identities matched at the tested
+depths on both snapshots. These are the same 19 cohort identities plus
+`die_harder.three_and_five`, counted separately. The other 274 current
+and 244 pinned identities provide no positive agreement evidence.
+
+| Input | Production accepted in each mode | Active replacement comparisons |
+| --- | ---: | ---: |
+| Current | 274 / 294 | 20 |
+| Pinned `8fa28feb6` | 186 / 264 | 20 |
+| Seeded fuzz | 113 / 200 | 0 |
+| Focused expression cases | 48 / 64 | 0 |
+
+The two stores use depth four in the census. The request store retains
+its separate full comparison. Bosco, NBACC and Simple Regular compare
+initialization and every step and observation at depth zero and one
+(176, 64 and 9 distinct states respectively). Bakery and Game of Life
+compare the three witnessed starts apiece and their successors on the
+actual inputs, plus a depth-four run with size one and Bakery's ticket
+maximum zero. The remaining identities use depth 32 including verdict
+and replay comparisons. These tests do not imply production equivalence.
+
+[Focused comparisons](../formal/experimental/f0029/CohortDifferential.lean)
+exercise all 12 combinations of one to four disks and two to four towers,
+all 27 ordered triples of true, false and faulting assumptions, the
+repaired unused initializer and three joint refusals. The production
+translator omits an unused division by zero from initialization. F0029
+reports the constant fault and rejects a clean replay, as required by
+[F0028 §4a](F0028-translation-completeness-plan.md#4a-specify-source-observations-now).
+This difference is pinned separately. [Controls](../formal/experimental/f0029/CohortControls.lean)
+also cover sibling bounds, both variant payloads with an out-of-domain
+sender, a missing match arm, missing and duplicate requests, a cycle,
+a partial trace and the wrong failed index. An unused range alias with
+a Boolean upper endpoint originally passed. The refusal test failed
+before all aliases became evidence roots and passed afterwards.
+
+**Guarded verification.** From the [experimental recipes](../formal/experimental/f0029/justfile),
+use `experimental-machine` and `experimental-atom` before
+`experimental-cohort`. The integration, certification and census recipes
+remain separate. The nested recipe invocation could not open the fleet
+slot lock in this sandbox. I checked the rendered scripts with
+`bash -n`, compared the regenerated cohort inputs byte for byte and ran
+the Lean modules directly through `delivery-v2/lane_lean.py` with the
+pinned 4.37.0 toolchain, one thread, `-M16384` and warnings as errors.
+No guard was relaxed. Existing dependencies and exports were reused.
+
+* 61 focused module checks passed, including the earlier verdicts,
+  replays, integration and SI-05 controls. Summing one successful run
+  per module gives 426.14 s. The highest per-process peak was
+  3,569.3 MiB in `CohortSafety`. The 11 new cohort leaves account for
+  92.00 s excluding input export. The 2,641-state request certificate
+  rechecked in 79 chunks, 251.77 s and 3,116.9 MiB.
+* 211 guards and 83 axiom reports in these modules. Three reports list
+  no axioms and the rest use subsets of `propext`, `Classical.choice`
+  and `Quot.sound`. No SMT, Mathlib, admissions or compiler-trusted
+  verdicts. Raw export fidelity, executable differentials and resource
+  readings are observations outside the kernel proofs.
+* The separate census passed in 15.77 s and 592.8 MiB. An exploratory
+  deeper search file failed its unused-variable lint. Its output is
+  excluded from acceptance. No Rust or full Pipeline build, new snapshot
+  enumeration, change to reviewed statements or independent acceptance
+  of this cohort is claimed. The next gate is fleet review of the 26.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
