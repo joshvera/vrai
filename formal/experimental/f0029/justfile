@@ -343,6 +343,41 @@ experimental-integration runner modules study:
     build IntegratedOrder
     build IntegratedControls
 
+# Use experimental-machine and experimental-atom outputs. The quoted inputs
+# contain only raw syntax. The production differential is a separate leaf.
+experimental-cohort runner modules study:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-cohort.XXXXXX)
+    trap 'rm -f "$scratch/CohortInputs.lean"; rmdir "$scratch"' EXIT
+    python3 - "$study" "$scratch" <<'PY'
+    import json, sys
+    from pathlib import Path
+    study, out = map(Path, sys.argv[1:])
+    lines = (study/"corpus.jsonl").read_text().splitlines()
+    with (out/"CohortInputs.lean").open("w") as stream:
+        models = ["fifo", "hanoi", "least_circular_substring", "missionaries_and_cannibals",
+                  "bakery", "bosco", "btree", "chameneos", "consensus", "dining_philosophers", "ewd840", "game_of_life",
+                  "nbacc_ray97", "queens", "simple", "simple_regular"]
+        for key in models:
+            row, = [s for s in lines if json.loads(s)["entry"] == f"specs/{key}.spock"]
+            stream.write(f"def CohortInputs.{key} : String := " + json.dumps(row, ensure_ascii=False) + "\n")
+    PY
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd "$scratch" && build CohortInputs)
+    for module in CohortRaw CohortPrepared CohortLarge CohortRefusals CohortReplay \
+        CohortInitial CohortWitness CohortTrees CohortSafety CohortControls CohortDifferential; do
+        build "$module"
+    done
+
 # Reuse the outputs of experimental-machine, experimental-study and experimental-suffix.
 experimental-machine-census runner modules study suffix:
     #!/usr/bin/env bash
