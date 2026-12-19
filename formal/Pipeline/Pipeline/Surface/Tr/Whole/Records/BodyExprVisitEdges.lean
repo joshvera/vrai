@@ -1739,4 +1739,46 @@ theorem VisitScan.patternSuffix {i q p ann e ss tail raw}
   have room := (Failure.valueSite (BodyLayout.suffixTail rest)).2
   exact ⟨by omega,seen,rest⟩
 
+/-- Cons a simple binding onto the statement children. Its body
+extends the local environment without changing the recording caller. -/
+theorem nestedName {Γ : TyEnv} {i hint t τ σ ann e ss tail m path pat} {x : Ident}
+    (rhs : Rhs d b m (.mk (.path ⟨[x],path⟩) pat) ann e hint t)
+    (replay : BodyStmt.Replay c ann e hint)
+    (child : LetChild .empty Γ c (n-1) e hint t τ)
+    (post : Frame st m (Γ.extend (c.name x.text) τ) (c.bind x.text))
+    (rest : Nested.Children d i w tail σ ss m (Γ.extend (c.name x.text) τ) (c.bind x.text) (n-1)) :
+    Nested.Children d i w tail σ
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s :: ss) b Γ c n := by
+  intro q m' hint' t' _ again _ _
+  obtain ⟨rfl,rfl,rfl⟩ := initializerUnique rhs again
+  have simple : Simple (.mk (.path ⟨[x],path⟩) pat) := ⟨_,_,_,rfl⟩
+  refine ⟨⟨replay,fun h => False.elim (h simple)⟩,τ,child,?_,fun h => False.elim (h simple)⟩
+  intro y q p eq
+  cases eq
+  exact ⟨⟨post.scope,rfl,post.unit,post.owner,post.recording,post.ordinary⟩,rest⟩
+
+/-- A destructuring wrapper reads the block result before installing
+its temporary. The recursive children use the matched environment. -/
+theorem nestedDestructure {Γ : TyEnv} {i p hint t τ σ ann e ss tail m raw} {r : PRes .empty}
+    (rhs : Rhs d b m p ann e hint t)
+    (replay : BodyStmt.Replay c ann e hint)
+    (child : LetChild .empty Γ c (n-1) e hint t τ)
+    (complex : ¬ Simple p) (read : c.checkTy e.sp = .ok raw)
+    (compat : Check.compatible raw t = true)
+    (matched : PatternChild .empty c (n-1) p raw τ r)
+    (ready : BodyStmt.Ready r.lets (Γ.extend (c.temp "l") τ))
+    (post : Frame st m (letEnv r.lets (Γ.extend (c.temp "l") τ)) r.cx)
+    (rest : Nested.Children d i w tail σ ss m (letEnv r.lets (Γ.extend (c.temp "l") τ)) r.cx (n-2))
+    (result : c.tyAt tail.sp = .ok σ) :
+    Nested.Children d i w tail σ (.let_ p ann e s :: ss) b Γ c n := by
+  intro q m' hint' t' _ again _ _
+  obtain ⟨rfl,rfl,rfl⟩ := initializerUnique rhs again
+  refine ⟨⟨replay,fun _ => ⟨⟨raw,read,compatibleLayout compat⟩,result⟩⟩,τ,child,?_,?_⟩
+  · exact fun x path pat eq => False.elim (complex ⟨x,path,pat,eq⟩)
+  intro _ other found
+  cases Except.ok.inj (read.symm.trans found)
+  have same : caller r.cx = caller c := bindingCaller (cx := c.deeper) matched.matched
+  have eq : c.st = st := (congrArg Cx.st same.symm).trans post.finalState
+  exact ⟨r,matched,ready,eq.symm ▸ post,rest⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

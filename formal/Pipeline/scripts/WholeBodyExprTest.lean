@@ -1444,6 +1444,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``LetContext.initializer,
     ``initializerUnique,
     ``VisitScan.patternSuffix,
+    ``nestedName,
+    ``nestedDestructure,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
