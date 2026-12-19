@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 570
+# F0019 expression induction, #440 checkpoint 571
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 571, branchJoin, derive the remaining checker schedule
+
+`IfFirst.flattened` recovers the nonempty later rows, their actual
+checker states, the terminal check and the final nested type writes.
+`IfChain.replay` keeps the terminal alternative’s original check
+whether it ran before the first guard or after the last block.
+This establishes checker order and layout evidence. Translation of
+the remaining rows and the stripped wrapper is still open.
+The gate verifies 1,585 expression reports. Ten named obligations remain.
 
 ### Checkpoint 570, branchJoin, recover later checks in source order
 

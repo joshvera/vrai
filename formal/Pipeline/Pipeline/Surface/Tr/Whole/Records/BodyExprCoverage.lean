@@ -1224,6 +1224,87 @@ theorem laterRows (head : BodyLayout.Conditions.Row) (rows : IfRows) :
   rw [List.getElem_map,List.getElem_range']
   simp [Nat.add_comm,hi]
 
+/-- The last expression either ran before the first guard or after
+all rows. Only a stripped terminal block changes the checked syntax. -/
+inductive FinalCheck (d : Nat) (b a : St) (ty : Check.Ty) (last : SExpr) :
+    St → St → V → Prop where
+  | early {u : St} {y} (run : (Check.exprAt d (ifElse last) none).run b = .ok (y,a))
+      (hint : ty = Check.siblingTy y.ty) : FinalCheck d b a ty last u u y
+  | current {u z : St} {y} (run : (Check.exprAt d (ifElse last) (some ty)).run u = .ok (y,z)) :
+      FinalCheck d b a ty last u z y
+
+theorem FinalCheck.layout {ty y}
+    (check : FinalCheck d b a ty last u z y) : LayoutEq y.ty ty := by
+  cases check with
+  | early _ eq => subst ty; exact fun _ _ => siblingLayout.symm
+  | current run => exact inferredLayout run
+
+/-- Split the first iteration off the committed checker run. The
+remaining guards use the final sibling hint, while the block chosen
+as seed retains the unhinted check before the first iteration. -/
+theorem IfChain.replay {x m y}
+    (chain : IfChain other rows sites last)
+    (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (x,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m))
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    ∃ post finish alt first thens,
+      LaterBranches d b a (inferred hint y) rows.toList m post ∧
+      FinalCheck d b a (inferred hint y) last post finish alt ∧
+      (BodyLayout.Conditions.close sites first thens alt).run finish = .ok (v,z) := by
+  obtain ⟨_,_,prior,run,slots,empty,_⟩ := chain.prepared seed body
+  unfold BodyLayout.Conditions.complete at run
+  obtain ⟨out,post,steps,finish⟩ := bindRun run
+  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
+    List.range_eq_range',List.range'_succ,BodyLayout.Conditions.loop,List.forIn_cons] at steps
+  obtain ⟨_,_,row,rest⟩ := bindRun steps
+  obtain ⟨_,_,test,branch⟩ := bindRun row
+  have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
+  rw [same] at test
+  change (Check.exprAt d e (some .bool)).run a = _ at test
+  rw [guard] at test
+  cases test
+  rw [empty,Option.isNone_none,ite_eq_left rfl] at branch
+  obtain ⟨_,_,checked,done⟩ := bindRun branch
+  rw [same] at checked
+  change (Check.blockAt d yes hint).run u = _ at checked
+  rw [block] at checked
+  cases checked
+  have later : out.1 = some (inferred hint y) ∧
+      LaterBranches d b a (inferred hint y) rows.toList m post := by
+    rw [← laterRows (e,yes) rows]
+    have bound : 0 + 1 + rows.size ≤ (#[(e,yes)] ++ rows).size := by simp
+    cases hint <;> cases done <;> exact (slots.filled y).laterBranches bound rest
+  obtain ⟨ty,more⟩ := later
+  cases prior with
+  | none =>
+    obtain ⟨_,_,alt,close⟩ := bindRun finish
+    rw [ty] at alt
+    exact ⟨_,_,_,_,_,more,.current alt,close⟩
+  | some r =>
+    obtain ⟨_,_,skip,close⟩ := bindRun finish
+    cases skip
+    obtain ⟨early,h⟩ := slots.final r rfl
+    exact ⟨_,_,_,_,_,more,.early early (by rw [h]; rfl),close⟩
+
+/-- The nonterminal alternative in the expression proof has at
+least one later row. Retain the original seed state for all rows. -/
+theorem IfFirst.flattened {y}
+    (first : IfFirst d b w e yes other u hint y) (more : ¬ FinalElse other)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    ∃ next arm rest q rows sites last a m post finish alt f vs,
+      other = .mk (.if_ next arm (some rest)) q ∧ IfChain rest rows sites last ∧
+      IfSeed d b w (#[(e,yes)] ++ (#[(next,arm)] ++ rows)) last a hint ∧
+      (∃ x, (Check.exprAt d e (some .bool)).run a = .ok (x,u)) ∧
+      (Check.blockAt d yes hint).run u = .ok (y,m) ∧
+      LaterBranches d b a (inferred hint y) ((next,arm)::rows.toList) m post ∧
+      FinalCheck d b a (inferred hint y) last post finish alt ∧
+      (BodyLayout.Conditions.close (#[q] ++ sites) f vs alt).run finish = .ok (v,z) := by
+  obtain ⟨_,_,_,_,_,_,_,_,rfl,chain,seed,_,_,guard,block⟩ := first.nextRow more
+  obtain ⟨_,_,_,_,_,later,final,close⟩ := (IfChain.more chain).replay seed guard block body
+  exact ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,rfl,chain,seed,⟨_,guard⟩,block,by simpa using later,
+    final,close⟩
+
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
 
