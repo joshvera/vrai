@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 573
+# F0019 expression induction, #440 checkpoint 574
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 574, branchJoin, translate one nested row at the scanned budget
+
+`IfScan.nested` extracts a row at scanner depth one lower and translator
+fuel two lower. `IfScan.rowTerm` builds the expected-type conditional from
+its guard, then block and remaining term at that budget. This step is
+independent of the checker schedule and works with any function environment.
+The gate verifies 1,591 expression axiom reports. Ten named obligations remain.
 
 ### Checkpoint 573, branchJoin, select the actual branch and terminal frames
 

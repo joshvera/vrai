@@ -1999,4 +1999,43 @@ theorem BodyUse.checkedIf {Φ Γ τ test yes other raw mid result u hint y walk 
   have budget : PathBudget rs cx := (VisitScan.scans here.selected here.scan cx).budgetAt
   exact ⟨TypeHistory.layouts history here.selected budget,step eq smaller enter pos path⟩
 
+/-- Nested value conditionals spend one expected-type step and
+one value step. The checker depth does not enter this calculation. -/
+theorem IfScan.nested {walk test yes no}
+    (scan : AtTypeScan walk c n (.mk (.if_ test yes (some no)) s))
+    (plain : c.wantAtRec c.unit s = none) :
+    0 < walk ∧ 2 < n ∧ IfScan (walk-1) c (n-2) test yes no := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (ScanTrace.atTypeRoom scan))
+  obtain ⟨q,same,job,child,_⟩ := BodyRecords.contextOf c
+  have pass := (child _ _ _).mpr scan
+  have ordinary : Failure.immediate c (.mk (.if_ test yes (some no)) s) = false := by
+    unfold Failure.immediate
+    split <;> first | rfl | contradiction
+  rw [Failure.expectedSucc,same,ordinary] at pass
+  have value := (job _ _ _).mp pass
+  cases walk with
+  | zero => contradiction
+  | succ walk =>
+    obtain ⟨_,eq,found⟩ := ScanTrace.valueBranches value
+    cases eq
+    have row := found plain
+    have := row.room
+    exact ⟨Nat.zero_lt_succ _,by omega,row⟩
+
+/-- Assemble a nested row at its expected type. The guard, block
+and remaining suffix all use the same caller and function environment. -/
+theorem IfScan.rowTerm {walk test ss tail p no Φ Γ σ}
+    (scan : AtTypeScan walk c n (.mk (.if_ test (.mk ss tail p) (some no)) s))
+    (plain : c.wantAtRec c.unit s = none) (read : c.tyAt s = .ok σ)
+    (children : IfScan (walk-1) c (n-2) test (.mk ss tail p) no →
+      (∃ t, trAt (n-2) Φ Γ c .bool test = .ok t) ∧
+      (∃ a, trBlockAt (n-2) Φ Γ c σ ss tail = .ok a) ∧
+      (∃ b, trAt (n-2) Φ Γ c σ no = .ok b)) :
+    ∃ t, trAt n Φ Γ c σ (.mk (.if_ test (.mk ss tail p) (some no)) s) = .ok t := by
+  obtain ⟨_,room,row⟩ := IfScan.nested scan plain
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  obtain ⟨⟨_,guard⟩,⟨_,branch⟩,⟨_,rest⟩⟩ := children row
+  exact (readyOfValue (by rintro ⟨_,h⟩; cases h)
+    ⟨_,BodyStmt.valueIf p s plain read guard branch rest⟩).2
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
