@@ -20,6 +20,6 @@ experimental-elaboration runner out:
             check_module "TypedTLA/$module"
         done
     )
-    for module in Source Elaboration Base Controls; do
+    for module in Source Elaboration Base Controls Assignment Rows Extension ExtensionControls; do
         check_module "$module"
     done

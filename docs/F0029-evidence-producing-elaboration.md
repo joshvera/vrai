@@ -254,3 +254,81 @@ six TypedTLA dependencies and four experiment modules. The 11 executable
 examples and guard mutation passed. The three transitive axiom reports
 listed only `propext`, `Classical.choice` and `Quot.sound`. These are
 local theorem checks. No corpus, production frontend or Rust claim follows.
+
+## Experiment 2. A flattened assignment with a recorded conversion
+
+Base frozen at [2dda29f0](https://github.com/vrai-lang/vrai/tree/2dda29f0/formal/experimental/f0029).
+Add [a declaration](../formal/experimental/f0029/Assignment.lean)
+`let n : Nat = if p then a else if q then b else c` followed by a
+body, also permitting an Int destination. Arbitrarily many rows are
+allowed. The source computes the whole RHS, checks the chosen value
+once and installs it in the body as an Int. The name is unavailable
+to the initializer unless an outer binding supplies it.
+
+[`checkRows`](../formal/experimental/f0029/Rows.lean) consumes the raw
+else spine directly. It checks each guard and arm in the same incoming
+scope and produces a source-indexed list ending at the fallback. It
+records `keep` or `narrow` on each result edge. There is no mark on
+a skipped accumulator and no final lookup. Emission builds nested
+TypedTLA conditionals, moving the conversion **inside** each arm.
+Narrowing binds the result once and tests nonnegativity, using an
+empty choice to fault as in [`Tr.toNat`](../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L436-L445).
+Only the selected conversion runs. This is a different placement
+from one outer check and needs a semantic proof.
+
+### Extension cost
+
+Five new named proofs excluding controls. Zero existing Lean declarations,
+signatures or tests edited, zero assumed child results and zero table
+transport lemmas. The recipe adds the four modules. Count the new
+recursive checker and row induction as work even though the base survives.
+
+| New proof | Obligation discharged |
+|---|---|
+| `rowsComplete` | Produce every row and the terminal from `Valid Γ e .int`, using the frozen producer for each operand. |
+| `Mark.correct` | Identity or typed, checked narrowing preserves values and faults, including negative inputs and temporary shadowing. |
+| `Rows.correct` | Reconstruct validity and target typing and prove first-true selection, guard failure and distribution of conversion through all suffixes. |
+| [`Assignment.accepted`](../formal/experimental/f0029/Extension.lean) | Every returned term preserves the initializer and continuation under the extended environment, including a failed unused binding. |
+| `Assignment.endToEnd` | Produce that term from source typing alone, including the body. |
+
+[The twelve controls](../formal/experimental/f0029/ExtensionControls.lean)
+inspect the two-row marked form, evaluate all three exits, distinguish
+Int from Nat at −1, accept zero, and check guard overflow, unused faults,
+invalid dead arms, sibling leakage and guard type. `droppedConversion`
+proves that substituting the well-typed Int output for the Nat request
+violates agreement. All passed on the pinned runner. The two headline
+theorems and mutation have only the same three standard axioms.
+
+### Comparison with the paused lanes
+
+For this construct the [statement proof](https://github.com/vrai-lang/vrai/blob/e8ece2df3/docs/research/induct-stmt.md#L2641-L2677)
+needs `Conditional.fromBody` for schedule recovery, `Schedule.layouts`
+for the join, `Conditional.closeWrites` and `Retained.read` for the
+nested type slots and `callableArms` or `assignmentArms` for the row
+callbacks. [Assignment recording](https://github.com/vrai-lang/vrai/blob/e8ece2df3/docs/research/induct-stmt.md#L1662-L1690)
+also needs `stamped` and `stampRead`. The [expression proof](https://github.com/vrai-lang/vrai/blob/e2c395894/docs/research/induct-expr.md#L693-L706)
+can supply vacancy directly at statement boundaries, with transport
+under enclosing expressions still open. The shared row theorem already
+avoids duplicate suffix traversal. These dependencies are not a count
+of new proofs for one patch.
+
+The closest measured increment is [scoped guards and final alternatives](https://github.com/vrai-lang/vrai/blob/e8ece2df3/docs/research/induct-stmt.md#L1803-L1835).
+Extending that statement proof cost two new proofs and eight edits,
+including carrying the operand unit and exit interval. The corresponding
+Bool and Int local reads in `request` need **zero** additional proofs
+or edits here. Every child is already checked in its own lexical scope.
+Earlier local reads in then-blocks cost three semantic obligations,
+six new proofs and fifteen edits over `1923b6103..1de3fabd3`, including
+transport through a tuple and projection. Do not sum the overlapping
+ranges or charge their full cost to conversion.
+
+This demonstrates less recovery work for the shared subcase. It does
+not measure a whole-frontend speedup. The new form is a declaration
+over base expressions. It does not permit nested annotated declarations,
+later inference seeds, generic instances, peeled blocks, or replicate
+the #440 scanner and fuel. Its structural termination and checked Int
+arms do not discharge those obligations. Existing zero-edit cases remain
+a competitive baseline. The independent challenge should try swapping
+same-typed fields, losing a mark, using the wrong scope or admitting
+a bad dead branch, and check that no theorem requires checker success
+as a source premise.
