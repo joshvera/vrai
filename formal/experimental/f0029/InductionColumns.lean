@@ -327,20 +327,16 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     return .predicate (app "notR" r) ("(¬ " ++ p ++ ")")
   -- Only a successful closed test can suppress an operand. In particular
   -- an absent row lookup during partial evaluation is not Boolean false.
+  -- If the right side runs, retain the connective's Boolean result check.
+  -- For example, every on a symbolic set can still return an error.
   | .conj a b => do
-    if let .ok (.bool v) := fixed n ρ a then
-      if !v then return .flag "false"
-      return ← symbolic n ρ b
+    if let .ok (.bool false) := fixed n ρ a then return .flag "false"
     binary "andR" (← symbolic n ρ a) (← symbolic n ρ b)
   | .disj a b => do
-    if let .ok (.bool v) := fixed n ρ a then
-      if v then return .flag "true"
-      return ← symbolic n ρ b
+    if let .ok (.bool true) := fixed n ρ a then return .flag "true"
     binary "orR" (← symbolic n ρ a) (← symbolic n ρ b)
   | .implies a b => do
-    if let .ok (.bool v) := fixed n ρ a then
-      if !v then return .flag "true"
-      return ← symbolic n ρ b
+    if let .ok (.bool false) := fixed n ρ a then return .flag "true"
     binary "impR" (← symbolic n ρ a) (← symbolic n ρ b)
   | .emptySet _ => return .set "[]" 0
   | .singleton a => return .set (list [(← symbolic n ρ a).raw]) 0
