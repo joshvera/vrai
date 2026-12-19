@@ -6,6 +6,7 @@
 use std::process::{Command, Output};
 
 use raftrs_replay::FIXED;
+use spock_trace::drive::Failure;
 use spock_trace::recording::{Recording, Verdict};
 
 const RECORDING: &str = "recordings/removed_campaign.json";
@@ -37,8 +38,12 @@ fn the_recording_replays_as_this_build_requires_in_two_fresh_processes() {
         eprintln!("fixed {FIXED}: exit {code:?}, {verdict:?}");
         if cfg!(feature = "control-double-tick") {
             assert_eq!(code, Some(2));
+            // The first input is a tick, given twice: the model allows one, so the run
+            // diverges there, and not by a failure to start.
+            assert_eq!(recording.inputs()[0].action, "State::tick");
             let Verdict::Differs { got, .. } = verdict else { panic!("{verdict:?}") };
-            assert!(got.step < 57, "{got:?}");
+            assert_eq!((got.failure, got.step), (Failure::Conformance, 1), "{}", got.trace);
+            assert_eq!(got.trace.lines().count(), 2);
         } else if FIXED {
             assert_eq!((code, verdict), (Some(1), Verdict::Passed { steps: 57 }));
         } else {

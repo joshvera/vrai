@@ -44,14 +44,23 @@ fix:
 unfix:
     patch -p1 --reverse --batch -d testbed < {{patch}}
 
-# Build the binary as bin/NAME, with the export's raft-rs as it is now and FEATURES.
+# Build the binary as bin/NAME, with the export's raft-rs as it is now and FEATURES (cargo
+# flags, `--release` included). It copies the executable cargo reports producing.
+# RAFTRS_CARGO replaces `cargo +1.97` (a test's stand-in).
 build name *features:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo +1.97 build --locked --offline -p raftrs-replay {{features}}
     mkdir -p bin
-    target="${CARGO_TARGET_DIR:-target}"
-    cp "$target/debug/raftrs-replay" bin/{{quote(name)}}
+    exe=$(${RAFTRS_CARGO:-cargo +1.97} build --locked --offline -p raftrs-replay \
+        --message-format=json-render-diagnostics {{features}} | python3 -I -c '
+    import json, sys
+    exes = [m["executable"] for m in map(json.loads, sys.stdin)
+            if m.get("reason") == "compiler-artifact" and m.get("executable")
+            and m["target"]["name"] == "raftrs-replay" and "bin" in m["target"]["kind"]]
+    if len(exes) != 1:
+        sys.exit(f"cargo reported {len(exes)} raftrs-replay executables")
+    print(exes[0])')
+    cp "$exe" bin/{{quote(name)}}
     bin/{{quote(name)}} build | tee bin/{{quote(name)}}.build.json
     shasum -a 256 bin/{{quote(name)}} testbed/vendor/raft-rs/src/raft.rs | tee bin/{{quote(name)}}.sha256
 
@@ -61,21 +70,45 @@ record out schedule="fixtures/removed_campaign.schedule.json":
     env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
 
 # Replay a recording in a fresh process and require EXPECTED: reproduced, passed or differs.
-# RAFTRS_REPLAY_BIN names the binary (`just build NAME` makes bin/NAME); unset, `cargo run`.
-# RAFTRS_FAULT passes through, so the binary refuses a seeded driver fault.
+# Success needs the binary's JSON verdict of that kind, its exit code, and for `passed` every
+# recorded input taken. RAFTRS_REPLAY_BIN names the binary (`just build NAME` makes bin/NAME);
+# unset, `cargo run`. RAFTRS_FAULT passes through, so the binary refuses a seeded driver fault.
 replay expected file="recordings/removed_campaign.json":
     #!/usr/bin/env bash
     set -uo pipefail
-    case {{quote(expected)}} in
-        reproduced) want=0 ;; passed) want=1 ;; differs) want=2 ;;
-        *) echo "expected is reproduced, passed or differs" >&2; exit 3 ;;
-    esac
     if [[ -n "${RAFTRS_REPLAY_BIN:-}" ]]; then
         run=("$RAFTRS_REPLAY_BIN")
     else
         run=(cargo +1.97 run --locked --offline -q -p raftrs-replay --)
     fi
-    env -u SPOCK_DRIVE_SEED "${run[@]}" replay {{quote(file)}} | cut -c1-300
-    got=${PIPESTATUS[0]}
-    if [[ $got -ne $want ]]; then echo "exit $got, expected {{expected}} ($want)" >&2; exit 1; fi
-    echo "{{expected}}"
+    out=$(mktemp)
+    trap 'rm -f "$out"' EXIT
+    env -u SPOCK_DRIVE_SEED "${run[@]}" replay {{quote(file)}} > "$out"
+    code=$?
+    python3 -I - "$out" "$code" {{quote(expected)}} {{quote(file)}} <<'EOF'
+    import json, sys
+    out, code, expected, file = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+    codes = {"reproduced": 0, "passed": 1, "differs": 2}
+    if expected not in codes:
+        sys.exit("expected is reproduced, passed or differs")
+    text = open(out).read()
+    print(text[:300].rstrip())
+    try:
+        verdict = json.loads(text)
+    except ValueError as e:
+        sys.exit(f"no JSON verdict: {e}")
+    if verdict == "reproduced":
+        kind = "reproduced"
+    elif isinstance(verdict, dict) and len(verdict) == 1 and next(iter(verdict)) in ("passed", "differs"):
+        kind = next(iter(verdict))
+    else:
+        sys.exit("not a verdict")
+    if kind != expected or code != codes[kind]:
+        sys.exit(f"{kind} with exit {code}, expected {expected} with exit {codes[expected]}")
+    if kind == "passed":
+        steps = verdict["passed"].get("steps")
+        inputs = len(json.load(open(file))["inputs"])
+        if steps != inputs:
+            sys.exit(f"passed {steps} of {inputs} recorded inputs")
+    print(expected)
+    EOF

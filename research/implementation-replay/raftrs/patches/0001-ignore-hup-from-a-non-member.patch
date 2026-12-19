@@ -3,7 +3,7 @@
 @@ -1640,6 +1640,17 @@
              return;
          }
- 
+
 +        // A node that is no member of its configuration (it applied its own removal) has no
 +        // progress of its own: campaigning, and winning, would panic in become_leader. etcd's
 +        // hup ignores an unpromotable node; this narrower check leaves learners to the model.

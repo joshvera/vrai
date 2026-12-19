@@ -13,6 +13,8 @@
 //! [`FIXED`] says whether this build compiled raft-rs with the repair
 //! (`patches/0001-ignore-hup-from-a-non-member.patch`, applied by `just fix`).
 
+pub mod variant;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use raftrs_driver::{
