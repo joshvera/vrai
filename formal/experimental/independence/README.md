@@ -24,7 +24,7 @@ assignment, step refusal and safety use Rust and the current Lean path.
 
 * `just fuzz-test` runs the offline comparison and generator controls.
 * `just experimental-specialization-prepare` takes a fresh absolute output
-  path, Spock and surface_ast_dump binaries, then optional first seed and
+  path, Spock and ast_dump binaries, then optional first seed and
   count. The deterministic matrix always runs.
 * `just experimental-specialization-lean` takes the pinned F0029 source
   directory, prepared path, production Lean import path and lane_lean.py.
@@ -35,7 +35,9 @@ assignment, step refusal and safety use Rust and the current Lean path.
   those rows too. A different error, changed sibling or incorrect successful
   result fails in both modes. Remove the exception when #550 is resolved.
 
-The fuzz workflow uses `just experimental-specialization-hosted` on pull
-requests and adds 16 generated families nightly. Failure artifacts contain
+Gate runs `just experimental-specialization-hosted` in the existing verdicts
+job when its inputs change. The nightly fuzz job uses the same recipe with
+16 additional generated families. Both reuse the pipeline imports and Rust
+binaries and report elapsed time in the job summary. Failure artifacts contain
 the source programs, exported input graphs and observations. These are
 finite tests. The M5 theorem requirement belongs to the F0029 lane.

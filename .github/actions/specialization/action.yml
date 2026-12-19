@@ -1,0 +1,35 @@
+name: Experimental specialization independence
+description: Compare Rust, Lean and pinned F0029 observations using the caller's pipeline build
+inputs:
+  count:
+    description: Extra generated families in addition to the deterministic matrix
+    default: '0'
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v5
+      with:
+        ref: b97ea61d6f7120e0e23dfd266201afc68713f2ae
+        sparse-checkout: formal/experimental/f0029
+        path: .si-baseline
+        persist-credentials: false
+    - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      with:
+        just-version: '1.50.0'
+    - name: Compare specialization families and check the three controls
+      shell: bash
+      env:
+        COUNT: ${{ inputs.count }}
+      run: |
+        first=$((GITHUB_RUN_NUMBER * COUNT))
+        just experimental-specialization-hosted .si-baseline/formal/experimental/f0029 "$RUNNER_TEMP/si" "$first" "$COUNT"
+        echo "Specialization matrix plus $COUNT generated families (first seed $first) took ${SECONDS}s." >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: specialization-findings
+        path: |
+          ${{ runner.temp }}/si/*.spock
+          ${{ runner.temp }}/si/*.json*
+          ${{ runner.temp }}/si/*/observed.jsonl
+        retention-days: 7

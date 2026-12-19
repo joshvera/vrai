@@ -858,17 +858,14 @@ experimental-specialization-prepare out spock dump start="0" count="0":
 experimental-specialization-check out *flags:
     python3 -B ci/fuzz/specialization.py check {{quote(out)}} {{flags}}
 
-# Hosted setup. Only the production imports of the experimental driver are built.
+# Both hosted callers already have pipeline’s imports and the spock-bins exporter.
 experimental-specialization-hosted baseline out start="0" count="0":
     #!/usr/bin/env bash
     set -euo pipefail
     test "${GITHUB_ACTIONS:-}" = true
     just fuzz-test
-    rustup toolchain install 1.97 --profile minimal
-    (cd spock && cargo +1.97 build --locked --release -p spock_types --example surface_ast_dump)
-    (cd formal/Pipeline && lake build Pipeline.Surface.Tr.Model Pipeline.Constrained Surface.Json)
     modules=$(cd formal/Pipeline && lake env python3 -c 'import os; print(os.pathsep.join(map(os.path.abspath, os.environ["LEAN_PATH"].split(os.pathsep))))')
-    just experimental-specialization-prepare {{quote(out)}} spock/target/release/spock spock/target/release/examples/surface_ast_dump {{quote(start)}} {{quote(count)}}
+    just experimental-specialization-prepare {{quote(out)}} spock/target/release/spock spock/target/release/examples/ast_dump {{quote(start)}} {{quote(count)}}
     just experimental-specialization-lean {{quote(baseline)}} {{quote(out)}} "$modules" hosted
     just experimental-specialization-check {{quote(out)}}
 

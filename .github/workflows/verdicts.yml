@@ -203,6 +203,9 @@ jobs:
           path: |
             work-verdicts/verdicts.json
             spock-counts.jsonl
+      - name: Compare the deterministic specialization matrix
+        if: github.workflow == 'Gate'
+        uses: ./.github/actions/specialization
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/verdicts.yml@')
