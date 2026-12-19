@@ -4,8 +4,10 @@ Experimental investigation for [#543](https://github.com/vrai-lang/vrai/issues/5
 Base `fe7348d00`. **Test a Lean elaborator before changing the production
 frontend.** Keep the Rust fast path, the independent source semantics,
 the frozen #440 interface (including `Reached`) and the existing F0020
-validator. Leave the architecture decision open for the extension,
-migration estimate and independent challenge.
+validator. [The migration assessment](#deliverable-4-migration-assessment)
+recommends resuming the parked proofs. A production checker experiment
+showed feasibility. Its remaining premises still prevent a like-for-like
+cost saving.
 
 ## Where the work goes
 
@@ -385,7 +387,10 @@ connecting arbitrary Surface expressions or final tables to the pilot.
 
 ## HANDOFF before deliverable 4
 
-**Next task.** Assess migration to the *present* #440 proof frontier.
+Historical checkpoint at `6ead7f4d6`. The subsequent sections record
+the extension review, production experiment and decision.
+
+**Next task at that checkpoint.** Assess migration to the *present* #440 proof frontier.
 Keep the experiment isolated. No architecture switch has been authorized.
 Continue on `codex/f0029` from the current remote head. Original base
 `fe7348d005f4c8db5fe1cef3a6aa2bace1b0bb71`. The handoff commit is
@@ -509,7 +514,7 @@ checks the root type and absence at the fallback.
 [The patch](../formal/experimental/f0029/producer.patch) applies to a
 scratch copy of [Surface.Check](../formal/Surface/Surface/Check).
 Both builds use the same Syntax, Effects, Pure, Model and Json sources.
-The copy adds a plan to `V` and committed visit data to `St`. It still
+The copy adds a plan to `V` and per-visit data to `St`. It still
 calls production `exprInnerAt`, `expectedV`, `lookup`, `blockAt`,
 `sameTypeAt` and `ifExprAt`. There is no call to the step 2 elaborator.
 The existing recording tables remain to permit comparison. Only the
@@ -627,3 +632,242 @@ only the three standard axioms above. The guarded commands ran
 individually. The recipe passed dry-run and shell syntax checks.
 Reapplying the patch recreated all three measured checker sources
 byte for byte. No full Pipeline build or hosted differential was run.
+
+## Deliverable 4. Migration assessment
+
+**Recommendation for #543. Resume the existing #440, expression and
+statement lanes at their recorded heads.** Leave the checker and public
+contracts in place. If another pilot is funded, choose route A for one
+pair of real consumers before committing to replacement. Do not count
+a new admitted model or close a paused obligation on the strength of
+3b. The challenge found a real limitation of step 3. Step 3b now runs
+the difficult paths, but proving that the right evidence always exists
+and corresponds to the independent source is still open.
+
+### Two ways to make evidence authoritative
+
+**A. Keep a separate source relation.** Define a derivation over the
+actual Surface input, entry scope, expectations, limits and ordered
+observations. Give the evaluator a separate raw-source definition.
+For every well-formed entry state and mode prove both directions of
+
+```text
+the production run accepts with observations O
+    iff there exists a source derivation with observations O
+```
+
+Here O includes the intrinsic and returned types, unit and resolved
+binder or instance, visit and source orders, every conversion **including
+absence** and the relevant exit state. Require the same observations
+from every derivation, or prove uniqueness. Matching a final map loses
+the shared-key example. Plain mode needs a shadow history or an
+instrumentation erasure proof because it never stored those decisions.
+The proof must also distinguish the first static error from an F0028
+refusal and preserve diagnostics. Proving existence in Prop alone cannot
+supply executable data. Produce the derivation in the opt-in path and
+prove that its executable projection realizes the relation.
+
+Start with the two clients in 3b, the mixed row with and without a
+hint and the row with a later sequence seed. Induct over actual
+`exprAt`, `blockAt`, `ifExprAt` and `expectedV` calls and their store
+effects. Then connect pending bodies and the complete model run.
+On each enlargement compare old checker, derivation producer and Rust
+on the corpus and seeded fuzz, with forced positive and negative
+examples for underrepresented rules. Compare *ordered* observations
+where both sides expose them, shrink mismatches and keep regressions.
+3b compared two Lean builds on the existing outputs. It has no full
+derivation oracle and is not this three-way check.
+
+**B. Replace the production Lean checker.** Define checking as erasure
+of one evidence-producing elaborator. Its successful runs give evidence
+by construction. There is no second Lean relation whose acceptance
+needs a case-by-case iff proof **if the new definition is authoritative**.
+That premise matters. Changing the meaning of `Check.checkModel` under
+an unchanged theorem name would silently move #440 and F0028. Preserve
+the old observable contract by construction, prove a compatibility
+result for legacy clients, or obtain explicit review of a new boundary.
+Differentials catch drift but cannot justify changing a quantified
+claim. This investigation authorizes no such change.
+
+Both routes still owe independent source semantics, total production
+and translation on the F0028 domain, original diagnostics and limits,
+retention, preservation and replay. A newly defined checker could
+reject every difficult input and still return perfect evidence for
+each success. Requiring the old plain domain, positive witnesses and
+breaking controls prevents that escape. Record and plain mode must
+agree where promised, including the conflict exceptions. The old
+`trFull` result remains an obligation while that is the stated endpoint.
+
+| Decision | A, separate relation | B, one production elaborator |
+|---|---|---|
+| Engineering cost | Keep two rule descriptions synchronized. Prove both directions and agreement of observations. A second traversal is possible in certification. | Implement all checker clients and modes together. Rework consumers of the old recursion equations, structure literals, state updates and proofs. No extra relation traversal is inherent. |
+| Main failure risk | The relation becomes a restricted success predicate, silently omits effects, or assumes a child derivation that the checker cannot produce. | A changed admission, error order or limit changes the language and can make old proofs appear stronger. A default data field does not preserve equations about state. |
+| #440 during rollout | Old run, statements and checked lemmas stay usable on their original revisions. Add an adapter or consume evidence directly in a parallel proof. | Keep source requirements and mathematical invariants. Port proofs involving checker reduction, table updates, or exact contexts, and re-audit callers. Projected old state alone does not reconstruct old execution equations. |
+| Lean execution | Leave the plain path unchanged. Budget for two runs or justify instrumentation erasure. Two runs holding both results can retain both trees. | One pass is plausible. A checker allocating as in 3b also charges plain callers. Separate an erased or disabled path and test its agreement before rollout. |
+| Rust execution | Keep Rust lowering unchanged and export syntax only for opt-in certification. A trace from Rust would be untrusted hints. | Same Rust boundary. Replacing Lean does not verify Rust. Retain Rust differentials for both acceptance and typed outputs. No reason to add evidence to normal Rust execution. |
+
+### Rule differences and omissions
+
+This inventory compares the step 2/3 grammar against the production
+Lean checker at `fe7348d00`. There is no input-preserving embedding of
+the full language in `Term`. The first table accounts for every pilot
+constructor and the cross-cutting rules it bypasses. The last column
+distinguishes running the old rule in 3b from certifying that rule.
+There were **zero observed checker-output differences** in 3b. Absence
+of evidence is a separate outcome.
+
+| Surface rule | Step 2/3 divergence | Production-copy boundary |
+|---|---|---|
+| [Literals and unary negation](../formal/Surface/Surface/Check/Expr.lean#L854-L858) | `num` is a signed mathematical Int. No width or contextual `bvWant`, no separate unary node, no distinction between `lit` and `negLit`. Pilot checks the signed 64-bit bound on observation. An ordinary Int checker success alone is no such bound. `flag` agrees on the unconstrained Bool type. | Production checks expected widths and [unary operands](../formal/Surface/Surface/Check/Expr.lean#L965-L979). Plans cover Int and Bool plus direct negation of a nonnegative magnitude below 2⁶³. In particular the unary spelling of the signed minimum is outside that negation plan. No bit-vector or general arithmetic plan. |
+| [Expected values](../formal/Surface/Surface/Check/Expr.lean#L214-L239) | Kind equality replaces bidirectional checking, compatibility, hints, range erasure and nested coercions. A signed negative value under Nat faults dynamically in the pilot. Production rejects negative literals statically, including unselected arms. Production retypes nonnegative literals in place and dynamically checks other Int values. Step 3 marks **every** Nat edge for narrowing. | Actual rejection runs first. Distinct absent, retype and narrow decisions. A nonliteral negative input faults only on selection. No general compound conversion proof, literal boundary equivalence or proof for all wrappers. |
+| [Names](../formal/Surface/Surface/Check/Expr.lean#L1119-L1152) | Arbitrary string lookup only. Nearest local shadowing agrees. Missing local means failure, without path qualification, imports, lazy constant lookup, context-sensitive atoms, constructors, callable diagnostics or resolution facts. | Evidence only on a successful single local lookup at supported scalar types. The plan retains a name and layout, without a proof of correspondence to the original binding site. |
+| [Blocks and let patterns](../formal/Surface/Surface/Check/Expr.lean#L2187-L2263) | One name per `bind`, no statement list or empty wrapper. Step 3's annotated binding is a separate outer form. Reads widen to Int even after Nat assignment. Production binds the returned type, including Nat, and opacity. A nonempty block loses literal facts. Production pushes the expected type to the tail. No wildcard, tuple, struct pattern, action or try binding in the pilot. | Simple lexical bindings only. The checker keeps exact types and scope. The plan uses Int layout for both types. Unsupported destructuring drops the block plan. No general statement, pattern or scope correspondence theorem. |
+| [Construction](../formal/Surface/Surface/Check/Expr.lean#L1276-L1344) and [projection](../formal/Surface/Surface/Check/Expr.lean#L942-L954) | Fixed positional Window with two Int fields. No nominal owner, Self, generics, variants, inferred or explicit type arguments, field-name order, shorthand, duplicate or missing keys, base update, opaque field or derived projection. Fixed labels map to pair slots. | Original rules execute. There is no production record plan. The Window proof cannot validate a production field selection. |
+| [Calls](../formal/Surface/Surface/Check/Expr.lean#L1387-L1517) | A hardwired one-argument `positive` is always declared and inlined. No declaration lookup, argument list checks, parameter hints, role restrictions, builtins, constructor priority, opaque result, references, receiver, dispatch, recursion or substitution. A real graph must define that helper. | Original rules execute. No call plan. Testing two instance contexts exercises keyed writes only. |
+| [Flattening and joins](../formal/Surface/Surface/Check/Expr.lean#L2090-L2144) | Every conditional has an else. Step 2 demands identical branch kinds, visits the guard first and recursively checks the suffix. Step 3 flattens only the initializer, requires Int leaves and an external destination. Neither computes a contextual seed, peels empty alternatives, tracks a skipped stamp, passes sibling hints, rejoins, widens mixed integer types or propagates first-arm opacity. | Actual checker computes all these decisions. Plans fold the source-indexed rows using checked children. No derivation of all scan or nested stamp facts, or proof that inferred joins always yield a plan. |
+| [Sequences and inference](../formal/Surface/Surface/Check/Expr.lean#L903-L912) | No context-dependent empty value or collection. | Empty and singleton Int sequences only. Production can infer other sequences, expect another type for an empty expression, or reject a context-free empty sequence. Those successes need not yield plans. |
+| [Recording and ownership](../formal/Surface/Surface/Check/Base.lean#L299-L357) | No file, unit, byte range, instance or synthetic context. No intrinsic stream, resolution, pattern, conflict or conversion tables. No overwrite, first-write, absence, alias or rollback policy. The source index in a tree does not ensure legacy read agreement. | Old tables preserved alongside successful visits. No event for every speculative, skipped, failed or intrinsic-only check. No proof of exit-store correspondence or absence through arbitrary siblings. |
+| [Depth and diagnostics](../formal/Surface/Surface/Syntax.lean#L366-L370) | Structural recursion and undifferentiated refusal replace `checkDepth` 100,000, loop bounds, source diagnostics and first-error order. Value errors collapse. No scanner, translation fuel or first-refusal classifier. | Original checker bounds run. The emitter has no production scan or fuel theorem. A missing plan is neither a checker error nor an authorized F0028 refusal. |
+
+**Outside the pilot grammar altogether.** The copy still runs the
+[model pipeline](../formal/Surface/Surface/Check/Model.lean#L1324-L1422).
+There is no pilot rule for parsing or graph identity, units and givens,
+model selection and inheritance, pure and effect rewrites, interfaces,
+contracts, declarations, type aliases, constants and computed bounds,
+pending generic bodies or recursion marking. Nor for self, qualified or
+generic paths, holes, strings, characters, floats, fixed widths, tuples,
+sums, matches, guards and coverage, sets, maps, ranges, comprehensions,
+iteration, indices, operators, derived fields, methods, quantifiers,
+binders, closure captures, draws, steps, action calls or branches.
+No specification settings, requests, constraints, assumptions,
+refinements, history, temporal operators or fairness. Static-only and
+experimental modes are outside the measurements. These are absent
+rules, not observed disagreements. The [production checker's own
+Rust exclusions](../formal/Surface/Surface/Check/Base.lean#L23-L30)
+also survive either route.
+
+### What carries over to the present #440 frontier
+
+Use the three parked revisions in **What can survive**, without
+combining their file counts. The target is their existing conditional
+results at the same premises, including negative cases. It is neither
+a completed `checkedSound` nor the classifier for the 264 historical
+identities. [F0028](F0028-translation-completeness-plan.md#problem)
+counts two concrete record witnesses. The 294 selections in 3b include
+failures and come from a different checkout. No new record witness
+was constructed.
+
+| Work | Retain | Re-establish or port | Retire only on the direct path |
+|---|---|---|---|
+| [History](https://github.com/vrai-lang/vrai/blob/af584076f/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean#L43-L81) | Keep `Reached`, `checkedReached` and the distinction between every actual position and a committed entry. Preserve declaration coverage and two pending drains. | A connects derivations to those visits. B must recover setup, visit and lowering effects, resolved-input stability and the committed projection across ordinary and specialized jobs. 3b's visit array is no substitute for this history. | Backwards search for an operand owner or first writer, only if the occurrence and commitment are supplied at construction. |
+| [Layout](https://github.com/vrai-lang/vrai/blob/af584076f/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean) | `selectedCases` takes recording success, selected roots and nullary init and unary next signatures. It gives a state layout and successful scan or a named scan failure. Keep source limits, negative controls, layout and generated checks. | Reconnect `declarationFirstWrite` or a forward equivalent for lazy, fallback and folded endpoints. Keep `Remaining` at 400, `Expressions` and `Remainder` as the same open inputs to `families`. | Inverse dispatch to recover how a type slot was filled. Never discard bound occurrence identities or source charges. |
+| [Expressions](https://github.com/vrai-lang/vrai/blob/e2c395894/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprIfRows.lean#L85-L110) | Keep `IfRows.translate` on the legacy path, its suffix induction, frame, `valueBudget`, layout and child obligations. Keep existing local, record and binder semantics. | The row callback still owes `NumericRead`, layout of every present destination, guard and block translations and the next invariant at the charged fuel. Reuse these conclusions on the new consumer. Supply actual seed and probe order, skipped accumulators, wrappers and substitution. | Committed interval transport, nested vacancy and repeated table lookup lemmas **for reads no longer made**. 3b proves a local no-write rule, not vacancy from entry through a whole enclosing expression. |
+| [Statements](https://github.com/vrai-lang/vrai/blob/e8ece2df3/docs/research/induct-stmt.md#resume-after-the-f0029-investigation) | `valueInduction`, `actionInduction`, `LocalBindings`, ordered let extension, action probes, continuation and scope invariants. | Connect child evidence without adding hypotheses to `statementCases`. Keep its current `OtherRhs`, `Expressions`, both Picks inputs, `Invoke.Cases`, `Branches.Forks` and `Branches.Leaves` open. Keep draw, key ordering, empty tails and call fuel. | Replay solely to find a binder, recover sibling intervals or establish that an assignment stamp survived. Action semantics and transactional probes remain. |
+| #248 and #249 | Retain [frame splits](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/JointSplit.lean), independent observations, [builder](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/BodyBuilder.lean) lemmas and [F0020](F0020-lowering-validation.md) at their existing premises. | Supply the old recorded body and layout or port the builder. Derive recording, request order, role and retention from plain inputs. Prove both directions of load, action, error and verdict correspondence and finite replay. | No independent source rule, refusal proof, validator check or replay obligation disappears. |
+
+With either route, a consumer still using the final span tables keeps
+the corresponding recovery work. With A, existing proofs continue to
+apply to the untouched production run. With B, even a judgment whose
+statement is unchanged can stop reducing under an old proof.
+For scale, a whole-word search in Lean files under
+`Pipeline/Surface/Tr/Whole` for `exprAt`, `exprBodyAt`, `exprInnerAt`,
+`expectedV`, `blockAt` or `ifExprAt` hits 219/515 files on the whole
+branch, 437/850 on expressions and 416/828 on statements. These are
+overlapping lexical hits, including comments. They are not measured
+breakages. The experiment compiled no paused proof tree against the
+modified checker.
+
+### Rust execution cost
+
+Neither option needs Rust to construct evidence. The branch changes
+no Rust checker source, enabled feature or normal data layout. Keep the
+[existing typed IR](../spock/crates/spock_ir/src/lib.rs#L458) and rerun
+Lean only for opt-in certification. If an extra trace is proposed,
+this is a measured starting point.
+
+The [experimental-rust recipe](../formal/experimental/f0029/justfile)
+takes the delivery-v2 path and a new scratch directory. It applies
+[a test-only patch](../spock/bench/f0029.patch) to an archive and
+uses the guarded Rust 1.97 `spock_types` release library test
+`f0029_probe`. One test passed, 14 filtered out. The recipe passed
+dry-run and shell syntax checks. Its patch recreated the measured
+Rust source byte for byte. All six compared
+`Program` values were equal with capture disabled and enabled.
+Parsing occurs once. Each timed iteration calls the real lowering
+path through `lower_prepared`, constructs and drops its program and
+optional trace. Nine paired batches per model alternate the first
+mode. Batches use 500 iterations except 50 for `mc`. Times are medians
+in microseconds per lowering. Compute ratios within pairs before taking
+the median, so the displayed times need not give that exact ratio.
+
+| Model | Off µs | On µs | Paired change, median (range) | Visits | Used / reserved bytes |
+|---|---:|---:|---:|---:|---:|
+| hour_clock hc | 23.46 | 24.12 | +0.63% (−9.77 to +4.20) | 31 | 1,240 / 1,280 |
+| hour_clock hc2 | 23.19 | 23.29 | +0.99% (−3.22 to +4.82) | 31 | 1,240 / 1,280 |
+| hour_clock live | 28.30 | 28.80 | +1.66% (−4.02 to +4.14) | 47 | 1,880 / 2,560 |
+| lost_update one_proc | 37.21 | 37.59 | +0.55% (−2.88 to +3.05) | 63 | 2,520 / 2,560 |
+| lost_update two_procs | 37.51 | 37.74 | +0.56% (−1.03 to +3.24) | 63 | 2,520 / 2,560 |
+| btree mc | 270.19 | 271.68 | +1.06% (−2.12 to +3.49) | 801 | 32,040 / 40,960 |
+
+One 40-byte row per successful `expr` return stores the start of the
+child interval, unit, span, intrinsic type, expectation and final type.
+Counts concern executed calls, including repeated visits. The trace
+is a cost proxy. It lacks resolution proofs, branch schedules and
+instance provenance. Bytes exclude allocator overhead, the vector
+header and any transient reallocation. Both modes use the same
+instrumented binary. Every timing range crosses zero. No claim of
+negligible overhead, an uninstrumented baseline comparison, a full
+Rust corpus run, or the cost of serializing a full certificate follows.
+
+### Planning estimate and decision threshold
+
+Use **expression-equivalent checkpoints** for relative planning, not
+hours or counts of theorem declarations. A checkpoint here represents
+one focused proof increment with its local checks. The observed row
+pilot, the local abstraction audit's 20–40 checkpoint allowance for a
+shared suffix pilot, 30–60 for record traces and 100–200 for replay
+set the scale. The estimates below are judgment ranges, not elapsed
+times. The low end assumes shared providers work in both expression
+and statement contexts. The high end assumes another pass for probes,
+specializations and effects. Review and integration are explicit.
+
+| Work to regain today's conditional results through the new path | A | B |
+|---|---:|---:|
+| Shared decisions, lexical and layout invariants, consumer interface | 30–60 | 30–60 |
+| Derivation producer and two-way simulation for the covered checker families, or integrated production rules with erasure and compatibility | 110–220 | 80–160 |
+| Selected history, declarations, instance and endpoint dispatch | 40–80 | 70–140 |
+| Port existing expression, statement, record and quantified consumers and their budget proofs | 80–160 | 120–240 |
+| Controls, differential, audits and independent integration review | 30–60 | 40–80 |
+| **Incremental planning total to parity** | **290–580** | **340–680** |
+
+A costs zero to leave the old proofs running while the relation is
+partial. The estimate is for exercising equivalent consumers, not
+wrapping the old result. B saves the second rule-by-rule proof but
+changes more proof dependencies at once. If the entire old checker
+must be simulated separately under B, budget that work again before
+considering replacement. Neither estimate includes finishing the ten
+open expression families, outstanding statement inputs or endpoint
+descent, every rule outside today's covered families, a full Rust
+producer, or stages after #440. The audit's independent 250–450+
+simulation estimate is a cross-check, not an additional line item.
+
+[#543](https://github.com/vrai-lang/vrai/issues/543) reports 600–1,000
+further expression checkpoints and 83–152 focused hours for the whole
+lane to reach `checkedSound` on the current route. These overlap and
+use different units. Do not add them. The ten open families still
+include `branchJoin`, `constReplay`, `effectiveMeet`, `derivedField`,
+`callableIdentity`, `methodDispatch`, set, map and sequence binders and
+`quantifierBlock`. The estimates to parity require saving at least
+290 or 340 later checkpoints at the low end to pay back on expression
+work alone. Two full corpus conditional plans and no observed
+specialized visit are inadequate evidence for that bet.
+
+The decision would change if one producer, used at both a callable
+and a constant assignment, **derived** the source match, scope,
+ordered children and fuel from actual checker runs and supplied the
+existing row conclusions without additional premises. Require a new
+held-out specialization or probe case, fewer new semantic obligations
+at equivalent coverage, an independent challenge, equal corpus and
+fuzz outcomes including active hard cases, and a measured disabled
+fast path. Until then retain the existing source-only F0028 gates
+above. No lane was resumed or public checker switched by this study.

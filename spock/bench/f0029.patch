@@ -1,0 +1,106 @@
+--- a/spock/crates/spock_types/src/lower.rs
++++ b/spock/crates/spock_types/src/lower.rs
+@@ -169,3 +169,3 @@
+     }
+-    lower_prepared(&effects, scope, None, Vec::new(), None, true, None).map(|loaded| loaded.program)
++    lower_prepared(&effects, scope, None, Vec::new(), None, true, None, &mut None).map(|loaded| loaded.program)
+ }
+@@ -179,2 +179,16 @@
+ ) -> Result<crate::Loaded, Vec<Diagnostic>> {
++    probe_files(file, origin, model, allow_abstract, contracts, &mut None)
++}
++
++// Postorder, with the start of the child interval, unit and original byte range.
++type ProbeRow = (usize, usize, Span, Ty, Option<Ty>, Ty);
++
++fn probe_files(
++    file: &ast::File,
++    origin: &Origin<'_>,
++    model: Option<&str>,
++    allow_abstract: bool,
++    contracts: Option<&mut Vec<crate::Contract>>,
++    trace: &mut Option<Vec<ProbeRow>>,
++) -> Result<crate::Loaded, Vec<Diagnostic>> {
+     let one = |d: Diagnostic| vec![d];
+@@ -202,3 +216,3 @@
+     let model = resolve_model(file, base_model).map_err(one)?;
+-    lower_prepared(&resolved, scope, Some(model), bindings, display_name, allow_abstract, contracts)
++    lower_prepared(&resolved, scope, Some(model), bindings, display_name, allow_abstract, contracts, trace)
+ }
+@@ -215,2 +229,3 @@
+     contracts: Option<&mut Vec<crate::Contract>>,
++    trace: &mut Option<Vec<ProbeRow>>,
+ ) -> Result<crate::Loaded, Vec<Diagnostic>> {
+@@ -234,2 +249,3 @@
+     let mut lowerer = Lowerer {
++        trace: trace.take(),
+         units,
+@@ -307,2 +323,3 @@
+     let bound = lowerer.run(contracts, resolved)?;
++    *trace = lowerer.trace.take();
+     let rets: HashMap<ActionId, Ty> = lowerer
+@@ -1065,2 +1082,3 @@
+ struct Lowerer<'a> {
++    trace: Option<Vec<ProbeRow>>,
+     units: Vec<Unit<'a>>,
+@@ -3082,4 +3100,10 @@
+     fn expr(&mut self, b: &mut Body, e: &Expr, want: Option<Ty>) -> R<ir::Expr> {
++        let first = self.trace.as_ref().map_or(0, Vec::len);
+         let lowered = self.expr_inner(b, e, want)?;
+-        self.expected(b, e, lowered, want)
++        let before = lowered.ty;
++        let result = self.expected(b, e, lowered, want)?;
++        if let Some(rows) = &mut self.trace {
++            rows.push((first, self.cur, e.span, before, want, result.ty));
++        }
++        Ok(result)
+     }
+@@ -9284 +9308,48 @@
+ }
++
++#[test]
++fn f0029_probe() {
++    use std::hint::black_box;
++    use std::time::Instant;
++
++    for (name, source, models, runs) in [
++        ("hour_clock", include_str!("../../../specs/hour_clock.spock"), &["hc", "hc2", "live"][..], 500),
++        ("lost_update", include_str!("../../../specs/lost_update.spock"), &["one_proc", "two_procs"][..], 500),
++        ("btree", include_str!("../../../specs/btree.spock"), &["mc"][..], 50),
++    ] {
++        let file = spock_syntax::parse(source).unwrap();
++        let path = format!("specs/{name}.spock");
++        let root = SourceRoot::infer(&path);
++        let origin = Origin { path: &path, root: &root, files: &Disk };
++        for &model in models {
++            let run = |capture: bool| {
++                let mut trace = capture.then(Vec::new);
++                let result = probe_files(&file, &origin, Some(model), false, None, &mut trace).unwrap();
++                (result.program, trace)
++            };
++            let (bare, empty) = run(false);
++            let (recorded, trace) = run(true);
++            assert!(empty.is_none());
++            assert_eq!(bare, recorded);
++            let rows = trace.unwrap();
++            assert!(!rows.is_empty());
++            assert!(rows.iter().enumerate().all(|(i, row)| row.0 <= i));
++            println!("{model} rows={} capacity={} stride={} runs={runs}",
++                rows.len(), rows.capacity(), size_of::<ProbeRow>());
++            let batch = |capture| {
++                let start = Instant::now();
++                for _ in 0..runs {
++                    black_box(run(black_box(capture)));
++                }
++                start.elapsed().as_nanos() / runs
++            };
++            for pair in 0..9 {
++                let first = pair % 2 != 0;
++                let a = batch(first);
++                let b = batch(!first);
++                let (off, on) = if first { (b, a) } else { (a, b) };
++                println!("{model} {off} {on}");
++            }
++        }
++    }
++}

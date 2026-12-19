@@ -130,3 +130,16 @@ experimental-study delivery out:
             done
         done
     done
+
+# Test a compact trace only in an archived copy of the current Rust tree.
+experimental-rust delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* ]]
+    root=$(git rev-parse --show-toplevel)
+    mkdir "$out"
+    git -C "$root" archive HEAD spock | tar -x -C "$out"
+    git -C "$out" apply "$root/spock/bench/f0029.patch"
+    python3 -B "$delivery/cargo_guard.py" "$out/spock" -- test -p spock_types --locked --release --lib f0029_probe -- --nocapture
