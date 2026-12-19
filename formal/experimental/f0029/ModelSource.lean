@@ -8,21 +8,20 @@ Values, finite collection primitives and the value environment are shared. -/
 namespace F0029.Machine
 open TypedTLA
 
-inductive Tag where
-  | first | second | third
-
-def Tag.value : Tag → Val
-  | .first => .inl (.bool false)
-  | .second => .inr (.inl (.bool false))
-  | .third => .inr (.inr (.bool false))
-
 /-- After resolution field positions are paths in a right-nested record.
 An atom binder ranges over the selected declaration's labels in order. -/
 inductive Term where
   | name (x : String)
   | int (n : Int)
   | flag (b : Bool)
-  | tag (i : Tag)
+  | inl (other : Ty) (x : Term)
+  | inr (other : Ty) (x : Term)
+  | negate (x : Term)
+  | conj (x y : Term)
+  | disj (x y : Term)
+  | emptySet (element : Ty)
+  | insert (element set : Term)
+  | member (element set : Term)
   | join (x y : Term)
   | left (e : Term)
   | right (e : Term)
@@ -68,7 +67,28 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
   | .name x => match ρ x with | some v => .ok v | none => .err
   | .int z => number z
   | .flag b => .ok (.bool b)
-  | .tag i => .ok i.value
+  | .inl _ a => match a.eval n ρ with | .ok v => .ok (.inl v) | .err => .err
+  | .inr _ a => match a.eval n ρ with | .ok v => .ok (.inr v) | .err => .err
+  | .negate a => match a.eval n ρ with | .ok (.bool b) => .ok (.bool (!b)) | _ => .err
+  | .conj a b =>
+    match a.eval n ρ with
+    | .ok (.bool false) => .ok (.bool false)
+    | .ok (.bool true) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
+    | _ => .err
+  | .disj a b =>
+    match a.eval n ρ with
+    | .ok (.bool true) => .ok (.bool true)
+    | .ok (.bool false) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
+    | _ => .err
+  | .emptySet _ => .ok (.set [])
+  | .insert e s =>
+    match e.eval n ρ, s.eval n ρ with
+    | .ok v, .ok (.set xs) => .ok (.set (canonSet (v :: xs)))
+    | _, _ => .err
+  | .member e s =>
+    match e.eval n ρ, s.eval n ρ with
+    | .ok v, .ok (.set xs) => .ok (.bool (decide (v ∈ xs)))
+    | _, _ => .err
   | .join a b =>
     match a.eval n ρ, b.eval n ρ with
     | .ok x, .ok y => .ok (.pair x y)

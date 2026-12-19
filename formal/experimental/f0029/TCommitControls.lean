@@ -1,0 +1,56 @@
+import TCommit
+import LostUpdateDifferential
+
+namespace F0029.Commit
+open Machine Machine.Controls LostUpdate.Differential Pipeline
+
+def weaken (g : _root_.Surface.Graph) :=
+  change g "can_commit" fun f => {f with body := .mk [] (.mk (.bool true) f.span) f.span}
+
+#guard (produce (weaken graph) "three_rms").any fun c =>
+  let tr := findBad c.model 64
+  !verifyK c.model 64 && c.clean tr && replayInv c.model tr 0
+
+#guard (result (methods graph (·.filter fun f => f.name.text != "not_committed")) "three_rms").isNone
+
+def compareCommit (g : _root_.Surface.Graph) : Bool :=
+  plain g "three_rms" && match produce g "three_rms", reference g "three_rms" with
+    | some c, some (t,m) => decide (c.source.plan.state = t) && agree c.model m
+    | _,_ => false
+
+#guard compareCommit graph
+#guard compareCommit (weaken graph)
+-- Exercise both sides of short-circuiting and strict checking. An
+-- unevaluated operand can fault, but a malformed one still fails checking.
+def fault := Term.eq (.add (.int 9223372036854775807) (.int 1)) (.int 0)
+def observe (e : Term) := (expect .bool (infer (fun _ => none) e)).map fun v =>
+  TypedTLA.evalM Machine.cfg .empty (fun _ => none) (v.emit 3)
+
+#guard observe (.conj (.flag false) fault) == some (.ok (.bool false))
+#guard observe (.disj (.flag true) fault) == some (.ok (.bool true))
+#guard observe (.conj (.flag true) fault) == some .err
+#guard observe (.disj (.flag false) fault) == some .err
+#guard observe (.disj (.flag true) (.int 1)) == none
+#guard observe (.member (.int 0) (.insert (.flag true) (.emptySet .bool))) == none
+
+def renameTest (g : _root_.Surface.Graph) := change g "can_commit" fun f =>
+  {f with name := {f.name with text := "not_committed"}}
+
+#guard (result (renameTest graph) "three_rms").isNone
+
+-- Delete the second binder. The body must not capture a local from a caller.
+def missingBinder := change graph "consistent" fun f =>
+  match f.body with
+  | .mk [] (.mk (.quant .all [x,_] e) s) b =>
+    {f with body := .mk [] (.mk (.quant .all [x] e) s) b}
+  | _ => f
+
+#guard (result missingBinder "three_rms").isNone
+
+-- Keep the request but replace the helper result with a non-Boolean.
+def wrongResult := change graph "can_commit" fun f =>
+  {f with body := .mk [] (.mk (.int 1) f.span) f.span}
+
+#guard (readSource wrongResult "three_rms").isSome && (result wrongResult "three_rms").isNone
+
+end F0029.Commit

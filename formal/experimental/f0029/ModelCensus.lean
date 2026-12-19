@@ -27,7 +27,8 @@ def census (file : String) (expected : List (String × String)) : IO Unit := do
     throw (IO.userError "unexpected coverage")
 
 def scan (study suffix : String) : IO Unit := do
-  let expected := ["one_proc","two_procs"].map ("specs/lost_update.spock",·)
+  let expected := ("specs/tcommit.spock","three_rms") ::
+    ["one_proc","two_procs"].map ("specs/lost_update.spock",·)
   census (study ++ "/corpus.jsonl") expected
   census (suffix ++ "/pinned.jsonl") expected
   census (study ++ "/fuzz.jsonl") []

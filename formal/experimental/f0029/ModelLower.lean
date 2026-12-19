@@ -10,16 +10,18 @@ def atoms : List Nat → Expr
   | [] => .setEmpty
   | k :: ks => .setInsert (.atomLit k) (atoms ks)
 
-def Tag.emit : Tag → Expr
-  | .first => .inl (.boolLit false)
-  | .second => .inr (.inl (.boolLit false))
-  | .third => .inr (.inr (.boolLit false))
-
 def Value.emit (n : Nat) : Value Γ e t → Expr
   | .name x _ => .var x
   | .int z => .intLit z
   | .flag b => .boolLit b
-  | .tag i => i.emit
+  | .inl _ a => .inl (a.emit n)
+  | .inr _ a => .inr (a.emit n)
+  | .negate a => .not (a.emit n)
+  | .conj a b => .and (a.emit n) (b.emit n)
+  | .disj a b => .or (a.emit n) (b.emit n)
+  | .emptySet _ => .setEmpty
+  | .insert a b => .setInsert (a.emit n) (b.emit n)
+  | .member a b => .mem (a.emit n) (b.emit n)
   | .join a b => .pair (a.emit n) (b.emit n)
   | .left a => .fst (a.emit n)
   | .right a => .snd (a.emit n)
@@ -49,11 +51,14 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ (v.emit n) t := by
   | name _ h => exact .var h
   | int => exact .intLit
   | flag => exact .boolLit
-  | tag i =>
-    cases i
-    · exact .inl .boolLit
-    · exact .inr (.inl .boolLit)
-    · exact .inr (.inr .boolLit)
+  | inl _ _ h => exact .inl h
+  | inr _ _ h => exact .inr h
+  | negate _ h => exact .not h
+  | conj _ _ l r => exact .and l r
+  | disj _ _ l r => exact .or l r
+  | emptySet => exact .setEmpty
+  | insert _ _ l r => exact .setInsert l r
+  | member _ _ l r => exact .mem l r
   | join _ _ l r => exact .pair l r
   | left _ h => exact .fst h
   | right _ h => exact .snd h
@@ -140,7 +145,6 @@ theorem canon_idem (xs : List Val) : canonSet (canonSet xs) = canonSet xs := by
 theorem Value.preserves (v : Value Γ e t) :
     evalM cfg .empty ρ (v.emit n) = e.eval n ρ := by
   induction v generalizing ρ with
-  | tag i => cases i <;> rfl
   | @len _ a _ v ih =>
     simp only [emit, evalM, ih, Term.eval]
     cases a.eval n ρ with

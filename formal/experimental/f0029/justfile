@@ -238,10 +238,36 @@ experimental-machine runner out: (experimental-row-controls runner out)
     for module in Frame FrameControls ModelSource ModelSourceControls \
         ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
         ModelResolve ModelResolveControls ModelCheck ModelMeaning ModelMeaningControls \
-        ModelVerdicts LostUpdateInput LostUpdate LostUpdateControls LostUpdateDifferential \
+        ModelVerdicts SurfaceQuote LostUpdateInput LostUpdate LostUpdateControls LostUpdateDifferential \
         Study ModelCensus; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
+
+# Add the transaction commit graph from the same raw corpus export.
+experimental-atom runner modules study:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-inputs.XXXXXX)
+    trap 'rm -f "$scratch/AtomInputs.lean"; rmdir "$scratch"' EXIT
+    python3 - "$study" "$scratch" <<'PY'
+    import json, sys
+    from pathlib import Path
+    lines = Path(sys.argv[1], 'corpus.jsonl').read_text().splitlines()
+    row, = [s for s in lines if json.loads(s)['entry'] == 'specs/tcommit.spock']
+    Path(sys.argv[2], 'AtomInputs.lean').write_text('def AtomInputs.tcommit : String := ' + json.dumps(row, ensure_ascii=False) + '\n')
+    PY
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd "$scratch" && build AtomInputs)
+    build TCommit
+    build TCommitControls
 
 # Reuse the outputs of experimental-machine, experimental-study and experimental-suffix.
 experimental-machine-census runner modules study suffix:

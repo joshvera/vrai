@@ -3,15 +3,20 @@ import ModelSource
 namespace F0029.Machine
 open TypedTLA
 
-abbrev variant := Ty.sum .bool (.sum .bool .bool)
-
 /-- Expression evidence is indexed by the exact resolved source term,
 before lowering, and the full lexical context at this occurrence. -/
 inductive Value : TyEnv → Term → Ty → Type where
   | name (x : String) : Γ x = some t → Value Γ (.name x) t
   | int (z : Int) : Value Γ (.int z) .int
   | flag (b : Bool) : Value Γ (.flag b) .bool
-  | tag (i : Tag) : Value Γ (.tag i) variant
+  | inl (u : Ty) : Value Γ a t → Value Γ (.inl u a) (.sum t u)
+  | inr (t : Ty) : Value Γ a u → Value Γ (.inr t a) (.sum t u)
+  | negate : Value Γ a .bool → Value Γ (.negate a) .bool
+  | conj : Value Γ a .bool → Value Γ b .bool → Value Γ (.conj a b) .bool
+  | disj : Value Γ a .bool → Value Γ b .bool → Value Γ (.disj a b) .bool
+  | emptySet (t : Ty) : Value Γ (.emptySet t) (.set t)
+  | insert : Value Γ a t → Value Γ b (.set t) → Value Γ (.insert a b) (.set t)
+  | member : Value Γ a t → Value Γ b (.set t) → Value Γ (.member a b) .bool
   | join : Value Γ a t → Value Γ b u → Value Γ (.join a b) (.pair t u)
   | left : Value Γ a (.pair t u) → Value Γ (.left a) t
   | right : Value Γ a (.pair t u) → Value Γ (.right a) u
@@ -47,7 +52,24 @@ def infer (Γ : TyEnv) : (e : Term) → Result Γ e
     | some t => some ⟨t, .name x eq⟩
   | .int z => some ⟨_, .int z⟩
   | .flag b => some ⟨_, .flag b⟩
-  | .tag i => some ⟨_, .tag i⟩
+  | .inl t a => do
+    let ⟨_, v⟩ ← infer Γ a
+    return ⟨_, .inl t v⟩
+  | .inr t a => do
+    let ⟨_, v⟩ ← infer Γ a
+    return ⟨_, .inr t v⟩
+  | .negate a => do return ⟨_, .negate (← expect .bool (infer Γ a))⟩
+  | .conj a b => do
+    return ⟨_, .conj (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
+  | .disj a b => do
+    return ⟨_, .disj (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
+  | .emptySet t => some ⟨_, .emptySet t⟩
+  | .insert a b => do
+    let ⟨t, x⟩ ← infer Γ a
+    return ⟨_, .insert x (← expect (.set t) (infer Γ b))⟩
+  | .member a b => do
+    let ⟨t, x⟩ ← infer Γ a
+    return ⟨_, .member x (← expect (.set t) (infer Γ b))⟩
   | .join a b => do
     let ⟨_, l⟩ ← infer Γ a
     let ⟨_, r⟩ ← infer Γ b

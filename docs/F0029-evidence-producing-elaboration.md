@@ -577,7 +577,9 @@ syntax checks and invoked Lean modules directly through the lane runner
 on 4.37.0, one job, 16 GiB cap, warnings fatal for the experiment.
 The additional production dependency `Tr.Model` reports an existing
 unused variable warning at line 47. No Rust changes, full Pipeline build,
-CI, public exposure or reviewed statement changes. An independent in-session reviewer found the bounded M3 proofs
+CI, public exposure or reviewed statement changes.
+
+An independent in-session reviewer found the bounded M3 proofs
 ready at `90c10548b` after reading the stock audit and controls. Their
 own guarded rerun was blocked before Lean started. They flagged the
 separate #550 recipe below. No human sign-off or scalar35 verdict for
@@ -621,7 +623,56 @@ known-positive corpus, with explicit failures and built-in negative
 controls. I ran the revised summary over the original logs and nine
 corruptions per corpus under optimization levels 0 and 2. All four intact
 runs reproduced the table, all 36 damaged runs failed. The dry-run shell
-syntax passed. No new Lean run was needed for this parser change.
+syntax passed. No new Lean run was needed for this parser change. The reviewer
+reproduced the counts, failures and detection of an injected specialized
+write, and marked the correction READY at `885328ef1`.
+
+### M4. First widening, transaction commit
+
+The [eight candidates](https://github.com/vrai-lang/vrai/blob/f7fce1bb/docs/research/whole-bodies.md#projected-census)
+include the two M3 selections. On `885328ef1` only one of the other six
+passed frame selection. Its positive check failed at production of
+evidence. [`Commit.three_rms`](../formal/experimental/f0029/TCommit.lean)
+now proves typed production and source and core safety for that graph,
+retaining `State::consistent`, the three resource managers and disabled
+deadlock detection. Kernel verification uses fuel 64. Search observed
+34 states. No exact-cardinality theorem is claimed for this model.
+
+The old three-tag primitive has been removed from general checking.
+The concrete M3 trace still names its three expected values independently.
+Eight new indexed cases cover left and right injection, negation, both
+short-circuit connectives, empty sets, insertion and membership. The
+resolver constructs nested sums in declaration order, checks sets of
+nullary constructors, nests universal binders and resolves calls to
+self-only predicates in guards. Guarded alternatives use the existing
+ordered choice. Predicate recursion stays outside this fragment.
+Of the earlier proofs, only `Value.typed` (eight branches in place of the
+tag case) and `Value.preserves` (removed the tag case) changed.
+Completeness, action, model, request and verdict proofs applied without
+edits. One new application proof. The same source resolution and
+quotation boundaries apply as in M3.
+
+[Controls](../formal/experimental/f0029/TCommitControls.lean) include
+a weakened commit guard. It produces a fault-free named violation,
+confirmed by production and replay. They also exercise missing binders,
+conflicting declarations, ill-typed operands and short circuiting. Both
+the original and weakened models matched the production comparison at
+fuel 32. Fourteen new guards including the raw positive. All previous
+directed comparisons reran. Coverage is now **3/8**, matching 3/294
+current and 3/264 pinned, with 291 and 261 skips. The existing 200 fuzz
+and 64 focused selections still have zero intersections. Neither a skip
+nor a mismatch in frame grammar is an independently justified refusal.
+
+The guarded rerun passed all 22 experiment modules in 12.31 s combined,
+peak 1,292.0 MiB, including 2.29 s for the two new case modules. All
+27 axiom reports used only standard axioms or none. The census took
+5.00 s. Use `experimental-machine`, then `experimental-atom` with the
+same lane runner and module directory plus the study directory. The
+latter extracts the raw input from the corpus in scratch. I checked
+the dry runs and ran the individual guarded invocations. No full CI or
+Rust runs. Remaining candidates are the two handshake models with
+generated range checks, `two_phase` with payloads and sets and both
+key-value stores with multiple atom domains.
 
 ### Historical findings and review
 

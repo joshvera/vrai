@@ -25,12 +25,20 @@ structure Selected (c : Checked graph name) (labels : List String) : Prop where
 
 -- The state record in declaration order. Both traces are newest first,
 -- as required by Pipeline.IsTrace. Register values are always zero here.
-def single (x : Int) (pc : Machine.Tag) : Val :=
+inductive Tag where
+  | first | second | third
+
+def Tag.value : Tag → Val
+  | .first => .inl (.bool false)
+  | .second => .inr (.inl (.bool false))
+  | .third => .inr (.inr (.bool false))
+
+def single (x : Int) (pc : Tag) : Val :=
   .pair (.int x) (.pair (.map [(.atom 0,pc.value)]) (.map [(.atom 0,.int 0)]))
 
 def solo := [single 1 .third, single 0 .second, single 0 .first]
 
-def pairState (x : Int) (a b : Machine.Tag) : Val :=
+def pairState (x : Int) (a b : Tag) : Val :=
   .pair (.int x) (.pair (.map [(.atom 0,a.value),(.atom 1,b.value)])
     (.map [(.atom 0,.int 0),(.atom 1,.int 0)]))
 

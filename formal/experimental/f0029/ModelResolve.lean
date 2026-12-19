@@ -17,14 +17,27 @@ structure Program where
   predicates : List (String × Term)
 
 /- The source interpreter resolves names and field positions once, independently
-of typing, lowering and verdicts. One atom type, a three-constructor enum and
+of typing, lowering and verdicts. One atom type, a nullary enum and
 a nonempty state record, with one non-generic inherent implementation. -/
 structure Layout where
   atom : String
   phase : String
   owner : String
-  tags : List (String × Tag)
+  phaseTy : TypedTLA.Ty
+  tags : List (String × Term)
   fields : List String
+  tests : List (String × Term) := []
+
+/-- Constructor order determines the right-nested sum. Each nullary
+constructor has the same unit representation as the original three. -/
+def alternatives : List String → Option (TypedTLA.Ty × List (String × Term))
+  | [] => none
+  | [a] => some (.bool,[(a,.flag false)])
+  | a :: b :: rest => do
+    let (t,ts) ← alternatives (b :: rest)
+    return (.sum .bool t, (a,.inl t (.flag false)) ::
+      ts.map fun (name,e) => (name,.inr .bool e))
+
 
 def bare : TypeExpr → Option String
   | .mk (.path ⟨[id],_⟩ []) _ => some id.text
@@ -37,7 +50,7 @@ def scalar (l : Layout) (t : TypeExpr) : Option TypedTLA.Ty := do
   let id ← bare t
   if id == "Int" then return .int
   if id == "Bool" then return .bool
-  if id == l.phase then return .sum .bool (.sum .bool .bool)
+  if id == l.phase then return l.phaseTy
   none
 
 def column (l : Layout) : TypeExpr → Option TypedTLA.Ty
@@ -73,7 +86,17 @@ def term (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option
   | .mk (.int z) _ => some (.int z)
   | .mk (.path ⟨[x],_⟩) _ =>
     if locals.contains x.text then some (.name x.text)
-    else (l.tags.lookup x.text).map Term.tag
+    else l.tags.lookup x.text
+  | .mk (.unary .not e) _ => do return .negate (← term l receiver locals e)
+  | .mk (.set xs) _ => do
+    guard (!xs.isEmpty)
+    let ts ← xs.mapM fun
+      | .mk (.path ⟨[x],_⟩) _ => l.tags.lookup x.text
+      | _ => none
+    return ts.foldr Term.insert (.emptySet l.phaseTy)
+  | .mk (.method (.mk .selfValue _) m []) _ => do
+    guard receiver
+    l.tests.lookup m.text
   | .mk (.field (.mk .selfValue _) f) _ => do
     guard receiver
     project f.text (.name "self") l.fields
@@ -83,6 +106,10 @@ def term (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option
     match op with
     | .add => return .add a b
     | .eq => return .eq a b
+    | .ne => return .negate (.eq a b)
+    | .in_ => return .member a b
+    | .and => return .conj a b
+    | .or => return .disj a b
     | .implies => return .implies a b
     | _ => none
   | .mk (.index t k) _ => do return .index (← term l receiver locals t) (← term l receiver locals k)
@@ -92,9 +119,10 @@ def term (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option
   | .mk (.method t m [.mk none k,.mk none v]) _ => do
     guard (m.text == "update")
     return .update (← term l receiver locals t) (← term l receiver locals k) (← term l receiver locals v)
-  | .mk (.quant .all [b] (.mk [] e _)) _ => do
-    let x ← binder l b
-    return .all x (← term l receiver (x :: locals) e)
+  | .mk (.quant .all bs (.mk [] e _)) _ => do
+    let xs ← bs.mapM (binder l)
+    guard (!xs.isEmpty && distinct xs)
+    return xs.foldr Term.all (← term l receiver (xs ++ locals) e)
   | .mk (.mapOf (.mk (.path ⟨[k],_⟩) _) e [b]) _ => do
     let x ← binder l b
     guard (k.text == x)
@@ -119,14 +147,21 @@ def record (l : Layout) (formal : Option String) : Expr → Option Step
     return .give (← pack Term.join values)
   | _ => none
 
+def guarded (l : Layout) (x : String) : Block → Option Step
+  | .mk [.require test _] tail _ => do
+    return .require (← term l true [x] test) (← record l (some x) tail)
+  | _ => none
+
+def choices (l : Layout) (x : String) : Block → Option Step
+  | .mk [] (.mk (.any [] (.arms [.mk (.block a) _,.mk (.block b) _])) _) _ => do
+    return .either (← guarded l x a) (← guarded l x b)
+  | b => guarded l x b
+
 def helper (l : Layout) (f : FnItem) : Option Helper := do
   let [.mk x t _] := f.params | none
   guard (f.kind == .action && bare f.ret == some l.owner && bare t == some l.atom &&
     variableName l x.text)
-  let .mk [.require test _] tail _ := f.body | none
-  let test ← term l true [x.text] test
-  let give ← record l (some x.text) tail
-  return ⟨f.name.text, x.text, .require test give⟩
+  return ⟨f.name.text, x.text, ← choices l x.text f.body⟩
 
 def predicate (l : Layout) (f : FnItem) : Option (String × Term) := do
   guard (f.kind == .fn && bare f.ret == some "Bool" && f.params.isEmpty)
@@ -159,22 +194,27 @@ def declarations (l : Layout) (state : TypedTLA.Ty) (fs : List FnItem) (h : Fram
   let .mk [] e _ := i.body | none
   let init ← record l none e
   let rest := fs.filter fun f => f.name.text != i.name.text && f.name.text != n.name.text
-  let helpers ← (rest.filter (·.kind == .action)).mapM (helper l)
+  -- Resolve closed predicates before helpers. Helpers may call a
+  -- predicate on self. Recursion and caller-local capture cannot resolve.
   let predicates ← (rest.filter (·.kind == .fn)).mapM (predicate l)
+  let helpers ← (rest.filter (·.kind == .action)).mapM (helper {l with tests := predicates})
   return ⟨l.owner,state,init,← dispatch l helpers n.body,helpers,predicates⟩
 
 def resolve (g : Graph) (h : Frame.Header) : Option Program := do
   let [file] := g.files | none
-  let .type ⟨a,[],.atoms,_⟩ :: .type ⟨v,[],.variant [⟨x,.none,_⟩,⟨y,.none,_⟩,⟨z,.none,_⟩],_⟩ ::
+  let .type ⟨a,[],.atoms,_⟩ :: .type ⟨v,[],.variant ctors,_⟩ ::
       .struct ⟨s,[],fields,[],_⟩ :: .impl ⟨[],[],none,[],owner,[],fs,_⟩ :: more :=
     file.ast.items | none
   guard (more.all fun | .model _ => true | _ => false)
   guard (a.text == h.carrier.text && owner.text == s.text && !h.labels.isEmpty &&
     distinct (h.labels.map (·.text)) && !h.invs.isEmpty)
+  let names ← ctors.mapM fun
+    | ⟨x,.none,_⟩ => some x.text
+    | _ => none
   guard (distinct [a.text,v.text,s.text,"Self","Bool","Int","Map"] &&
-    distinct [x.text,y.text,z.text,"self"])
-  let l : Layout := ⟨a.text,v.text,s.text,[(x.text,.first),(y.text,.second),(z.text,.third)],
-    fields.map (·.name.text)⟩
+    names.length >= 2 && distinct ("self" :: names))
+  let (phaseTy,tags) ← alternatives names
+  let l : Layout := ⟨a.text,v.text,s.text,phaseTy,tags,fields.map (·.name.text),[]⟩
   guard (distinct l.fields)
   let state ← pack TypedTLA.Ty.pair (← fields.mapM (fun f => column l f.ty))
   declarations l state fs h
