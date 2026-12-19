@@ -3280,6 +3280,104 @@ lock restriction. Times exclude export and orchestration. No SMT, native
 decisions, full Pipeline build or repository-wide axiom audit. This
 covers the fixed expression forms and supplied strengthening only.
 
+### M6 corpus coverage and next proof families (#557)
+
+Fleet reviewer scalar35 reported READY for the integer extension at
+`f201f9666`. **Two unchanged selections have automatic induction proofs.
+One more needs a supplied Surface strengthening.** Count a selection
+once, regardless of parameter controls, alternative proofs or archive
+copies. The [frontend census](../formal/experimental/f0029/ModelCensus.lean#L43-L72)
+admits the same 28 selections in 294 current and 264 pinned requests,
+including constrained models. M6 uses the ordinary frontend only.
+The [column generator](../formal/experimental/f0029/InductionColumns.lean#L62-L74)
+still requires atom carriers for table keys and set elements, no sequence
+columns and a single initial row for the base proof. Signed literals,
+total map length and checked addition on returns extend the values
+it can handle. They do not admit integer-indexed tables.
+
+| Scope at that head | Selections | Induction coverage |
+| --- | ---: | --- |
+| Unchanged | 2 | [Snapshot store](../spock/specs/key_value_store.spock) `key_value_store.small` proves both lifecycle clauses and progress. [Transaction commit](../spock/specs/tcommit.spock) `tcommit.three_rms` proves consistency with deadlock checking disabled by the model. |
+| Strengthened | 1 | `lost_update.one_proc` needs `phases` on a copy. The original assertion fails preservation on an unreachable row. |
+| Other M4a safe selections | 17 | Shared blockers below. Existing finite certificates and handwritten proofs give no automatic induction credit. |
+| M4a violations | 5 | `lost_update.two_procs` has clean replay evidence in M6. Both Hanoi sizes, `missionaries_and_cannibals.three_each` and `queens.four` also violate their requests. None is a safety target. |
+| Open or outside M4a | 3 | `btree.mc` still needs sequences, compound keys and recursive reasoning. `boulanger.three_procs` needs constrained semantics. `die_harder.three_and_five` needs comparisons and checked subtraction even to address its jug goal. No verdict inferred. |
+
+**Observed first stops.** Eight additional unchanged inputs passed
+`InductionInput`. The guarded phases of `experimental-induction` used
+the same templates as the reviewed runs. The 17 phase attempts took
+19.10 s wall and 13.14 s CPU, peak 1,177.3 MiB, excluding export and
+orchestration. A refusal leaves all later obligations open.
+
+| Selections | First diagnostic |
+| --- | --- |
+| `asynch_interface.three_data`, `channel.three_data`, `consensus.inductive` | `InductionBase` reported `expected one initial row` |
+| `simple.five`, `dining_philosophers.anim`, `two_phase.three_rms` | `InductionBase` reported `non-atom carrier` |
+| `die_harder.three_and_five` | `InductionBase` reported `unsupported expression` |
+| `kvstore.three_keys` | Base passed. `InductionSafety` reported `unsupported expression` |
+
+**Estimated return on shared proof work.** Among the 17, multiple starts
+occur in 12, integer or integer-pair map keys in 11, and payload matching
+or structured messages in five. The 12 exclude the Simple pair, dining,
+two-phase commit and the request store. The 11 exclude the handshakes,
+consensus, two-phase commit, the request store and FIFO. The five are
+NBACC, two-phase commit, the request store, Bosco and Chameneos.
+The ranking estimates
+additional unchanged selections that could close after each preceding
+step. One unit is a reusable proof rule group with a discriminating
+regression. The units below are planning estimates, without measured
+implementation times. Count only complete source and core safety,
+including every start and observation, step fault freedom and required
+progress proof, with no handwritten model Lean or reachable-state search.
+
+| Rank | Family | First targets | Estimated selections per unit |
+| --- | --- | --- | ---: |
+| 1 | Multiple initial rows | Both handshakes and consensus | 3 / 4 = 0.75 |
+| 2 | Integer-indexed tables | `simple.five` and `simple_regular.eight` | 2 / 5 = 0.40 |
+| 3 | Payloads and message sets | `nbacc_ray97.two` | 1 / 4 = 0.25 |
+
+1. Generalize the [singleton base proof](../formal/experimental/f0029/InductionClaims.lean#L80-L83)
+   to cover every returned row. Add checked bit subtraction with range
+   preservation and a progress rule for complementary guards. Those three
+   units target the six starts per handshake. The fourth covers canonical
+   set emptiness, singleton construction and cardinality comparison for
+   [consensus](../spock/specs/consensus.spock), with four admitted starts
+   and `chosen.len() <= 1`. Only consensus has a user invariant here.
+2. Prove total range-table lookup and update with generated bounds,
+   checked modular neighbor indexing, bounded existential preservation
+   on the last unfinished process, nonempty set draws for
+   [regular reads](../spock/specs/simple_regular.spock), and progress by
+   program-counter cases including the terminating stutter. Both Simple
+   selections request `p_correct` and `inv`. Regular also needs `type_ok`.
+3. For [NBACC](../spock/specs/nbacc_ray97.spock), add tagged message
+   membership, dynamic subset draws, reasoning about old and updated
+   receive maps across the failure-detector choice, and a progress
+   witness using the empty subset and the branch returning `s`. Its 16
+   starts, generated bounds and deadlock check matter. It does not
+   request `validity`. If prioritizing user invariants alone, put the
+   Simple pair first, then consensus. NBACC adds none by that metric.
+
+**Why the other eleven get no immediate credit.** These are projections
+from the models and earlier proofs. Passing a first stop alone would
+leave these obligations.
+
+- `ewd840.json` needs a moving token bound and checked predecessor.
+  `bakery.two_procs` needs filtered map initialization (655,200 entries)
+  and dynamic wait sets. `game_of_life.four_by_four` needs pair keys,
+  65,536 initial grids and guarded neighbor sums. These need scalable
+  start proofs. `dining_philosophers.anim` needs fork ownership for
+  progress. `chameneos.four` also needs option matching, choice and
+  conservation across a recursive sum.
+- `two_phase.three_rms` needs decision history. With a Commit message,
+  an aborted manager and two working managers, consistency holds until
+  one worker receives Commit. This is a preservation example, with no
+  reachability claim. `kvstore.three_keys` needs nested argument patterns,
+  captured-key lookup and operation/argument coherence for progress.
+  `bosco.four` needs quorum counts and sender history.
+- `fifo.three_messages` combines queue operations with a state constraint.
+  `least_circular_substring.small` and `.medium` need sequence recursion,
+  a length-dependent integer map domain and a loop invariant.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
