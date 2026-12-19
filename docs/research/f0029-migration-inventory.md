@@ -16,7 +16,8 @@ trees and review manifest match [`origin/main` at `cd6d7eb87`](https://github.co
 The [strict CLI from #566](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock/src/certified_strict.rs)
 is on that main revision and absent from this branch. Integrate against
 that interface before connecting the driver. This inventory changes no
-code or reviewed statement. Independent review is pending.
+code or reviewed statement. scalar35 confirmed the census at `cf51ec4b9`
+and requested the retirement corrections recorded below. Recheck pending.
 
 ## Cost and decision
 
@@ -32,9 +33,16 @@ experimental scope and user-supplied proof annotations.
 | Broader every-N safety, one second family such as [two-phase commit](../../spock/specs/two_phase.spock) | **80–180** | Family and multi-field state 20–40, message membership and quantified updates 30–70, user strengthening, progress, replay and review 30–70. Require one all-size proof and a failing obligation. Its decision, votes and message history need a stronger relation than exclusion of opposite outcomes alone. |
 | First every-N fair leads-to proof on a safety family | **180–420** | Exact source fairness and property binding 40–100, symbolic ranking, enabledness, descent and stuttering 80–180, closure, transfer, controls and review 60–140. Assumes a valid supplied rank and supported safety semantics. Full fair refinement or a new language family adds work. |
 
-**Basis and uncertainty.** The [earlier 340–680 range](../F0029-evidence-producing-elaboration.md#planning-estimate-and-decision-threshold)
-covered parity with conditional #440 results only. G4 includes the
-missing completeness and compatibility proofs. The [M4a rebuild](../F0029-evidence-producing-elaboration.md#m4a-single-revision-rebuild-for-548)
+**G4 cost risk.** Treat 500 for G4 and hence 680 overall as optimistic.
+The [earlier 340–680 range](../F0029-evidence-producing-elaboration.md#planning-estimate-and-decision-threshold)
+covered parity with conditional #440 results only. G4 also owes completeness
+and compatibility proofs. The low end assumes the same evidence serves
+contracts, projected fairness, ledger coverage and the root proof audits
+with little additional work. No migration has measured that reuse. Budget
+above the low end and re-estimate after porting the first shared reader
+through its independent gates.
+
+**Basis and uncertainty.** The [M4a rebuild](../F0029-evidence-producing-elaboration.md#m4a-single-revision-rebuild-for-548)
 checked 25 full verdicts out of 26, all with some hand-written Lean.
 Its differential covered 28 of 294 current selections and 28 of 264
 pinned selections, with zero hits in either fuzz suite. These are
@@ -230,8 +238,8 @@ dependency. All paths under `Tr` below are relative to
 |---|---|
 | [`Check.Base`](../../formal/Surface/Surface/Check/Base.lean) recording fields and specialized tables, [`Check.Expr`](../../formal/Surface/Surface/Check/Expr.lean) writes and instance replay in [`Check.Model`](../../formal/Surface/Surface/Check/Model.lean) | #248 plain-success classification, diagnostics, `checkModelInfo`, `checkModel`, static checking, typed output and C4 `Front.run`. Replace ordinary and specialized type, resolution, pattern and conversion writes with occurrence evidence. Preserve recording conflicts as refusals, spans, substitution and order. Keep static and diagnostic clients working before removing storage. |
 | `Front.tyAt`, `Tr.Cx.tyAtRec`, `resAtRec`, `patTyRec`, `wantAtRec` and conversion re-entry | #440 layout, init, next and tests, #550 suffix behavior, #551 SI-05. Every read gets an indexed witness, including absence. Prove layout and conversion agreement and resolve the known #550 difference explicitly. |
-| Table-driven parts of `Tr.Expr`, `Pattern`, `Fuel`, `ConstantOrder` | #248 lowering completeness and #249 source correspondence. Replace `trBlock`, `trBlockA`, `trMethod`, `trCall`, `matchPat`, `bindPat` consumers. Retain successful and refused fuel stability, name freshness, search order, overflow, first-match and constant dependency guarantees. |
-| Recorded-state arguments of `Tr.Model`, `Props`, `Full`, `Refine`, `FairViews`, `Sym` | C4 `trModel`, typing, `entriesOf`, `trFull`, `trRefine`, properties, ignored keys and fairness. Recheck constraints, duplicate requests and failure positions. C2/C3 need temporal, fairness, closure and refinement transfer. Account for `fairOf` falling back to `[]` and `ignoredOf` marking the gap. Block dependent certification without erasing an unaffected sibling or a valid safety result. Review any change to that behavior. |
+| Table-driven parts of `Tr.Expr`, `Pattern`, `Fuel` | #248 lowering completeness and #249 source correspondence. Replace `trBlock`, `trBlockA`, `trMethod`, `trCall`, `matchPat`, `bindPat` consumers. Retain successful and refused fuel stability, name freshness, search order, overflow and first-match guarantees. |
+| Recorded-state arguments of `Tr.Model`, `Props`, `Full`, `Refine`, `Sym` | C4 `trModel`, typing, `entriesOf`, `trFull`, `trRefine`, properties, ignored keys and fairness. Recheck constraints, duplicate requests and failure positions. C2/C3 need temporal, fairness, closure and refinement transfer. Account for `fairOf` falling back to `[]` and `ignoredOf` marking the gap. Block dependent certification without erasing an unaffected sibling or a valid safety result. Review any change to that behavior. |
 | State-dependent `Tr.Fx`, `FxRefine`, `Accept`, `Reading` | C4 `accept_iff`, `accept_typed`, `Frontend.tr`, `tr_meaning_of_accept` and C6. Preserve model enumeration, bindings, effects, discipline and the exact accepted model. Port `check_of_accept` and the effect typing links. Keep `Handles` and erasure until every required use has a replacement. |
 | Old frontend applications in `Surface.Verify`, census and comparison paths `Tr.Census`, `IRDiff` | Reconnect C1 `OfElab`, `ElabSafe`, `ElabUnsafe`, `ElabSafeC` and C4 `ElabProps` and its checker. Keep C5 and [F0020](../F0020-lowering-validation.md) validation, source-to-IR agreement and replay. Retain comparison capabilities after removing the old production call. |
 
@@ -241,17 +249,62 @@ core typing, evaluation, search, tree soundness and replay. Audit their
 call sites and move the necessary definitions without changing the
 guarantees. No approval to replace a signed statement follows from this list.
 
+### Other readers that block retirement
+
+**F0026 contracts.** Before removing `tyAt` and `resAt`, migrate
+[`Contracts.eval`](../../formal/Surface/Surface/Check/Contracts.lean#L138-L155).
+Supply the contextual byte type at the literal (the whole expression for
+a signed literal) and resolve local versus constant at the path span.
+Losing either lookup can turn an evaluated contract into an unsupported
+one. Reconnect [`byte_provider_sound`](../../formal/Surface/Surface/Check/ContractEnumeration.lean#L89-L92)
+and [`check_providers_sound`](../../formal/Surface/Surface/Check/ContractAggregation.lean#L57-L64)
+to the replacement evaluator. Preserve nonempty selection, feasibility
+per contract and every provider duty over all 256 bytes for the selected
+model and initialized constants. Require the [F0026](../F0026-contracts.md)
+release inventory and Rust/Lean controls in [`contracts.yml`](../../.github/workflows/contracts.yml#L32-L33)
+(`corpus` in `research/contracts`). For [`corrupt_frame`](../../research/contracts/corpus.py#L79-L80)
+feasibility must still pass. Both providers must reject the postcondition
+at input 255, result `0u8`, span `404-420` (exit 1).
+
+**Projected fairness.** [`Tr.FairViews`](../../formal/Pipeline/Pipeline/Surface/Tr/FairViews.lean#L131-L139)
+is outside C4's `Reading` import graph. Replace its recorded reads in
+both [`Main`'s `FairViews.checked` path](../../formal/Pipeline/Main.lean#L136-L141)
+and [`ObligationReport`'s `requests` and `validate` path](../../formal/Pipeline/Pipeline/ObligationReport.lean#L250-L262).
+Preserve `checkedAt_sound`, including definedness, successor order and
+multiplicity, nonstuttering membership and enabledness. Change only
+fairness, leaving Next and reachable states intact. Require both
+[`pipeline.yml` checks](../../.github/workflows/pipeline.yml#L261-L265)
+for labels, closure and trigger evidence (`obligations_test.py`) and
+projected translation on controls and matching models (`fairness_views_test.py`).
+
+**Ledger.** Reconnect [`Ledger.checkModel_sound`](../../formal/Pipeline/Pipeline/Ledger.lean#L199-L204)
+to the same resolved requests and accepted translation. Retain mandatory
+checks, the `view` exclusion, exact coverage, conditional `ElabProps`
+and satisfaction of every claim. Preserve both [request](../../formal/Pipeline/Pipeline/Ledger/Requests.lean#L240-L247)
+and [expectation](../../formal/Pipeline/Pipeline/Ledger/Expectation.lean#L142-L150)
+`projection` theorems. Discarding classification must recover exactly
+`Front.run g m >>= trFull` or its reviewed replacement on failures as
+well as successes. Classifying a setting cannot discharge its obligations.
+
 ### Experimental proof families on the reference branch
 
-The [Pipeline recipes](../../formal/Pipeline/justfile) exercise these
-families. The counts partition the 706 tracked Lean files under `Tr`,
-including the 21 ordinary top-level files accounted for above.
+The [Pipeline recipes](../../formal/Pipeline/justfile) reach **185 of 189**
+`Preservation` modules by static imports. The [`Pipeline` root](../../formal/Pipeline/Pipeline.lean#L41-L44)
+imports `ModelBodies`, `ModelControls` and `ModelLayout`, each of which
+imports `ModelExtension`. It also imports `Tr.ConstantOrder` directly.
+Require the [root build and axiom audit](../../.github/actions/pipeline-build/action.yml#L29-L41)
+for both groups before retiring the old dependencies. Keep the audited
+results and negative controls in the replacement audit.
+
+The counts partition the 706 tracked Lean files under `Tr`, including
+21 ordinary top-level files. Count `ConstantOrder` only in those 21.
 **Counts describe the review surface, never a bulk deletion target.**
 
 | Family | Retirement boundary and dependent check |
 |---|---|
 | `Fragment*` (355) | Retire the recording loop, vacant slots, write survival, positional read and witness scaffolding in `FragmentRecording`, `FragmentMixedWrites`, `FragmentMixedReads`, `FragmentParamReads`, `FragmentReferenceWrites` and their consumers only after the `FragmentComplete` cases can prove coverage and retention from checked syntax. Keep the `experimental-fragment` controls. |
-| `Preservation/*` (189) | Replace old checker-state premises such as `Recording`'s `Slots`, `strictWrites` and `mixedWrites` in the #249 composition and witness proofs. Preserve the source semantics, both directions of the scalar IR bridge, choice, scope, ordering and fault results under `experimental-preservation`. Keep semantic replay even when recording replay disappears. |
+| `Tr.ConstantOrder` (one of the 21 top-level files) | Replace the old constant dependency and recording premises only after the root build and [`scripts/axioms.lean` audit](../../formal/Pipeline/scripts/axioms.lean#L132-L221) cover declaration order, both value sources, completed visits, budgets, inline agreement and [repeated-edge rejection](../../formal/Pipeline/scripts/axioms.lean#L213-L221). |
+| `Preservation/*` (189) | Replace old checker-state premises such as `Recording`'s `Slots`, `strictWrites` and `mixedWrites` in the #249 composition and witness proofs. Preserve the source semantics, both directions of the scalar IR bridge, choice, scope, ordering and fault results under `experimental-preservation`. Keep semantic replay even when recording replay disappears. Require the root build and [extension axiom audit](../../formal/Pipeline/scripts/axioms.lean#L110-L133) for the four additional modules, including inherited state, selected bodies, mixed layouts, `rejectOld` and `rejectDropped`. |
 | `Whole/*` (72) and `Whole2/*` (10) | Replace the selection and table reconstruction behind `Whole.Model`, `Whole2.Model`, `Records.Model.completeWithAssumptions` and `completeOfReadings`. In `Records`, retire `BodySites` old reads and the table-dependent parts of `JointSites`, `JointReach`, `JointTrace`, `JointLocal` and `AssumptionReads` only after reproducing first conflict, occurrence order, closed assumptions, bounds, constraints, temporal expansion and paired refinement. Preserve `JointSplit` reconstruction and the four `Records.Sound` results. Gates include `experimental-whole-model`, `experimental-whole-batch`, `whole-model-census` and `whole-model-refusals`. |
 | `Binders`, `Calls`, `Collections`, `Domains` (17) | Replace translator context and history premises where they exist. Keep visit, domain, binding, aliasing, quantification and collection semantics. Reconnect `experimental-binders`, `experimental-calls`, `experimental-collections` and the domain controls in `experimental-preservation`. |
 | `Families`, `RangeState`, `CarTalk`, `SumsEven`, `TideFerry`, `LiveClock` (42) | Retire per-model routes through the old checker only when the corresponding #248/#249 result or explicit exclusion is recorded. Keep model inputs, source results and family controls including `experimental-sums-even`, the whole-model comparisons and temporal tests. A new generic success cannot stand in for an untested old case. |
@@ -301,7 +354,10 @@ outside the current automatic paths. The 155 remaining Lean files match
 the test and research groups exactly. This is a static import census,
 not evidence that every imported declaration is used.
 
-**Review focus.** Challenge the eight direct moves against their current
-imports, the dependency of G1 on #566, and each proposed retirement
-against its last reader. No Lean or Rust runs, proof edits, new verdicts
-or performance measurements in this docs-only checkpoint.
+**Recheck after scalar35's review of `cf51ec4b9`.** The corrections
+add the contract and ledger dependencies, separate projected fairness
+from C4 and distinguish recipe coverage from the root build. The
+185/189 count follows local imports from modules named in the Pipeline
+justfile and imports in the Lean scripts it names. Adding the `Pipeline`
+root reaches all 189 and `ConstantOrder`. No Lean or Rust runs, proof
+edits, new verdicts or performance measurements in this docs-only checkpoint.
