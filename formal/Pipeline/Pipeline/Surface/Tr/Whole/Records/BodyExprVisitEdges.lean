@@ -292,14 +292,12 @@ private theorem blockScan {p ss tail} (seen : VisitScan c n (.mk (.block (.mk ss
   rw [show Failure.charge c s = 0 by simp [Failure.charge,plain],Nat.sub_zero] at arg
   exact ⟨_,arg⟩
 
-/-- Recover a positive suffix depth from the scan of the block tail.
-The statement induction uses this depth for both simple and tuple lets. -/
-theorem nestedScan {p ss tail}
-    (seen : VisitScan c (n+1) (.mk (.block (.mk ss tail p)) s))
-    (plain : c.wantAtRec c.unit s = none) (fresh : c.met = none) :
+/-- Both expression blocks and conditional arms reach the statement
+scanner at a positive suffix depth. Its caller omits the local scope. -/
+theorem scannedBlock {p ss tail depth}
+    (pass : Scanned depth c n (.block false (.mk ss tail p))) (fresh : c.met = none) :
     ∃ i q, ScanCx.toCx q = scanCx { c with met := none } ∧
       Failure.visit (i+2) q n (.block false (.mk ss tail p)) = .ok () := by
-  obtain ⟨depth,pass⟩ := blockScan seen plain
   obtain ⟨q,same,job,_⟩ := BodyRecords.contextOf (scanCx c)
   have body := (job depth n _).mpr (canonical.mpr pass)
   have normal : scanCx { c with met := none } = scanCx c := by
@@ -316,6 +314,16 @@ theorem nestedScan {p ss tail}
         rw [BodyLayout.blockSucc] at body
         have last := BodyLayout.suffixTail body
         contradiction
+
+/-- Recover a positive suffix depth from the scan of the block tail.
+The statement induction uses this depth for both simple and tuple lets. -/
+theorem nestedScan {p ss tail}
+    (seen : VisitScan c (n+1) (.mk (.block (.mk ss tail p)) s))
+    (plain : c.wantAtRec c.unit s = none) (fresh : c.met = none) :
+    ∃ i q, ScanCx.toCx q = scanCx { c with met := none } ∧
+      Failure.visit (i+2) q n (.block false (.mk ss tail p)) = .ok () := by
+  obtain ⟨depth,pass⟩ := blockScan seen plain
+  exact scannedBlock pass fresh
 
 theorem blockChild {p ss tail cx t k}
     (seen : VisitScan c (n+1) (.mk (.block (.mk ss tail p)) s))

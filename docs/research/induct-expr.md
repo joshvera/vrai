@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 561
+# F0019 expression induction, #440 checkpoint 562
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 562, branchJoin, share the value-block scan
+
+`VisitScan.scannedBlock` recovers the positive suffix depth and caller
+from the block scan itself. It accepts both the first then arm and a
+standalone block. `nestedScan` now projects the latter through the
+shared proof. The gate verifies 1,569 expression reports. Ten named
+obligations remain.
 
 ### Checkpoint 561, close nestedBlock
 
