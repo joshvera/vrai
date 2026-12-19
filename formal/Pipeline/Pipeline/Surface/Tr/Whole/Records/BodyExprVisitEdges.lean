@@ -2164,4 +2164,33 @@ theorem SavedAddress.joinRetained {q node}
 
 end JoinWrites
 
+/-- Recover each nested type read from the enclosing value visit.
+The checker never performs a separate expression check at that site. -/
+theorem VisitPath.joinReads {test arm other rows sites last a hint g u m y v walk k σ}
+    (path : ValuePath rs c (d+4) b (.mk (.if_ test arm (some other)) s) w n)
+    (selected : roots st = .ok rs)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ test arm (some other)) s) w).run b = .ok (v,z))
+    (chain : IfChain other rows sites last)
+    (seed : IfSeed d b w (#[(test,arm)] ++ rows) last a hint)
+    (guard : (Check.exprAt d test (some .bool)).run a = .ok (g,u))
+    (block : (Check.blockAt d arm hint).run u = .ok (y,m))
+    (scan : AtTypeScan walk c k other)
+    (layout : Front.lay c.st Front.layDepth v.ty = some σ)
+    (plain : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none) :
+    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ := by
+  obtain ⟨_,_,_,_,_,_,_,close⟩ := chain.replay seed guard block body
+  have progress := ((BodyHistory.Pass.step (d+2)).exprBodyAt _ _).progress (b := true) body
+  obtain ⟨active,unit⟩ := ((path.facts selected).advance progress).recording
+  have owner := (((Lexical.step (d+2)).exprBodyAt _ _).run body).2.trans path.owner
+  apply chain.reads scan close active unit owner path.unmet layout plain
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨full,_,_,_,_,_,boundary,lift⟩ := path.anchored
+  intro p mem
+  obtain ⟨next,yes,no,_,_,_⟩ := chain.nodeAt mem
+  have slot := chain.joinDuring (x := .mk (.if_ next yes (some no)) p)
+    seed guard block body mem full
+  obtain ⟨same,_,_,_,saved⟩ := boundary.committed h selected (lift slot)
+  exact saved.joinRetained same unit owner (path.afterExit selected body)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
