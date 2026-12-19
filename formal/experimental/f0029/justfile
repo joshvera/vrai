@@ -274,12 +274,18 @@ experimental-atom runner modules study:
     build TCommitControls
     build Handshake
     build HandshakeControls
+    build CertificateTree
+    build CertificateChunks
     build TwoPhaseInput
+    build TwoPhaseTree
+    build TwoPhaseChunks
     build TwoPhase
     build TwoPhaseControls
     build Stores
     build StoreControls
     build StoreSearch
+    build StoreTree
+    build StoreChunks
 
 # Use the study exporter and the guarded experimental-machine dependencies.
 experimental-integration runner modules study:
@@ -486,8 +492,8 @@ experimental-suffix runner modules dump out:
     PY
     done
 
-# Experimental #552 cost comparison. Use the same raw export and machine
-# modules as experimental-atom. Only the last two leaves trust native_decide.
+# After experimental-atom, both large verdicts already use kernel chunks.
+# Reuse the two verified trees for the negative controls.
 experimental-certification runner modules:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -496,8 +502,21 @@ experimental-certification runner modules:
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for module in TwoPhaseInput TwoPhase TwoPhaseTree TwoPhaseExternal TwoPhaseChunks \
-        TwoPhaseControls TwoPhaseCertControls TwoPhaseCompiled TwoPhaseCompiledControl; do
+    for module in CertificateControls TwoPhaseCertControls StoreCertControls; do
+        echo "$module"
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
+# Optional #552 comparisons. Only the last two leaves trust native_decide.
+experimental-certification-comparison runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in TwoPhaseKernel TwoPhaseExternal TwoPhaseCompiled TwoPhaseCompiledControl; do
         echo "$module"
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
     done

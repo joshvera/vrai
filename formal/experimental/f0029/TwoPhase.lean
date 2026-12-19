@@ -1,10 +1,8 @@
-import TwoPhaseInput
+import TwoPhaseChunks
 
 namespace F0029.TwoPhase
 open Machine Pipeline
 
-/- P2 keeps the original kernel theorem and the structural search. -/
-set_option maxHeartbeats 16000000 in
 theorem three_rms :
     produce graph "three_rms" = some checked ∧
     checked.model.Typed checked.source.plan.state.core ∧
@@ -12,9 +10,8 @@ theorem three_rms :
     checked.source.frame.header.invs.map Frame.Ref.key = [("State","consistent")] ∧
     checked.source.index 0 = 0 ∧ checked.model.invs.length = 1 ∧ checked.model.deadlock = true ∧
     Safe checked.model ∧ checked.source.safe := by
-  have ok : verifyK checked.model 32 = true := by decide +kernel
   obtain ⟨a,b,c,d,e,f,g⟩ := prepared
-  exact ⟨a,b,c,d,e,f,g,checked.verified ok⟩
+  exact ⟨a,b,c,d,e,f,g,chunked⟩
 
 #print axioms three_rms
 end F0029.TwoPhase

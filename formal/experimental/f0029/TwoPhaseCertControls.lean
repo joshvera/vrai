@@ -1,5 +1,5 @@
 import TwoPhaseControls
-import TwoPhaseTree
+import CertificateControls
 
 namespace F0029.TwoPhase
 open Machine Pipeline TypedTLA
@@ -9,6 +9,8 @@ open Machine Pipeline TypedTLA
 #guard certificate.toList.length == 288 &&
   decide (certificate.toList = (SearchK.search checked.model 32).toList) &&
   (certificate.toList.map fun v => (checked.model.evA (Model.env v) checked.model.next).1.length).sum == 1145
+
+#guard Certificate.inspectPlan checked.model certificate == some (1145,447)
 
 -- P1. The wrong payload still resolves, but cannot produce evidence.
 example : ((readSource wrongType "three_rms").isSome && (produce wrongType "three_rms").isNone) = true := by
@@ -29,7 +31,7 @@ theorem rejected :
   decide +kernel
 
 -- P5. Preserve the original 288 checks, then append a 289th invalid
--- state. The remainder proof cannot stop after eight fixed blocks.
+-- state. The remainder proof cannot stop after the original schedule.
 def padded : VTree := Tree.ofList (certificate.toList ++ [.seq []])
 
 #guard checkGlobal checked.model padded &&
