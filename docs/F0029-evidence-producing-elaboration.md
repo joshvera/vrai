@@ -3889,6 +3889,97 @@ repository-wide axiom audit ran.
 at N = 2. Nested powerset draws are refused. General dependent
 payloads, arbitrary protocol properties and every-N claims remain open.
 
+### M7 feasibility protocol for every-N safety (#517)
+
+**Target.** Lift the [M6 transaction commit proof](../spock/specs/tcommit.spock)
+from three resource managers to every positive number of managers.
+`State::consistent` compares two arbitrary managers. A write changes one
+entry, so this tests quantified guards, aliasing and preservation of all
+other entries without introducing machine integer arithmetic.
+
+**Family.** Freeze the raw Surface export of `tcommit.three_rms` at
+`fc23d7ca2`. The `experimental-induction-pilot` export for `commit`
+has SHA-256 `0c580519076e52040ae47f8c109791b315b02d35edba62b3442e9111bb46aca9`.
+Define `G N` by replacing only the selected model's `RM`
+atom list with `r1, …, rN` in order. Retain original identifiers where
+present and give added labels the atom entry's span. Prove that the
+labels are nonempty, distinct, fresh for the fixed declarations and
+number exactly N, and that `G 3` is the original graph. The selector
+stays `three_rms`. N is a mathematical natural indexing raw graphs,
+with no upper cutoff. The claim starts at the AST boundary. It makes
+no claim about parsing or physically allocating arbitrarily large files.
+
+**Acceptance.** Require one stock-kernel theorem with the following
+shape, where [`Result`](../formal/experimental/f0029/Induction.lean)
+includes selection, successful evidence production, core typing, both
+loads ready and safety in both semantics.
+
+```text
+∀ N : Nat, 0 < N →
+  ∃ c : Checked (G N) "three_rms",
+    c.source.size = N ∧ exactRequests c ∧ Induction.Result c
+```
+
+Here `exactRequests` must pin the original init and next declarations,
+the sole request `State::consistent` at declared occurrence and core
+slot 0, no generated check or assumptions, and `deadlock = false`.
+Prove existence of the checked instance for each N. Assuming that
+production of evidence succeeds would leave a vacuous case. Require
+a nonempty, fault-free initialization, no step or observation faults,
+and no reachable pair of Aborted and Committed managers, including
+stutters. Terminal states are allowed. This pilot claims safety only.
+Rankings, fairness and fair liveness remain open under
+[#517](https://github.com/vrai-lang/vrai/issues/517).
+
+**Generator work, in dependency order.**
+
+1. Keep the primary atom domain symbolic during elaboration and
+   lowering. Prove [selection](../formal/experimental/f0029/ModelInputs.lean),
+   resolution, request identity and [evidence production](../formal/experimental/f0029/ModelCheck.lean)
+   for the family. Prove membership in `domain (List.range N)` exactly
+   for atoms with index below N. Show that specialization gives the actual
+   source and core at size N, without a separate proof run per size.
+2. Replace the three scalar columns with one symbolic table indexed by
+   `Fin N`. Relate it to the interpreter's actual map with exactly one
+   entry per `Val.atom i` for `i < N`, and no other keys. Prove the
+   all-Working initializer yields exactly one such start. Prove lookup,
+   same-key update and unchanged reads at every other key through
+   [map sorting and replacement](../formal/TypedTLA/TypedTLA/Eval.lean).
+3. Translate the actual surface predicates into quantified obligations.
+   Prove equivalence to [source evaluation](../formal/experimental/f0029/ModelSource.lean)
+   on represented rows, including Boolean totality and short-circuiting.
+   For `consistent`, retain both ordered indices, including equal ones.
+   For `can_commit` and `not_committed`, quantify over the same domain.
+4. Generate three return proofs for an arbitrary acting manager p
+   in place of the nine fixed returns. Split the two observed indices
+   on equality with p. Prepare introduces neither final tag. Commit's
+   guard excludes any Aborted manager. Abort's guard excludes any
+   Committed manager. Prove fault freedom across the entire choice and
+   preservation for every enabled return. Reuse `Induction.conclude`
+   and `Checked.safe_iff` for reachability and transfer to the core.
+
+**Negative control.** Remove only `&& self.not_committed()` from the
+abort guard. Require successful checking and initialization, then a
+kernel refutation of preservation at N = 2. Prepare r1, prepare r2,
+commit r1, abort r2. The last step takes a consistent row to
+`(Committed, Aborted)`. Require a clean five-state replay with true
+earlier observations, false slot 0 at the end, no error replay and
+both safety claims refuted for that instance. A failed tactic or
+frontend refusal earns no credit. Check the original at N = 1 for
+aliasing and N = 3 for agreement with M6. Count these as regressions
+separately from the universal theorem.
+
+**Budget and stopping rule.** Use the opt-in lane, pinned Lean core,
+16 GiB guard and existing three-axiom allowlist. Require zero
+model-specific Lean, no reachable-state enumeration, SMT or native
+proof decisions. Record generated, discharged and open obligations,
+proof edits, wall time, CPU and peak RSS by phase. If repeated attempts
+produce no new evidence, stop at the first unresolved obligation.
+Record the revision, minimal Surface input, reproduction recipe, exact
+goal or diagnostic and resource use. Escalate before more work on that
+blocker. Retain any proved intermediate results without awarding an
+every-N verdict.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
