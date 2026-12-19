@@ -146,25 +146,11 @@ impl Actual {
 
 /// An extra requirement, independent of whether the proof met its expectation.
 fn nonvacuity_failure(result: &spock_engine::nonvacuity::Analysis) -> Option<Verdict> {
-    use spock_engine::nonvacuity::{Activation, Analysis};
-    match result {
-        Analysis::Unknown { .. } => Some(Verdict::Incomplete),
-        Analysis::Complete { machine_closed, triggers, .. } => {
-            if !machine_closed
-                || triggers.iter().any(|t| {
-                    matches!(
-                        t.status,
-                        Activation::Unreachable | Activation::Trapped | Activation::EmptyDomain
-                    )
-                })
-            {
-                Some(Verdict::Mismatch)
-            } else if !result.passes() {
-                Some(Verdict::Incomplete)
-            } else {
-                None
-            }
-        }
+    use spock_engine::nonvacuity::Policy;
+    match result.policy() {
+        Policy::Passed => None,
+        Policy::Failed => Some(Verdict::Mismatch),
+        Policy::Inconclusive => Some(Verdict::Incomplete),
     }
 }
 

@@ -811,6 +811,14 @@ enum ProveKind<'a> {
 }
 
 #[derive(Serialize)]
+struct NonvacuityJson<'a> {
+    policy: spock_engine::nonvacuity::Policy,
+    coverage: spock_engine::nonvacuity::Coverage,
+    #[serde(flatten)]
+    analysis: &'a spock_engine::nonvacuity::Analysis,
+}
+
+#[derive(Serialize)]
 struct ProveJson<'a> {
     version: u32,
     spec: &'a str,
@@ -829,7 +837,7 @@ struct ProveJson<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     liveness: Option<&'a LivenessReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    nonvacuity: Option<&'a spock_engine::nonvacuity::Analysis>,
+    nonvacuity: Option<NonvacuityJson<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failures: Vec<JsonFailure<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1035,7 +1043,11 @@ pub fn prove_report_with_nonvacuity(
         unchecked: crate::prove_unchecked(program, report),
         assumed: crate::smt_assumed(program),
         liveness: report.liveness.as_deref(),
-        nonvacuity,
+        nonvacuity: nonvacuity.map(|analysis| NonvacuityJson {
+            policy: analysis.policy(),
+            coverage: analysis.coverage(),
+            analysis,
+        }),
         failures,
         unknowns,
         assessment,

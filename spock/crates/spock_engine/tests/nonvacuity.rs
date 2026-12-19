@@ -3,7 +3,7 @@ mod common;
 
 use spock_engine::{
     Value,
-    nonvacuity::{Activation, Analysis, check},
+    nonvacuity::{Activation, Analysis, Coverage, Policy, check},
 };
 
 const MACHINE: &str = r#"
@@ -145,8 +145,25 @@ fn closure_is_not_evidence_of_an_antecedent_hit() {
     );
     for model in ["visible", "hidden", "mixed", "none"] {
         let analysis = check(&common::load(&source, model), 1, 100);
-        assert!(matches!(analysis, Analysis::Complete { machine_closed: true, .. }), "{analysis:?}");
+        assert!(
+            matches!(analysis, Analysis::Complete { machine_closed: true, .. }),
+            "{analysis:?}"
+        );
         assert_eq!(analysis.passes(), model == "visible", "{model}: {analysis:?}");
+        let expected = match model {
+            "visible" => Coverage::Witnessed,
+            "none" => Coverage::NoApplicableTrigger,
+            _ => Coverage::Unsupported,
+        };
+        assert_eq!(analysis.coverage(), expected);
+    }
+    // A witnessed antecedent can coexist with a blocked prefix elsewhere.
+    let source = format!("{source} model blocked {{ ..trapped; properties = [State::later]; }}");
+    let analysis = check(&common::load(&source, "blocked"), 1, 100);
+    assert_eq!(analysis.coverage(), Coverage::Witnessed);
+    assert_eq!(analysis.policy(), Policy::Failed);
+    if let Analysis::Complete { machine_closed, .. } = analysis {
+        assert!(!machine_closed);
     }
 }
 
@@ -165,3 +182,39 @@ fn a_witness_does_not_cover_an_empty_sibling_domain() {
     assert_eq!(triggers[1].bindings, [("i".into(), Value::Int(1)), ("j".into(), Value::Int(1))]);
     assert_eq!(triggers[1].status, Activation::Witnessed);
 }
+
+#[test]
+fn early_hit_cannot_hide_later_evaluation_fault_or_a_budget_stop() {
+    let source = MACHINE.replace("s.n == i", "s.n == 0 || 1 / (s.n - 2) == i");
+    for workers in [1, 2] {
+        for (program, limit) in [
+            (common::load(&source, "family"), 100),
+            (common::load(MACHINE, "repaired"), 1),
+            (common::load(MACHINE, "fault"), 100),
+        ] {
+            let result = check(&program, workers, limit);
+            assert!(matches!(result, Analysis::Unknown { .. }), "{result:?}");
+            assert_eq!(result.policy(), Policy::Inconclusive);
+            assert!(!result.passes());
+        }
+    }
+}
+
+#[test]
+fn exclusions_are_explicit() {
+    for (source, model, reason) in [
+        (include_str!("../../../specs/simple_math.spock"), "seven_values", "stateless"),
+        (include_str!("../../../examples/retry_delivery.spock"), "fair_coin", "random"),
+        (include_str!("../../../specs/key_value_store.spock"), "medium", "symmetry"),
+    ] {
+        let result = check(&common::load(source, model), 1, 100);
+        assert!(
+            matches!(&result, Analysis::Unknown { reason: why } if why.contains(reason)),
+            "{result:?}"
+        );
+        assert!(!result.passes());
+    }
+}
+
+#[path = "nonvacuity/oracle.rs"]
+mod oracle;

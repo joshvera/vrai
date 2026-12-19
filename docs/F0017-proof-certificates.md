@@ -663,8 +663,19 @@ reachable only on trapped prefixes, per occurrence and universal binding. It che
 state antecedents through conjunctions and universal quantifiers. An empty family
 does not pass. The diagnostic reports implications in history and branching-time
 formulas (including bounded `leads_to`) as unsupported. The same applies to nested
-contexts without a position rule and step or future triggers. This scan does not
-inspect implications inside ordinary Boolean functions.
+contexts without a position rule and step or future triggers. An implication
+inside a Boolean helper is unsupported, even beside a witnessed trigger.
+An empty inner domain records the outer bindings that made it empty.
+
+The opt-in policy requires closure, at least one applicable antecedent and
+a fair witness for every occurrence and binding. JSON reports `machine_closed`
+separately from `coverage`. The latter distinguishes `no_applicable_trigger`,
+`witnessed`, `missing_witness`, `unsupported` and `inconclusive`. Per-occurrence
+rows distinguish unreachable, trapped and empty-domain cases. The combined
+`policy` is `passed`, `failed` or `inconclusive`. A blocked prefix or a definite
+missing witness fails the policy. Closure alone with no trigger is inconclusive.
+Random, stateless, view-reduced and symmetry-reduced models remain excluded.
+A search stop or evaluation error discards partial results.
 
 The JSON `nonvacuity` field is independent of the SMT `outcome` and `unchecked` list.
 A definite failure rejects the run even under `--ignore-expect` (raw exit 10 after
