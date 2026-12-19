@@ -1820,6 +1820,82 @@ rebuild in this batch.
 | `SnapControls` | 7.96 | 1590.8 |
 | `SnapCompare` | 9.40 | 953.9 |
 
+### M4 follow-up. A full verdict for `bakery.two_procs`
+
+**19/26 full verdicts**, fifteen safe and four replayed violations. All
+six prior partial verdicts now have reachability proofs. The seven
+remaining cases still fail in the frontend at this checkpoint.
+
+[Bakery safety](../formal/experimental/f0029/BakerySafety.lean) uses
+the raw request with `N = 2`, `MAX_NAT = 2`, both natural-number
+assumptions and both requested invariants. The kernel proves nonempty,
+fault-free initialization and fault freedom, the generated range
+predicate, mutual exclusion and `iinv` at every reachable state. The
+request disables deadlock checking. No progress claim is made.
+
+* [Initialization](../formal/experimental/f0029/BakeryInit.lean) exposes
+  the six ordered map draws and the final require. Each possible map
+  gives two entries with the prescribed values. The six choices determine
+  two [process records](../formal/experimental/f0029/BakeryState.lean)
+  with bounded tickets, a Boolean flag, both unchecked bits, a target
+  and a label. The earlier concrete witness establishes nonemptiness.
+  The 655,200 accepted starts counted in the full production comparison
+  are an observation. The proof consumes neither this count nor a list
+  of starts supplied from outside.
+* [The seven conjuncts](../formal/experimental/f0029/BakeryTest.lean)
+  reduce to [a local test](../formal/experimental/f0029/BakeryLocal.lean)
+  for each orientation. This gives the same Boolean for the filter and
+  the requested invariant, including states rejected by the filter.
+  The `Cs` clause requires the other process to wait, which rules out
+  simultaneous entry.
+* [Step equations](../formal/experimental/f0029/BakeryStep.lean)
+  preserve ordered choices and faults. [Closure](../formal/experimental/f0029/BakeryClosure.lean)
+  covers all nine labels, including a chooser with itself unchecked and
+  a waiter with no unchecked process. The [waiting proof](../formal/experimental/f0029/BakeryWait.lean)
+  tracks two dependencies of the stationary process, its ticket order
+  and the maximum already recorded by a chooser. Equal tickets give
+  priority to exactly one process ID. The same `AllResults` rules as
+  the store handle every draw, guard, branch and return.
+
+[Negative control](../formal/experimental/f0029/BakeryControls.lean).
+Bypass W2's guard alone. The kernel proves identical initialization and
+a common start with ticket 1 for both processes, process 1 in `Cs`
+and process 2 waiting. Process 2 skips the check and then enters.
+The first move breaks `iinv` and the second breaks mutual exclusion.
+The source and core traces are proved via map witnesses and actual
+successors. The one-move prefix is clean, all three states have
+fault-free steps and exact Boolean observations, and the original
+rejects the first move. This avoids running a list search over the
+closed initializer in the kernel.
+
+[The differential](../formal/experimental/f0029/BakeryViews.lean)
+matched ordered successors, faults and observations on 11,664 synthetic
+views and both sides of the mutation. It varies orientation, both labels
+and tickets, the active unchecked set and target. Flags and maxima follow
+fixed choices in these probes. Production equivalence remains open.
+
+**Verification.** I syntax-checked the rendered
+[`experimental-bakery-safety`](../formal/experimental/f0029/justfile)
+recipe and checked all ten new modules directly through
+`delivery-v2/lane_lean.py` with Lean 4.37.0, `-j1 -M16384` and warnings
+as errors. I reused the earlier dependencies and full initialization
+comparison. 55 new named theorems, zero existing proof-body edits.
+Ten axiom reports list only `propext`, `Classical.choice` and
+`Quot.sound`. No Rust, full Pipeline or full cohort rebuild here.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `BakeryState` | 0.51 | 925.3 |
+| `BakeryTest` | 7.52 | 2002.6 |
+| `BakeryLocal` | 0.52 | 921.0 |
+| `BakeryInit` | 2.05 | 1862.9 |
+| `BakeryStep` | 3.46 | 1980.3 |
+| `BakeryWait` | 0.52 | 916.2 |
+| `BakeryClosure` | 0.61 | 921.3 |
+| `BakerySafety` | 2.92 | 1749.1 |
+| `BakeryControls` | 9.82 | 2436.9 |
+| `BakeryViews` | 6.70 | 962.2 |
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
