@@ -3,8 +3,7 @@
 ## F0029 pause and restart point
 
 The proof head on `codex/induct-expr` is `b99137748` (cp602, 13 of
-30 pilot checkpoints). The next commit adds only this note. Last
-READY was `aba407d7e` (cp595). Review had already started on
+30 pilot checkpoints). The last READY verdict from flagb14 covers
 `2b4f9a160` (cp596–600). No review requested for cp601–602.
 Local `lane_lean.py` checks passed for `BodyExprVisitEdges`,
 `WholeBodyExprTest` (1,657 audited declarations) and
