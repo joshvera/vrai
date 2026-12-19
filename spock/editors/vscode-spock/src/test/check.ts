@@ -99,10 +99,13 @@ describe('a passing model', () => {
 });
 
 describe('failures that are not verdicts', () => {
-  test('a source error is an error result, not a pass', async () => {
+  test('a source error is an error result carrying the checker\'s message', async () => {
     const dir = fixture({ 'main.spock': 'this is not spock\n' });
-    const result = await runCheck({ spock, file: join(dir, 'main.spock') });
-    assert.notEqual(result.kind === 'done' && result.models.some(m => m.kind === 'safe'), true, JSON.stringify(result));
+    const [result] = done(await runCheck({ spock, file: join(dir, 'main.spock') }));
+    assert.equal(result.kind, 'error');
+    if (result.kind !== 'error') return;
+    assert.equal(result.model, null);
+    assert.match(result.message, /expected `use`.*found `this`/);
   });
 
   test('a binary without diagnostics support fails visibly', async () => {

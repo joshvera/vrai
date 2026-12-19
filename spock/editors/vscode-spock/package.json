@@ -29,7 +29,7 @@
   "scripts": {
     "build": "tsc -p .",
     "typecheck": "tsc -p . --noEmit",
-    "test": "tsc -p . && node --test out/test/server.js out/test/check.js"
+    "test": "tsc -p . && node --test out/test/server.js out/test/check.js out/test/counterexample.js"
   },
   "contributes": {
     "languages": [
@@ -63,6 +63,24 @@
         "title": "Check model",
         "category": "Spock",
         "enablement": "config.spock.experimental.check"
+      },
+      {
+        "command": "spock.showCounterexample",
+        "title": "Show Counterexample States",
+        "category": "Spock",
+        "enablement": "config.spock.experimental.check"
+      },
+      {
+        "command": "spock.counterexampleNext",
+        "title": "Next Counterexample State",
+        "category": "Spock",
+        "enablement": "config.spock.experimental.check"
+      },
+      {
+        "command": "spock.counterexamplePrevious",
+        "title": "Previous Counterexample State",
+        "category": "Spock",
+        "enablement": "config.spock.experimental.check"
       }
     ],
     "configuration": {
@@ -91,6 +109,18 @@
       "commandPalette": [
         {
           "command": "spock.checkModel",
+          "when": "config.spock.experimental.check && editorLangId == spock"
+        },
+        {
+          "command": "spock.showCounterexample",
+          "when": "config.spock.experimental.check && editorLangId == spock"
+        },
+        {
+          "command": "spock.counterexampleNext",
+          "when": "config.spock.experimental.check && editorLangId == spock"
+        },
+        {
+          "command": "spock.counterexamplePrevious",
           "when": "config.spock.experimental.check && editorLangId == spock"
         }
       ]

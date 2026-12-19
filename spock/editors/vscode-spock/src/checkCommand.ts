@@ -1,10 +1,14 @@
 // `Spock: Check model`: runs the checker on the saved file and shows each failure at its
 // declaration. Experimental (spock.experimental.check). The language server is not involved.
 import * as vscode from 'vscode';
-import { CHECK_MODEL_SETTING, CHECK_SETTING, runCheck, type Finding, type ModelResult, type Range } from './check';
+import { CHECK_MODEL_SETTING, CHECK_SETTING, runCheck, type Finding, type ModelResult, type Range, type TraceStep } from './check';
+import { declarationAt, describeAction, renderStep, Walk } from './counterexample';
 import { resolveServer, SERVER_PATH_SETTING } from './server';
 
 export const CHECK_COMMAND = 'spock.checkModel';
+export const SHOW_COMMAND = 'spock.showCounterexample';
+export const NEXT_COMMAND = 'spock.counterexampleNext';
+export const PREVIOUS_COMMAND = 'spock.counterexamplePrevious';
 const SOURCE = 'spock check';
 
 interface Tracked {
@@ -61,12 +65,51 @@ function summary(models: ModelResult[]): string {
 export function registerCheck(context: vscode.ExtensionContext, channel: vscode.OutputChannel): void {
   const collection = vscode.languages.createDiagnosticCollection('spock-check');
   const tracked = new Map<string, Tracked>();
+  // Counterexamples of the result shown for each document. Dropped with the diagnostics.
+  const walks = new Map<string, Walk[]>();
+
+  const present = async (document: vscode.TextDocument, walk: Walk, move: (walk: Walk) => TraceStep | undefined) => {
+    const step = move(walk);
+    if (step === undefined) {
+      void vscode.window.showInformationMessage(`Spock: ${walk.model} has no recorded states.`);
+      return;
+    }
+    channel.appendLine(`${walk.model}: ${renderStep(step, walk.steps.length)}`);
+    channel.show(true);
+    vscode.window.setStatusBarMessage(`Spock ${walk.model}: state ${step.index}/${walk.steps.length - 1} ${describeAction(step)}`, 8000);
+    const link = declarationAt(step);
+    const editor = vscode.window.visibleTextEditors.find(e => e.document === document);
+    if (link !== undefined && editor !== undefined) {
+      const range = toRange(link.range);
+      editor.selection = new vscode.Selection(range.start, range.end);
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    }
+  };
+
+  const walkFor = async (document: vscode.TextDocument): Promise<Walk | undefined> => {
+    const available = walks.get(document.uri.toString()) ?? [];
+    if (available.length === 0) {
+      void vscode.window.showInformationMessage('Spock: there is no current counterexample. Run Check model first.');
+      return undefined;
+    }
+    if (available.length === 1) return available[0];
+    const pick = await vscode.window.showQuickPick(available.map(w => ({ label: w.model, walk: w })), { placeHolder: 'Model' });
+    return pick?.walk;
+  };
+
+  const withWalk = (move: (walk: Walk) => TraceStep | undefined) => async (): Promise<void> => {
+    const document = vscode.window.activeTextEditor?.document;
+    if (document === undefined) return;
+    const walk = await walkFor(document);
+    if (walk !== undefined) await present(document, walk, move);
+  };
 
   const invalidate = (document: vscode.TextDocument): void => {
     const entry = tracked.get(document.uri.toString());
     entry?.controller?.abort();
     if (entry) entry.controller = undefined;
     collection.delete(document.uri);
+    walks.delete(document.uri.toString());
   };
 
   const run = async (document: vscode.TextDocument): Promise<void> => {
@@ -107,6 +150,10 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
           model.kind === 'violation' ? model.findings.map(found => diagnosticFor(document, model, found)) : [],
         );
         collection.set(document.uri, diagnostics);
+        walks.set(
+          key,
+          result.models.flatMap(m => (m.kind === 'violation' && m.trace.length > 0 ? [new Walk(m.model, m.trace)] : [])),
+        );
         const text = `Spock: ${summary(result.models)}`;
         channel.appendLine(text);
         vscode.window.setStatusBarMessage(text, 8000);
@@ -131,6 +178,22 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
         return;
       }
       await run(document);
+    }),
+    vscode.commands.registerCommand(NEXT_COMMAND, withWalk(walk => walk.next())),
+    vscode.commands.registerCommand(PREVIOUS_COMMAND, withWalk(walk => walk.previous())),
+    vscode.commands.registerCommand(SHOW_COMMAND, async () => {
+      const document = vscode.window.activeTextEditor?.document;
+      if (document === undefined) return;
+      const walk = await walkFor(document);
+      if (walk === undefined) return;
+      const items = walk.steps.map(step => ({
+        label: `${step.index}: ${describeAction(step)}`,
+        description: step.changed.join(', '),
+        detail: step.fields.map(f => `${f.name} = ${f.value}`).join('  '),
+        index: step.index,
+      }));
+      const pick = await vscode.window.showQuickPick(items, { placeHolder: `Counterexample states of ${walk.model}` });
+      if (pick !== undefined) await present(document, walk, w => w.jump(pick.index));
     }),
     // An edit makes any shown or running result stale. Saving a checked file reruns it.
     vscode.workspace.onDidChangeTextDocument(event => {

@@ -54,6 +54,19 @@ export type Location =
   | { kind: 'declaration'; range: Range; selected: string }
   | { kind: 'file'; module: string | null };
 
+/** One state of the counterexample, as the checker reported it. */
+export interface TraceStep {
+  index: number;
+  /** The action taken to reach this state; null for the initial state. */
+  action: string | null;
+  args: string[];
+  fields: { name: string; value: string }[];
+  /** Names of the fields whose value differs from the previous state. */
+  changed: string[];
+  /** Failures the checker attributes to this state (`detail.state`), with their locations if verified. */
+  failures: Finding[];
+}
+
 export interface Finding {
   code: string;
   message: string;
@@ -66,7 +79,7 @@ export interface Finding {
 export type ModelResult =
   | { kind: 'safe'; model: string }
   /** `expected` is the model's own `expect`, which makes the exit code 0 although the model is not safe. */
-  | { kind: 'violation'; model: string; expected: boolean; invariant: string; findings: Finding[] }
+  | { kind: 'violation'; model: string; expected: boolean; invariant: string; findings: Finding[]; trace: TraceStep[] }
   | { kind: 'error'; model: string | null; message: string }
   | { kind: 'other'; model: string; outcome: string };
 
@@ -104,6 +117,7 @@ interface Report {
   expectationMatched: boolean;
   unchecked: number;
   message: string | null;
+  trace: Json[] | undefined;
 }
 
 function parseReport(line: string): Report | undefined {
@@ -121,7 +135,37 @@ function parseReport(line: string): Report | undefined {
     expectationMatched: json.expectation_matched === true,
     unchecked: Array.isArray(json.unchecked) ? json.unchecked.length : 0,
     message: text(outcome.message) ?? null,
+    trace: Array.isArray(json.trace) ? json.trace : undefined,
   };
+}
+
+function show(value: Json): string {
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/** The states of the report's trace, or undefined when the trace is not the shape the checker documents. */
+function parseTrace(raw: Json[] | undefined, findings: Finding[]): TraceStep[] | undefined {
+  if (raw === undefined) return undefined;
+  const steps: TraceStep[] = [];
+  for (const [index, entry] of raw.entries()) {
+    if (!isObject(entry) || !isObject(entry.state) || !Array.isArray(entry.args)) return undefined;
+    const action = entry.action;
+    if (action !== null && typeof action !== 'string') return undefined;
+    const fields = Object.entries(entry.state).map(([name, value]) => ({ name, value: show(value) }));
+    const previous = steps[index - 1]?.fields ?? [];
+    const changed = index === 0
+      ? []
+      : fields.filter(f => previous.find(p => p.name === f.name)?.value !== f.value).map(f => f.name);
+    steps.push({
+      index,
+      action,
+      args: entry.args.map(show),
+      fields,
+      changed,
+      failures: findings.filter(f => f.state === index),
+    });
+  }
+  return steps;
 }
 
 interface Diagnostic {
@@ -301,12 +345,16 @@ export async function runCheck(options: CheckOptions): Promise<CheckResult> {
         if (found.length === 0) {
           return { kind: 'error', model: report.model, message: 'invariant violated, but no diagnostic was bound to it' };
         }
+        const findings = found.map(d => finding(d, before));
+        const trace = parseTrace(report.trace, findings);
+        if (trace === undefined) return { kind: 'error', model: report.model, message: 'the report\'s trace is malformed' };
         return {
           kind: 'violation',
           model: report.model,
           expected: report.expectationMatched,
           invariant: report.invariant ?? '',
-          findings: found.map(d => finding(d, before)),
+          findings,
+          trace,
         };
       }
       return { kind: 'other', model: report.model, outcome: report.outcome };
