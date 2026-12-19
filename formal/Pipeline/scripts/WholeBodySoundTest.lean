@@ -2801,7 +2801,45 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       throw <| IO.userError "conditional constant recorded the peeled wrapper"
     let answer := TypedTLA.Val.set [.int (if earlyBlock then 3 else 7)]
     checkTyped (matched nameN) none answer (if direct then 15 else 19) (start := back)
+    if !direct && earlyBlock then
+      let rhs : SExpr := .mk (.bool true) ⟨1900,1901⟩
+      let binding : SStmt := .let_ (.mk (.path ⟨[⟨"flag",1899,1900⟩],⟨1899,1900⟩⟩)
+        ⟨1899,1900⟩) none rhs ⟨1899,1902⟩
+      let arm : SExpr := .mk (.if_ second (.mk [binding] middle ⟨1899,1907⟩) (some peeled))
+        ⟨1891,1920⟩
+      let branch : SExpr := .mk (.if_ first (.mk [] blank ⟨1881,1887⟩) (some arm)) ⟨1872,1920⟩
+      have _covered : BodyStmt.Paths.ProductDefinition branch := by
+        have setOfInt (i : Int) (a b : Span) :
+            BodyStmt.Paths.ProductDefinition (.mk (.set [.mk (.int i) a]) b) := by
+          refine .values (seq := false) (x := .mk (.int i) a) (xs := []) ?_
+          intro x mem
+          obtain rfl := List.mem_singleton.mp mem
+          exact .scalar .integer
+        refine .branch (.scalar .literal) (.empty .set)
+          (.branchNames (.cons .nil) (.scalar .literal) ?_ (.tailBlock (setOfInt _ _ _)))
+        rintro arg (rfl | ⟨_,_,_,hit⟩)
+        · change BodyStmt.Paths.ProductDefinition middle
+          unfold middle
+          split
+          · exact setOfInt _ _ _
+          · exact .empty .set
+        · change _ ∈ [binding] at hit
+          simp only [binding,List.mem_singleton] at hit
+          cases hit
+          exact .scalar .literal
+      let pair : SExpr := .mk (.tuple [branch,.mk (.bool false) ⟨1922,1927⟩]) ⟨1871,1928⟩
+      let projection : SExpr := .mk (.component pair 0 ⟨1929,1930⟩) ⟨1871,1930⟩
+      let seed := { setup with consts := table.consts.insert "N" ⟨default,0,some projection,0,false⟩ }
+      let .ok (_,recorded) := (Check.exprAt 48 projection (some (.set .int))).run seed
+        | throw <| IO.userError "named inference branch failed to check"
+      let caller := { recorded with body := table.body, inMono := table.inMono, within := table.within }
+      let ctx := Cx.forCall caller 0 "test" "test"
+      unless ctx.tyAtRec 0 rhs.sp == some .bool && ctx.tyAtRec 0 arm.sp == some (.set .int) &&
+          ctx.tyAtRec 0 blank.sp == some (.set .int) do
+        throw <| IO.userError "named seed lost the binding or the inferred set layout"
+      checkTyped (matched nameN) none (.set [.int 3]) 19 (start := caller)
   IO.println "Checked constant conditional recordings for direct, early block and early final visits"
+  IO.println "Checked a named initializer in the inferred seed of a flattened constant conditional"
   for choose in [true,false] do
     let test : SExpr := .mk (.bool choose) ⟨1936,1941⟩
     let yes : SExpr := .mk (.int 3) ⟨1944,1945⟩
@@ -6190,6 +6228,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.inferredScan,
   ``BodyStmt.Paths.inferredTerm,
   ``BodyStmt.Paths.inferredSequence,
+  ``BodyStmt.Paths.namePosition,
+  ``BodyStmt.Paths.ProductDefinition.branchNames,
+  ``BodyStmt.Paths.checkedNames,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

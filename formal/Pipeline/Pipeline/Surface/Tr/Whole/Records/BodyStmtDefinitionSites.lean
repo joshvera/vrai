@@ -318,7 +318,7 @@ theorem DefinitionSites.blockInput {mid z raw v w pos a u ss tail before after}
     simp at apart
 
 open BodyLayout.Conditions in
-private theorem namePosition {tail w ss cx a t k z v}
+theorem namePosition {tail w ss cx a t k z v}
     (pos : BodyExpr.NameVisit d tail w c b ss n cx a e t k)
     (run : (values d w ss tail).run b = .ok (v,z)) :
     ∃ y u, (Check.exprAt d e t).run a = .ok (y,u) ∧ InputAt tail b z ss a u e := by

@@ -335,10 +335,19 @@ def Checked (q : ScanCx) (d : Nat) (st : St) (x : SExpr) (σ : TypedTLA.Ty) : Pr
   ∃ a u w v, (Check.exprAt d x w).run a = .ok (v,u) ∧ a.record = true ∧
     DefinitionSites q a u x ∧ lay st layDepth v.ty = some σ
 
+/-- The branch's own value loop fixes the result type. A name position
+can then recover its recording without assuming a callable frame. -/
+def CheckedBlock (q : ScanCx) (d : Nat) (st : St) (ss : List SStmt) (x : SExpr)
+    (σ : TypedTLA.Ty) : Prop :=
+  ∃ a u w v, (values d w ss x).run a = .ok (v,u) ∧ a.record = true ∧
+    lay st layDepth v.ty = some σ ∧
+    ∀ {base n cx b e t k}, BodyExpr.NameVisit d x w base a ss n cx b e t k →
+      ∃ y z, (Check.exprAt d e t).run b = .ok (y,z) ∧ DefinitionSites q b z e
+
 structure Children (q : ScanCx) (d : Nat) (st : St) (rows : Array Row) (last : SExpr)
     (σ : TypedTLA.Ty) : Prop where
   test : ∀ i, i < rows.size → Checked q d st rows[i]!.1 .bool
-  block : ∀ i, i < rows.size → ∀ x pos, rows[i]!.2 = .mk [] x pos → Checked q (d-1) st x σ
+  block : ∀ i, i < rows.size → ∀ ss x pos, rows[i]!.2 = .mk ss x pos → CheckedBlock q (d-1) st ss x σ
   alt : Checked q d st last σ
 
 private theorem present (chain : Chain root rows.toList (root.sp :: sites.toList) last) :
@@ -362,12 +371,12 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
     change (Check.exprAt d rows[i]!.1 (some .bool)).run a = .ok (x,u) at test
     obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr test
     exact ⟨_,_,_,_,test,flag.trans active,input.branch exit flag frame,trace.boolLayout⟩
-  · intro i lt x pos shape
+  · intro i lt ss x pos shape
     obtain ⟨y,slot,_⟩ := h.atRow lt
     obtain ⟨hint,a,u,run,flag,frame⟩ := frames.block i lt y slot
     have ty := (blocks i lt y slot st layDepth).trans layout
     rw [shape] at frame run
-    change (Check.blockAt d (.mk [] x pos) hint).run a = .ok (y,u) at run
+    change (Check.blockAt d (.mk ss x pos) hint).run a = .ok (y,u) at run
     cases d with
     | zero => rw [Check.blockAt] at run; contradiction
     | succ d =>
@@ -375,9 +384,11 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
       obtain ⟨start,stop,enter,seq,leave⟩ := scopeRun run
       obtain ⟨_,_,tailRun,done⟩ := bindRun seq
       cases done
-      simp only [values,List.forIn_nil,pure_bind] at tailRun
       have on : start.record = true := by cases enter; exact flag.trans active
-      exact ⟨_,_,_,_,tailRun,on,input.scopedInput exit flag frame enter leave .tail rfl,ty⟩
+      refine ⟨_,_,_,_,tailRun,on,by split at ty <;> exact ty,?_⟩
+      intro base n cx state e t k atArg
+      obtain ⟨_,_,child,whereAt⟩ := Paths.namePosition atArg tailRun
+      exact ⟨_,_,child,input.scopedInput exit flag frame enter leave whereAt atArg.progress.record⟩
   · obtain ⟨hint,a,u,run,flag,frame⟩ := frames.alt
     exact ⟨a,u,hint,h.final,run,flag.trans active,input.branch exit flag frame,
       (final st layDepth).trans layout⟩
@@ -628,8 +639,8 @@ theorem stampRead {mid sp} (h : Schedule d b rows sites last w v mid)
 rows. The final expression retains the original wrapper until ifElse. -/
 structure Joined (q : ScanCx) (d : Nat) (rs : List Row) (spans : List Span)
     (last : SExpr) (σ : TypedTLA.Ty) : Prop where
-  row : ∀ {test x pos}, (test,_root_.Surface.Block.mk [] x pos) ∈ rs →
-    Checked q d q.toCx.st test .bool ∧ Checked q (d-1) q.toCx.st x σ
+  row : ∀ {test ss x pos}, (test,_root_.Surface.Block.mk ss x pos) ∈ rs →
+    Checked q d q.toCx.st test .bool ∧ CheckedBlock q (d-1) q.toCx.st ss x σ
   alt : Checked q d q.toCx.st (BodyExpr.ifElse last) σ
   stamp : ∀ {sp}, sp ∈ spans → BodyLimits.site q sp = .ok () →
     BodyExpr.NumericRead q.toCx sp σ ∧
@@ -646,16 +657,16 @@ theorem joined {test yes no s mid}
   obtain ⟨eq,ss,rfl⟩ := chain.unique (.more rest.shared)
   have parts := children h chain active input exit layout
   refine ⟨?_,parts.alt,?_⟩
-  · intro t x pos mem
+  · intro t bindings x pos mem
     rw [← eq] at mem
     obtain ⟨i,lt,hit⟩ := List.getElem_of_mem mem
     have bound : i < all.size := by simpa using lt
-    have row : all[i]! = (t,_root_.Surface.Block.mk [] x pos) := by
+    have row : all[i]! = (t,_root_.Surface.Block.mk bindings x pos) := by
       rw [getElem!_pos all i bound]
       simpa using hit
     have cond := parts.test i bound
     rw [row] at cond
-    exact ⟨cond,parts.block i bound x pos (by rw [row])⟩
+    exact ⟨cond,parts.block i bound bindings x pos (by rw [row])⟩
   · intro sp hit site
     rw [← (List.cons.inj ss).2] at hit
     obtain ⟨read,target⟩ := stampRead h chain hit exit active input site layout

@@ -1592,8 +1592,9 @@ the chosen block or alternative from the remaining calls. Every test
 still runs. `Recording.scheduled` uses the original source counts to
 protect each visit through its neighbors and the closing writes.
 `Recording.children` supplies both the recording and the checked
-layout for each test, each then-block with no bindings, and the
-final expression. `Recording.joined` matches the expression lane's
+layout for each test, then-block and final expression. A
+`CheckedBlock` retains the actual sequence run and the recordings at
+each `NameVisit`. `Recording.joined` matches the expression lane's
 `IfChain.shared` against the actual checker cursor by `Chain.unique`.
 The same `Schedule.layouts` proof supplies the joined layout for every
 row, including an early seed at its original index.
@@ -1614,8 +1615,12 @@ existing `BodyExpr.IfChain`. `Paths.remainingRows` follows that chain
 with the recorded type at each nested span. The checker depth stays
 fixed while translation spends fuel on each expected-type wrapper,
 conversion and block. `Paths.conditionalValue` handles any number of
-rows with no statements in the then-blocks and a supported final
-alternative. A then-block with local bindings remains outside this proof.
+rows and a supported final alternative. `ProductDefinition.branchNames`
+accepts simple unannotated bindings in any then-block. The initializer
+and tail proofs use `checkedNames` just as in a standalone block.
+`checkedThen` also accounts for the expected-type wrapper. This
+covers children in the product grammar. Local path reads and annotated
+bindings still require separate proofs.
 
 The expression lane's `IfScan.rowTerm` and `IfChain.translate` at
 `3fb5674b7` require `AtTypeScan` in the callable context and an empty
@@ -1639,8 +1644,10 @@ The constant controls check a direct hint and two projections that
 require inference from a later block or the final alternative. They
 check both Boolean tests, every set result, the nested join and the
 absence of a recording for the peeled wrapper. The direct case needs
-fifteen fuel and both projections need nineteen. Each control checks
-both scanner and translator exhaustion one step below that minimum.
+fifteen fuel and both projections without bindings need nineteen.
+Adding a Boolean binding to the later block that supplies the set type
+leaves that projection's minimum at nineteen. Each control checks both
+scanner and translator exhaustion one step below its minimum.
 
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
