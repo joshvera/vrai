@@ -22,8 +22,24 @@ struct Receipt {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 enum Outcome {
-    Published { sha256: String, findings: usize },
+    Published { sha256: String, findings: usize, reports: Vec<Report> },
     Failed { error: String },
+}
+
+#[derive(Debug, Deserialize)]
+struct Report {
+    status: String,
+    sha256: String,
+    raw_exit: u8,
+}
+
+pub(super) fn assert_empty(out: &Output, path: &str, status: &str) {
+    let r = receipt(out, path, out.status.code().unwrap() as u8);
+    let Outcome::Published { sha256, findings, reports } = r.outcome else { panic!("{r:?}") };
+    assert_eq!(findings, 0);
+    assert_eq!(sha256, format!("{:x}", Sha256::digest([])));
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].status, status);
 }
 
 fn fixture() -> tempfile::TempDir {
@@ -47,11 +63,12 @@ fn check(dir: &Path, path: &str) -> Command {
 }
 
 fn receipt(out: &Output, path: &str, suite_exit: u8) -> Receipt {
-    let r: Receipt = serde_json::from_slice(&out.stderr)
-        .unwrap_or_else(|e| panic!("missing publication outcome: {e}: {:?}", out.stderr));
+    let stderr = std::str::from_utf8(&out.stderr).unwrap();
+    let r: Receipt = serde_json::from_str(stderr.lines().last().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("missing publication outcome: {e}: {stderr}"));
     assert_eq!(r.schema, "vrai.diagnostics-publication/1");
     assert_eq!(r.path, path);
-    assert!(!r.invocation.is_empty());
+    assert_eq!(r.invocation.len(), 64);
     assert_eq!(r.suite_exit, suite_exit);
     r
 }
@@ -135,9 +152,64 @@ fn published_outcome_binds_the_complete_file_to_this_invocation() {
     assert!(out.status.success());
     let bytes = fs::read(dir.path().join("out.jsonl")).unwrap();
     let r = receipt(&out, "out.jsonl", 0);
-    let Outcome::Published { sha256, findings } = r.outcome else { panic!("{r:?}") };
+    let Outcome::Published { sha256, findings, reports } = r.outcome else { panic!("{r:?}") };
     assert_eq!(findings, 1);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].status, "findings");
+    assert_eq!(reports[0].raw_exit, 12);
+    assert_eq!(
+        reports[0].sha256,
+        format!("{:x}", Sha256::digest(out.stdout.strip_suffix(b"\n").unwrap()))
+    );
     assert_eq!(sha256, format!("{:x}", Sha256::digest(&bytes)));
     let d: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(d["invocation"], r.invocation);
+    assert_eq!(d["report_index"], 0);
+    assert_eq!(d["evidence"][0]["sha256"], reports[0].sha256);
+}
+
+#[test]
+fn selection_failure_reports_no_publication() {
+    let dir = fixture();
+    let out = check(dir.path(), "out.jsonl").args(["--model", "absent"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(150));
+    assert!(out.stdout.is_empty());
+    assert!(!dir.path().join("out.jsonl").exists());
+    assert!(matches!(receipt(&out, "out.jsonl", 150).outcome, Outcome::Failed { .. }));
+}
+
+#[test]
+fn repaired_invariant_and_overflow_bound_publish_success() {
+    // A guarded increment is finite and has no overflowing transition.
+    let dir = tempfile::tempdir().unwrap();
+    let repaired = LIB.replace("self.x > 0", "self.x >= 0").replace(
+        "Self { ..self, x: self.x + 1 }",
+        "if self.x < 2 { Self { ..self, x: self.x + 1 } } else { self }",
+    );
+    // Prove does not discharge deadlock. Ask only for the obligations it can establish.
+    let model = MODEL.replace(" }", " deadlock = false; }");
+    fs::write(dir.path().join("main.spock"), format!("{repaired}\n{model}")).unwrap();
+    for mode in ["check", "prove"] {
+        if mode == "prove" && Command::new("z3").arg("--version").output().is_err() {
+            continue;
+        }
+        let path = format!("{mode}.jsonl");
+        let run = |extra: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_spock"))
+                .current_dir(dir.path())
+                .args([mode, "--json", "--no-cache", "main.spock"])
+                .args(extra)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let mut report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            report.as_object_mut().unwrap().remove("seconds");
+            (out, report)
+        };
+        let (_, ordinary) = run(&[]);
+        let (out, report) = run(&["--diagnostics-json", &path]);
+        assert_eq!(report, ordinary);
+        assert_empty(&out, &path, "success");
+        assert!(fs::read(dir.path().join(path)).unwrap().is_empty());
+    }
 }

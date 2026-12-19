@@ -130,6 +130,31 @@ complete; 1 for an unexpected semantic answer; 15 for unknown/incomplete solver 
 150 for source, checker or infrastructure errors. An empty selection exits 150. Raw mode preserves actual outcome exit priorities, with 150
 highest and other failures chosen deterministically in discovery order.
 
+### Experimental diagnostics publication (#559)
+
+With `experimental-diagnostics`, a suite asked for `--diagnostics-json FILE`
+finishes the ordinary reports and grading first. It stages the complete findings
+in the destination directory and publishes the new file without replacing an
+existing path. A publication failure exits 150. The original suite exit remains
+in the receipt and the model reports retain their verdicts, grades and traces.
+Text explanations alone keep the ordinary suite exit.
+
+A consumer captures stderr from that child. Require a final JSON line with
+`schema = vrai.diagnostics-publication/1`, a fresh `invocation`, the requested
+`path`, `outcome = published` and a `suite_exit` equal to the process exit.
+Reject a missing, malformed or failed receipt, including after interruption.
+A failed receipt gives an `error`. Never fall back to an existing file.
+
+Check the SHA-256 of the entire file (including line endings) against `sha256`
+and the record count against `findings`. Check each record's `invocation` and
+zero-based `report_index` against this receipt. The `reports` array follows
+suite order and gives each `spec`, `model`, `raw_exit`, `sha256` and `status`.
+Use `--json` to compare each stdout record without its trailing newline against
+that report digest and the finding's evidence digest. An empty file alone says
+nothing about the run. Status distinguishes `success`, `findings`,
+`unsupported`, `incomplete` and `execution_failed`. A successful publication
+can describe a failed check, including an expected counterexample.
+
 ### Progress lifecycle
 
 The prover owns typed phase/plan/start/finish/cache events; the CLI owns rendering.

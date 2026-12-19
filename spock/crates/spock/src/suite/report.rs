@@ -45,7 +45,7 @@ struct ReportState {
     error: Option<io::Error>,
     marks: usize,
     #[cfg(feature = "experimental-diagnostics")]
-    digests: Vec<Option<String>>,
+    digests: Vec<String>,
 }
 
 impl Reporter {
@@ -84,9 +84,8 @@ impl Reporter {
                     writeln!(out, "{record}")?;
                     #[cfg(feature = "experimental-diagnostics")]
                     if self.presentation.diagnostics {
-                        // Keep one slot per case. Only hash records with findings.
-                        let digest =
-                            findings(&run.actual).next().and_then(|_| sha256(record.as_bytes()));
+                        // Hash the actual frozen bytes, including for empty finding sets.
+                        let digest = sha256(record.as_bytes());
                         state.digests.push(digest);
                     }
                 }
@@ -395,18 +394,10 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
     }
 }
 
-// Only hash frozen bytes. A missing platform utility loses provenance, never the verdict.
 #[cfg(feature = "experimental-diagnostics")]
-fn sha256(bytes: &[u8]) -> Option<String> {
-    use std::process::{Command, Stdio};
-    let mut child =
-        Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
-    let sent = child.stdin.take()?.write_all(bytes);
-    let output = child.wait_with_output().ok()?;
-    sent.ok()?;
-    let hash = std::str::from_utf8(&output.stdout).ok()?.split_whitespace().next()?;
-    (output.status.success() && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| hash.to_owned())
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[cfg(feature = "experimental-diagnostics")]
@@ -432,34 +423,40 @@ impl Reporter {
         runs: &[CaseRun],
         root: Option<&std::path::Path>,
         text: bool,
-        path: Option<&std::path::Path>,
+        mut artifact: Option<&mut crate::suite::publication::Artifact<'_>>,
     ) -> io::Result<()> {
         let digests = self
             .state
             .into_inner()
             .map_err(|_| io::Error::other("reporter lock poisoned"))?
             .digests;
-        let mut file = path.map(std::fs::File::create_new).transpose()?;
         for (index, (case, run)) in cases.iter().zip(runs).enumerate() {
-            let Actual::Answered { program, .. } = &run.actual else { continue };
             let mut findings = findings(&run.actual).peekable();
-            if findings.peek().is_none() {
+            let has_findings = findings.peek().is_some();
+            // Text mode has no JSON stdout. Bind to the equivalent model record.
+            let digest = digests
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| sha256(actual_json(case, run, self.presentation).as_bytes()));
+            if let Some(out) = &mut artifact {
+                out.report(case, run.actual.assess(), digest.clone(), has_findings);
+            }
+            if !has_findings {
                 continue;
             }
+            let Actual::Answered { program, .. } = &run.actual else { continue };
             let root = root
                 .map(spock_syntax::SourceRoot::new)
                 .or_else(|| spock_syntax::SourceRoot::infer_on_disk(&case.spec).ok());
-            let digest = digests.get(index).and_then(Option::as_deref);
             let entry = sha256(case.source.as_bytes());
             let src = sources(case, program);
             for finding in findings {
-                let d = finding.diagnostic(&src, root.as_ref(), entry.as_deref(), digest);
+                let d = finding.diagnostic(&src, root.as_ref(), Some(&entry), Some(&digest));
                 if text {
                     write!(io::stderr().lock(), "{d}")?;
                 }
-                if let Some(out) = &mut file {
-                    serde_json::to_writer(&mut *out, &d)?;
-                    writeln!(out)?;
+                if let Some(out) = &mut artifact {
+                    out.finding(index, &d)?;
                 }
             }
         }

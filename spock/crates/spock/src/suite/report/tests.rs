@@ -99,7 +99,12 @@ fn report_digest_survives_removal_of_an_import_after_stdout() {
     assert_eq!(report["warnings"][0]["location"]["line"], 3);
     fs::remove_file(dir.path().join("lib.spock")).unwrap();
     let path = dir.path().join("out.jsonl");
-    reporter.diagnostics(&cases, &runs, None, false, Some(&path)).unwrap();
+    assert!(
+        crate::suite::publication::publish(&path, 1, |artifact| {
+            reporter.diagnostics(&cases, &runs, None, false, Some(artifact))
+        })
+        .unwrap()
+    );
     let d: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(d["code"], "check.invariant_false");
     let expected = sha256(record);

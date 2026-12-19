@@ -14,27 +14,9 @@ impl State {
 }";
 const MODEL: &str = "model m { init = State::init; next = State::inc; invariants = [State::ok]; }";
 
-fn assert_digest(dir: &std::path::Path, bytes: &[u8], d: &Value) {
-    let record = dir.join("report.json");
-    fs::write(&record, bytes).unwrap();
-    match Command::new("sha256sum").arg(&record).output() {
-        Ok(hash) => {
-            assert!(hash.status.success());
-            let hash = String::from_utf8(hash.stdout).unwrap();
-            assert_eq!(d["evidence"][0]["sha256"], hash.split_whitespace().next().unwrap());
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            assert!(d["evidence"][0]["sha256"].is_null());
-            assert!(
-                d["notes"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|n| n["text"] == "No report digest available.")
-            );
-        }
-        Err(e) => panic!("{e}"),
-    }
+fn assert_digest(bytes: &[u8], d: &Value) {
+    use sha2::{Digest, Sha256};
+    assert_eq!(d["evidence"][0]["sha256"], format!("{:x}", Sha256::digest(bytes)));
 }
 
 fn pair(files: &[(&str, &str)], args: &[&str], exit: i32) -> (Value, String) {
@@ -62,7 +44,7 @@ fn pair(files: &[(&str, &str)], args: &[&str], exit: i32) -> (Value, String) {
     let d: Value =
         serde_json::from_slice(&fs::read(dir.path().join("out.jsonl")).unwrap()).unwrap();
     assert_eq!(d["version"], 1);
-    assert_digest(dir.path(), stdout.strip_suffix(b"\n").unwrap(), &d);
+    assert_digest(stdout.strip_suffix(b"\n").unwrap(), &d);
     assert_eq!(d["source"]["entry"], "main.spock");
     assert_eq!(d["model"]["name"], report["model"]);
     assert!(text.contains(&format!(
@@ -128,12 +110,10 @@ fn lost_update_keeps_trace_order_and_atom_bindings() {
     let (d, text) = pair(&[("main.spock", src)], &["check", "--model", "two_procs"], 1);
     assert_eq!(d["evidence"][0]["pointer"], "/trace/4");
     assert_eq!(d["span"]["line"], 39);
-    if Command::new("sha256sum").arg("--version").output().is_ok() {
-        assert_eq!(
-            d["source"]["files"]["main.spock"],
-            "a892674f3b74ffe0dfe0b5bc73d1745417abc4b67586dc22f075eda87155fd6b"
-        );
-    }
+    assert_eq!(
+        d["source"]["files"]["main.spock"],
+        "a892674f3b74ffe0dfe0b5bc73d1745417abc4b67586dc22f075eda87155fd6b"
+    );
     assert_eq!(d["model"]["bindings"]["Proc"], json!(["a", "b"]));
     let regs = &d["values"][2]["data"];
     assert_eq!(regs, &json!([["a", "0"], ["b", "0"]]));
@@ -174,7 +154,9 @@ fn errors_and_success_emit_no_findings_and_keep_status() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(exit));
-        assert!(fs::read(dir.path().join(output)).unwrap().is_empty());
+        assert!(fs::read(dir.path().join(&output)).unwrap().is_empty());
+        let status = if exit == 0 { "success" } else { "execution_failed" };
+        publication::assert_empty(&out, &output, status);
     }
 }
 
@@ -203,6 +185,7 @@ fn generated_law_failure_is_not_a_source_invariant() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("invariant Laws::Crdt_commutative_"));
     assert!(fs::read(dir.path().join("out.jsonl")).unwrap().is_empty());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("check.invariant_false"));
+    publication::assert_empty(&out, "out.jsonl", "unsupported");
 }
 
 fn entry_identity(name: &str, absolute_root: bool) {
@@ -235,12 +218,10 @@ fn entry_identity(name: &str, absolute_root: bool) {
     assert_eq!(d["span"]["file"], name);
     assert_eq!(d["span"]["line"], 39);
     assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("{name}:39:")));
-    if Command::new("sha256sum").arg("--version").output().is_ok() {
-        assert_eq!(
-            d["source"]["files"][name],
-            "a892674f3b74ffe0dfe0b5bc73d1745417abc4b67586dc22f075eda87155fd6b"
-        );
-    }
+    assert_eq!(
+        d["source"]["files"][name],
+        "a892674f3b74ffe0dfe0b5bc73d1745417abc4b67586dc22f075eda87155fd6b"
+    );
 }
 
 #[test]
@@ -315,6 +296,6 @@ fn digests_follow_suite_order_across_a_success_and_user_defined_laws_names() {
         let d: Value = serde_json::from_str(line).unwrap();
         assert_eq!(d["model"]["name"], model);
         assert_eq!(d["claim"]["owner"], "Laws");
-        assert_digest(dir.path(), reports[index].as_bytes(), &d);
+        assert_digest(reports[index].as_bytes(), &d);
     }
 }

@@ -3,6 +3,8 @@
 pub(crate) mod assess;
 pub(crate) mod budget;
 pub(crate) mod load;
+#[cfg(feature = "experimental-diagnostics")]
+mod publication;
 pub(crate) mod report;
 pub(crate) mod run;
 pub(crate) mod select;
@@ -41,7 +43,8 @@ pub(crate) struct SuiteArgs {
     #[arg(long)]
     pub(crate) diagnostics: bool,
     #[cfg(feature = "experimental-diagnostics")]
-    /// Experimental. Write the same diagnostics as JSON Lines to a new file in suite order.
+    /// Experimental. Atomically publish JSON Lines to a new file. The stderr receipt
+    /// records the suite exit. Publication failure exits 150.
     #[arg(long, value_name = "FILE")]
     pub(crate) diagnostics_json: Option<PathBuf>,
     /// Print completion dots/E, then unexpected details and the summary. Does not change grading.
@@ -71,6 +74,14 @@ pub(crate) enum CommandKind {
 /// Discover, run, assess and report the selected suite, regardless of the command spelling.
 pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> ExitCode {
     let start = Instant::now();
+    let abort = |message: String| {
+        write_stderr_error(args.json, &message);
+        #[cfg(feature = "experimental-diagnostics")]
+        if let Some(path) = args.diagnostics_json.as_deref() {
+            let _ = publication::aborted(path, message);
+        }
+        ExitCode::from(crate::SPEC_ERROR)
+    };
     let paths = selection_paths(args.paths, args.root.as_deref());
     let selection = select::Selection {
         paths,
@@ -81,10 +92,7 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
     let color = !args.json && crate::in_color(&io::stdout());
     let cases = match select::select(&selection, color) {
         Ok(cases) => cases,
-        Err(error) => {
-            write_stderr_error(args.json, &error.to_string());
-            return ExitCode::from(crate::SPEC_ERROR);
-        }
+        Err(error) => return abort(error.to_string()),
     };
     let grading = if args.ignore_expect { Grading::ActualOutcomes } else { Grading::Expectations };
     let output = match (args.json, args.quiet) {
@@ -103,10 +111,7 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
     });
     let budget = match WorkerBudget::from_flag(args.workers) {
         Ok(budget) => budget,
-        Err(error) => {
-            write_stderr_error(args.json, &error.to_string());
-            return ExitCode::from(crate::SPEC_ERROR);
-        }
+        Err(error) => return abort(error.to_string()),
     };
     let config = RunConfig {
         engine,
@@ -124,26 +129,35 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         write_stderr_error(args.json, error);
     }
     if let Err(error) = reporter.finish(&cases, runs, start.elapsed().as_secs_f64()) {
-        write_stderr_error(args.json, &format!("couldn't write suite report: {error}"));
-        return ExitCode::from(crate::SPEC_ERROR);
+        return abort(format!("couldn't write suite report: {error}"));
     }
-    #[cfg(feature = "experimental-diagnostics")]
-    if diagnostics
-        && let Err(error) = reporter.diagnostics(
-            &cases,
-            runs,
-            config.root.as_deref(),
-            args.diagnostics,
-            args.diagnostics_json.as_deref(),
-        )
-    {
-        let _ = writeln!(io::stderr().lock(), "warning: couldn't write diagnostics: {error}");
-    }
-    if result.infrastructure_errors.is_empty() {
-        ExitCode::from(exit_code(runs, grading))
+    let suite_exit = if result.infrastructure_errors.is_empty() {
+        exit_code(runs, grading)
     } else {
-        ExitCode::from(crate::SPEC_ERROR)
+        crate::SPEC_ERROR
+    };
+    #[cfg(feature = "experimental-diagnostics")]
+    if diagnostics {
+        let render = |artifact: Option<&mut publication::Artifact<'_>>| {
+            reporter.diagnostics(&cases, runs, config.root.as_deref(), args.diagnostics, artifact)
+        };
+        if let Some(path) = args.diagnostics_json.as_deref() {
+            match publication::publish(path, suite_exit, |artifact| render(Some(artifact))) {
+                Ok(true) => (),
+                Ok(false) => return ExitCode::from(crate::SPEC_ERROR),
+                Err(error) => {
+                    write_stderr_error(
+                        args.json,
+                        &format!("couldn't publish diagnostics receipt: {error}"),
+                    );
+                    return ExitCode::from(crate::SPEC_ERROR);
+                }
+            }
+        } else if let Err(error) = render(None) {
+            let _ = writeln!(io::stderr().lock(), "warning: couldn't write diagnostics: {error}");
+        }
     }
+    ExitCode::from(suite_exit)
 }
 
 /// Default check/prove: source/checker errors first, unexpected semantic answers next, then

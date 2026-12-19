@@ -177,6 +177,12 @@ triage-progress:
 spock-cli-lint:
     cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
 
+# Exercise both failing and repaired overflow obligations with the real solver.
+diagnostics-publication:
+    z3 --version
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --test diagnostics
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --bin spock suite::report::tests
+
 diagnostics-help:
     #!/usr/bin/env bash
     set -euo pipefail
