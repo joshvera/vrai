@@ -1257,3 +1257,7 @@ experimental-g2-test installation:
 # Host with access to the guarded installation. Supply pinned or current and a fresh output path.
 experimental-g2-run installation corpus out:
     {{quote(installation)}}/proof-only/python -B -OO cohort.py {{quote(installation)}} {{quote(corpus)}} {{quote(out)}}
+
+# Read the completed capture without invoking the CLI or changing the originals.
+experimental-g2-rescore capture out:
+    python3 -B -OO cohort.py {{quote(capture)}} rescore {{quote(out)}}

@@ -6,7 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from cohort import classify, run_cases, summarize
+from cohort import classify, rescore, run_cases, score, summarize
 from cohort_sources import Case, manifest
 from driver import require
 from driver_transport import cases as transport
@@ -39,6 +39,41 @@ else:
             and summary["categories"] == {"unsupported_syntax": 35, "resource_limit": 7}
             and summary["requests"] == {"unsupported": 70}
             and sum(summary["mandatory"].values()) == 140, "incorrect rejection totals")
+    again = rescore(out, root / "rescored")
+    require(results == again, "rescore changed captured results")
+    (out / "01.stdout").write_bytes((out / "01.stdout").read_bytes() + b" ")
+    changed = rescore(out, root / "changed")
+    require(changed[0]["status"] == "invalid_report" and changed[1:] == results[1:],
+            "changed capture credited or intact siblings lost")
+
+
+def corruptions(root: Path, case: Case) -> None:
+    for mode in ("pair", "replay"):
+        (root / "proof-only" / "case").write_text(mode)
+        proc = subprocess.run([str(root / "spock"), "check", str(root / case.entry),
+                               "--model", case.model, "--experimental-certify"], capture_output=True)
+        require(summarize([score(case, proc, 1)])["automated"] == 1, "lost intact report")
+        for mutation in ("truncate", "conclusion", "metrics", "phase", "rows"):
+            r = json.loads(proc.stdout)
+            evidence = r["artifact"]["evidence"]
+            conclusion = r["evidence"]["conclusion"]
+            if mutation == "truncate":
+                (evidence["closure"]["states"] if mode == "pair" else evidence["failure"]["trace"]).pop()
+            elif mutation == "conclusion":
+                if mode == "pair":
+                    conclusion["covered"] = []
+                else:
+                    conclusion["slot"] += 1
+            elif mutation == "metrics":
+                r["verification"][0]["peak_bytes"] = -1
+            elif mutation == "phase":
+                r["verification"][0]["phase"] = "FiniteGenerate"
+            else:
+                r["evidence"]["mandatory"][0]["status"] = "refuted"
+            bad = subprocess.CompletedProcess(proc.args, proc.returncode, json.dumps(r).encode(), b"")
+            row = score(case, bad, 1)
+            require(row["status"] == "invalid_report" and summarize([row])["automated"] == 0,
+                    f"{mode} credited {mutation}")
 
 
 def controls(installation: Path, root: Path) -> None:
@@ -77,6 +112,7 @@ def controls(installation: Path, root: Path) -> None:
         pass
     else:
         raise RuntimeError("overwrote a previous run")
+    corruptions(root, sample)
     refusal_round(root)
     print("cohort controls passed, disposable transport only")
 

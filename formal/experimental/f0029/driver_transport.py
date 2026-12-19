@@ -25,12 +25,15 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
     claim = cwd / "claim.json"
     scope = dict(entry=raw["entry"], selection=model, deadlock=False, generated=0,
                  invariants=[["State", "no_lost_update"]], assumptions=[])
+    states = ["transport fixture"] * (2 if mode in ("replay", "pair") else 1)
+    cause = dict(invariant=dict(owner="State", member="no_lost_update", occurrence=0, slot=0))
     outcome = 0
     message = b""
     if leaf == "FiniteGenerate":
         # Opaque stand-in for a tree. Only the test double treats this as evidence.
         proposal.write_text(json.dumps({"outcome": "candidate"}))
-        evidence = {"closure": {"states": ["transport fixture"]}}
+        evidence = (dict(failure=dict(reason=cause, trace=states)) if mode == "replay" else
+                    dict(closure=dict(states=states)))
         artifact = dict(surface=raw, selection=model, evidence=evidence)
         (cwd / "candidate.json").write_text(json.dumps(artifact))
     elif leaf == "FiniteVerify":
@@ -45,7 +48,9 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
         if mode == "exit":
             outcome = 1
         if mode != "missing":
-            claim.write_text(json.dumps(dict(scope, scope="finite safety", candidate="closure", entries=1)))
+            summary = (dict(candidate="failure", traceStates=len(states), failure=cause)
+                       if mode == "replay" else dict(candidate="closure", entries=len(states)))
+            claim.write_text(json.dumps(dict(scope, scope="finite safety", **summary)))
     elif leaf == "DriverProbe":
         proposal.write_text(json.dumps({"outcome": "candidate"}))
     elif leaf == "InductionSafety" and mode == "open":
