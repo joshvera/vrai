@@ -155,15 +155,40 @@ theorem VisitFacts.atStatement {b tail step xs n Γ c}
   rw [← site.frame.unit]
   exact VisitFacts.statement h selected site.path
 
-theorem NameVisit.progress {tail want c b ss fuel cx a y w k}
-    (visit : NameVisit d tail want c b ss fuel cx a y w k) : BodyHistory.Pass.Progress true b a := by
+/-- A checker position is available before the translator classifies
+a Nat destination. In particular, an annotation identifies its RHS
+without a type read from the final recording. -/
+inductive LetPosition (d : Nat) (tail : SExpr) (want : Option Check.Ty) :
+    St → List SStmt → St → SExpr → Option Check.Ty → Prop where
+  | tailValue {b : St} : LetPosition d tail want b [] b tail want
+  | rhs {b : St} {p ann e s ss u w}
+      (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
+      LetPosition d tail want b (.let_ p ann e s :: ss) u e w
+  | later {b : St} {p ann e s ss m} {a : St} {y w}
+      (head : (BodyStmt.binding d (.let_ p ann e s)).run b = .ok ((),m))
+      (pos : LetPosition d tail want m ss a y w) :
+      LetPosition d tail want b (.let_ p ann e s :: ss) a y w
+
+theorem NameVisit.position {tail want c b ss fuel cx a y w k}
+    (visit : NameVisit d tail want c b ss fuel cx a y w k) : LetPosition d tail want b ss a y w := by
   induction visit with
+  | tailValue => exact .tailValue
+  | rhs _ read => exact .rhs read
+  | later head _ _ ih => exact .later head ih
+
+theorem LetPosition.progress {tail want b ss a y w}
+    (pos : LetPosition d tail want b ss a y w) : BodyHistory.Pass.Progress true b a := by
+  induction pos with
   | tailValue => exact .refl _
-  | rhs _ read =>
+  | rhs read =>
     have _ih := BodyHistory.Pass.step d
     refine BodyHistory.Pass.Safe.progress ?_ read
     checker_effect
-  | later head _ _ ih => exact (bindingProgress head).trans ih
+  | later head _ ih => exact (bindingProgress head).trans ih
+
+theorem NameVisit.progress {tail want c b ss fuel cx a y w k}
+    (visit : NameVisit d tail want c b ss fuel cx a y w k) : BodyHistory.Pass.Progress true b a :=
+  visit.position.progress
 
 end
 

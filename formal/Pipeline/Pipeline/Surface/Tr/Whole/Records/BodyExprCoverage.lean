@@ -1500,26 +1500,26 @@ theorem NameVisit.sameCaller (pos : NameVisit d tail w c b ss n cx a e t k) :
 
 /-- The annotation fixes the input state and hint for a right-hand side.
 Every later visit starts after the exact binding selected by the path. -/
-theorem NameVisit.checked (pos : NameVisit d tail w c b ss n cx a e t k)
+theorem LetPosition.checked (pos : LetPosition d tail w b ss a e t)
     (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) :
     ∃ y s, (Check.exprAt d e t).run a = .ok (y,s) := by
   induction pos with
   | tailValue =>
     simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
     exact ⟨_,_,run⟩
-  | rhs _ read =>
+  | rhs read =>
     obtain ⟨_,head,_⟩ := BodyStmt.valuesCons run
     obtain ⟨_,_,⟨_,_,_,ann,expr,_,_⟩⟩ := BodyStmt.rhsRun head
     rw [read] at ann
     cases ann
     exact ⟨_,_,expr⟩
-  | later head _ _ ih =>
+  | later head _ ih =>
     obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
     rw [head] at first
     cases first
     exact ih rest
 
-theorem NameVisit.cost (pos : NameVisit d tail w c b ss n cx a e t k)
+theorem LetPosition.cost (pos : LetPosition d tail w b ss a e t)
     (slot : Nested d a e t x u) (i : Nat) : Cost x.sp (suffixSites i ss tail) 1 := by
   induction pos with
   | tailValue => rw [suffixNil]; exact slot.cost i
@@ -1527,7 +1527,7 @@ theorem NameVisit.cost (pos : NameVisit d tail w c b ss n cx a e t k)
     rw [suffixCons,statements]
     exact Cost.seq (Cost.seq growsVisit
       (Cost.seq (growsOpt fun _ => growsVisit) (slot.cost i))) growsSuffix
-  | later _ _ _ ih => rw [suffixCons]; exact Cost.seq growsStmt (ih slot)
+  | later _ _ ih => rw [suffixCons]; exact Cost.seq growsStmt (ih slot)
 
 private theorem afterBinding {stmt i} {f : Focus}
     (run : (BodyStmt.binding d stmt).run b = .ok ((),z))
@@ -1549,7 +1549,7 @@ private theorem afterValues {f : Focus} {i}
     obtain ⟨front,back⟩ := clear.seq growsStmt growsSuffix
     exact ih rest back (afterBinding head front h)
 
-theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
+theorem LetPosition.keep {i m} (pos : LetPosition d tail w b ss a e t)
     (slot : Nested d a e t x u) (h : State (focus m x.sp) b) (active : b.record = true)
     (room : Room x.sp (suffixSites i ss tail) 1)
     (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) :
@@ -1561,7 +1561,7 @@ theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
     simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
     rw [suffixNil] at room
     exact slot.keep h onChild room run
-  | @rhs _ _ _ _ ann _ _ _ _ _ _ _ read =>
+  | @rhs _ _ ann _ _ _ _ _ read =>
     obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
     obtain ⟨_,_,⟨_,_,_,actual,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
     rw [read] at actual
@@ -1578,7 +1578,7 @@ theorem NameVisit.keep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
     obtain ⟨saved,snap⟩ := slot.keep pre onChild rhs expr
     exact ⟨afterValues rest (back.none growsSuffix)
       ((Slots.step d).letPatternAt _ _ _ saved pat).1,snap⟩
-  | later head _ pos ih =>
+  | later head pos ih =>
     obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
     rw [head] at first
     cases first
@@ -1600,14 +1600,14 @@ private theorem enteredValues (enter : Check.enter.run start = .ok ((),b))
   cases last
   exact ⟨_,_,values,exit⟩
 
-theorem NameVisit.blockCost (pos : NameVisit d tail w c b ss n cx a e t k)
+theorem LetPosition.blockCost (pos : LetPosition d tail w b ss a e t)
     (slot : Nested d a e t x u) (i : Nat) :
     Cost x.sp (BodyLimits.Occurrence.visit i (.block (.mk ss tail p))) 1 := by
   cases i with
   | zero => intro _ _ bad; contradiction
   | succ i => rw [blockSites]; exact pos.cost slot i
 
-theorem NameVisit.blockKeep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
+theorem LetPosition.blockKeep {i m} (pos : LetPosition d tail w b ss a e t)
     (enter : Check.enter.run start = .ok ((),b)) (slot : Nested d a e t x u)
     (h : State (focus m x.sp) start) (active : start.record = true)
     (room : Room x.sp (BodyLimits.Occurrence.visit i (.block (.mk ss tail p))) 1)
@@ -1622,11 +1622,11 @@ theorem NameVisit.blockKeep {i m} (pos : NameVisit d tail w c b ss n cx a e t k)
     obtain ⟨saved,snap⟩ := pos.keep (i := i) slot (Safe.enter h enter).1 flag room values
     exact ⟨(Safe.leave saved exit).1,snap⟩
 
-theorem Anchored.blockChild
+theorem Anchored.letPosition
     (parent : Anchored rs c (d+4) start (.mk (.block (.mk ss tail p)) sp) w)
     (enter : Check.enter.run start = .ok ((),b))
-    (pos : NameVisit d tail w c b ss n cx a e t k) : Enclosed rs cx d a e t := by
-  refine Enclosed.scope (parent.descend ?_ ?_) pos.sameCaller
+    (pos : LetPosition d tail w b ss a e t) : Enclosed rs c d a e t := by
+  refine parent.descend ?_ ?_
   · intro _ _ body
     rw [Check.exprBodyAt.eq_def] at body
     simp only [_root_.Surface.Expr.k] at body
@@ -1640,6 +1640,12 @@ theorem Anchored.blockChild
   simp only [_root_.Surface.Expr.k] at body
   exact pos.blockKeep enter slot h active room body
 
+theorem Anchored.blockChild
+    (parent : Anchored rs c (d+4) start (.mk (.block (.mk ss tail p)) sp) w)
+    (enter : Check.enter.run start = .ok ((),b))
+    (pos : NameVisit d tail w c b ss n cx a e t k) : Enclosed rs cx d a e t :=
+  (parent.letPosition enter pos.position).scope pos.sameCaller
+
 /-- The first then-block has its own lexical scope. The checker can
 seed a later branch before the guard, but never this block. -/
 theorem Anchored.ifThen {test other hint y}
@@ -1651,7 +1657,8 @@ theorem Anchored.ifThen {test other hint y}
   have flag := first.preserves.2.2.2.1
   obtain ⟨_,_,_,⟨rows,sites,last,chain,seed⟩,guard,block⟩ := first
   obtain ⟨_,_,values,_⟩ := enteredValues enter block
-  refine Enclosed.scope (parent.descend (fun _ => pos.checked values) ?_) pos.sameCaller
+  refine Enclosed.scope (parent.descend (fun _ => pos.position.checked values) ?_) pos.sameCaller
+  have pos := pos.position
   intro full f post slot
   apply encloseEither full (sites := fun i => do
       BodyLimits.Occurrence.visit i (.expr test)
