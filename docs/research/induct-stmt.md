@@ -1862,6 +1862,29 @@ checks both prefix resolutions and the intermediate tuple type in
 Changing the last index to 2 fails at that index with a two-component
 diagnostic.
 
+**Local reads inside tuple literals**
+
+At statement `c1c1ad5c8`, `BodyExpr.Element.lexicalEq` from
+`BodyExprVisitContext` supplies equal lexical states at tuple and
+element entry. `Element.exitInterval` from `BodyExprResolution` turns
+the checked items and the interval after the tuple body into the
+element's `ExitInterval`. Both come through existing imports. At
+expression `2b4f9a160`, `Element.surrounding` in
+`BodyExprConstantReplay` also gives prefix and suffix order but
+requires index validity and good hints. Neither is needed here.
+Whole-bodies `3677a2feb` provides the checked items via
+`BodyExpr.tupleRun` in `BodyExprTuple`.
+
+Five existing proofs changed, `tupleReady`, `ProductDefinition.ready`,
+`ScopedDefinition.ready`, `LocalUse.regular` and `LocalUse.value`.
+No new proof or caller premise was needed. For each tuple element,
+`LocalUse.tuple` asks for recursion only if the closed proof does not
+apply. The tuple callback preserves the local environment, changes
+only the marker, and supplies the element's interval at the parent's
+stop. The control projects the middle element of `(true,v,11)`,
+checking the surviving local resolution, mixed tuple layout and
+result 7.
+
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the

@@ -2224,11 +2224,13 @@ theorem tupleReady {z v w outer xs pos}
     (same : q.toCx = scanCx { c with met := outer })
     (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.tuple xs) pos)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (operand : ∀ x ∈ xs, ∀ {i a u hint arg cx j k τ},
+    (operand : ∀ x ∈ xs, ∀ {i a u hint arg m j k τ},
       (Check.exprAt i x hint).run a = .ok (arg,u) → a.record = true → DefinitionSites q a u x →
-      a.cur = b.cur → Pass.During u z → q.toCx = scanCx { cx with met := outer } →
-      BodyLimits.Failure.visit j q k (.value x) = .ok () → lay cx.st layDepth arg.ty = some τ →
-      ∃ t, tr k .empty Γ cx x = .ok ⟨τ,t⟩) :
+      a.cur = b.cur → a.body = b.body → Pass.During u z →
+      (∀ {stop}, BodyExpr.ExitInterval stop d b (.mk (.tuple xs) pos) w →
+        BodyExpr.ExitInterval stop i a x hint) →
+      BodyLimits.Failure.visit j q k (.value x) = .ok () → lay c.st layDepth arg.ty = some τ →
+      ∃ t, tr k .empty Γ { c with met := m } x = .ok ⟨τ,t⟩) :
     BodyExpr.Ready n .empty Γ c (.mk (.tuple xs) pos) σ := by
   apply BodyExpr.readyOfValue (by simp [Expr.k])
   cases depth with
@@ -2250,13 +2252,15 @@ theorem tupleReady {z v w outer xs pos}
       refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
       intro j m room _ skip
       change n - BodyLimits.Failure.charge c pos ≤ j at room
-      let a := { c with met := m }
+      obtain ⟨_,items,_⟩ := BodyExpr.tupleRun trace.body
       have terms : ItemTerms c Γ m i b xs (BodyExpr.tupleWants xs w)
           (n - BodyLimits.Failure.charge c pos - 1) := by
         intro u x hint k arg after τ atItem hit ty
         obtain ⟨flag,sub,cur,post⟩ := DefinitionSites.tuple sites run atItem hit
         have mem := elementMember atItem
-        exact operand x mem (cx := a) hit (flag.trans active) sub cur post same (seen atItem) ty
+        exact operand x mem (m := m) hit (flag.trans active) sub cur
+          (Prod.mk.inj atItem.lexicalEq).1 post
+          (fun later => atItem.exitInterval items (later.after rfl trace.body)) (seen atItem) ty
       have bare := tupleValue (c := c) (mark := m) skip run enough layout terms
       have atTy := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
       obtain ⟨_,term⟩ := atTy
@@ -2578,8 +2582,8 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
             active sites same pass numeric target shape elem child
   | @tuple xs pos children ih =>
     refine tupleReady run active sites same pass layout ?_
-    intro x mem i a u hint arg cx j k τ hit flag sub _ _ eq seen ty
-    exact (ih x mem hit flag sub eq seen ty).1
+    intro x mem i a u hint arg m j k τ hit flag sub _ _ _ _ seen ty
+    exact (ih x mem (c := { c with met := m }) hit flag sub same seen ty).1
 
 theorem ProductDefinition.term {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -2760,11 +2764,13 @@ inductive LocalUse (names : List String) : SExpr → Prop where
       LocalUse names (.mk (.path ⟨[a],path⟩) pos)
   | unary {op x pos} : LocalUse names x → LocalUse names (.mk (.unary op x) pos)
   | component {x j js pos} : LocalUse names x → LocalUse names (.mk (.component x j js) pos)
+  | tuple {xs pos} : (∀ x ∈ xs, ¬ ProductDefinition x → LocalUse names x) →
+      LocalUse names (.mk (.tuple xs) pos)
 
 private theorem LocalUse.regular {names} (use : LocalUse names e) :
     BodyLimits.Failure.immediate q e = false := by
   cases use with
-  | read | component =>
+  | read | component | tuple =>
     simp only [BodyLimits.Failure.immediate,Expr.k]
     split <;> first | rfl | (rename_i bad; exact nomatch bad)
   | @unary op x pos child =>
@@ -2800,18 +2806,30 @@ theorem LocalUse.value {names stop w outer arg u} (use : LocalUse names e)
     (pass : visit depth q n (.value e) = .ok ())
     (layout : lay c.st layDepth arg.ty = some σ) :
     ∃ t, tr n .empty Γ c e = .ok ⟨σ,t⟩ := by
-  induction use generalizing d w arg u c depth n σ with
+  induction use generalizing b d w arg u c depth n σ with
+  | tuple children ih =>
+    refine (tupleReady run active sites same pass layout ?_).1
+    intro x mem i a y hint v m j k τ hit flag sub cur body _ after seen ty
+    have kept : LocalBindings names a Γ { c with met := m } := by
+      intro key bound
+      unfold BodyBindings.visible
+      rw [body]
+      exact locals key bound
+    by_cases closed : ProductDefinition x
+    · exact (closed.ready (c := { c with met := m }) hit flag sub same seen ty).1
+    exact ih x mem closed (c := { c with met := m }) (after interval) flag (cur.trans unit)
+      hit sub kept same seen ty
   | read mem =>
     exact inferredLocalTerm interval active unit exitAt run sites rfl locals mem same pass layout
   | component base ih =>
     refine (projectReady run active sites same pass layout ?_).1
     intro ρ
     exact base.child interval fun {i m _ _ _ _} post check sub scan ty =>
-      ih (c := { c with met := m }) post check sub locals same scan ty
+      ih (c := { c with met := m }) post active unit check sub locals same scan ty
   | @unary op x pos child ih =>
     have operand (τ : Ty) : SingleChild q c Γ d b w (.mk (.unary op x) pos) x τ :=
       child.child interval fun {i m _ _ _ _} post check sub scan ty =>
-        ih (c := { c with met := m }) post check sub locals same scan ty
+        ih (c := { c with met := m }) post active unit check sub locals same scan ty
     cases op with
     | not => exact invertValue run active sites same pass layout (operand .bool)
     | neg =>
@@ -2922,8 +2940,9 @@ theorem ScopedDefinition.ready {z v w outer} (form : ScopedDefinition e)
         (fun ok => ih child active sub unit (endAt.before post) same ok ly)
   | tuple children ih =>
     refine tupleReady run active sites same pass layout ?_
-    intro x mem i a u hint arg cx j k τ hit flag sub cur post eq seen ty
-    exact (ih x mem hit flag sub (cur.trans unit) (endAt.before post) eq seen ty).1
+    intro x mem i a u hint arg m j k τ hit flag sub cur _ post _ seen ty
+    exact (ih x mem (c := { c with met := m }) hit flag sub (cur.trans unit)
+      (endAt.before post) same seen ty).1
   | block names forms =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     refine inferredBlockValue names run active sites same pass layout ?_

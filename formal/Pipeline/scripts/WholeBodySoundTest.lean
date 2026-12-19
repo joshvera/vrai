@@ -2015,6 +2015,32 @@ private def checkLocalProjection (table : Check.St) (subject : SExpr) : IO Unit 
   unless err.span == index && err.msg.endsWith "has 2 components" do
     throw <| IO.userError s!"unexpected local projection diagnostic {err.msg}"
   IO.println "Checked nested tuple projections on two local constant bindings"
+  -- Put the local read between two closed operands, then project it.
+  let localV : SExpr := .mk (.path ⟨[⟨"v",21242,21243⟩],⟨21242,21243⟩⟩) ⟨21242,21243⟩
+  let bindV : SStmt := .let_ (.mk (.path ⟨[⟨"v",21226,21227⟩],⟨21226,21227⟩⟩)
+    ⟨21226,21227⟩) none (.mk (.int 7) ⟨21230,21231⟩) ⟨21222,21232⟩
+  let mixed : SExpr := .mk (.tuple [.mk (.bool true) ⟨21236,21240⟩,localV,
+    .mk (.int 11) ⟨21246,21248⟩]) ⟨21234,21249⟩
+  let select : SExpr := .mk (.component mixed 1 ⟨21250,21251⟩) ⟨21234,21251⟩
+  have _mixed : BodyStmt.Paths.LocalUse ["v"] select := by
+    refine .component (.tuple ?_)
+    intro x mem openTerm
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+    rcases mem with eq|eq|eq <;> subst x
+    · exact (openTerm (.scalar .literal)).elim
+    · exact .read List.mem_cons_self
+    · exact (openTerm (.scalar .integer)).elim
+  let block : SExpr := .mk (.block (.mk [bindV] select ⟨21221,21252⟩)) ⟨21221,21252⟩
+  let mixedSeed := { seed with consts := table.consts.insert "N" ⟨default,0,some block,0,false⟩ }
+  let .ok (_,checked) := (Check.exprAt 48 block (some .int)).run mixedSeed
+    | throw <| IO.userError "local tuple element between closed siblings did not check"
+  let final := { checked with body := table.body, inMono := table.inMono, within := table.within }
+  let replay := Cx.forCall final 0 "test" "test"
+  unless replay.resAtRec 0 localV.sp == some (.local_ "v") &&
+      replay.tyAtRec 0 mixed.sp == some (.tuple [.bool,.int,.int]) do
+    throw <| IO.userError "local tuple element lost its prefix or tuple layout"
+  checkTyped subject none (.int 7) (start := final)
+  IO.println "Checked a local read between closed tuple elements"
 
 private def checkLocalUnary (table : Check.St) (subject : SExpr) : IO Unit := do
   -- Negate the first name in the second initializer, then read the
