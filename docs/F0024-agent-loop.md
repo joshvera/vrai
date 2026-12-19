@@ -107,6 +107,29 @@ observing the clients again. State counts alone establish no preservation result
 [F0019](F0019-surface-semantics.md) describes model entries and refinement.
 Automatically enforcing these obligations across configurations remains future work.
 
+### Historical evidence from bounded Tally composition
+
+The [#221 experiment](https://github.com/vrai-lang/vrai/pull/221) compared
+[one pinned model](https://github.com/joshvera/vrai-demo/blob/da4931ad03b810457f62f8916c62d5cfbbe9c7b9/model/sync.spock)
+with two devices, counts 0 through 3, Tally storage and a lossy network.
+It checked 5,439 system states and 37,300 edges against 16 server states
+and 128 edges. Every initial image and successful prefix matched, and
+the server's `exact_tally` implied the system's under the fixed map.
+The map included delivered history as well as the visible store.
+
+Both models still passed their own checks in four negative controls.
+
+| Change | Shortest prefix that broke the map |
+| --- | --- |
+| Refuse stale submissions | Six steps. A increments and sends twice, then delivers 2 before 1. The last delivery needs a matching `submit(A,1)` even though the total stays put. |
+| Make a drop deliver | Three steps. A increments, sends and drops 1. The silent drop changes the store. |
+| Allow a second system start with A's 1 already delivered | Zero steps. No server start matches it. |
+| Allow either outcome on drop | The same three steps. The valid drop cannot excuse the other successor. |
+
+Incomplete exploration and projection errors gave no verdict. The retired
+example checked only this bounded map. It established neither delivery
+liveness nor a general composition theorem.
+
 ## 4. Give any coding agent a portable failure and replay package
 
 **Decided (Josh, 2026-12-12)**
