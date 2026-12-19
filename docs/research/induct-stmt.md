@@ -1696,6 +1696,21 @@ Adding a Boolean binding to the later block that supplies the set type
 leaves that projection's minimum at nineteen. Each control checks both
 scanner and translator exhaustion one step below its minimum.
 
+The added projection uses an empty first set, a later arm with
+`let xs = {3}` and a read of `xs`, and a final empty block around
+`{7}`. The projection removes the expected set hint. The gate checks
+the inferred layouts, inner path resolution, missing wrapper slots,
+result `{3}` and the 19/18 fuel boundary. It classifies the arm's
+operands with `ScopedInputs`. This control exercises execution.
+The translation theorem for the enclosing projection remains open.
+
+`Recording.Interval` retains checker progress from the existing visits.
+`Seen.frame` combines the right interval with `closePass`.
+`CheckedBlock` and `Joined` retain the parent unit at arm entry
+and `Pass.During` from the end of the values loop to the end of the
+conditional body. This supplies the two facts needed to transport
+the enclosing assignment's recording evidence to the arm.
+
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the

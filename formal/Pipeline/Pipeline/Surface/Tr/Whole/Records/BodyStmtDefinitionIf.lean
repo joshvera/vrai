@@ -16,14 +16,14 @@ variable {b a u z : St} {d i : Nat} {v : V} {p : Part} {ps : List Part}
 /-- Only the effect of a successful checker interval is needed here.
 No assumption on the validity of an arbitrary input hint is required. -/
 structure Interval (b : St) (ps : List Part) (z : St) : Prop where
-  flag : z.record = b.record
+  progress : Pass.Progress true b z
   safe : ∀ {k : Focus}, (ps.map (count k.key.span)).sum = 0 → State k b → State k z
 
-theorem Interval.nil : Interval b [] b := ⟨rfl,fun _ => id⟩
+theorem Interval.nil : Interval b [] b := ⟨.refl _,fun _ => id⟩
 
 theorem Interval.append {qs} (pre : Interval b ps a) (post : Interval a qs z) :
     Interval b (ps ++ qs) z := by
-  refine ⟨post.flag.trans pre.flag,?_⟩
+  refine ⟨pre.progress.trans post.progress,?_⟩
   intro k zero h
   rw [List.map_append,List.sum_append,Nat.add_eq_zero_iff] at zero
   exact post.safe zero.2 (pre.safe zero.1 h)
@@ -31,8 +31,8 @@ theorem Interval.append {qs} (pre : Interval b ps a) (post : Interval a qs z) :
 theorem Interval.one (run : (Part.run d w p).run b = .ok (v,z)) : Interval b [p] z := by
   constructor
   · cases p with
-    | expr => exact (((Pass.step d).exprAt _ _).progress (b := true) run).record
-    | block => exact (((Pass.step d).blockAt _ _).progress (b := true) run).record
+    | expr => exact ((Pass.step d).exprAt _ _).progress (b := true) run
+    | block => exact ((Pass.step d).blockAt _ _).progress (b := true) run
   intro k zero h
   simp only [List.map_cons,List.map_nil,List.sum_cons,List.sum_nil,Nat.add_zero] at zero
   have off : ∃ m, ByRole.Room k.key.span (BodyLimits.Occurrence.visit m p.node) 0 (role false) := by
@@ -270,7 +270,7 @@ theorem prefixVisits (pre : Prefix d b rows last w prior is acc u) :
 writes. The expression's own final type write is handled by Finish. -/
 def Framed (d : Nat) (b z : St) (root : SExpr) (p : Part) (w : Option Check.Ty) (v : V) : Prop :=
   ∃ a u, (Part.run d w p).run a = .ok (v,u) ∧ a.record = b.record ∧
-    PartFrame false b z root a u p
+    PartFrame false b z root a u p ∧ a.cur = b.cur ∧ Pass.During u z
 
 theorem Seen.frame (seen : Seen d b ps u p w v)
     (chain : Chain root rows.toList (root.sp :: sites.toList) last)
@@ -278,8 +278,10 @@ theorem Seen.frame (seen : Seen d b ps u p w v)
     Framed d b z root p w v := by
   obtain ⟨a,m,run,cut⟩ := seen
   have frame : PartFrame false b z root a m p := cut.frame chain order closing
-  obtain ⟨_,_,_,left,_⟩ := cut
-  exact ⟨a,m,run,left.flag,frame⟩
+  obtain ⟨_,_,_,left,right⟩ := cut
+  obtain ⟨_,_,_,_,finish⟩ := closing
+  exact ⟨a,m,run,left.progress.record,frame,left.progress.cur,
+    (right.progress.trans (closePass.progress (b := true) finish)).during⟩
 
 structure Frames (d : Nat) (b z : St) (root : SExpr) (rows : Array Row) (last : SExpr)
     (sites : Array Span) (out : Acc) (final : V) : Prop where
@@ -338,16 +340,17 @@ def Checked (q : ScanCx) (d : Nat) (st : St) (x : SExpr) (σ : TypedTLA.Ty) : Pr
 /-- The branch's own value loop fixes the result type. A name position
 can then recover its recording without assuming a callable frame. -/
 def CheckedBlock (q : ScanCx) (d : Nat) (st : St) (ss : List SStmt) (x : SExpr)
-    (σ : TypedTLA.Ty) : Prop :=
+    (σ : TypedTLA.Ty) (parent finish : St) : Prop :=
   ∃ a u w v, (values d w ss x).run a = .ok (v,u) ∧ a.record = true ∧
+    a.cur = parent.cur ∧ Pass.During u finish ∧
     lay st layDepth v.ty = some σ ∧
     ∀ {base n cx b e t k}, BodyExpr.NameVisit d x w base a ss n cx b e t k →
       ∃ y z, (Check.exprAt d e t).run b = .ok (y,z) ∧ DefinitionSites q b z e
 
 structure Children (q : ScanCx) (d : Nat) (st : St) (rows : Array Row) (last : SExpr)
-    (σ : TypedTLA.Ty) : Prop where
+    (σ : TypedTLA.Ty) (parent finish : St) : Prop where
   test : ∀ i, i < rows.size → Checked q d st rows[i]!.1 .bool
-  block : ∀ i, i < rows.size → ∀ ss x pos, rows[i]!.2 = .mk ss x pos → CheckedBlock q (d-1) st ss x σ
+  block : ∀ i, i < rows.size → ∀ ss x pos, rows[i]!.2 = .mk ss x pos → CheckedBlock q (d-1) st ss x σ parent finish
   alt : Checked q d st last σ
 
 private theorem present (chain : Chain root rows.toList (root.sp :: sites.toList) last) :
@@ -361,19 +364,19 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
     (chain : Chain root rows.toList (root.sp :: sites.toList) last)
     (active : b.record = true) (input : DefinitionSites q b z root)
     (exit : Finish root mid z) (layout : lay st layDepth v.ty = some σ) :
-    Children q d st rows last σ := by
+    Children q d st rows last σ b mid := by
   have frames := scheduled h chain
   have nonempty := present chain
   obtain ⟨final,blocks⟩ := h.layouts nonempty
   constructor
   · intro i lt
-    obtain ⟨x,a,u,test,flag,frame⟩ := frames.test i lt
+    obtain ⟨x,a,u,test,flag,frame,_⟩ := frames.test i lt
     change (Check.exprAt d rows[i]!.1 (some .bool)).run a = .ok (x,u) at test
     obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr test
     exact ⟨_,_,_,_,test,flag.trans active,input.branch exit flag frame,trace.boolLayout⟩
   · intro i lt ss x pos shape
     obtain ⟨y,slot,_⟩ := h.atRow lt
-    obtain ⟨hint,a,u,run,flag,frame⟩ := frames.block i lt y slot
+    obtain ⟨hint,a,u,run,flag,frame,unit,post⟩ := frames.block i lt y slot
     have ty := (blocks i lt y slot st layDepth).trans layout
     rw [shape] at frame run
     change (Check.blockAt d (.mk ss x pos) hint).run a = .ok (y,u) at run
@@ -385,11 +388,12 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
       obtain ⟨_,_,tailRun,done⟩ := bindRun seq
       cases done
       have on : start.record = true := by cases enter; exact flag.trans active
-      refine ⟨_,_,_,_,tailRun,on,by split at ty <;> exact ty,?_⟩
+      have back := (Pass.Safe.leave.progress (b := true) leave).during.trans post
+      refine ⟨_,_,_,_,tailRun,on,by cases enter; exact unit,back,by split at ty <;> exact ty,?_⟩
       intro base n cx state e t k atArg
       obtain ⟨_,_,child,whereAt⟩ := Paths.namePosition atArg tailRun
       exact ⟨_,_,child,input.scopedInput exit flag frame enter leave whereAt atArg.progress.record⟩
-  · obtain ⟨hint,a,u,run,flag,frame⟩ := frames.alt
+  · obtain ⟨hint,a,u,run,flag,frame,_⟩ := frames.alt
     exact ⟨a,u,hint,h.final,run,flag.trans active,input.branch exit flag frame,
       (final st layDepth).trans layout⟩
 
@@ -630,7 +634,7 @@ theorem stampRead {mid sp} (h : Schedule d b rows sites last w v mid)
   obtain ⟨ordinary,survives,target⟩ := input.saved (stamped h chain hit exit)
   have record : mid.record = true := by
     obtain ⟨_,_,_,log,_,_,_,_,run⟩ := (scheduled h chain).path
-    exact (closePass.progress (b := true) run).record.trans (log.flag.trans active)
+    exact (closePass.progress (b := true) run).record.trans (log.progress.record.trans active)
   have read : q.toCx.tyAtRec q.toCx.unit sp = some v.ty :=
     survives.2.trans (closeWrites h.join record hit _ (by intro on; rw [ordinary] at on; contradiction))
   exact ⟨read,target site (Option.bind_eq_some_iff.mpr ⟨_,read,layout⟩)⟩
@@ -638,9 +642,9 @@ theorem stampRead {mid sp} (h : Schedule d b rows sites last w v mid)
 /-- Align the statement schedule with the expression lane's source
 rows. The final expression retains the original wrapper until ifElse. -/
 structure Joined (q : ScanCx) (d : Nat) (rs : List Row) (spans : List Span)
-    (last : SExpr) (σ : TypedTLA.Ty) : Prop where
+    (last : SExpr) (σ : TypedTLA.Ty) (parent finish : St) : Prop where
   row : ∀ {test ss x pos}, (test,_root_.Surface.Block.mk ss x pos) ∈ rs →
-    Checked q d q.toCx.st test .bool ∧ CheckedBlock q (d-1) q.toCx.st ss x σ
+    Checked q d q.toCx.st test .bool ∧ CheckedBlock q (d-1) q.toCx.st ss x σ parent finish
   alt : Checked q d q.toCx.st (BodyExpr.ifElse last) σ
   stamp : ∀ {sp}, sp ∈ spans → BodyLimits.site q sp = .ok () →
     BodyExpr.NumericRead q.toCx sp σ ∧
@@ -652,7 +656,7 @@ theorem joined {test yes no s mid}
     (active : b.record = true) (input : DefinitionSites q b z (.mk (.if_ test yes (some no)) s))
     (exit : Finish (.mk (.if_ test yes (some no)) s) mid z)
     (layout : lay q.toCx.st layDepth v.ty = some σ) :
-    Joined q d ((test,yes)::rows.toList) sites.toList last σ := by
+    Joined q d ((test,yes)::rows.toList) sites.toList last σ b mid := by
   obtain ⟨all,spans,_,chain,⟨h⟩⟩ := fromBody run
   obtain ⟨eq,ss,rfl⟩ := chain.unique (.more rest.shared)
   have parts := children h chain active input exit layout

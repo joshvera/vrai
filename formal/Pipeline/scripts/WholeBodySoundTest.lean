@@ -2838,8 +2838,45 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
           ctx.tyAtRec 0 blank.sp == some (.set .int) do
         throw <| IO.userError "named seed lost the binding or the inferred set layout"
       checkTyped (matched nameN) none (.set [.int 3]) 19 (start := caller)
+      let seedBinding : SStmt := .let_ (.mk (.path ⟨[⟨"xs",1900,1902⟩],⟨1900,1902⟩⟩)
+        ⟨1900,1902⟩) none middle ⟨1900,1906⟩
+      let localPath : SExpr := .mk (.path ⟨[⟨"xs",1908,1910⟩],⟨1908,1910⟩⟩) ⟨1907,1911⟩
+      have _operands : BodyStmt.Paths.ScopedInputs [seedBinding] localPath := by
+        intro ns arg loc
+        dsimp only [seedBinding] at loc
+        cases loc with
+        | first =>
+          left
+          unfold middle
+          split
+          · refine .values (seq := false) (x := .mk (.int 3) ⟨1903,1904⟩) (xs := []) ?_
+            intro x mem
+            obtain rfl := List.mem_singleton.mp mem
+            exact .scalar .integer
+          · exact .empty .set
+        | later loc =>
+          cases loc
+          exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+      let arm : SExpr := .mk (.if_ second (.mk [seedBinding] localPath ⟨1899,1912⟩) (some peeled))
+        ⟨1891,1920⟩
+      let branch : SExpr := .mk (.if_ first (.mk [] blank ⟨1881,1887⟩) (some arm)) ⟨1872,1920⟩
+      let pair : SExpr := .mk (.tuple [branch,.mk (.bool false) ⟨1922,1927⟩]) ⟨1871,1928⟩
+      let projection : SExpr := .mk (.component pair 0 ⟨1929,1930⟩) ⟨1871,1930⟩
+      let seed := { setup with consts := table.consts.insert "N" ⟨default,0,some projection,0,false⟩ }
+      let .ok (_,recorded) := (Check.exprAt 48 projection (some (.set .int))).run seed
+        | throw <| IO.userError "local read in a later inference seed failed to check"
+      let caller := { recorded with body := table.body, inMono := table.inMono, within := table.within }
+      let ctx := Cx.forCall caller 0 "test" "test"
+      for x in [branch,arm,blank,middle,localPath,last] do
+        unless ctx.tyAtRec 0 x.sp == some (.set .int) do
+          throw <| IO.userError "later local inference seed lost a set layout"
+      unless ctx.resAtRec 0 ⟨1908,1910⟩ == some (.local_ "xs") &&
+          (ctx.tyAtRec 0 peeled.sp).isNone && (ctx.wantAtRec 0 peeled.sp).isNone do
+        throw <| IO.userError "later seed lost its local resolution or recorded the peeled wrapper"
+      checkTyped (matched nameN) none (.set [.int 3]) 19 (start := caller)
   IO.println "Checked constant conditional recordings for direct, early block and early final visits"
   IO.println "Checked a named initializer in the inferred seed of a flattened constant conditional"
+  IO.println "Checked a local read in a later constant inference seed with a peeled final block"
   for choose in [true,false] do
     let test : SExpr := .mk (.bool choose) ⟨1936,1941⟩
     let yes : SExpr := .mk (.int 3) ⟨1944,1945⟩

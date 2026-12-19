@@ -386,6 +386,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked computed endpoints of inclusive and exclusive standalone constant ranges' "$log"
     grep -Fxq 'Checked constant conditional recordings for direct, early block and early final visits' "$log"
     grep -Fxq 'Checked a named initializer in the inferred seed of a flattened constant conditional' "$log"
+    grep -Fxq 'Checked a local read in a later constant inference seed with a peeled final block' "$log"
     grep -Fxq 'Checked both outcomes of a constant conditional with an ordinary alternative' "$log"
     grep -Fxq 'Checked exactly one peeled block in a constant conditional alternative' "$log"
     grep -Fxq 'Checked a constant block with two bindings and an unrecorded arithmetic prefix' "$log"

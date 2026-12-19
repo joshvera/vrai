@@ -1869,21 +1869,21 @@ theorem checkedLoop {ss x pos j outer w v z}
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- The standalone value and a conditional arm share the same
 inferred sequence. Only the surrounding scan consumes different fuel. -/
-theorem checkedNames {ss x pos j outer}
+theorem checkedNames {ss x pos j outer parent finish}
     (names : InferredNames ss)
-    (h : CheckedBlock q d c.st ss x σ)
+    (h : CheckedBlock q d c.st ss x σ parent finish)
     (same : q.toCx = scanCx { c with met := outer })
     (ready : ∀ arg, RowInput (.mk ss x pos) arg → ∀ {a Δ},
       q.toCx = scanCx { a with met := outer } → LeafReady q a Δ d arg)
     (scan : visit depth q n (.block false (.mk ss x pos)) = .ok ()) (bound : n ≤ j) :
     ∃ t, trBlock j .empty Γ c ss x = .ok ⟨σ,t⟩ := by
-  obtain ⟨_,_,_,_,loop,flag,result,inputs⟩ := h
+  obtain ⟨_,_,_,_,loop,flag,_,_,result,inputs⟩ := h
   exact checkedLoop names loop flag result inputs same (closedNames ready) scan bound
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
-private theorem checkedThen {ss x pos j outer}
+private theorem checkedThen {ss x pos j outer parent finish}
     (names : InferredNames ss)
-    (h : CheckedBlock q d c.st ss x σ)
+    (h : CheckedBlock q d c.st ss x σ parent finish)
     (same : q.toCx = scanCx { c with met := outer })
     (ready : ∀ arg, RowInput (.mk ss x pos) arg → ∀ {a Δ},
       q.toCx = scanCx { a with met := outer } → LeafReady q a Δ d arg)
@@ -1957,14 +1957,14 @@ theorem inferredBlockValue {z v w outer x pos ss}
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- A row consumes a test and a block at different depths. The
 alternative may be another stamped row without its own exprAt. -/
-private theorem checkedRow {outer test yes no pos j ss}
+private theorem checkedRow {outer test yes no pos j ss parent finish}
     (names : InferredNames ss)
     (same : q.toCx = scanCx { c with met := outer })
     (pass : visit (depth+1) q n (.value (.mk (.if_ test (.mk ss yes pos) (some no)) s)) = .ok ())
     (read : c.tyAt s = .ok σ)
     (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
     (bound : valueBudget q n s ≤ j)
-    (cond : Checked q d c.st test .bool) (body : CheckedBlock q (d-1) c.st ss yes σ)
+    (cond : Checked q d c.st test .bool) (body : CheckedBlock q (d-1) c.st ss yes σ parent finish)
     (testIH : LeafReady q c Γ d test)
     (yesIH : ∀ arg, RowInput (.mk ss yes pos) arg → ∀ {a Δ},
       q.toCx = scanCx { a with met := outer } → LeafReady q a Δ (d-1) arg)
@@ -2033,11 +2033,11 @@ open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- The original schedule supplies each checked call and joined layout.
 IfRows.translate owns the recursion, budget and conversion marker.
 This client restricts the assignment evidence to the next row. -/
-theorem remainingRows {outer rows sites last}
+theorem remainingRows {outer rows sites last parent finish}
     (chain : BodyExpr.IfChain e rows sites last)
     (names : ∀ r ∈ rows.toList, InferredNames (rowStatements r.2))
     (same : q.toCx = scanCx { c with met := outer })
-    (checks : Joined q d rows.toList sites.toList last σ)
+    (checks : Joined q d rows.toList sites.toList last σ parent finish)
     (absent : ∀ {sp}, Peeled e sp → q.toCx.wantAtRec q.toCx.unit sp = none)
     (tests : ∀ r ∈ rows.toList, ∀ {a}, q.toCx = scanCx { a with met := outer } →
       LeafReady q a Γ d r.1)
@@ -2049,7 +2049,7 @@ theorem remainingRows {outer rows sites last}
     ∃ a, trAt n .empty Γ c σ e = .ok a := by
   let P : BodyExpr.IfRows.Evidence := fun a _ _ expr rs ps =>
     q.toCx = scanCx { a with met := outer } ∧
-    Joined q d rs ps last σ ∧
+    Joined q d rs ps last σ parent finish ∧
     (∀ {sp}, Peeled expr sp → q.toCx.wantAtRec q.unit sp = none) ∧
     (∀ r ∈ rs, InferredNames (rowStatements r.2)) ∧
     (∀ r ∈ rs, ∀ {u}, q.toCx = scanCx { u with met := outer } → LeafReady q u Γ d r.1) ∧
@@ -2124,7 +2124,7 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
           (σ := σ) (by rw [same]; exact trace.intrinsicLayout.trans layout)
         obtain ⟨l,t⟩ := parts.row List.mem_cons_self
         rw [same] at l t
-        have later : Joined q i rows.toList spans.toList last σ :=
+        have later : Joined q i rows.toList spans.toList last σ b mid :=
           ⟨fun hit => parts.row (.tail _ hit),parts.alt,parts.stamp⟩
         refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
         intro j m enough _ skip
