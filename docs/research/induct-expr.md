@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 540
+# F0019 expression induction, #440 checkpoint 541
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 541, nestedBlock, connect the initializer visit to the statement child
+
+`NameChildren.initializer` obtains the compatible recorded type from
+the enclosed checker run, dispatches the recursive visit and returns a
+`LetChild` at the suffix budget less one. It also returns the frame
+and match scope needed by the pattern. The enclosing proof still has
+to supply the pre-visit enclosure, annotation agreement and the visit
+after a non-name binding. The expression gate verifies 1,521 reports.
+Eleven named obligations remain.
 
 ### Checkpoint 540, nestedBlock, share initializer children with the named-let proof
 

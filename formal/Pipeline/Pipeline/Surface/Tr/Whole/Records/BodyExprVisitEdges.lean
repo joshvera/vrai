@@ -1366,6 +1366,13 @@ theorem VisitScan.initializerSite {q : ScanCx} {i p ann e ss tail}
   rw [same,eq,VisitScan.normalSite] at ok
   exact ok
 
+private theorem initializerSlot {raw} (read : c.checkTy s = .ok raw) :
+    c.tyAtRec c.unit s = some raw := by
+  unfold Cx.checkTy at read
+  split at read <;> try contradiction
+  cases read
+  assumption
+
 /-- Determine the translation cost from the replayed hint and
 the committed slot, before requesting the recursive value visit. -/
 theorem NameReads.route {p e ann ss raw} {v : V}
@@ -1392,15 +1399,48 @@ theorem NameReads.route {p e ann ss raw} {v : V}
   change Except.ok (ε := String) (some t) = .ok w at replay
   cases replay
   obtain ⟨_,_,_,rfl,trace⟩ := traceExpr run
-  have slot : c.tyAtRec c.unit e.sp = some raw := by
-    unfold Cx.checkTy at read
-    split at read <;> try contradiction
-    cases read
-    assumption
+  have slot := initializerSlot read
   obtain ⟨τ,lay⟩ := siteLayout seen slot
   have dest : Front.lay c.st Front.layDepth t = some τ := by
     rw [← trace.expectedLayout,← compatibleLayout compat,lay]
   exact ⟨_,.destination hit nat dest
     (by unfold RecordedLayout; rw [slot]; exact lay)⟩
+
+/-- Replay an initializer at its actual checker input. The committed
+read fixes the cost before the recursive call. The translated child
+uses the checked hint, even when the recorded raw type differs. -/
+theorem NameChildren.initializer {Γ : TyEnv} {Φ : FnTyEnv} {p ann e ss tail depth hint}
+    {v : V} {a : St}
+    (children : NameChildren rs depth d Φ c b (.let_ p ann e s :: ss) tail w n)
+    (smaller : d ≤ depth) (start : Frame st b Γ c)
+    (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (hint,a))
+    (run : (Check.exprAt d e hint).run a = .ok (v,z))
+    (atSite : Enclosed rs c d a e hint)
+    (checked : ∃ g model, Check.checkModel g model true = .ok st)
+    (selected : roots st = .ok rs)
+    (reads : NameReads c (.let_ p ann e s :: ss))
+    (replay : BodyStmt.Replay c ann e hint)
+    (seen : BodyLimits.site c e.sp = .ok ()) :
+    Frame st z Γ c ∧ MatchScope c ∧
+      (∃ raw, c.checkTy e.sp = .ok raw ∧ Check.compatible raw v.ty = true) ∧
+      ∃ σ, BodyStmt.LetChild .empty Γ c (n-1) e hint v.ty σ := by
+  obtain ⟨g,model,modelOK⟩ := checked
+  have current := start.transport (annotationPreserves annotation)
+  obtain ⟨raw,read,compat⟩ := atSite.bindingRead modelOK selected current run
+  obtain ⟨extra,route⟩ := reads.route replay run read compat seen
+  obtain ⟨visit,_,steps⟩ := children (.rhs route annotation)
+  have go := steps Γ
+  refine ⟨current.transport (exprPreserves run),visit.matchScope,⟨_,read,compat⟩,?_⟩
+  have slot := initializerSlot read
+  obtain ⟨σ,layout⟩ := siteLayout seen slot
+  have record : RecordedLayout c e.sp σ := by unfold RecordedLayout; rw [slot]; exact layout
+  have ty : Front.lay c.st Front.layDepth v.ty = some σ := (compatibleLayout compat).symm.trans layout
+  have ready := go.ready (τ := σ) smaller visit current run (fun _ _ _ _ => start.finalState ▸ ty)
+  obtain ⟨other,same,child⟩ := route.child (v := v) reads ty record ready
+  unfold BodyStmt.Replay at same replay
+  cases Except.ok.inj (same.symm.trans replay)
+  have room := (go.budget visit).2.1
+  rw [go.functions,show n-2-extra+extra+1 = n-1 by omega] at child
+  exact ⟨_,child⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
