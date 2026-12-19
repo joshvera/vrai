@@ -2502,6 +2502,42 @@ open _root_.Surface in
     unless slot out (sum i) == some .int && (out.tyAt.get? (0,i,i+3)).isNone do
       throw <| IO.userError s!"missing seed or spurious arithmetic prefix at {i}"
   IO.println "Checked operand writes in scoped lets, inference seeds and nested conditional stamps"
+  for seed in [0,1] do
+    let row (j i : Nat) := _root_.Surface.Expr.mk
+      (.seq (if j == seed then [sum (i+1)] else [])) ⟨i,i+7⟩
+    let arms : List _root_.Surface.Arm := [
+      .mk (.mk (.int 0) ⟨140,141⟩) (row 0 144) ⟨140,151⟩,
+      .mk (.mk (.path ⟨[⟨"y",153,154⟩],⟨153,154⟩⟩) ⟨153,154⟩) (row 1 157) ⟨153,164⟩]
+    let root := _root_.Surface.Expr.mk (.match_ (sum 132) arms) ⟨125,166⟩
+    let (found,_) ← IO.ofExcept (((List.range 2).findM? (ValueArms.infer (ValueArms.plain arms))).run
+      start |>.mapError (·.msg))
+    let (_,out) ← IO.ofExcept ((Check.exprBodyAt 60 root none).run start |>.mapError (·.msg))
+    unless found == some seed && (slot out root).isNone &&
+        [row 0 144,row 1 157].all (fun e => slot out e == some (.seq .int)) do
+      throw <| IO.userError s!"incorrect match inference or arm types with seed {seed}"
+    for i in [132,if seed == 0 then 145 else 158] do
+      unless slot out (sum i) == some .int && (out.tyAt.get? (0,i,i+3)).isNone &&
+          [i,i+2,i+4].all (fun j => slot out (num j) == some .int) do
+        throw <| IO.userError s!"incorrect match operand or skipped prefix at {i}"
+  -- Resolve the alias only when checking the qualified constructor.
+  -- Obtain the scrutinee type independently, leaving the input cache cold.
+  let bounds := _root_.Surface.TypeExpr.mk (.range (num 180) (sum 184) true) ⟨180,189⟩
+  let target := _root_.Surface.TypeExpr.mk
+    (.path ⟨[⟨"Option",173,179⟩],⟨173,179⟩⟩ [bounds]) ⟨173,190⟩
+  let cold := {start with names := start.names.insert "R" (.alias target 0)}
+  let (ty,_) ← IO.ofExcept ((Check.tyAt 60 target).run cold |>.mapError (·.msg))
+  let (_,initial) ← IO.ofExcept ((Check.bind "x" ty).run cold |>.mapError (·.msg))
+  let x := _root_.Surface.Expr.mk (.path ⟨[⟨"x",200,201⟩],⟨200,201⟩⟩) ⟨200,201⟩
+  let pat := _root_.Surface.Pattern.mk
+    (.path ⟨[⟨"R",204,205⟩,⟨"None",207,211⟩],⟨204,211⟩⟩) ⟨204,211⟩
+  let arms : List _root_.Surface.Arm := [.mk pat (num 215) ⟨204,216⟩,
+    .mk (.mk .wild ⟨218,219⟩) (num 223) ⟨218,224⟩]
+  let root := _root_.Surface.Expr.mk (.match_ x arms) ⟨194,226⟩
+  let (_,out) ← IO.ofExcept ((Check.exprBodyAt 60 root none).run initial |>.mapError (·.msg))
+  unless (slot initial (sum 184)).isNone && out.aliasTys.get? "R" == some ty &&
+      slot out (sum 184) == some .int && (out.tyAt.get? (0,184,187)).isNone do
+    throw <| IO.userError "qualified pattern lost its alias endpoint or stamped a skipped prefix"
+  IO.println "Checked match scrutinee, reordered arms and qualified pattern endpoint writes"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3764,6 +3800,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Safe.structFields, ``Early.Safe.structPattern, ``Early.Safe.letPattern,
     ``Early.Written.input, ``Early.Written.sequence, ``Early.Written.scoped, ``Early.Written.block,
     ``Early.Written.insertion, ``Early.Written.visits, ``Early.Written.closing, ``Early.Written.conditional,
+    ``ValueArms.Schedule.unchanged, ``ValueArms.permuted, ``ValueArms.scopedWindow,
+    ``StatementSlot.Slice.scrutinee, ``Early.Safe.variantCtors, ``Early.Safe.heads,
+    ``Early.Safe.uncoveredAt, ``Early.Safe.uncovered, ``Early.Safe.missing, ``Early.Safe.exhaustive,
+    ``Early.Written.arms, ``Early.Written.matching,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

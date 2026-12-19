@@ -487,6 +487,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked clean narrowing and stale predecessor conflicts in both endpoint tables' "$log"
     grep -Fxq 'Checked five arithmetic endpoint budgets in both recording tables' "$log"
     grep -Fxq 'Checked operand writes in scoped lets, inference seeds and nested conditional stamps' "$log"
+    grep -Fxq 'Checked match scrutinee, reordered arms and qualified pattern endpoint writes' "$log"
     grep -Fxq 'Checked first writes at arithmetic operands across flattened and typed chains' "$log"
     grep -Fxq 'Checked first writes in expression bodies and intrinsic probes before narrowing' "$log"
     grep -Fxq 'Checked skipped prefixes across nested Result arguments and cached allocation' "$log"
@@ -536,7 +537,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shared endpoint names in nested callable and constant annotations' "$log"
     grep -Fxq 'Checked nested alias and variant bounds and detected an injected dangling constructor' "$log"
     grep -Fxq 'Checked inherited constructor rows through specialized argument allocation and ordinary fallback' "$log"
-    grep -Fxq 'Verified 1341 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 1353 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

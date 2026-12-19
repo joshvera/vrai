@@ -14,9 +14,9 @@ variable {c : ScanCx} {d : Nat} {xs ls rs : List Arm} {b a u z : St} {row : Arm}
 
 private theorem probe {is : List Nat} {found}
     (run : (is.findM? (infer (plain xs))).run b = .ok (found,z)) :
-    Pass.Progress true b z ∧ ∀ {names : Bool} {k : FocusAt names}, State k b → State k z := by
+    z = b := by
   induction is generalizing b with
-  | nil => cases run; exact ⟨.refl _,fun h => h⟩
+  | nil => cases run; rfl
   | cons i is ih =>
     rw [List.findM?] at run
     obtain ⟨_,a,head,rest⟩ := bindRun run
@@ -26,19 +26,20 @@ private theorem probe {is : List Nat} {found}
       rw [eq] at head
       obtain ⟨_,_,check,last⟩ := bindRun head
       cases last
-      have keep : ∀ {names : Bool} {k : FocusAt names}, State k b → State k a :=
-        fun h => (Safe.needsContext _ h check).1
-      have progress := (Pass.Safe.needsContext _).progress (b := true) check
+      cases BodyExpr.contextState check
       split at rest
-      · cases rest; exact ⟨progress,fun h => keep h⟩
-      obtain ⟨more,held⟩ := ih rest
-      exact ⟨progress.trans more,fun h => held (keep h)⟩
+      · cases rest; rfl
+      exact ih rest
+
+theorem Schedule.unchanged (plan : Schedule xs b want z order) : z = b := by
+  cases plan with
+  | expected => rfl
+  | unseeded run | seed run => exact probe run
 
 theorem Schedule.intervalAt (plan : Schedule xs b want z order) :
     Pass.Progress true b z ∧ ∀ {names : Bool} {k : FocusAt names}, State k b → State k z := by
-  cases plan with
-  | expected => exact ⟨.refl _,fun h => h⟩
-  | unseeded run | seed run => exact probe run
+  cases plan.unchanged
+  exact ⟨.refl _,fun h => h⟩
 
 theorem Schedule.interval (plan : Schedule xs b want z order) :
     Pass.Progress true b z ∧ ∀ {k : Focus}, State k b → State k z :=
@@ -86,7 +87,7 @@ theorem Steps.select (steps : Steps c d t b (ls ++ row :: rs) z) :
       obtain ⟨_,_,pre,hit,post⟩ := ih tail
       exact ⟨_,_,.cons head pre,hit,post⟩
 
-private theorem permuted (once : order.Nodup) (all : ∀ i, i ∈ order ↔ i < xs.length) :
+theorem permuted (once : order.Nodup) (all : ∀ i, i ∈ order ↔ i < xs.length) :
     xs.Perm (order.map fun i => xs[i]!) := by
   have perm := (List.perm_ext_iff_of_nodup List.nodup_range once).mpr
     (fun i => List.mem_range.trans (all i).symm)
@@ -160,6 +161,58 @@ theorem separate {site} (perm : xs.Perm (ls ++ Arm.mk q e site :: rs))
   obtain ⟨charge,cut⟩ := separateAt (names := false) (s := s) (x := x) (n := n) perm cost
   exact ⟨charge,fun room => ⟨(cut room).1 rfl,(cut room).2⟩⟩
 
+/-- Use the very visit selected by a state transition, even when a
+second source arm contains an identical expression. -/
+theorem scopedWindow {site mid atLoop before inside start stop after last sv p ty ps loc}
+    (first : (Check.exprAt d x none).run b = .ok (sv,mid))
+    (plan : Schedule xs mid want atLoop order)
+    (perm : xs.Perm (ls ++ Arm.mk q e site :: rs))
+    (pre : Steps c d sv.ty atLoop ls before)
+    (enter : Check.enter.run before = .ok ((),inside))
+    (pat : (Check.patternAt d q sv.ty none).run inside = .ok (p,start))
+    (leave : Check.leave.run stop = .ok ((),after))
+    (valid : Index.State (Index.extent start) start)
+    (post : Steps c d sv.ty after rs last)
+    (finish : (Check.exhaustive ty ps loc).run last = .ok ((),z)) :
+    Conditions.Window b z (.expr (.mk (.match_ x xs) s)) start stop (.expr e) ∧
+    Conditions.PartFrame true b z (.mk (.match_ x xs) s) start stop (.expr e) := by
+  have later := (Pass.Safe.leave.progress (b := true) leave).trans post.progress
+  have final := (Pass.Safe.exhaustive _ _ _).progress (b := true) finish
+  have input := Operand.interval first Index.Good.none
+  have entry := (Pass.Safe.enter.progress (b := true) enter).trans
+    (((Pass.step d).patternAt _ _ _).progress pat)
+  have prior := input.progress.trans (plan.interval.1.trans (pre.progress.trans entry))
+  have protect : ∀ names, Conditions.PartFrame names b z (.mk (.match_ x xs) s)
+      start stop (.expr e) := by
+    intro names pos cost
+    have cut := fun n => separateAt (names := names) (n := n) (x := x) (s := s) perm cost
+    refine ⟨fun n => (cut n).1,?_⟩
+    intro n room
+    obtain ⟨clear,child,away⟩ := (cut n).2 room
+    refine ⟨clear,child,?_⟩
+    intro k same
+    obtain ⟨good,left,right⟩ := away (k := k) same
+    constructor
+    · intro state
+      have mid := plan.intervalAt.2 (((step d).exprAt _ _ good state first).1)
+      have entering := (Safe.enter (pre.safeAt left mid) enter).1
+      exact ((step d).patternAt _ _ _ entering pat).1
+    intro held
+    have after := post.safeAt right (Safe.leave held leave).1
+    exact (Safe.exhaustive _ _ _ after finish).1
+  refine ⟨⟨prior,(later.trans final).during,?_,valid,?_⟩,protect true⟩
+  · intro k off state
+    have start := input.safe (Or.inr (fun on => (off on).elim)) state
+    have unused : Good k ls := by
+      intro a _; cases a; exact Or.inr (fun on => (off on).elim)
+    have entering := (Safe.enter (pre.safe unused (plan.interval.2 start)) enter).1
+    exact ((step d).patternAt _ _ _ entering pat).1
+  intro y cost
+  obtain ⟨whole,cut⟩ := protect false (pos := y.sp) cost
+  refine ⟨whole,?_,fun n room => (cut n room).2⟩
+  intro parent eq
+  cases eq
+  exact fun n room => (cut n room).1 rfl
 /-- Isolate this arm in one checker pass, retaining the state on
 both sides of its body. A second pass can choose a different seed. -/
 theorem enteredFramed {site}
@@ -178,43 +231,8 @@ theorem enteredFramed {site}
   obtain ⟨_,_,pre,arm,post⟩ := steps.select
   cases arm with
   | @arm _ start stop _ _ _ _ _ _ _ enter pat body leave valid expected _ =>
-    have later := (Pass.Safe.leave.progress (b := true) leave).trans post.progress
-    have final := (Pass.Safe.exhaustive _ _ _).progress (b := true) finish
-    have input := Operand.interval first Index.Good.none
-    have entry := (Pass.Safe.enter.progress (b := true) enter).trans
-      (((Pass.step d).patternAt _ _ _).progress pat)
-    have prior := input.progress.trans (plan.interval.1.trans (pre.progress.trans entry))
-    have protect : ∀ names, Conditions.PartFrame names b z (.mk (.match_ x xs) s)
-        start stop (.expr e) := by
-      intro names pos cost
-      have cut := fun n => separateAt (names := names) (n := n) (x := x) (s := s) perm cost
-      refine ⟨fun n => (cut n).1,?_⟩
-      intro n room
-      obtain ⟨clear,child,away⟩ := (cut n).2 room
-      refine ⟨clear,child,?_⟩
-      intro k same
-      obtain ⟨good,left,right⟩ := away (k := k) same
-      constructor
-      · intro state
-        have mid := plan.intervalAt.2 (((step d).exprAt _ _ good state first).1)
-        have entering := (Safe.enter (pre.safeAt left mid) enter).1
-        exact ((step d).patternAt _ _ _ entering pat).1
-      intro held
-      have after := post.safeAt right (Safe.leave held leave).1
-      exact (Safe.exhaustive _ _ _ after finish).1
-    refine ⟨_,_,_,_,_,⟨prior,(later.trans final).during,?_,valid,?_⟩,body,expected,protect true⟩
-    · intro k off state
-      have start := input.safe (Or.inr (fun on => (off on).elim)) state
-      have unused : Good k ls := by
-        intro a _; cases a; exact Or.inr (fun on => (off on).elim)
-      have entering := (Safe.enter (pre.safe unused (plan.interval.2 start)) enter).1
-      exact ((step d).patternAt _ _ _ entering pat).1
-    intro y cost
-    obtain ⟨whole,cut⟩ := protect false (pos := y.sp) cost
-    refine ⟨whole,?_,fun n room => (cut n room).2⟩
-    intro parent eq
-    cases eq
-    exact fun n room => (cut n room).1 rfl
+    obtain ⟨window,protect⟩ := scopedWindow (s := s) first plan perm pre enter pat leave valid post finish
+    exact ⟨_,_,_,_,_,window,body,expected,protect⟩
 
 theorem entered {site}
     (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
