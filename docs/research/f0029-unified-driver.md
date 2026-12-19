@@ -1,6 +1,6 @@
 # G1 unified certification driver
 
-**Design draft for [#569](https://github.com/vrai-lang/vrai/issues/569).**
+**Experimental design and results for [#569](https://github.com/vrai-lang/vrai/issues/569).**
 A user selects a Spock model and supplies ordinary surface invariants.
 One opt-in request asks for a kernel-checked answer. The user needs
 neither a strategy choice nor a Lean file. The names and schemas below
@@ -221,8 +221,8 @@ two success paths, an open goal and seven evidence errors. The latter
 cover partial input delivery, a guard stop, missing output, wrong goal,
 nonzero exit despite output, source drift and template drift. These are
 process checks only. With the real nested guard this sandbox refused
-the slot lock and the CLI returned 150. The installed end-to-end run
-and a fresh independent protocol for the product test remain open.
+the slot lock and the CLI returned 150. The host run below exercises
+the real installation.
 
 **Ordinary Rust.** `experimental-driver-perf` used guarded Rust 1.97
 debug builds of the pre-driver tree at `69f8bd3f5`, ordinary G1 and
@@ -241,6 +241,67 @@ Hosted paired performance remains the graduation gate.
 The shared Cargo cache printed stale or unknown version labels. The
 comparison used the build inputs and private binary copies. Proof
 identities hash the executable bytes independently of the label.
+
+### G1 installed acceptance and product test
+
+The host ran `experimental-driver-test` at `9e22140b5` with the real
+fleet guard. Exit 0 across 43 cases, with 15 certified, 10 certified
+violations, 12 expected incompletes and six expected evidence errors.
+The selected strategies were finite (18), replay (8), induction (14)
+and parametric (3). The positive family proof for `tcommit.three_rms`
+took 12.888 s. The host log SHA-256 is
+`8fe44b198d3925786e30430aab2878c972c98e6abb6b3c84a120763c53cba924`.
+This is the G1 acceptance run for that revision. It predates the four
+additional cases below and the stricter report checks.
+
+An independent author supplied `chain_register.spock` with three nodes,
+up to three writes and ordinary surface invariants. Its SHA-256 is
+`ea1ccd152229678cb67657dd2e62a1b4698a8dfd2180bcadf54ea341385c1d58`.
+The host reports identify the CLI and exporter by SHA-256
+`102e0a851df8ffc6569bdd5ab4b5e30345d477fafc90cd834a638336b8080789` and
+`4c38dc2b145dd47798baea013ba1830a8a91b23e62761aa37baa45e720b0dbdc`.
+The input, author notes and reports stayed outside the lane and unchanged.
+Auto handled both selections without edits or user Lean.
+
+| Selection and strategy | Result | CLI wall | Verifier peak bytes |
+|---|---|---:|---:|
+| `safe`, auto | Stock kernel finite closure, 35 states, all three invariants | 4.567 s | 1,364,721,664 |
+| `broken_early_ack`, auto | Stock kernel replay refuting `State::read_fresh` in four states | 3.455 s | 872,251,392 |
+| `safe`, inductive | Exit 15, unsupported, no receipt | 2.006 s | No verification |
+
+**Induction boundary.** The checked frontend accepts the model. Starts
+and the generated bounds check pass. A guarded per-expression probe
+found the first refusal at `!self.stale_read`. Symbolic scalar columns
+range over general values. The generator lacks a proof of the Boolean
+tag needed for that direct test. Explicit `self.stale_read == false`
+expresses this predicate using the supported equality rule. Independently,
+`chain_monotone`, `tail_has_acked` and the step code need integer ordering
+beyond the current induction fragment. Rewriting the first predicate
+alone cannot prove the protocol. All three original unsupported rows
+reflected one blocked joint proof.
+
+The diagnostic now gives the first invariant occurrence and name and
+suggests the equality form. The separate [indicator regression](../../formal/experimental/f0029/fixtures/indicator.spock)
+exercises negation, a subsequent order comparison and successful induction
+after the equality rewrite. The rewrite exposed a redundant tactic after
+simplification had closed the goal. Applying it only to remaining goals
+let the stock kernel check `F0029.Induction.Run.certified` with the three allowed
+axioms. Six direct guarded phases used at most 1,031,880,704 bytes.
+
+**Review follow-up.** Fleet reviewer scalar35 closed checkpoint 1 and
+found two further gaps at `9e22140b5`. Strategy applicability now precedes
+initialization. On the same failing later start, fixed induction still
+reports inconclusive and the new `--family RM` control reports unsupported
+carrier. All 15 earlier probe outputs compared byte for byte. This changes
+diagnostics and proof generation, with no theorem statement changes.
+
+The [report checks](../../formal/experimental/f0029/driver_report.py)
+bind exits, verdicts, subject, method and receipt presence. The transport
+test accepted all five malformed replies before the fix under optimized
+Python. It now rejects all five. The ten transport cases and 108 ordinary
+Rust comparisons passed with optimization enabled. Installation resolves
+Python 3.10+ to the interpreter executable. The expanded 47-case installed
+suite still needs a host rerun. Transport doubles confer no proof credit.
 
 ## One request
 

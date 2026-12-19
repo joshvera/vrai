@@ -1,5 +1,7 @@
 """Regression inputs for the experimental finite driver, separate from the driver."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 import json
 from pathlib import Path

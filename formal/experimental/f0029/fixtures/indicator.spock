@@ -1,0 +1,44 @@
+const START: Int;
+
+struct State {
+    tripped: Bool,
+    count: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { tripped: false, count: START }
+    }
+
+    action next(self) -> State {
+        Self { ..self, tripped: false }
+    }
+
+    fn quiet(self) -> Bool { !self.tripped }
+    fn clear(self) -> Bool { self.tripped == false }
+    fn below(self) -> Bool { self.count < 2 }
+}
+
+model direct {
+    const START = 0;
+    init = State::init;
+    next = State::next;
+    invariants = [State::quiet, State::below];
+    deadlock = false;
+}
+
+model explicit {
+    const START = 0;
+    init = State::init;
+    next = State::next;
+    invariants = [State::clear];
+    deadlock = false;
+}
+
+model comparison {
+    const START = 0;
+    init = State::init;
+    next = State::next;
+    invariants = [State::clear, State::below];
+    deadlock = false;
+}

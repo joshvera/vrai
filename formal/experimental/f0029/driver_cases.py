@@ -6,9 +6,20 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from driver import require
+from driver_report import report_for
 from finite_cases import SPECS, variants
 from induction_control import control, later_start, message_controls, parametric_control, table_controls
 from signed_cases import fixtures
+
+
+def expect(actual: object, expected: object) -> None:
+    if actual != expected:
+        raise ValueError(f"expected {expected!r}, observed {actual!r}")
+
+
+def contains(text: str, part: str) -> None:
+    require(part in text, f"expected {part!r} in {text!r}")
 
 
 def check(cli: Path, source: Path, model: str, exit_code: int, *options: str,
@@ -16,37 +27,28 @@ def check(cli: Path, source: Path, model: str, exit_code: int, *options: str,
     flag = "--experimental-certify" + ("" if strategy == "auto" else "=" + strategy)
     proc = subprocess.run([cli, "check", source, "--model", model, flag, *options],
                           capture_output=True)
-    result = json.loads(proc.stdout)
-    if proc.returncode != exit_code or result["exit"] != exit_code:
+    result = report_for(proc.stdout, proc.returncode, source.name, model, strategy)
+    if proc.returncode != exit_code:
         raise RuntimeError(f"{source}/{model}: {proc.returncode}: {result.get('error')}")
-    assert result["policy"] == "proof_only"
-    if exit_code == 150:
-        assert result["verdict"] == "evidence_failure" and result.get("evidence") is None
-    else:
-        report = result["evidence"]
-        assert report["engine"] == "not_run" and report["policy"] == "proof_only"
-        if exit_code in (0, 1):
-            assert report["verifier"] == "stock_lean_kernel"
-            assert report["receipt"] and result["verification"]
-    print(source.name, model, result["strategy"], result["verdict"], result["wall_ms"], flush=True)
+    print(source.name, model, result.get("strategy"), result["verdict"], result["wall_ms"], flush=True)
     return result
 
 
 def finite_cases(cli: Path, out: Path) -> None:
     source = SPECS / "lost_update.spock"
     safe = check(cli, source, "one_proc", 0)
-    assert safe["evidence"]["method"] == "finite_closure"
-    assert len(safe["artifact"]["evidence"]["closure"]["states"]) == 3
+    expect(safe["evidence"]["method"], "finite_closure")
+    expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 3)
     fail = check(cli, source, "two_procs", 1)
-    assert fail["evidence"]["claims"][0]["status"] == "refuted"
+    expect(fail["evidence"]["claims"][0]["status"], "refuted")
     trace = fail["artifact"]["evidence"]["failure"]["trace"]
-    assert len(trace) == 5
+    expect(len(trace), 5)
     witness = out / "trace.json"
     witness.write_text(json.dumps(fail["artifact"]))
     replay = check(cli, source, "two_procs", 1, "--witness", str(witness))
-    assert replay["strategy"] == "replay"
-    assert replay["evidence"]["conclusion"] == fail["evidence"]["conclusion"]
-    assert replay["invocation"] != fail["invocation"]
+    expect(replay["strategy"], "replay")
+    expect(replay["evidence"]["conclusion"], fail["evidence"]["conclusion"])
+    require(replay["invocation"] != fail["invocation"], "invocation reused")
     check(cli, source, "one_proc", 150, "--witness", str(witness))
     del trace[1]
     witness.write_text(json.dumps(fail["artifact"]))
@@ -54,9 +56,9 @@ def finite_cases(cli: Path, out: Path) -> None:
     witness.write_text(json.dumps(safe["artifact"]))
     check(cli, source, "one_proc", 150, "--witness", str(witness))
     limited = check(cli, source, "one_proc", 15, "--max-distinct", "1")
-    assert limited["evidence"]["conclusion"]["status"] == "inconclusive"
+    expect(limited["evidence"]["conclusion"]["status"], "inconclusive")
     refusal = check(cli, SPECS / "fifo.spock", "three_messages", 15)
-    assert refusal["evidence"]["conclusion"]["status"] == "unsupported"
+    expect(refusal["evidence"]["conclusion"]["status"], "unsupported")
     variants(out)
     for name, model, why in [
         ("bounds", "three_data", "generated"),
@@ -66,8 +68,9 @@ def finite_cases(cli: Path, out: Path) -> None:
     ]:
         result = check(cli, out / f"{name}.spock", model, 1)
         report = result["evidence"]
-        assert report["conclusion"]["failure"] == why
-        assert not any(row["status"] == "refuted" for row in report["claims"])
+        expect(report["conclusion"]["failure"], why)
+        require(not any(row["status"] == "refuted" for row in report["claims"]),
+                "a mandatory violation refuted a user claim")
 
 
 def family_path(surface: dict, model: str, plan: dict) -> dict:
@@ -105,29 +108,29 @@ def induction_cases(cli: Path, out: Path) -> None:
         "[State::no_lost_update];\n    inductive = [State::phases]")
     aux.write_text(strengthened)
     answer = check(cli, aux, "one_proc", 0)
-    assert answer["strategy"] == "inductive"
-    assert answer["artifact"]["subject"]["inductive"] == [["State", "phases"]]
-    assert len(answer["evidence"]["claims"]) == 1
+    expect(answer["strategy"], "inductive")
+    expect(answer["artifact"]["subject"]["inductive"], [["State", "phases"]])
+    expect(len(answer["evidence"]["claims"]), 1)
     aux.write_text(strengthened.replace("inductive = [State::phases]",
                                         "inductive = [State::terminated]"))
     failed = check(cli, aux, "one_proc", 15)
-    assert "initialization" in failed["evidence"]["conclusion"]["obligation"]
+    contains(failed["evidence"]["conclusion"]["obligation"], "initialization")
     weak = check(cli, lost, "one_proc", 15, strategy="inductive")
-    assert "InductionSafety" in weak["evidence"]["conclusion"]["obligation"]
+    contains(weak["evidence"]["conclusion"]["obligation"], "InductionSafety")
     check(cli, store, "small", 0, strategy="inductive")
     control(store, out / "no_open.spock")
     opened = check(cli, out / "no_open.spock", "small", 15, strategy="inductive")
-    assert "InductionAdvance" in opened["evidence"]["conclusion"]["obligation"]
+    contains(opened["evidence"]["conclusion"]["obligation"], "InductionAdvance")
     fixed = check(cli, commit, "three_rms", 0, strategy="inductive")
-    assert fixed["evidence"]["method"] == "induction"
+    expect(fixed["evidence"]["method"], "induction")
     family = check(cli, commit, "three_rms", 0, "--family", "RM")
-    assert family["evidence"]["method"] == "parametric_induction"
-    assert family["artifact"]["subject"]["anchor"] == 3
+    expect(family["evidence"]["method"], "parametric_induction")
+    expect(family["artifact"]["subject"]["anchor"], 3)
     refused = check(cli, commit, "three_rms", 15, "--family", "Proc")
-    assert refused["evidence"]["conclusion"]["status"] == "unsupported"
+    expect(refused["evidence"]["conclusion"]["status"], "unsupported")
     parametric_control(commit, out)
     mutant = check(cli, out / "mutant.spock", "three_rms", 15, "--family", "RM")
-    assert "ParametricStep" in mutant["evidence"]["conclusion"]["obligation"]
+    contains(mutant["evidence"]["conclusion"]["obligation"], "ParametricStep")
     plan = json.loads((out / "witness.json").read_text())
     path = out / "family.json"
     for source, expected in [(out / "mutant.spock", 1), (commit, 150)]:
@@ -136,8 +139,8 @@ def induction_cases(cli: Path, out: Path) -> None:
         path.write_text(json.dumps(data))
         answer = check(cli, source, "three_rms", expected, "--family", "RM", "--witness", str(path))
         if expected == 1:
-            assert answer["evidence"]["conclusion"]["size"] == 2
-            assert answer["evidence"]["method"] == "replay"
+            expect(answer["evidence"]["conclusion"]["size"], 2)
+            expect(answer["evidence"]["method"], "replay")
         data["size"] = 0
         path.write_text(json.dumps(data))
         check(cli, source, "three_rms", 150, "--family", "RM", "--witness", str(path))
@@ -153,20 +156,33 @@ def regressions(cli: Path, out: Path) -> None:
         ("three_data", out / "domain.spock", 8),
     ]:
         result = check(cli, source, model, 0)
-        assert len(result["artifact"]["evidence"]["closure"]["states"]) == count
+        expect(len(result["artifact"]["evidence"]["closure"]["states"]), count)
     for model, source, slot in [
         ("three_disks", "hanoi.spock", 1),
         ("three_each", "missionaries_and_cannibals.spock", 0),
     ]:
         result = check(cli, SPECS / source, model, 1)
-        assert result["evidence"]["conclusion"]["slot"] == slot
+        expect(result["evidence"]["conclusion"]["slot"], slot)
     cap = check(cli, SPECS / "kvstore.spock", "three_keys", 15)
-    assert "1024" in cap["evidence"]["conclusion"]["obligation"]
+    contains(cap["evidence"]["conclusion"]["obligation"], "1024")
 
     fixtures(SPECS / "lost_update.spock", out)
     table_controls(SPECS / "simple.spock", out)
     message_controls(SPECS / "nbacc_ray97.spock", out)
     later_start(SPECS / "asynch_interface.spock", out / "later.spock")
+    family = check(cli, out / "later.spock", "three_data", 15, "--family", "RM")
+    expect(family["evidence"]["conclusion"]["status"], "unsupported")
+    contains(family["evidence"]["conclusion"]["reason"], "sole atom carrier")
+    indicator = Path(__file__).resolve().parent / "fixtures" / "indicator.spock"
+    for model, ref, advice in [
+        ("direct", "invariant 0 (State::quiet)", "flag == false for !flag"),
+        ("comparison", "invariant 1 (State::below)", "explicit equality cases"),
+    ]:
+        refused = check(cli, indicator, model, 15, strategy="inductive")
+        reason = refused["evidence"]["conclusion"]["reason"]
+        contains(reason, ref)
+        contains(reason, advice)
+    check(cli, indicator, "explicit", 0, strategy="inductive")
     for model, source in [
         ("three_data", SPECS / "channel.spock"),
         ("five", SPECS / "simple.spock"),
@@ -174,7 +190,7 @@ def regressions(cli: Path, out: Path) -> None:
         ("two", out / "receipt.spock"),
     ]:
         result = check(cli, source, model, 0, strategy="inductive")
-        assert result["evidence"]["method"] == "induction"
+        expect(result["evidence"]["method"], "induction")
     for model, source, phase in [
         ("three_data", "later.spock", "initialization"),
         ("five", "missing.spock", "InductionSafety"),
@@ -182,7 +198,7 @@ def regressions(cli: Path, out: Path) -> None:
         ("two", "unsent.spock", "InductionAdvance"),
     ]:
         result = check(cli, out / source, model, 15, strategy="inductive")
-        assert phase in result["evidence"]["conclusion"]["obligation"]
+        contains(result["evidence"]["conclusion"]["obligation"], phase)
 
 
 if __name__ == "__main__":

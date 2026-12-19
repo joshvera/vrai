@@ -103,21 +103,24 @@ the technical and review gates unchanged.
 allow an opt-in kernel proof without a Rust search. Keep #566 strict
 unchanged. The report distinguishes finite closure from replay, gives
 the semantic scope and records that Rust search did not run. The tests
-exercise process observations. No model has been certified through the
-new interface yet.
+at that checkpoint exercised process observations.
 
 **G1 checkpoints 2 to 4.** The [experimental CLI and kernel adapter](research/f0029-unified-driver.md#checkpoint-2-cli-request-and-process-boundary)
 now bind the independent request and select finite closure, replay,
 fixed induction or positive-size parametric induction. The linked
-measurements are guarded component checks. The fleet installation
-test still needs a host with permission to launch the nested guard.
+measurements are guarded component checks.
 The legacy strict path and the frozen M4b driver are unchanged.
 
 **G1 checkpoints 5 and 6.** [Family replay and wider checks](research/f0029-unified-driver.md#checkpoint-5-family-replay)
 cover the mutant at N = 2, rejection of the same edge on the original,
 the finite and induction regression groups, process failures and a
-108-run ordinary Rust comparison. These checks leave the nested fleet
-run, independent product input and checkpoint reviews open.
+108-run ordinary Rust comparison. The [installed G1 acceptance run](research/f0029-unified-driver.md#g1-installed-acceptance-and-product-test)
+passed 43 cases at `9e22140b5`. Auto certified the independent chain
+register in 35 states and replayed the early-acknowledgement violation.
+Induction still lacks direct Boolean field tests and general integer
+ordering. The follow-up names the unsupported predicate and rewrite,
+checks strategy applicability before initialization and strengthens
+the report tests under optimized Python.
 
 ### Technical gates and measurements
 

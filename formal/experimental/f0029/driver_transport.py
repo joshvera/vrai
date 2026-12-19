@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 
 def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.CompletedProcess:
-    assert capture_output
+    if not capture_output:
+        raise ValueError("guard output must be captured")
     mode = Path("case").read_text()
     leaf = Path(args[-1]).stem
     raw = json.loads((cwd / "surface.json").read_text())
@@ -33,7 +34,8 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
         artifact = dict(surface=raw, selection=model, evidence=evidence)
         (cwd / "candidate.json").write_text(json.dumps(artifact))
     elif leaf == "FiniteVerify":
-        assert json.loads((cwd / "candidate.json").read_text())["surface"] == raw
+        if json.loads((cwd / "candidate.json").read_text())["surface"] != raw:
+            raise ValueError("transport changed the candidate graph")
         if mode == "drift":
             Path("DriverProbe.lean").write_text("changed during verification")
         if mode == "source":
@@ -67,8 +69,34 @@ def supervisor() -> None:
         runpy.run_path("worker.py", run_name="__main__")
 
 
+def corrupt_reports(result: dict, pending: dict, rejected: dict) -> None:
+    """Corrupt only the process boundary after observing real CLI replies."""
+    from driver_cases import check
+
+    invalid = {
+        "certified with incomplete exit": dict(result, exit=15),
+        "incomplete with receipt": dict(pending, evidence=dict(
+            pending["evidence"], receipt=result["evidence"]["receipt"])),
+        "missing receipt": dict(result, evidence=dict(result["evidence"], receipt=None)),
+        "violation with safe conclusion": dict(result, exit=1, verdict="certified_violation"),
+        "evidence on tool error": dict(rejected, evidence=result["evidence"]),
+    }
+    accepted = []
+    for fault, report in invalid.items():
+        proc = subprocess.CompletedProcess([], report["exit"], json.dumps(report).encode(), b"")
+        with patch.object(subprocess, "run", return_value=proc):
+            try:
+                check(Path("unused"), Path("sample.spock"), "one_proc", proc.returncode,
+                      strategy=report["requested_strategy"])
+            except ValueError:
+                continue
+        accepted.append(fault)
+    if accepted:
+        raise RuntimeError(f"accepted corrupt reports: {accepted}")
+
+
 def cases(installed: Path, root: Path) -> None:
-    from driver_cases import SPECS, check
+    from driver_cases import SPECS, check, contains, expect
 
     cli = root / "spock"
     shutil.copyfile(installed / "spock", cli)
@@ -87,23 +115,24 @@ def cases(installed: Path, root: Path) -> None:
 
     mode.write_text("normal")
     result = check(cli, source, "one_proc", 0)
-    assert result["evidence"]["method"] == "finite_closure"
-    assert result["verification"][0]["phase"] == "FiniteVerify"
+    expect(result["evidence"]["method"], "finite_closure")
+    expect(result["verification"][0]["phase"], "FiniteVerify")
     fixed = check(cli, source, "one_proc", 0, strategy="inductive")
-    assert fixed["evidence"]["method"] == "induction"
+    expect(fixed["evidence"]["method"], "induction")
     mode.write_text("open")
     pending = check(cli, source, "one_proc", 15, strategy="inductive")
-    assert pending["evidence"]["conclusion"]["obligation"] == "InductionSafety: x : Int h : x = 3"
+    expect(pending["evidence"]["conclusion"]["obligation"], "InductionSafety: x : Int h : x = 3")
     mode.write_text("short")
     witness = root / "large.json"
     witness.write_text(json.dumps("a" * (2 * 1024 * 1024)))
     short = check(cli, source, "one_proc", 150, "--witness", str(witness))
-    assert "pipe" in short["error"].lower()
+    corrupt_reports(result, pending, short)
+    contains(short["error"].lower(), "pipe")
     for failure in ["timeout", "missing", "wrong", "exit", "source", "drift"]:
         mode.write_text(failure)
         rejected = check(cli, source, "one_proc", 150)
         if failure in ("source", "drift"):
-            assert "changed during certification" in rejected["error"]
+            contains(rejected["error"], "changed during certification")
 
 
 if __name__ == "__main__":

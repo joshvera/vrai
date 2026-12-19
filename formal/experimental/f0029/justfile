@@ -1226,16 +1226,21 @@ experimental-driver-install runner modules dump cli out:
     done
     cp -R "$modules" "$dir/modules"
     printf '%s' "$runner" > "$dir/runner"
-    ln -s "$(command -v python3)" "$dir/python"
+    # Pin the interpreter itself, including when python3 resolves to a version manager.
+    interpreter=$(python3 -c 'import os, sys
+    if sys.version_info < (3, 10):
+        sys.exit("experimental driver requires Python 3.10+")
+    print(os.path.realpath(sys.executable))')
+    ln -s "$interpreter" "$dir/python"
     (cd "$dir" && ./python -I -B driver.py pins)
 
 experimental-driver-test out:
-    python3 -B driver_cases.py {{quote(out)}}/spock
+    {{quote(out)}}/proof-only/python -B -OO driver_cases.py {{quote(out)}}/spock
 
 # Test only. The external guard is doubled in a disposable installation.
 experimental-driver-transport out:
-    python3 -B driver_transport.py {{quote(out)}}
+    {{quote(out)}}/proof-only/python -B -OO driver_transport.py {{quote(out)}}
 
 # Local smoke comparison, separate from hosted paired performance gates.
 experimental-driver-perf baseline ordinary feature:
-    python3 -B driver_perf.py {{quote(baseline)}} {{quote(ordinary)}} {{quote(feature)}}
+    python3 -B -OO driver_perf.py {{quote(baseline)}} {{quote(ordinary)}} {{quote(feature)}}

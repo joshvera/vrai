@@ -87,7 +87,15 @@ partial def condition (n : Nat) (row : Cell) (i : Nat) (path : List Bool)
 
 def claims (c : Checked g name) (row : Cell) : Build Code := do
   let rows ← c.source.initial.1.mapM fun v => do return tuple (← unpack v)
-  let cs ← c.source.checks.zipIdx.mapM fun (e,i) => condition c.source.size row i [] e
+  let cs ← c.source.checks.zipIdx.mapM fun (e,i) => do
+    match condition c.source.size row i [] e with
+    | .ok claim => return claim
+    | .error why =>
+      let offset := c.source.index 0
+      if i < offset then throw s!"generated check {i}: {why}"
+      let j := i - offset
+      let some ref := c.source.frame.header.invs[j]? | throw s!"check {i}: {why}"
+      throw s!"invariant {j} ({ref.key.1}::{ref.key.2}): {why}"
   let rules := cs.flatMap (·.rules)
   let simplifiers := String.intercalate ", " (rules ++ ["observed", "eqn", "inv", "List.all_cons",
       "List.all_nil", "Bool.and_eq_true", "isTrue_iff", parts])

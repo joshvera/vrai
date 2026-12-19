@@ -19,7 +19,7 @@ def timed(binary: Path, source: str, model: str) -> tuple[dict, float]:
 
 
 def compare(binaries: list[Path]) -> None:
-    if len(binaries) != 3:
+    if len(binaries) != 3 or len(set(binaries)) != 3:
         raise ValueError("expected the baseline, ordinary build and feature build")
     for source, model in [("simple.spock", "five"), ("kvstore.spock", "three_keys")]:
         results = {b: [] for b in binaries}
@@ -32,7 +32,8 @@ def compare(binaries: list[Path]) -> None:
                 key = [r[k] for k in ["model", "distinct", "generated", "depth", "outcome"]]
                 if expected is None:
                     expected = key
-                assert key == expected and r["outcome"]["kind"] == "ok"
+                if key != expected or r["outcome"]["kind"] != "ok" or r["model"] != model:
+                    raise ValueError(f"{b} {source}/{model}: expected a matching success {expected}, got {key}")
                 results[b].append((r["seconds"], wall))
         print(source, expected, flush=True)
         for binary, samples in results.items():

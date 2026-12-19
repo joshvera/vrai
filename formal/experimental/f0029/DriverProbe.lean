@@ -10,8 +10,8 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
   let some v := views g name | throw "selected model or inductive list"
   let some _ := produce v.requested name | throw "requested model frame, declarations or typing"
   let some c := produce v.strengthened name | throw "strengthening resolution or typing"
-  if !startsOK c then
-    return Json.mkObj [("outcome",.str "inconclusive"),("reason",.str "initialization: load, starts or predicate")]
+  -- Applicability belongs to the selected strategy. A failed start on
+  -- the anchor cannot discharge or mask a family prerequisite.
   if family.isEmpty then
     let row ← Columns.stateColumns c
     let _ ← Columns.claims c row
@@ -28,6 +28,8 @@ def supported (g : _root_.Surface.Graph) (name family : String) : Except String 
       throw "expected numbered labels starting at 1"
     let _ ← Parametric.generate c false
     let _ ← Parametric.generate c true
+  if !startsOK c then
+    return Json.mkObj [("outcome",.str "inconclusive"),("reason",.str "initialization: load, starts or predicate")]
   return Json.mkObj [("outcome",.str "candidate")]
 
 def probe : IO Unit := do

@@ -82,6 +82,7 @@ def Cell.test : Cell → Build (String × String)
   | .predicate r p => .ok (r,p)
   | .elt (.flag b) => .ok (app "EvalRes.ok" (app "Val.bool" (toString b)),
     if b then "True" else "False")
+  | .value _ => .error "induction cannot test a Boolean scalar directly. Write flag == true for flag or flag == false for !flag"
   | _ => .error "expected a Boolean"
 
 structure Schema where
@@ -177,6 +178,9 @@ def binary (op : String) (a b : Cell) : Build Cell := do
   return .predicate (app op r s) (prop p logic q)
 
 def primitive (p : String) := Cell.predicate (boolR p) p
+
+def comparisonLimit :=
+  "induction cannot order integer expressions here. Use explicit equality cases for a fixed finite range or try --experimental-certify=finite"
 
 def integer (p : Site) : Build String := do
   let .ok (.int k) := p.eval (fun _ => none) | throw "expected closed integer"
@@ -276,8 +280,9 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
       if let .range ks := d then return primitive (if ks.contains key then "True" else "False")
     return primitive (prop v.raw "∈" (← d.items))
   | .lt (.piece p) a => do
-    let .card xs ← symbolic n ρ a | throw "expected set cardinality"
+    let .card xs ← symbolic n ρ a | throw comparisonLimit
     return primitive (prop (← integer p) "<" ("((canonSet " ++ xs ++ ").length : Int)"))
+  | .lt .. => throw comparisonLimit
   | .negate a => do
     let (r,p) ← (← symbolic n ρ a).test
     return .predicate (app "notR" r) ("(¬ " ++ p ++ ")")
