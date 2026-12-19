@@ -13,24 +13,30 @@ variable {g : Graph} {m : String} {c : ScanCx} {rs : RequestRoots c.st}
   {e x y : Expr} {xs : List Arm} {s sp : Span}
   {n i j : Nat} {err : BodyLimits.Problem}
 
+theorem StatementSlot.Slice.scrutinee {d b v w z sv mid}
+    (valid : Index.State (Index.extent b) b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) w).run b = .ok (v,z))
+    (first : (Check.exprAt d x none).run b = .ok (sv,mid)) :
+    Slice b z (.mk (.match_ x xs) s) b mid x := by
+  refine ⟨.refl _,MatchSlot.valueAfter body first,rfl,valid,?_⟩
+  intro y cost
+  let k := focus (Mode.ofState b) y.sp
+  refine ⟨fun _ => MatchSlot.costOf cost,?_,?_⟩
+  · rintro (_|n) room
+    · obtain ⟨_,_,bad,_⟩ := room; contradiction
+    exact (MatchSlot.separate (k := k) rfl cost room).2.2 ⟨rfl,rfl⟩
+  rintro (_|n) room
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  refine ⟨⟨_,(MatchSlot.separate (k := k) rfl cost room).1⟩,?_⟩
+  intro slot eq
+  exact ⟨id,fun h => MatchSlot.value body first h (MatchSlot.separate eq cost room).2.1⟩
+
 theorem NamedDispatch.ChildVisit.scrutinee :
     ChildVisit (.mk (.match_ x xs) s) x := by
   intro d b v w z valid good body
   obtain ⟨_,_,_,_,first,_,_⟩ :=
     ValueArms.checked (c := BodyLimits.stateScope z b.cur) body valid good rfl (.refl _)
-  refine NamePiece.full ⟨⟨.refl _,MatchSlot.valueAfter body first,rfl,valid,?_⟩,?_⟩
-    first Index.Good.none
-  · intro y cost
-    let k := focus (Mode.ofState b) y.sp
-    refine ⟨fun _ => MatchSlot.costOf cost,?_,?_⟩
-    · rintro (_|n) room
-      · obtain ⟨_,_,bad,_⟩ := room; contradiction
-      exact (MatchSlot.separate (k := k) rfl cost room).2.2 ⟨rfl,rfl⟩
-    rintro (_|n) room
-    · obtain ⟨_,_,bad,_⟩ := room; contradiction
-    refine ⟨⟨_,(MatchSlot.separate (k := k) rfl cost room).1⟩,?_⟩
-    intro slot eq
-    exact ⟨id,fun h => MatchSlot.value body first h (MatchSlot.separate eq cost room).2.1⟩
+  refine NamePiece.full ⟨StatementSlot.Slice.scrutinee valid body first,?_⟩ first Index.Good.none
   exact fun site => site.scrutineeBody body first
 
 theorem NamedDispatch.ChildVisit.arm {q loc} (hit : Arm.mk q e loc ∈ xs) :
