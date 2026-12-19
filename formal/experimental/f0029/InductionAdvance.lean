@@ -11,6 +11,7 @@ macro "prove_domain " hh:ident : tactic => `(tactic| (
   simp only [dom, mem_canonSet,List.mem_append,List.mem_singleton,List.mem_filter,decide_eq_true_eq] at *
   all_goals first
   | assumption
+  | solve | simp
   | (refine ⟨?_, trivial⟩
      intro j hj
      first
@@ -21,10 +22,13 @@ macro "prove_domain " hh:ident : tactic => `(tactic| (
 macro "prove_invariant" : tactic => `(tactic| (
   simp only [inv,mem_canonSet,List.mem_append,List.mem_singleton, List.mem_filter, decide_eq_true_eq,
     forall_and, and_imp, _root_.and_true] at *
-  simp_all [addLiteral, Raw.literal]
+  simp_all [addLiteral, Raw.literal, canon_single]
   repeat' apply And.intro
   all_goals
     first
+    | (apply subBound; · assumption
+       · solve_by_elim -constructor [And.left, And.right]
+       decide +kernel)
     | (apply splitOr; intro; try simp_all)
     | (intro contrary; solve | simp_all)
     | (intros; try simp_all [mem_canonSet]

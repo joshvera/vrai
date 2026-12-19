@@ -79,8 +79,7 @@ partial def condition (n : Nat) (row : Cell) (i : Nat) (path : List Bool)
   return ⟨r,p,[],[]⟩
 
 def claims (c : Checked g name) (row : Cell) : Build Code := do
-  let [start] := c.source.initial.1 | throw "expected one initial row"
-  let data ← unpack start
+  let rows ← c.source.initial.1.mapM fun v => do return tuple (← unpack v)
   let cs ← c.source.checks.zipIdx.mapM fun (e,i) => condition c.source.size row i [] e
   let rules := cs.flatMap (·.rules)
   let simplifiers := String.intercalate ", " (rules ++ ["observed", "eqn", "inv", "List.all_cons",
@@ -92,12 +91,10 @@ def claims (c : Checked g name) (row : Cell) : Build Code := do
      "theorem reads (x : Row) (h : dom x) : observed checked (encode x) = true ↔ inv x := by\n" ++
        eqn ++ "\n  simp only [" ++ simplifiers ++ "]",
      "def cols : Columns checked Row := ⟨encode, dom, inv, reads⟩",
-     "def start : Row := " ++ tuple data,
+     "def startRows : List Row := " ++ list rows,
      "theorem base : Initialization checked cols.rep := by\n" ++
-       "  refine ⟨initialized,?_⟩\n  intro v hv\n" ++
-       "  have eqn : checked.source.initial.1 = [encode start] := by kernel_rfl\n" ++
-       "  rw [Source.starts,eqn,List.mem_singleton] at hv\n" ++
-       "  exact ⟨start,by change dom start; simp [dom,start],hv⟩"]
+       "  apply cols.initialization startRows initialized (by kernel_rfl)\n" ++
+       "  change ∀ x ∈ startRows, dom x\n  simp [dom, startRows]"]
 
 open Lean Elab Command in
 def elaborate (code : Code) : CommandElabM Unit := do

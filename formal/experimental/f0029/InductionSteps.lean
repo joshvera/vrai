@@ -23,7 +23,10 @@ partial def discharge : Cell → StateM Code Cell
     let name := "result" ++ i
     let eq := "success" ++ i
     modify (· ++ ["obtain ⟨" ++ name ++ ", " ++ eq ++ "⟩ : ∃ v, " ++ r ++
-      " = .ok v := by simp_all [inv, addLiteral, Raw.literal]",
+      " = .ok v := by\n    first\n" ++
+      "    | (apply subTotal; · simp only [inv] at p; solve_by_elim -constructor only [p, And.left, And.right]\n" ++
+      "       decide +kernel)\n" ++
+      "    | simp_all [inv, addLiteral, Raw.literal]",
       "rw [" ++ eq ++ "]"])
     return .value name
   | v => return v

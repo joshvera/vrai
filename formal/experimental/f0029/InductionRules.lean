@@ -23,6 +23,15 @@ def valid (v : Val) := ∃ x, a.wf x ∧ a.inv x ∧ v = a.encode x
 theorem useColumn {x : X} (domain : a.wf x) (claim : a.inv x) :
     a.valid (a.encode x) := ⟨x,domain,claim,rfl⟩
 
+theorem initialization (xs : List X) (ok : startsOK c = true)
+    (exactRows : c.source.initial.1 = xs.map a.encode)
+    (domain : ∀ x ∈ xs, a.wf x) : Initialization c a.rep := by
+  refine ⟨ok, ?_⟩
+  intro v hv
+  rw [Source.starts, exactRows] at hv
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hv
+  exact ⟨x, domain x hx, rfl⟩
+
 theorem inductionStep
     (h : ∀ x, a.wf x → a.inv x → AllResults a.valid (c.source.successors (a.encode x))) :
     Preservation c a.rep := by
@@ -141,6 +150,38 @@ def addLiteral (v : Val) (k : Int) : EvalRes :=
   match v with
   | .int i => Raw.literal (i + k)
   | _ => .err
+
+def subFrom (k : Int) (v : Val) : EvalRes :=
+  match v with
+  | .int i => Raw.literal (k - i)
+  | _ => .err
+
+/-- Check a scalar operation on a single finite carrier. Inputs and
+results stay tagged, so overflow and wrong tags both prevent closure. -/
+def closedOn (f : Val → EvalRes) (xs : List Val) : Bool :=
+  xs.all fun x => match f x with
+    | .ok y => decide (y ∈ xs)
+    | .err => false
+
+theorem closedResult {f : Val → EvalRes} {xs : List Val} {x : Val}
+    (hx : x ∈ xs) (ok : closedOn f xs = true) :
+    ∃ y, f x = .ok y ∧ y ∈ xs := by
+  have h := List.all_eq_true.mp ok x hx
+  cases he : f x <;> simp_all
+
+theorem subTotal {k : Int} {xs : List Val} {x : Val}
+    (hx : x ∈ xs) (ok : closedOn (subFrom k) xs = true) :
+    ∃ y, subFrom k x = .ok y := by
+  obtain ⟨y,h,_⟩ := closedResult hx ok
+  exact ⟨y,h⟩
+
+theorem subBound {k : Int} {xs : List Val} {x y : Val}
+    (e : subFrom k x = .ok y) (hx : x ∈ xs) (ok : closedOn (subFrom k) xs = true) :
+    y ∈ xs := by
+  obtain ⟨z,h,hz⟩ := closedResult hx ok
+  exact EvalRes.ok.inj (h.symm.trans e) ▸ hz
+
+theorem canon_single (v : Val) : canonSet [v] = [v] := rfl
 
 def pushRow (k : Val) (v : EvalRes) (vs : Option (List (Val × Val))) :=
   match v,vs with

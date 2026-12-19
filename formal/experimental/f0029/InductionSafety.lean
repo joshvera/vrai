@@ -41,6 +41,12 @@ theorem live : checked.source.frame.header.deadlock = true →
     ∀ x, dom x → inv x → (checked.source.successors (encode x)).1 ≠ [] := by
   first
   | exact False.elim ∘ (by decide +kernel : checked.source.frame.header.deadlock ≠ true)
+  | (intro _ x h p
+     apply can_of_enabled (advance_total x h p)
+     rw [advance_eq]
+     simp only [enabledEither, enabledGuard, enabledReturn, disabledEmpty, negateOk,
+       _root_.and_true, or_true, true_or, or_false]
+     all_goals solve | simp <;> exact Classical.em _)
   | intro; seek_progress
 
 theorem safe : Safety checked cols.rep := cols.safety advance_total live

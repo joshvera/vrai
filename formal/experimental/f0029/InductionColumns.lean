@@ -105,6 +105,10 @@ def binary (op : String) (a b : Cell) : Build Cell := do
 
 def primitive (p : String) := Cell.predicate (boolR p) p
 
+def integer (p : Site) : Build String := do
+  let .ok (.int k) := p.eval (fun _ => none) | throw "expected closed integer"
+  return "(" ++ toString k ++ ")"
+
 partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .piece (.inline (.mk (.path ⟨[x],_⟩) _)) =>
     (match (ρ.lookup x.text) with | some v => .ok v | none => .error "unbound variable")
@@ -130,9 +134,11 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     let .table vs ← symbolic n ρ a | throw "length of non-total map"
     return .value (app "Val.int" (toString vs.length))
   | .add a (.piece p) => do
-    let .ok (.int k) := p.eval (fun _ => none) | throw "expected closed integer addend"
     let .value v ← symbolic n ρ a | throw "expected scalar read"
-    return .checked (app "addLiteral" v ("(" ++ toString k ++ ")"))
+    return .checked (app "addLiteral" v (← integer p))
+  | .sub (.piece p) a => do
+    let .value v ← symbolic n ρ a | throw "expected scalar read"
+    return .checked (app "subFrom" (← integer p) v)
   | .index a k => do
     let .table vs ← symbolic n ρ a | throw "expected total map"
     let .elt i ← symbolic n ρ k | throw "dynamic map index"
@@ -168,7 +174,13 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     if let .card xs := u then
       if v.raw == app "Val.int" "(0)" then return .predicate (boolR p) (prop xs "=" "[]")
     return primitive p
+  | .member a (.range (.piece lo) (.piece hi)) => do
+    let xs := app "makeRangeSet" (← integer lo) (← integer hi)
+    return primitive (prop (← symbolic n ρ a).raw "∈" xs)
   | .member a b => return primitive (prop (← symbolic n ρ a).raw "∈" (← (← symbolic n ρ b).items))
+  | .lt (.piece p) a => do
+    let .card xs ← symbolic n ρ a | throw "expected set cardinality"
+    return primitive (prop (← integer p) "<" ("((canonSet " ++ xs ++ ").length : Int)"))
   | .negate a => do
     let (r,p) ← (← symbolic n ρ a).test
     return .predicate (app "notR" r) ("(¬ " ++ p ++ ")")

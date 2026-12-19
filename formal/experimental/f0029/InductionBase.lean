@@ -14,6 +14,12 @@ run_cmd do
   let code ← Lean.ofExcept (Columns.claims checked (Columns.columns shape))
   Columns.elaborate code
 
+-- Detect loss of the last row even when the remaining starts all pass.
+theorem truncated : checked.source.initial.1 ≠ startRows.dropLast.map encode := by
+  decide +kernel
+
+#print axioms truncated
+run_cmd audit ``truncated
 #print axioms reads
 #print axioms base
 run_cmd audit ``base

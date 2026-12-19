@@ -3416,6 +3416,87 @@ Report guarded time, peak memory, generated and edited proofs, unresolved
 obligations and what can be reused. Apply the existing stopping rule if
 attempts repeat without new evidence.
 
+### M6 multiple-start results (#557)
+
+**All three original selections proved safe in both semantics.** The
+protocol at `557319ac4` fixed the
+three inputs and the control. Their positive Surface exports matched
+the earlier refusal runs byte for byte. Automatic induction now covers
+five unchanged M4a selections and a strengthened copy of a sixth.
+These are alternative proofs of existing verdicts. Fourteen of the 20
+known-safe selections remain outside those two groups.
+
+| Selection | Starts | Instantiated returns | Kernel result | Wall s | CPU s | Peak MiB |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| `asynch_interface.three_data` | 6 | 4 | All three obligations, progress on | 2.94 | 2.68 | 995.2 |
+| `channel.three_data` | 6 | 4 | All three obligations, progress on | 3.11 | 2.80 | 1,009.6 |
+| `consensus.inductive` | 4 | 3 | All three obligations, progress off | 3.04 | 2.75 | 996.1 |
+| Handshake plus `initially_zero` | 6 | n/a | Initialization refuted, clean violation | 1.67 | 1.49 | 620.4 |
+
+**What changed.** The [base generator](../formal/experimental/f0029/InductionClaims.lean)
+quotes the initializer's rows. The kernel checks exact equality after
+encoding, including order and multiplicity. [Initialization](../formal/experimental/f0029/InductionRules.lean)
+uses list membership and a domain proof for every row. The separate
+`startsOK` check retains loading, assumptions, nonemptiness, fault freedom
+and every initial observation. The kernel proved dropping the last row
+changes the list. In a separate scratch run, actually truncating the flat
+handshake's proposed list failed the kernel equality in `base`.
+
+Both handshakes request one generated check covering both bits and no
+user invariant. [Symbolic evaluation](../formal/experimental/f0029/InductionColumns.lean)
+keeps subtraction fallible. An enabled return uses membership from the
+invariant and checks closure of the scalar operation on the two values
+of the bit range. This proves both successful checked subtraction and
+the result bound. [Progress](../formal/experimental/f0029/InductionProgress.lean)
+uses complementary guards to show a successor or a fault. The universal
+step proof excludes the fault. The same rules cover the wrapped record
+and its differently placed sender choice. Consensus uses the cardinality
+of the canonical set, the empty-set guard and singleton normalization to
+preserve `State::inv`. Its four starts are the empty set and three
+singletons. No positive input required a new assertion or model-specific
+Lean. The proofs do not enumerate reachable states.
+
+**Control.** [Selection](../formal/experimental/f0029/InductionSelect.lean)
+is shared by the two proof paths. After the positive initial check failed,
+[rejection](../formal/experimental/f0029/InductionReject.lean) independently
+checked the successful prefix, first bad row and first false observation.
+Row 0 passes. At row 1 the generated check passes and declared occurrence
+0 (`State::initially_zero`, slot 1) returns false. This refutes
+initialization for every representation. A clean one-state replay refutes
+source and core safety. Universal step obligations were unnecessary and
+unattempted for this control. No positive obligation remains open.
+
+**Proof accounting.** Fourteen new explicit theorem declarations, five
+in the shared column and scalar rules, five in progress, one truncation
+control and three in rejection. `selected` moved unchanged. The only
+existing explicit theorem body edited was `live`. The domain and invariant
+tactics changed too. Each positive generates five theorem declarations.
+The generator changed the `base` proof and the checked-return scripts in
+`advance_total` and `advance_ok`. The observation and step equations
+still require kernel equality. No production or finite-driver changes.
+
+**Reproduction and cost.** Use `experimental-induction-modules` then
+`experimental-induction-starts`, `experimental-induction-pilot` and
+`experimental-induction-signed` in the [justfile](../formal/experimental/f0029/justfile)
+with the pilot arguments and separate fresh output directories. The
+nested run was denied the guard slot lock before Lean started. Setup,
+direct `delivery-v2/lane_lean.py` calls and recipe assertions ran separately.
+Stock Lean 4.37.0 used one worker, the 16 GiB guard and warnings as errors.
+Five shared module builds on prebuilt dependencies took 13.69 s summed
+wall, 4.03 s CPU, 939.4 MiB peak. Per-input times sum guarded phases,
+including failed attempts, excluding export and orchestration.
+
+All ten prior outcomes reproduced, including `no_open`, the unreachable
+substitution, enabled overflow and clean two-process replay. Across the
+14 inputs, 71 phases passed and four expected proof attempts failed.
+Their failed modules were excluded from the proofs. All 154 staged Lean
+files matched the 11 templates. The 95 successful axiom reports stayed
+within the pilot allowlist. The largest process peaked at 1,461.8 MiB.
+The four corrupted signed witnesses were also rejected at their expected
+phases. No SMT, native decisions, full Pipeline build or repository-wide
+axiom audit. Explicit quotation still scales with the number of initial
+rows. Large symbolic start families and integer-indexed maps remain open.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

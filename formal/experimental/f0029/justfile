@@ -953,7 +953,7 @@ experimental-induction runner modules dump source name out witness="" evidence="
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     mkdir "$out"
-    cp Induction{Input,Base,Safety,Advance,Refute,Sample,Substitution,Fault,Replay}.lean "$out/"
+    cp Induction{Select,Input,Reject,Base,Safety,Advance,Refute,Sample,Substitution,Fault,Replay}.lean "$out/"
     if [[ -n "$witness" ]]; then cp "$witness" "$out/witness.json"; fi
     printf '%s' "$name" > "$out/selection"
     (cd "$(dirname "$source")" && "$dump" "$(basename "$source")") > "$out/surface.json"
@@ -966,7 +966,14 @@ experimental-induction runner modules dump source name out witness="" evidence="
         printf '%s\n' "$1" | tee result
         exit "$2"
     }
-    check InductionInput || finish "unresolved initialization safety preservation (InductionInput)" 1
+    check InductionSelect || finish "unresolved selection (InductionSelect)" 1
+    if ! check InductionInput; then
+        if [[ "$evidence" = prove && -z "$witness" ]] && check InductionReject; then
+            cat InductionReject.log
+            finish "refuted initialization, replayed invariant violation" 0
+        fi
+        finish "unresolved initialization safety preservation (InductionInput)" 1
+    fi
     check InductionBase || finish "unresolved initialization safety preservation (InductionBase)" 1
     if [[ -n "$witness" ]]; then
         check InductionSample || finish "unresolved witness (InductionSample)" 1
@@ -1044,3 +1051,26 @@ experimental-induction-signed runner modules dump out:
     prove minimum
     run two "$source" two_procs replay "proved initialization, replayed invariant violation"
     grep -Fx '(0, some ("State", "no_lost_update"))' "$out/two/InductionReplay.log"
+
+# Check all starts on the three original selections and a later false assertion.
+experimental-induction-starts runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --later-start "$specs/asynch_interface.spock" "$out/later.spock"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$2" "$3" "$out/$1"
+        grep -Fx "$4" "$out/$1/InductionSelect.log"
+        grep -Fx "$5" "$out/$1/result"
+    }
+    ok="proved initialization safety preservation"
+    for file in asynch_interface channel; do
+        run "$file" "$specs/$file.spock" three_data 'starts 6, assertions [], generated 1, deadlock true' "$ok"
+    done
+    run consensus "$specs/consensus.spock" inductive 'starts 4, assertions [(State, inv)], generated 0, deadlock false' "$ok"
+    run later "$out/later.spock" three_data 'starts 6, assertions [(State, initially_zero)], generated 1, deadlock true' \
+        "refuted initialization, replayed invariant violation"
+    grep -Fx '(1, 0, some ("State", "initially_zero"))' "$out/later/InductionReject.log"
