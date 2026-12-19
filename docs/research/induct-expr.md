@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 596
+# F0019 expression induction, #440 checkpoint 597
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,30 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 597, branchJoin, intrinsic and full enclosing checks
+
+Pilot 8 of 30. Unary expressions and tuple projections both use
+`JoinOperand.single`. `JoinOperand` now supplies `JoinFrame` at
+the selected occurrence, so a parent may check a child with a different
+hint, probe it first or stop at its intrinsic stamp. Updated
+`IfChain.operand` to derive this stronger result, with no new caller
+premises. Existing statement applications are unchanged. Ten remain.
+
+Search under `Pipeline.Surface.Tr.Whole.Records` for both cases:
+
+* At expr `dfebdbf75`, `BodyExprNested.unaryEnd` (theorem
+  `BodyExpr.unaryEnd`) and `BodyExprProjection`'s `componentRun`
+  extract the actual operand check ending in the parent body output.
+  `encloseEither` protects a type slot, not a conversion.
+* At stmt `2eddf32c4`, `BodyStmtWindow` offers `Want.LocalRules.expr`
+  for disjoint syntax. `BodyStmtProjectionWant` uses unhinted
+  projection checks. The selected child may have a hint and spends
+  the occurrence itself.
+* At whole-bodies `1a4bbc7f2`, `BodyStepLetSlot`'s
+  `StatementSlot.negative` preserves `Slots.State` outside revisits.
+  A method receiver may run twice. The new frame separates the
+  negative action probe from full and intrinsic value checks.
 
 ### Checkpoint 596, branchJoin, callable suffix at direct statement boundaries
 

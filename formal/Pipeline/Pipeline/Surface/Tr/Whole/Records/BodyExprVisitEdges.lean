@@ -2489,13 +2489,48 @@ theorem JoinSuffix.vacant {g model tail act xs Γ}
     rw [Cx.wantAtRec,state,key,unit,plain,mono]
     rfl
 
+/-- An enclosing node must preserve the destination whether the
+checker visits its full value, probes its intrinsic type, or first
+rules out an action. A bare hole cannot complete a value check. -/
+structure JoinFrame (k : Focus) (e : SExpr) : Prop where
+  clear : e.k ≠ .hole → k.clear e.sp
+  body : ∀ {i hint}, i+2 ≤ checkDepth →
+    Walks (wantPolicy k.key) k (Check.exprBodyAt i e hint)
+  miss : ∀ {i a u}, i+1 < checkDepth →
+    (Check.actionCallAt i e).run a = .ok (none,u) → Want.Across k a u
+
+theorem JoinFrame.disjoint {k : Focus} {e : SExpr} (src : Good k e) : JoinFrame k e := by
+  have rules := Want.localRules k
+  exact ⟨src.span,fun le => rules.body _ le _ _ src,fun le run => rules.probe le src.ofExpr run⟩
+
+theorem JoinFrame.value {k : Focus} {e : SExpr} (frame : JoinFrame k e)
+    (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprAt d e w) := by
+  by_cases hole : e.k = .hole
+  · exact (Want.localRules k).expr _ le _ _ (.inl hole)
+  intro start value stop run
+  obtain ⟨i,_,_,rfl,_⟩ := traceExpr run
+  exact Walks.exprAtClear (wantValues _) (frame.clear hole) (frame.body le) run
+
+theorem JoinFrame.inner {k : Focus} {e : SExpr} (frame : JoinFrame k e)
+    (le : d+1 ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprInnerAt d e w) := by
+  cases d with
+  | zero => rw [Check.exprInnerAt]; exact Walks.failure _
+  | succ d => exact innerWantWalk (frame.body le)
+
 /-- One selected span in an expression, independent of whether
 the statement checker supplies a result hint. -/
 structure JoinOperand (s : Span) (e : SExpr) : Prop where
   cost : ∀ i, Cost s (BodyLimits.Occurrence.visit i (.expr e)) 1
-  walk : ∀ {i j : Nat} {mode : Slots.Mode} {hint}, j+2 ≤ checkDepth →
-    Room s (BodyLimits.Occurrence.visit i (.expr e)) 1 →
-    Walks (wantPolicy (focus mode s).key) (focus mode s) (Check.exprAt (j+4) e hint)
+  frame : ∀ {i : Nat} {mode : Slots.Mode},
+    Room s (BodyLimits.Occurrence.visit i (.expr e)) 1 → JoinFrame (focus mode s) e
+
+theorem JoinOperand.walk {e : SExpr} (operand : JoinOperand s e)
+    {i j : Nat} {mode : Slots.Mode} {hint} (depth : j+4 ≤ checkDepth)
+    (room : Room s (BodyLimits.Occurrence.visit i (.expr e)) 1) :
+    Walks (wantPolicy (focus mode s).key) (focus mode s) (Check.exprAt (j+4) e hint) :=
+  (operand.frame room).value depth
 
 theorem IfChain.operand {test arm other rows sites last sp}
     (chain : IfChain other rows sites last) (mem : s ∈ sites.toList) :
@@ -2505,8 +2540,70 @@ theorem IfChain.operand {test arm other rows sites last sp}
     · intro _ _ run; contradiction
     rw [BodyLimits.Occurrence.visit]
     exact Cost.seq growsAdd (Cost.seq growsVisit (Cost.seq growsVisit (chain.stampCost mem)))
-  intro i j mode hint depth room
-  exact chain.walkJoin mem room depth
+  intro i mode room
+  let k := focus mode s
+  refine ⟨fun _ => (chain.joinBody (k := k) (w := none) (d := 0) mem room (by decide)).1,?_,?_⟩
+  · rintro (_|(_|j)) hint depth
+    · rw [Check.exprBodyAt]; exact Walks.failure _
+    · intro start value stop run
+      obtain ⟨_,_,_,_,bad,_⟩ := valueChainRun run
+      contradiction
+    exact (chain.joinBody (k := k) (d := j) (w := hint) mem room (by omega)).2
+  · rintro (_|j) a u _ miss <;> cases miss
+    exact Carries.refl _
+
+/-- Charge the wrapper once. Its own conversion is then disjoint,
+and the child interval can account for the entire intrinsic run. -/
+theorem JoinOperand.enclose {kind sp} {sites : Nat → BodyLimits.Occurrence.Collect}
+    (walk : ∀ i, BodyLimits.Occurrence.visit (i+1) (.expr (.mk kind sp)) =
+      (BodyLimits.Occurrence.add .expression sp >>= fun _ => sites i))
+    (cost : ∀ i, Cost s (sites i) 1)
+    (quiet : ∀ {i a u}, (Check.actionCallAt i (.mk kind sp)).run a = .ok (none,u) → u = a)
+    (body : ∀ {i j mode hint}, j+3 ≤ checkDepth → Room s (sites i) 1 →
+      let k := focus mode s
+      Walks (wantPolicy k.key) k (Check.exprBodyAt (j+1) (.mk kind sp) hint)) :
+    JoinOperand s (.mk kind sp) := by
+  constructor
+  · rintro (_|i)
+    · intro _ _ run; contradiction
+    rw [walk]
+    exact Cost.seq growsAdd (cost i)
+  rintro (_|i) mode room
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  rw [walk] at room
+  obtain ⟨root,children⟩ := room.split growsAdd (cost i)
+  refine ⟨fun _ _ => (root.none growsAdd).add,?_,?_⟩
+  · rintro (_|j) hint depth
+    · rw [Check.exprBodyAt]; exact Walks.failure _
+    exact body depth children
+  · intro j a u _ miss
+    cases quiet miss
+    exact Carries.refl _
+
+theorem JoinOperand.single {e kind sp} (child : JoinOperand s e)
+    (walk : ∀ i, BodyLimits.Occurrence.visit (i+1) (.expr (.mk kind sp)) =
+      (BodyLimits.Occurrence.add .expression sp >>= fun _ =>
+        BodyLimits.Occurrence.visit i (.expr e)))
+    (quiet : ∀ {i a u}, (Check.actionCallAt i (.mk kind sp)).run a = .ok (none,u) → u = a)
+    (inside : ∀ {j hint a v z}, (Check.exprBodyAt (j+1) (.mk kind sp) hint).run a = .ok (v,z) →
+      ∃ x, (Check.exprAt j e none).run a = .ok (x,z)) :
+    JoinOperand s (.mk kind sp) := by
+  apply JoinOperand.enclose walk child.cost quiet
+  intro n j mode hint le room k a v z run
+  obtain ⟨_,call⟩ := inside run
+  exact (child.frame (mode := mode) room).value (by omega) call
+
+theorem JoinOperand.component {e i isp sp} (child : JoinOperand s e) :
+    JoinOperand s (.mk (.component e i isp) sp) := by
+  apply child.single (fun _ => rfl) (by rintro (_|j) a u miss <;> cases miss <;> rfl)
+  intro _ _ _ _ _ run
+  obtain ⟨_,_,call,_⟩ := componentRun run
+  exact ⟨_,call⟩
+
+theorem JoinOperand.unary {e op sp} (child : JoinOperand s e)
+    (visit : op = _root_.Surface.UnaryOp.neg → ∀ i, e.k ≠ .int i) :
+    JoinOperand s (.mk (.unary op e) sp) :=
+  child.single (fun _ => rfl) (by rintro (_|j) a u miss <;> cases miss <;> rfl) (unaryEnd visit)
 
 theorem JoinOperand.initializer {pat sp xs tail e}
     (operand : JoinOperand s e) :
