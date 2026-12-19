@@ -1261,3 +1261,26 @@ experimental-g2-run installation corpus out:
 # Read the completed capture without invoking the CLI or changing the originals.
 experimental-g2-rescore capture out:
     python3 -B -OO cohort.py {{quote(capture)}} rescore {{quote(out)}}
+
+# Compare all frozen selections of one entry against production, outside certification.
+experimental-g2-differential installation entry:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tools={{quote(installation)}}/proof-only
+    entry={{quote(entry)}}
+    [[ "$tools" = /* && "$entry" = specs/*.spock ]]
+    runner=$(cat "$tools/runner")
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    tmp=$(mktemp -d /private/tmp/f0029-g2.XXXXXXXX)
+    trap 'rm -f "$tmp"/{G2Differential.lean,selection,surface.json}; rmdir "$tmp"' EXIT
+    cp G2Differential.lean "$tmp/"
+    found=0
+    while IFS=$'\t' read -r path selection batch family; do
+        [[ "$path" == "$entry" ]] || continue
+        (cd ../../../spock/specs && "$tools/surface_ast_dump" "${path#specs/}") >"$tmp/surface.json"
+        printf '%s' "$selection" >"$tmp/selection"
+        (cd "$tmp" && python3 -B "$runner" --lean-path "$tools/modules" "$lean" -j1 -M16384 -DwarningAsError=true G2Differential.lean)
+        found=1
+    done < ../../../docs/research/f0029-g2-cohort.tsv
+    [[ "$found" = 1 ]]

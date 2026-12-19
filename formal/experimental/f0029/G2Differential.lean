@@ -1,0 +1,41 @@
+import FiniteFiles
+import Pipeline.Surface.Tr.Model
+
+/- An observational test only. No certificate imports the reference frontend. -/
+namespace F0029.G2
+open Machine Pipeline TypedTLA
+
+def compare (g : _root_.Surface.Graph) (n : String) : IO Unit := do
+  let key := g.entry ++ " " ++ n
+  let some c := produce g n | throw (IO.userError s!"{key}: replacement refused")
+  let .ok _ := _root_.Surface.Check.checkModel g n false
+    | throw (IO.userError s!"{key}: plain checker refused")
+  let .ok st := _root_.Surface.Check.checkModel g n true
+    | throw (IO.userError s!"{key}: recording checker refused")
+  let .ok r := Pipeline.Surface.Tr.trModel st
+    | throw (IO.userError s!"{key}: reference translation refused")
+  let a := c.model
+  let b := r.M
+  let closed := fun (m : Model) => m.assumes.map (m.ev (fun _ => none))
+  unless a.plain && b.plain && a.deadlock == b.deadlock && decide (r.S = c.source.plan.state.core) &&
+      c.load == .ready && decide (closed a = closed b) && a.invs.length == b.invs.length do
+    throw (IO.userError s!"{key}: policy, type or assumptions")
+  let initial := a.evA (fun _ => none) a.init
+  unless !initial.2 && !initial.1.isEmpty && decide (initial = b.evA (fun _ => none) b.init) do
+    throw (IO.userError s!"{key}: initialization")
+  -- Announcement followed by up to four ticks enables rechecking.
+  let depth := if g.entry == "stale_shrink.spock" then 5 else 1
+  let states := (SearchK.search a depth).toList
+  unless !states.isEmpty && decide (states = (SearchK.search b depth).toList) do
+    throw (IO.userError s!"{key}: frontier")
+  for v in states do
+    let observe := fun (m : Model) => m.invs.map (m.ev (Model.env v))
+    unless decide (observe a = observe b) && decide (a.evA (Model.env v) a.next = b.evA (Model.env v) b.next) do
+      throw (IO.userError s!"{key}: predicate or successor mismatch")
+  IO.println s!"{key}: {initial.1.length} starts, compared {states.length} states"
+
+#eval show IO Unit from do
+  let (_,g,n) ← Finite.input
+  compare g n
+
+end F0029.G2

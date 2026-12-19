@@ -324,13 +324,22 @@ def localBindings (visit : Reader) (l : Layout) (receiver : Bool) (locals : List
   let mut names := locals
   let mut bound := []
   for s in stmts do
-    let .let_ (.mk (.path ⟨[x],_⟩) _) none rhs _ := s | none
-    guard (variableName l x.text)
+    let .let_ pat none rhs _ := s | none
     let v ← visit ctx receiver names none rhs
-    bound := (x.text,v) :: bound
-    names := x.text :: names
-    let hs := (hint ctx rhs).toList.map (x.text,·)
-    ctx := ctx.shadow [x.text]
+    let t := hint ctx rhs
+    let (keys,defs,hs) ← match pat with
+      | .mk (.path ⟨[x],_⟩) _ => some ([x.text],[(x.text,v)],t.toList.map (x.text,·))
+      | .mk (.tuple [.mk (.path ⟨[x],_⟩) _,.mk (.path ⟨[y],_⟩) _]) _ => do
+        let some (.pair a b) := t | none
+        -- Stage the old environment's RHS exactly once, before either name shadows it.
+        let tmp := "#let"
+        some ([x.text,y.text],[(tmp,v),(x.text,Term.left (.name tmp)),(y.text,Term.right (.name tmp))],
+          [(x.text,a),(y.text,b)])
+      | _ => none
+    guard (distinct keys && keys.all (variableName l))
+    bound := defs.reverse ++ bound
+    names := keys ++ names
+    ctx := ctx.shadow keys
     ctx := {ctx with hints := hs ++ ctx.hints}
   return (ctx,names,bound.reverse)
 
@@ -516,7 +525,10 @@ def visit : Nat → Reader
       return interval (← expression l receiver locals (some .int) lo)
         (← expression l receiver locals (some .int) hi) incl
     | .mk (.tuple [a,b]) _ => do
-      return .join (← expression l receiver locals none a) (← expression l receiver locals none b)
+      let (u,v) := match want with
+        | some (.pair x y) => (some x,some y)
+        | _ => (none,none)
+      return .join (← expression l receiver locals u a) (← expression l receiver locals v b)
     | .mk (.component e i _) _ => do
       guard (i < 2)
       let v ← expression l receiver locals none e
