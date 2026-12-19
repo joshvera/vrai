@@ -17,27 +17,35 @@ structure Program where
   predicates : List (String × Term)
   generated : Option Term
 
-/- The source interpreter resolves names and field positions once, independently
-of typing, lowering and verdicts. One atom type, an optional nullary enum and
-a nonempty record (possibly nested in a single field), with one non-generic inherent implementation. -/
-structure Layout where
-  atom : String
-  phase : Option (String × TypedTLA.Ty)
-  owner : String
-  outer : Option (String × String)
-  tags : List (String × Term)
-  fields : List String
-  tests : List (String × Term) := []
+/-- Injection into a declaration-ordered sum. A nullary constructor
+uses false for its unit. A named payload is checked before injection. -/
+structure Tag where
+  name : String
+  field : Option String
+  arg : TypedTLA.Ty
+  inject : Term → Term
 
-/-- Constructor order determines the right-nested sum. Each nullary
-constructor has the same unit representation as the original three. -/
-def alternatives : List String → Option (TypedTLA.Ty × List (String × Term))
+def alternatives : List Tag → Option (TypedTLA.Ty × List Tag)
   | [] => none
-  | [a] => some (.bool,[(a,.flag false)])
+  | [a] => some (a.arg,[a])
   | a :: b :: rest => do
     let (t,ts) ← alternatives (b :: rest)
-    return (.sum .bool t, (a,.inl t (.flag false)) ::
-      ts.map fun (name,e) => (name,.inr .bool e))
+    let head := {a with inject := Term.inl t}
+    let tail := ts.map fun tag => {tag with inject := Term.inr a.arg ∘ tag.inject}
+    return (.sum a.arg t,head :: tail)
+
+/- Resolve names and positions independently of the evidence checker.
+One atom domain, variant declarations and a nonempty record, possibly
+nested in a single field, with one non-generic inherent implementation. -/
+structure Layout where
+  atom : String
+  variants : List (String × TypedTLA.Ty)
+  owner : String
+  outer : Option (String × String)
+  tags : List (String × Tag)
+  fields : List String
+  sets : List (String × TypedTLA.Ty) := []
+  tests : List (String × Term) := []
 
 def bare : TypeExpr → Option String
   | .mk (.path ⟨[id],_⟩ []) _ => some id.text
@@ -51,14 +59,15 @@ def scalar (l : Layout) (t : TypeExpr) : Option TypedTLA.Ty := do
   if id == "Int" then return .int
   if id == "Bool" then return .bool
   if id == l.atom then return .atom
-  if let some (v,t) := l.phase then
-    if id == v then return t
-  none
+  l.variants.lookup id
 
 def column (l : Layout) : TypeExpr → Option TypedTLA.Ty
   | .mk (.range (.mk (.int lo) _) (.mk (.int hi) _) true) _ => do
     guard (lo ≤ hi)
     return .int
+  | .mk (.path ⟨[m],_⟩ [v]) _ => do
+    guard (m.text == "Set")
+    return .set (← scalar l v)
   | .mk (.path ⟨[m],_⟩ [k,v]) _ => do
     guard (m.text == "Map" && bare k == some l.atom)
     return .map .atom (← scalar l v)
@@ -84,22 +93,45 @@ def binder (l : Layout) : Binder → Option String
     return x.text
   | _ => none
 
+/-- Closed variant names and single-field constructors. A pun must
+resolve to a local. The payload annotation comes from the declaration. -/
+def literal (l : Layout) (locals : List String) : Expr → Option Term
+  | .mk (.path ⟨[x],_⟩) _ => do
+    if locals.contains x.text then return .name x.text
+    let c ← l.tags.lookup x.text
+    guard c.field.isNone
+    return c.inject (.flag false)
+  | .mk (.struct ⟨[x],_⟩ [] [(k,value)] none) _ => do
+    let c ← l.tags.lookup x.text
+    guard (c.field == some k.text)
+    let v ← match value with
+      | none => do
+        guard (locals.contains k.text)
+        some (Term.name k.text)
+      | some (.mk (.bool b) _) => some (.flag b)
+      | some (.mk (.int z) _) => some (.int z)
+      | some (.mk (.path ⟨[y],_⟩) _) => do
+        guard (locals.contains y.text)
+        some (.name y.text)
+      | _ => none
+    return c.inject (.ascribe c.arg v)
+  | _ => none
+
+def nonemptySet (head : Term) : List Term → Term
+  | [] => .singleton head
+  | x :: xs => .insert head (nonemptySet x xs)
+
 /-- Resolve a helper in the callee's scope, before inserting it into
 the caller. Never let a free name accidentally capture the dispatcher. -/
 def term (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option Term
   | .mk (.bool b) _ => some (.flag b)
   | .mk (.int z) _ => some (.int z)
-  | .mk (.path ⟨[x],_⟩) _ =>
-    if locals.contains x.text then some (.name x.text)
-    else l.tags.lookup x.text
+  | e@(.mk (.path _) _) | e@(.mk (.struct ..) _) => literal l locals e
   | .mk (.unary .not e) _ => do return .negate (← term l receiver locals e)
-  | .mk (.set xs) _ => do
-    guard (!xs.isEmpty)
-    let ts ← xs.mapM fun
-      | .mk (.path ⟨[x],_⟩) _ => l.tags.lookup x.text
-      | _ => none
-    let (_,t) ← l.phase
-    return ts.foldr Term.insert (.emptySet t)
+  | .mk (.set (x :: xs)) _ => do
+    let a ← literal l locals x
+    let ts ← xs.mapM (literal l locals)
+    return nonemptySet a ts
   | .mk (.method (.mk .selfValue _) m []) _ => do
     guard receiver
     l.tests.lookup m.text
@@ -118,6 +150,7 @@ def term (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option
     | .eq => return .eq a b
     | .ne => return .negate (.eq a b)
     | .in_ => return .member a b
+    | .union => return .union a b
     | .and => return .conj a b
     | .or => return .disj a b
     | .implies => return .implies a b
@@ -145,6 +178,7 @@ def assignments (l : Layout) (receiver : Bool) (locals : List String)
   guard (distinct names && names.all l.fields.contains)
   let values ← l.fields.mapM fun name => do
     match fields.find? (·.1.text == name) with
+    | some (_, some (.mk (.set []) _)) => do return Term.emptySet (← l.sets.lookup name)
     | some (_, some e) => term l receiver locals e
     | some (_, none) =>
       guard (locals.contains name)
@@ -219,14 +253,15 @@ def predicate (l : Layout) (f : FnItem) : Option (String × Term) := do
   let .mk [] e _ := f.body | none
   return (f.name.text, ← term l true [] e)
 
+mutual
 /-- Resolve only calls to already closed action bodies. -/
 def dispatch (l : Layout) (hs : List Helper) (xs : List String) : Expr → Option Step
   | .mk (.any [b] (.block (.mk [] body _))) _ => do
     let x ← binder l b
     guard (!xs.contains x)
     return .each x (← dispatch l hs (x :: xs) body)
-  | .mk (.any [] (.arms [a,b])) _ => do
-    return .either (← dispatch l hs xs a) (← dispatch l hs xs b)
+  | .mk (.any [] (.arms arms)) _ => do
+    pack Step.either (← dispatchArms l hs xs arms)
   | .mk (.method (.mk .selfValue _) key args) _ => do
     let h ← hs.find? (·.key == key.text)
     match args, h.formal with
@@ -236,6 +271,11 @@ def dispatch (l : Layout) (hs : List Helper) (xs : List String) : Expr → Optio
       return .call h.key formal (.name x.text) h.body
     | _, _ => none
   | _ => none
+
+def dispatchArms (l : Layout) (hs : List Helper) (xs : List String) : List Expr → Option (List Step)
+  | [] => some []
+  | a :: rest => do return (← dispatch l hs xs a) :: (← dispatchArms l hs xs rest)
+end
 
 def declarations (l : Layout) (state : TypedTLA.Ty) (generated : Option Term)
     (fs : List FnItem) (h : Frame.Header) :
@@ -267,22 +307,37 @@ def generatedCheck (l : Layout) (fields : List FieldDecl) : Option (Option Term)
     | _ => return none
   return pack Term.conj (tests.filterMap id)
 
-def enumeration : List Item → Option
-    (Option (String × TypedTLA.Ty) × List (String × Term) × List Item)
+def tag (atom : String) (c : CtorDecl) : Option Tag := do
+  match c.payload with
+  | .none => return ⟨c.name.text,none,.bool,id⟩
+  | .named [f] =>
+    guard (!f.name.text.isEmpty)
+    let ty ← bare f.ty
+    guard (ty == "Bool" || ty == atom)
+    return ⟨c.name.text,some f.name.text,if ty == atom then .atom else .bool,id⟩
+  | _ => none
+
+structure Variants where
+  types : List (String × TypedTLA.Ty)
+  tags : List (String × Tag)
+  rest : List Item
+
+def variants (atom : String) : List Item → Option Variants
   | .type ⟨v,[],.variant ctors,_⟩ :: rest => do
-    let names ← ctors.mapM fun
-      | ⟨x,.none,_⟩ => some x.text
-      | _ => none
-    guard (names.length >= 2 && distinct ("self" :: names))
-    let (t,tags) ← alternatives names
-    return (some (v.text,t),tags,rest)
-  | xs => some (none,[],xs)
+    guard (ctors.length >= 2)
+    let (t,tags) ← alternatives (← ctors.mapM (tag atom))
+    let more ← variants atom rest
+    return ⟨(v.text,t) :: more.types,(tags.map fun c => (c.name,c)) ++ more.tags,more.rest⟩
+  | xs => some ⟨[],[],xs⟩
 
 def resolve (g : Graph) (h : Frame.Header) : Option Program := do
   let [file] := g.files | none
   let .type ⟨a,[],.atoms,_⟩ :: items := file.ast.items | none
   guard (a.text == h.carrier.text && !h.labels.isEmpty && distinct (h.labels.map (·.text)))
-  let (phase,tags,items) ← enumeration items
+  let ⟨types,tags,items⟩ ← variants a.text items
+  guard (distinct ("self" :: tags.map Prod.fst))
+  -- Equal sum layouts would lose nominal distinctions during checking.
+  guard (decide (types.map Prod.snd).Nodup)
   let .struct ⟨s,[],fields,[],_⟩ :: rest := items | none
   let (outer,stateName,rest) ← match rest with
     | .struct ⟨r,[],[f],[],_⟩ :: tail => do
@@ -291,13 +346,17 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
     | _ => some (none,s.text,rest)
   let .impl ⟨[],[],none,[],owner,[],fs,_⟩ :: more := rest | none
   guard (owner.text == stateName && more.all fun | .model _ => true | _ => false)
-  guard (distinct ([a.text,stateName,"Self","Bool","Int","Map"] ++
-    (phase.map Prod.fst).toList ++ (outer.map Prod.snd).toList))
-  let l : Layout := ⟨a.text,phase,stateName,outer,tags,fields.map (·.name.text),[]⟩
+  guard (distinct ([a.text,stateName,"Self","Bool","Int","Map","Set"] ++
+    types.map Prod.fst ++ (outer.map Prod.snd).toList))
+  let l : Layout := ⟨a.text,types,stateName,outer,tags,fields.map (·.name.text),[],[]⟩
   guard (distinct l.fields)
-  let state ← pack TypedTLA.Ty.pair (← fields.mapM (fun f => column l f.ty))
+  let columns ← fields.mapM (fun f => column l f.ty)
+  let state ← pack TypedTLA.Ty.pair columns
+  let sets := (l.fields.zip columns).filterMap fun
+    | (x,.set t) => some (x,t)
+    | _ => none
   let generated ← generatedCheck l fields
   guard (generated.isSome || !h.invs.isEmpty)
-  declarations l state generated fs h
+  declarations {l with sets := sets} state generated fs h
 
 end F0029.Machine

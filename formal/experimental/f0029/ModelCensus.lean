@@ -27,7 +27,8 @@ def census (file : String) (expected : List (String × String)) : IO Unit := do
     throw (IO.userError "unexpected coverage")
 
 def scan (study suffix : String) : IO Unit := do
-  let expected := ("specs/asynch_interface.spock","three_data") ::
+  let expected := ("specs/two_phase.spock","three_rms") ::
+    ("specs/asynch_interface.spock","three_data") ::
     ("specs/channel.spock","three_data") :: ("specs/tcommit.spock","three_rms") ::
     ["one_proc","two_procs"].map ("specs/lost_update.spock",·)
   census (study ++ "/corpus.jsonl") expected

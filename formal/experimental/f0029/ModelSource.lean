@@ -19,7 +19,10 @@ inductive Term where
   | negate (x : Term)
   | conj (x y : Term)
   | disj (x y : Term)
+  | ascribe (t : Ty) (e : Term)
+  | union (left right : Term)
   | emptySet (element : Ty)
+  | singleton (e : Term)
   | insert (element set : Term)
   | member (element set : Term)
   | join (x y : Term)
@@ -83,7 +86,16 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
     | .ok (.bool true) => .ok (.bool true)
     | .ok (.bool false) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
     | _ => .err
+  | .ascribe _ e => e.eval n ρ
+  | .union a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs ++ ys)))
+    | _, _ => .err
   | .emptySet _ => .ok (.set [])
+  | .singleton e =>
+    match e.eval n ρ with
+    | .ok v => .ok (.set [v])
+    | .err => .err
   | .insert e s =>
     match e.eval n ρ, s.eval n ρ with
     | .ok v, .ok (.set xs) => .ok (.set (canonSet (v :: xs)))

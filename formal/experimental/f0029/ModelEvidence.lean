@@ -14,7 +14,10 @@ inductive Value : TyEnv → Term → Ty → Type where
   | negate : Value Γ a .bool → Value Γ (.negate a) .bool
   | conj : Value Γ a .bool → Value Γ b .bool → Value Γ (.conj a b) .bool
   | disj : Value Γ a .bool → Value Γ b .bool → Value Γ (.disj a b) .bool
+  | ascribe (t : Ty) : Value Γ e t → Value Γ (.ascribe t e) t
+  | union : Value Γ a (.set t) → Value Γ b (.set t) → Value Γ (.union a b) (.set t)
   | emptySet (t : Ty) : Value Γ (.emptySet t) (.set t)
+  | singleton : Value Γ a t → Value Γ (.singleton a) (.set t)
   | insert : Value Γ a t → Value Γ b (.set t) → Value Γ (.insert a b) (.set t)
   | member : Value Γ a t → Value Γ b (.set t) → Value Γ (.member a b) .bool
   | join : Value Γ a t → Value Γ b u → Value Γ (.join a b) (.pair t u)
@@ -66,7 +69,14 @@ def infer (Γ : TyEnv) : (e : Term) → Result Γ e
     return ⟨_, .conj (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
   | .disj a b => do
     return ⟨_, .disj (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
+  | .ascribe t e => do return ⟨_, .ascribe t (← expect t (infer Γ e))⟩
+  | .union a b => do
+    let ⟨.set t, v⟩ ← infer Γ a | none
+    return ⟨_, .union v (← expect (.set t) (infer Γ b))⟩
   | .emptySet t => some ⟨_, .emptySet t⟩
+  | .singleton a => do
+    let ⟨_,v⟩ ← infer Γ a
+    return ⟨_,.singleton v⟩
   | .insert a b => do
     let ⟨t, x⟩ ← infer Γ a
     return ⟨_, .insert x (← expect (.set t) (infer Γ b))⟩

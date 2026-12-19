@@ -721,8 +721,8 @@ independently. Of 32 generated selections, 30 failed safety as expected.
 These groups overlap. No full equivalence or diagnostic claim follows.
 
 **5/8** candidates now have verdict proofs. Both corpora matched on
-all five, with 289/294 current and 259/264 pinned skipped. Production
-plain and recording counts stayed at 274 and 186 respectively. No
+all five, with 289/294 current and 259/264 pinned skipped. Both production
+modes accepted 274 current and 186 pinned selections. No
 overlap with the 200 general fuzz or 64 focused inputs. The three open
 candidates are `two_phase` and the two key-value stores. They have no
 proved refusal. The next structural gap is support for multiple variant
@@ -735,6 +735,64 @@ with peak 1,302.0 MiB. The handshake pair took 1.76 s. The census took
 `experimental-atom` and `experimental-machine-census` with existing
 dependencies, checked the changed recipe's shell syntax and reproduced
 all three scratch input definitions byte for byte. No Rust or full CI run.
+
+### M4. Two-phase commit
+
+Independent review marked `dd8478721` READY for the two handshakes.
+The reviewer independently counted 12 states and 24 edges per graph,
+six initial deadlocks per blocked graph and 30 unsafe range selections.
+The census wording above now distinguishes the two corpora from the two
+checker modes.
+
+[TwoPhase.three_rms](../formal/experimental/f0029/TwoPhase.lean) proves
+typed production plus source and core safety from the exported graph
+at search fuel 32, with the three manager labels, default deadlock
+detection and the single `State::consistent` at zero. The positive guards
+failed on `dd8478721`. Search now observes 288 states. One new application
+proof. No model-specific resolver or hand-written core terms.
+
+* Multiple variant declarations use right-nested sums with single-field
+  named payloads (atom or Boolean) and nullary alternatives. Empty set
+  annotations come from the destination field. Nonempty sets infer the
+  element type from a singleton. Multi-arm dispatch uses ordered binary
+  choices. Explicit structural recursion over arms was necessary here.
+  An initial traversal with `mapM` evaluated but blocked kernel reduction
+  of production, including on lost-update. Both lost-update proofs pass
+  unchanged with the structural traversal.
+* Three new evidence constructors cover payload type ascription,
+  singleton and union. Two existing proofs edited, three branches in
+  `Value.typed` and one in `Value.preserves` for singleton evaluation.
+  The same completeness proof, action and model proofs and all previous
+  applications apply. The M3 source boundary remains in force.
+* [Controls](../formal/experimental/f0029/TwoPhaseControls.lean) remove
+  the preparation requirement. The `consistent` violation replays without
+  faults with two or three managers. One manager remains safe. Flipping
+  the commit payload keeps the model safe but changes the states, which
+  the differential detects. The original, weakened and flipped inputs
+  matched production for each domain size 1 through 3. Further controls
+  reject a wrong field, a wrong payload type, two identically mistyped
+  operands and a heterogeneous set union.
+* A negative control caught a false acceptance during this widening.
+  Adding a second variant with the same sum layout as `TMState`, then
+  using its constructor for the original field, passed a structural
+  check that production rejects. Resolution now declines coincident
+  variant layouts. The test covers both the invalid substitution and
+  production's **valid** unused declaration. The latter is a known
+  coverage loss. Nominal evidence is still required before generalizing
+  to equal layouts. This guard supplies no F0028 first-refusal proof.
+
+**6/8** verdicts. Both production modes accepted 274 current and 186
+pinned selections. All six common cases matched per corpus, with 288
+current and 258 pinned skips. The general fuzz and focused sets still
+had 200 and 64 skips. Both key-value stores need multiple atom domains.
+
+The same three guarded recipe paths passed with 26 modules, 53 theorems,
+111 guards and 33 standard or empty axiom reports. The changed
+`experimental-atom` recipe generated all four graph strings in scratch
+and passed the dry-run syntax check. Module time was 33.85 s combined,
+18.04 s for the two additions, including 14.31 s and **8,146.9 MiB** peak
+for the kernel application module. The census took 6.00 s. These are
+compilation costs including proof checking. No Rust or full CI run.
 
 ### Historical findings and review
 

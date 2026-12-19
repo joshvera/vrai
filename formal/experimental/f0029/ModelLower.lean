@@ -19,7 +19,10 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
   | .negate a => .not (a.emit n)
   | .conj a b => .and (a.emit n) (b.emit n)
   | .disj a b => .or (a.emit n) (b.emit n)
+  | .ascribe _ e => e.emit n
+  | .union a b => .setUnion (a.emit n) (b.emit n)
   | .emptySet _ => .setEmpty
+  | .singleton a => .setInsert (a.emit n) .setEmpty
   | .insert a b => .setInsert (a.emit n) (b.emit n)
   | .member a b => .mem (a.emit n) (b.emit n)
   | .join a b => .pair (a.emit n) (b.emit n)
@@ -59,7 +62,10 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ (v.emit n) t := by
   | negate _ h => exact .not h
   | conj _ _ l r => exact .and l r
   | disj _ _ l r => exact .or l r
+  | ascribe _ _ h => exact h
+  | union _ _ a b => exact .setUnion a b
   | emptySet => exact .setEmpty
+  | singleton _ h => exact .setInsert h .setEmpty
   | insert _ _ l r => exact .setInsert l r
   | member _ _ l r => exact .mem l r
   | join _ _ l r => exact .pair l r
@@ -151,6 +157,9 @@ theorem canon_idem (xs : List Val) : canonSet (canonSet xs) = canonSet xs := by
 theorem Value.preserves (v : Value Γ e t) :
     evalM cfg .empty ρ (v.emit n) = e.eval n ρ := by
   induction v generalizing ρ with
+  | @singleton _ a _ v ih =>
+    simp only [emit, evalM, ih, Term.eval]
+    cases a.eval n ρ <;> rfl
   | @len _ a _ v ih =>
     simp only [emit, evalM, ih, Term.eval]
     cases a.eval n ρ with
