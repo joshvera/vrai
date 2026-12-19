@@ -1833,4 +1833,37 @@ theorem LetContext.suffix {Γ Φ depth ss tail σ i depthOfChild} {q : ScanCx} {
       exact ⟨nestedDestructure rhs replay child simple slot compat matched ready post later
         (result c eq.symm),fun cx callerEq => result cx (callerEq.trans eq.symm)⟩
 
+/-- Recover the statement inputs from a successful block check and
+the induction hypotheses at its actual expression visits. -/
+theorem BodyUse.nestedInputs {Φ Γ τ p ss tail raw mid result}
+    (here : BodyUse rs (d+2) b (.mk (.block (.mk ss tail p)) s) w raw mid result z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (step : ∀ {a cx u e t k}, Check.enter.run b = .ok ((),a) →
+      NameVisit d tail w c a ss n cx u e t k → ValuePath rs cx d u e t k →
+      LayoutRecording rs cx ∧ ∀ Δ, Descent rs (d+1) Φ Δ cx) :
+    ∀ i, Nested.Inputs c Γ n (i+1) d b w (.mk ss tail p) τ := by
+  have seen := (VisitScan.scans here.selected here.scan c).visits here.path
+  obtain ⟨j,q,same,pass⟩ := seen.nestedScan plain here.path.unmet
+  have run := here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.blockAt (d+1) (.mk ss tail p) w).run b = .ok (raw,mid) at run
+  rw [blockRun] at run
+  obtain ⟨a,m,enter,body,_⟩ := BodyHistory.scopeRun run
+  obtain ⟨v,_,values,last⟩ := BodyHistory.bindRun body
+  cases last
+  have ty : Front.lay st Front.layDepth v.ty = some τ := by split at layout <;> exact layout
+  have children : NameChildren rs (d+1) d Φ c a ss tail w n := by
+    intro cx u e t k pos
+    have path := VisitPath.blockChild here.path plain enter pos
+    exact ⟨path,step enter pos path⟩
+  intro i a' entry
+  cases (Prod.mk.inj (Except.ok.inj (entry.symm.trans enter))).2
+  cases n with
+  | zero => contradiction
+  | succ n =>
+    rw [BodyLayout.blockSucc] at pass
+    exact ((here.enterLets plain enter).suffix (depthOfChild := i+1) children (Nat.le_succ d)
+      (here.toFrame.entered enter) values ty here.path.checkedModel here.selected same pass).1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
