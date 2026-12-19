@@ -1559,6 +1559,65 @@ checks the user invariant count and derives rejection for arbitrary
 trees from the safety refutation. It passed under the same guard.
 No full cohort, Rust or full Pipeline rebuild in this batch.
 
+### M4 follow-up. A full verdict for `game_of_life.four_by_four`
+
+**15/26 full verdicts**, eleven safe and four replayed violations. The
+snapshot store, Simple Regular, Bosco and Bakery are still partial. Seven
+selections are refused. No changes to the language, frontend or semantics.
+
+[The proof](../formal/experimental/f0029/LifeSafety.lean) uses the selected
+raw model with `N = 4`. Its starts and its reachable states are exactly
+the Boolean maps on all 16 cells in canonical key order. Initialization
+cannot fault. For every such map there is exactly one successor, with
+no fault and the same domain and Boolean range. The assumption and
+generated key bounds hold. The selection enables deadlock checking
+and requests no user invariant. There is no liveness claim.
+
+* `kernel_rfl` from [SymEval](../formal/Pipeline/Pipeline/SymEval.lean)
+  checks definitional equalities against the resolved program. The initial
+  draw reduces to `sortVals (mapsVals cells bits)`. Membership follows
+  from `mem_mapsVals`, leaving the cell values symbolic.
+* The 128 cell and offset pairs suffice to check both coordinate additions
+  and the bounds guard. Out-of-range neighbors short-circuit before
+  lookup. In-range reads return Booleans by the domain and value invariant.
+  The proof covers the eager filter, count, survival rule and reconstruction
+  of the sorted map. Reachability induction includes stuttering.
+  `Checked.safe_iff` transports the source proof to core. This argument
+  is specific to the selected model. It avoids a search certificate.
+* [Controls](../formal/experimental/f0029/LifeControls.lean) delete
+  the off-grid guard in the raw `alive` body. The initial result is
+  unchanged and the blank board passes the generated check. Its next
+  step faults and refutes both safety claims. The intact blinker switches
+  axes and returns in two steps. Missing keys, duplicate keys and
+  non-Boolean values each preclude initialization.
+
+The [production comparison](../formal/experimental/f0029/LifeCompare.lean)
+closes the full-size Game of Life differential gap identified by scalar35.
+Both production checker modes accepted. The recorded translation matched
+the state type, policy, assumption outcomes, all 65,536 initial entries
+in order with the fault flag, and ordered successors, faults and predicate
+results on every entry. This count and comparison are executable
+observations. Only the replacement is covered by the safety proof.
+Bakery's full-size initialization comparison remains open.
+
+**Verification.** [`experimental-life`](../formal/experimental/f0029/justfile)
+reuses `experimental-cohort`. I checked the rendered script with `bash -n`
+and ran the four commands directly through `delivery-v2/lane_lean.py`
+with Lean 4.37.0, `-j1 -M16384` and warnings as errors. The initial
+elaborator reduction hit a heartbeat timeout. Kernel conversion checked
+the symbolic equations under the original 16 GiB guard. The batch adds
+23 named theorems, edits no existing proofs and reports only `propext`,
+`Classical.choice` and `Quot.sound` across seven axiom checks.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| Existing `Pipeline.SymEval` | 3.77 | 984.4 |
+| `LifeSafety` | 2.56 | 1,179.5 |
+| `LifeControls` | 4.01 | 1,814.4 |
+| `LifeCompare` | 301.71 | 743.9 |
+
+No Rust, full Pipeline or full cohort rebuild in this batch.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
