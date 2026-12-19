@@ -1596,4 +1596,66 @@ theorem LetSites.initializer {Γ Φ p ann e ss tail depth hint a i} {v : V} {q :
   exact ⟨replay,children.initializer smaller start annotation run (sites (.rhs annotation))
     checked selected reads replay (VisitScan.initializerSite fresh same walk)⟩
 
+section LetCaches
+open BodyHistory
+open BodyHistory.Pass (step)
+open _root_.Surface.Check (St V)
+variable {a : St} {ss : List SStmt} {tail : SExpr} {v : V} {t : Option Check.Ty} {e : SExpr}
+
+/-- Bindings after a selected RHS may allocate additional generic
+instances. Both lookup caches retain the entries already installed. -/
+theorem valueCaches (run : (values d w ss tail).run b = .ok (v,z)) : Annotation.Caches b z := by
+  have h := step d
+  have log := Log.step d
+  induction ss generalizing b with
+  | nil =>
+    simp only [values,List.forIn_nil,pure_bind] at run
+    exact .checked (h.exprAt _ _) (log.exprAt _ _) run
+  | cons stmt _ ih =>
+    obtain ⟨_,head,rest⟩ := valuesCons run
+    cases stmt with
+    | require | requireLet => contradiction
+    | let_ =>
+      obtain ⟨_,_,⟨_,_,_,read,expr,_,pat⟩⟩ := rhsRun head
+      have ann : Annotation.Caches b _ :=
+        ⟨(Pass.optMap (fun x => h.tyAt x true b) (.refl b) read).during.toTables,
+          (Log.optMap (fun x => log.tyAt x true b) (.refl b) read).instances⟩
+      have rhs := Annotation.Caches.checked (h.exprAt _ _) (log.exprAt _ _) expr
+      have bind := Annotation.Caches.checked (h.letPatternAt _ _ _) (log.letPatternAt _ _ _) pat
+      exact ann.trans (rhs.trans (bind.trans (ih rest)))
+
+theorem LetPosition.caches (pos : LetPosition d tail w b ss a e t)
+    (run : (values d w ss tail).run b = .ok (v,z)) : Annotation.Caches a z := by
+  induction pos with
+  | tailValue => exact valueCaches run
+  | rhs read =>
+    obtain ⟨_,head,rest⟩ := valuesCons run
+    obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := rhsRun head
+    rw [read] at ann
+    cases ann
+    have h := step d
+    have log := Log.step d
+    have rhs := Annotation.Caches.checked (h.exprAt _ _) (log.exprAt _ _) expr
+    have bind := Annotation.Caches.checked (h.letPatternAt _ _ _) (log.letPatternAt _ _ _) pat
+    exact rhs.trans (bind.trans (valueCaches rest))
+  | later head _ ih =>
+    obtain ⟨_,first,rest⟩ := valuesCons run
+    rw [head] at first
+    cases first
+    exact ih rest
+
+theorem LetPosition.blockCaches {p start} (pos : LetPosition d tail w b ss a e t)
+    (enter : Check.enter.run start = .ok ((),b))
+    (run : (Check.blockAt (d+1) (.mk ss tail p) w).run start = .ok (v,z)) :
+    Annotation.Caches a z := by
+  rw [blockRun] at run
+  obtain ⟨_,_,entered,loop,exit⟩ := scopeRun run
+  rw [enter] at entered
+  cases entered
+  obtain ⟨_,_,body,last⟩ := bindRun loop
+  cases last
+  exact (pos.caches body).trans (.checked Pass.Safe.leave Log.Safe.leave exit)
+
+end LetCaches
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
