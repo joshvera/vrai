@@ -51,16 +51,19 @@ fn inventory() -> Result<BTreeMap<&'static str, Request<'static>>, String> {
     Ok(models)
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq, Eq)]
 struct Counts {
     refused: usize,
-    unknown: usize,
+    excluded: usize,
+    budget: usize,
+    violations: usize,
     complete: usize,
     fair_complete: usize,
     temporal_complete: usize,
     temporal_active: usize,
     passed: usize,
-    failed: usize,
+    blocked: Vec<String>,
+    missing: Vec<String>,
 }
 
 fn run(key: &str, request: &Request, counts: &mut Counts) -> Result<(), String> {
@@ -110,7 +113,17 @@ fn run(key: &str, request: &Request, counts: &mut Counts) -> Result<(), String> 
             if policy != Policy::Inconclusive || reason.is_empty() {
                 return Err(format!("{key}: invalid partial result"));
             }
-            counts.unknown += 1;
+            if reason.starts_with("nonvacuity does not support ") {
+                counts.excluded += 1;
+            } else if reason.starts_with("stopped after ") && reason.ends_with("(limit 100000)") {
+                counts.budget += 1;
+            } else if reason.starts_with("search stopped before closure: InvariantViolated")
+                || reason.starts_with("search stopped before closure: PropertyViolated")
+            {
+                counts.violations += 1;
+            } else {
+                return Err(format!("{key}: unexpected search stop: {reason}"));
+            }
             println!(
                 "{key}: inconclusive ({:.160}), fair={}, requests={:?}",
                 reason, request.fairness, request.temporal
@@ -127,7 +140,18 @@ fn run(key: &str, request: &Request, counts: &mut Counts) -> Result<(), String> 
         return Err(format!("{key}: policy disagrees with closure or witnesses"));
     }
     counts.passed += usize::from(policy == Policy::Passed);
-    counts.failed += usize::from(policy == Policy::Failed);
+    if !machine_closed {
+        counts.blocked.push(key.to_owned());
+    }
+    let missing = triggers.iter().any(|t| {
+        matches!(t.status, Activation::Unreachable | Activation::Trapped | Activation::EmptyDomain)
+    });
+    if (policy == Policy::Failed) != (!machine_closed || missing) {
+        return Err(format!("{key}: policy disagrees with a blocked prefix or missing witness"));
+    }
+    if missing {
+        counts.missing.push(key.to_owned());
+    }
     println!(
         "{key}: fair={}, closed={machine_closed}, coverage={:?}, policy={policy:?}",
         request.fairness,
@@ -150,8 +174,30 @@ fn main() -> Result<(), String> {
         run(key, &request, &mut counts)?;
     }
     println!("294 models, 104 with fairness, 155 temporal requests: {counts:?}");
-    if counts.fair_complete == 0 || counts.temporal_active == 0 || counts.passed == 0 {
-        return Err("no active fairness, temporal or positive control".into());
+    // Changes to scope or verdicts need an explanation alongside the inventory update.
+    let expected = Counts {
+        refused: 7,
+        excluded: 28,
+        budget: 34,
+        violations: 45,
+        complete: 180,
+        fair_complete: 80,
+        temporal_complete: 127,
+        temporal_active: 44,
+        passed: 20,
+        blocked: vec![
+            "specs/fair_recovery.spock fair".into(),
+            "specs/fair_recovery.spock unfair_parking".into(),
+        ],
+        missing: vec![
+            "specs/bcast_byz.spock no_bcast".into(),
+            "specs/elevator.spock liveness_large".into(),
+            "specs/elevator.spock liveness_medium".into(),
+            "specs/flash_with_mutex.spock live".into(),
+        ],
+    };
+    if counts != expected {
+        return Err(format!("non-vacuity inventory changed, expected {expected:?}"));
     }
     Ok(())
 }
@@ -174,6 +220,6 @@ fn inventory_controls() {
     assert_eq!(counts.temporal_complete, 3);
     assert_eq!(counts.temporal_active, 1);
     assert_eq!(counts.passed, 1);
-    assert_eq!(counts.failed, 0);
-    assert_eq!(counts.unknown, 1);
+    assert!(counts.blocked.is_empty() && counts.missing.is_empty());
+    assert_eq!(counts.excluded, 1);
 }
