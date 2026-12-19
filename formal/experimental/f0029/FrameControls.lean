@@ -31,7 +31,7 @@ def mutations (m : ModelItem) : Bool :=
     | .error e, .ok h =>
       e == .order 1 sp "init" "next" &&
       h.invs.map Ref.key == [("State","no_lost_update"),("State","no_lost_update")] &&
-      (read [a,i,n,duplicate]).toOption.isNone &&
+      ((read [a,i,n,duplicate]).toOption.any fun h => h.deadlock && h.invs.length == 2) &&
       (read [a,i,n,duplicate,d,d]).toOption.isNone
     | _,_ => false
   | _ => false
@@ -60,6 +60,7 @@ def mutations (m : ModelItem) : Bool :=
 
 #print axioms ref_iff
 #print axioms refs_iff
+#print axioms tail_iff
 #print axioms read_iff
 #print axioms select_iff
 #print axioms produce_iff

@@ -21,11 +21,11 @@ theorem three_rms :
     checked.model.Typed checked.source.plan.state ∧
     checked.source.frame.header.labels.map (·.text) = ["r1","r2","r3"] ∧
     checked.source.frame.header.invs.map Frame.Ref.key = [("State","consistent")] ∧
-    checked.model.invs.length = 1 ∧ checked.model.deadlock = false ∧
+    checked.source.index 0 = 0 ∧ checked.model.invs.length = 1 ∧ checked.model.deadlock = false ∧
     Safe checked.model ∧ checked.source.safe := by
   have ok : verifyK checked.model 64 = true := by decide +kernel
   exact ⟨produce_complete checked, checked.typed, by decide +kernel,
-    by decide +kernel, by decide +kernel, by decide +kernel, checked.verified ok⟩
+    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, checked.verified ok⟩
 
 #print axioms three_rms
 end F0029.Commit

@@ -674,6 +674,68 @@ Rust runs. Remaining candidates are the two handshake models with
 generated range checks, `two_phase` with payloads and sets and both
 key-value stores with multiple atom domains.
 
+### M4. Generated checks in both asynchronous handshakes
+
+The independent review of `f41fa5850` marked the first widening READY.
+I strengthened its conflicting declaration control here. Appending a
+second definition now leaves every original method available, isolating
+duplicate detection from missing names.
+
+Both new positive guards failed on the preceding fragment.
+[The application theorems](../formal/experimental/f0029/Handshake.lean)
+now prove typed production, core and source safety for `three_data` in
+`asynch_interface` and `channel`. They fix the labels, default deadlock
+check, absence of named requests and the precise conjunction checking
+both ready and acknowledgement bits against 0 through 1. Each model
+has one predicate. The second graph nests the fields inside a one-field
+wrapper. The proofs use kernel reduction at fuel 32. Search observed
+12 states in each. The M3 boundary for quotation, independent evaluation
+of resolved terms and shared collection primitives still applies.
+
+The frame distinguishes omitted entries from explicit settings, with
+round trips preserving spans. Resolution accepts receiver-only helpers,
+punned fields, choices in initializers and guards, and ordered dispatch
+with local binders. It derives one conjunction from the inclusive literal
+range fields in declaration order. With neither a generated predicate nor
+a named request this fragment still refuses. This is a coverage boundary.
+Full production type-invariant generation remains open.
+
+| Proof changes since `f41fa5850` | Obligations |
+|---|---|
+| Three general additions | `Frame.tail_iff` for omitted and explicit settings, `Source.position` for the request offset, `Checked.generated` for evaluation at zero. |
+| Eight general edits | `Frame.read_iff` and `Frame.Checked.request` cover optional entries. `Body.complete` and `Body.typed` cover choice over a computed set. `Value.typed` covers checked subtraction and ranges. `derive_complete` uses each helper's scope. `Checked.request` and `Checked.violation` use the offset after the optional generated check. |
+| Applications | Two new proofs. The two lost-update proofs and transaction commit now also prove that their sole user request remains at core index zero. The exact M3 reachable set and replay still hold. |
+| Reused | Both expression and action preservation proofs, expression completeness, model typing, observation equality, safety equivalence and reachability needed no proof edits. |
+
+[Controls](../formal/experimental/f0029/HandshakeControls.lean) narrow
+each field separately. The resulting violation replays at zero and
+disappears if the generated predicate is dropped. Off-trace states
+distinguish swapped projections. Two copies of a false user request
+replay at 1 and 2, with the generated predicate still true at 0.
+Disabling the sender instead replays as a deadlock. Malformed wrapper,
+missing receiver action and missing formal are rejected. Both originals,
+all four narrowings, both duplicate and both deadlock mutants matched
+the production differential used for M3. The same comparison passed for
+seeds 0 through 15 on each graph, varying the two declared ranges
+independently. Of 32 generated selections, 30 failed safety as expected.
+These groups overlap. No full equivalence or diagnostic claim follows.
+
+**5/8** candidates now have verdict proofs. Both corpora matched on
+all five, with 289/294 current and 259/264 pinned skipped. Production
+plain and recording counts stayed at 274 and 186 respectively. No
+overlap with the 200 general fuzz or 64 focused inputs. The three open
+candidates are `two_phase` and the two key-value stores. They have no
+proved refusal. The next structural gap is support for multiple variant
+types with payloads and sets.
+
+The guarded rerun covered 24 modules, 52 theorems, 95 guards and 32
+axiom reports, all standard or empty. Combined module time was 15.40 s
+with peak 1,302.0 MiB. The handshake pair took 1.76 s. The census took
+5.18 s. I ran the individual guarded steps of `experimental-machine`,
+`experimental-atom` and `experimental-machine-census` with existing
+dependencies, checked the changed recipe's shell syntax and reproduced
+all three scratch input definitions byte for byte. No Rust or full CI run.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

@@ -61,22 +61,22 @@ theorem clean_sound (h : c.clean tr = true) : c.Clean tr := by
 /-- Names a raw occurrence, its resolved body, and the same false result
 in the source and core, in addition to refuting both safety claims. -/
 structure Violation (tr : List Val) (i : Nat) : Prop where
-  replay : replayInv c.model tr i = true
+  replay : replayInv c.model tr (c.source.index i) = true
   coreTrace : IsTrace c.model tr
   sourceTrace : c.source.trace tr
   reached : ∀ v ∈ tr, Reachable c.source.starts c.source.follows v
   clean : c.Clean tr
   failed : ∃ v r e φ, tr.head? = some v ∧ c.source.frame.header.invs[i]? = some r ∧
     c.source.plan.lookup r = some e ∧ c.source.invs[i]? = some e ∧
-    c.model.invs[i]? = some φ ∧ c.model.ev (Model.env v) φ = .ok (.bool false) ∧
+    c.model.invs[c.source.index i]? = some φ ∧ c.model.ev (Model.env v) φ = .ok (.bool false) ∧
     e.eval c.source.size (Source.bind v) = .ok (.bool false)
   unsafeCore : ¬ Safe c.model
   unsafeSource : ¬ c.source.safe
 
-theorem violation (h : replayInv c.model tr i = true) (clean : c.clean tr = true) :
+theorem violation (h : replayInv c.model tr (c.source.index i) = true) (clean : c.clean tr = true) :
     c.Violation tr i := by
   obtain ⟨path,v,φ,head,atIndex,bad⟩ := replay_violation h
-  have unsafeCore : ¬ Safe c.model := replay_refutes (tr := tr) (.inl ⟨i,h⟩)
+  have unsafeCore : ¬ Safe c.model := replay_refutes (tr := tr) (.inl ⟨c.source.index i,h⟩)
   refine ⟨h,path,(c.trace_iff tr).mp path,fun w mem =>
     (c.reachable w).mp (isTrace_reachable path w mem),c.clean_sound clean,?_,
     unsafeCore,fun ok => unsafeCore (c.safe_iff.mpr ok)⟩

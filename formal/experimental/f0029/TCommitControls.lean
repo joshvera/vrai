@@ -33,10 +33,13 @@ def observe (e : Term) := (expect .bool (infer (fun _ => none) e)).map fun v =>
 #guard observe (.disj (.flag true) (.int 1)) == none
 #guard observe (.member (.int 0) (.insert (.flag true) (.emptySet .bool))) == none
 
-def renameTest (g : _root_.Surface.Graph) := change g "can_commit" fun f =>
-  {f with name := {f.name with text := "not_committed"}}
+def conflicting (g : _root_.Surface.Graph) := methods g fun fs =>
+  fs ++ fs.filterMap fun f =>
+    if f.name.text == "can_commit" then
+      some {f with body := .mk [] (.mk (.bool true) f.span) f.span}
+    else none
 
-#guard (result (renameTest graph) "three_rms").isNone
+#guard (result (conflicting graph) "three_rms").isNone
 
 -- Delete the second binder. The body must not capture a local from a caller.
 def missingBinder := change graph "consistent" fun f =>

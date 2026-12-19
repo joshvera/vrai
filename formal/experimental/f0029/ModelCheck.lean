@@ -76,8 +76,21 @@ theorem Evidence.complete {P : α → Type} {f : (x : α) → Option (P x)}
   | nil => rfl
   | @cons x _ d _ ih => simp [gather, all x d, ih]
 
-abbrev Helpers (t : Ty) (h : Helper) :=
-  Body ((Model.selfTy t).extend h.formal .atom) h.body t
+def Helper.scope (h : Helper) (t : Ty) : TyEnv :=
+  match h.formal with
+  | none => Model.selfTy t
+  | some x => (Model.selfTy t).extend x .atom
+
+abbrev Helpers (t : Ty) (h : Helper) := Body (h.scope t) h.body t
+
+def Source.checks (s : Source g name) := s.plan.generated.toList ++ s.invs
+
+def Source.index (s : Source g name) (i : Nat) := s.plan.generated.toList.length + i
+
+theorem Source.position (s : Source g name) (i : Nat) :
+    s.checks[s.index i]? = s.invs[i]? := by
+  unfold checks index
+  cases s.plan.generated <;> simp [Nat.add_comm]
 
 abbrev Predicate (t : Ty) (e : Term) := Value (Model.selfTy t) e .bool
 
@@ -86,7 +99,7 @@ structure Derivation (s : Source g name) where
   next : Body (Model.selfTy s.plan.state) s.plan.next s.plan.state
   helpers : Evidence (Helpers s.plan.state) s.plan.helpers
   predicates : Evidence (Predicate s.plan.state) (s.plan.predicates.map Prod.snd)
-  invs : Evidence (Predicate s.plan.state) s.invs
+  invs : Evidence (Predicate s.plan.state) s.checks
 
 def checkPred (t : Ty) (e : Term) : Option (Predicate t e) :=
   expect .bool (infer (Model.selfTy t) e)
@@ -96,9 +109,9 @@ def derive (s : Source g name) : Option (Derivation s) := do
   let i ← check (fun _ => none) t s.plan.init
   let n ← check (Model.selfTy t) t s.plan.next
   let hs ← gather (P := Helpers t)
-    (fun h => check ((Model.selfTy t).extend h.formal .atom) t h.body) s.plan.helpers
+    (fun h => check (h.scope t) t h.body) s.plan.helpers
   let ps ← gather (checkPred t) (s.plan.predicates.map Prod.snd)
-  let invs ← gather (checkPred t) s.invs
+  let invs ← gather (checkPred t) s.checks
   return ⟨i,n,hs,ps,invs⟩
 
 theorem derive_complete {s : Source g name} (d : Derivation s) : derive s = some d := by
@@ -106,7 +119,7 @@ theorem derive_complete {s : Source g name} (d : Derivation s) : derive s = some
     intro e v
     simp [checkPred, v.complete, expect]
   have hh := Evidence.complete (P := Helpers s.plan.state)
-    (f := fun h => check ((Model.selfTy s.plan.state).extend h.formal .atom) s.plan.state h.body)
+    (f := fun h => check (h.scope s.plan.state) s.plan.state h.body)
     (fun _ d => d.complete) d.helpers
   simp [derive, d.init.complete, d.next.complete, hh, Evidence.complete hc d.predicates,
     Evidence.complete hc d.invs]

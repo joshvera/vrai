@@ -15,6 +15,14 @@ structure Slot where
   keySpan : Span
   span : Span
 
+/-- Absence carries no synthetic source span. The default deadlock
+policy is true, including when the invariant list is absent. -/
+inductive Tail where
+  | plain
+  | named (properties : Slot) (invs : List Ref) (listSpan : Span)
+  | explicit (properties : Slot) (invs : List Ref) (listSpan : Span)
+      (policy : Slot) (deadlock : Bool) (flagSpan : Span)
+
 structure Header where
   carrier : Ident
   labels : List Ident
@@ -23,12 +31,17 @@ structure Header where
   init : Ref
   step : Slot
   next : Ref
-  properties : Slot
-  invs : List Ref
-  listSpan : Span
-  policy : Slot
-  deadlock : Bool
-  flagSpan : Span
+  tail : Tail
+
+def Header.invs (h : Header) : List Ref :=
+  match h.tail with
+  | .plain => []
+  | .named _ rs _ | .explicit _ rs .. => rs
+
+def Header.deadlock (h : Header) : Bool :=
+  match h.tail with
+  | .explicit _ _ _ _ flag _ => flag
+  | _ => true
 
 inductive Failure where
   | unsupported
@@ -40,13 +53,20 @@ def Ref.expr (r : Ref) : Expr := .mk (.path ⟨[r.owner,r.member], r.pathSpan⟩
 def Slot.entry (s : Slot) (key : String) (e : Expr) : ModelEntry :=
   .set ⟨key, s.keySpan⟩ e s.span
 
-/-- An independent statement of the exact source entries, including
-each occurrence, all original spans and the explicit deadlock policy. -/
+def Slot.properties (slot : Slot) (rs : List Ref) (sp : Span) :=
+  slot.entry "invariants" (.mk (.seq (rs.map Ref.expr)) sp)
+
+def Tail.entries : Tail → List ModelEntry
+  | .plain => []
+  | .named p rs sp => [p.properties rs sp]
+  | .explicit p rs sp d b flag =>
+    [p.properties rs sp, d.entry "deadlock" (.mk (.bool b) flag)]
+
+/-- Reconstruct exactly the raw entries, including duplicates, spans
+and absent defaults. -/
 def Header.entries (h : Header) : List ModelEntry :=
-  [.atoms h.carrier h.labels h.atomSpan,
-   h.initial.entry "init" h.init.expr, h.step.entry "next" h.next.expr,
-   h.properties.entry "invariants" (.mk (.seq (h.invs.map Ref.expr)) h.listSpan),
-   h.policy.entry "deadlock" (.mk (.bool h.deadlock) h.flagSpan)]
+  .atoms h.carrier h.labels h.atomSpan :: h.initial.entry "init" h.init.expr ::
+  h.step.entry "next" h.next.expr :: h.tail.entries
 
 def ref? : Expr → Option Ref
   | .mk (.path ⟨[a,b],p⟩) s => some ⟨a,b,p,s⟩
@@ -56,18 +76,29 @@ def refs? : List Expr → Option (List Ref)
   | [] => some []
   | e :: es => do return (← ref? e) :: (← refs? es)
 
-/-- Recognition of the ordered inline frame only. Name resolution,
-atom validity and checking each body belong to the next stage. -/
+def readTail : List ModelEntry → Except Failure Tail
+  | [] => .ok .plain
+  | [.set p (.mk (.seq rs) u) d] =>
+    if p.text ≠ "invariants" then .error (.order 3 d "invariants" p.text)
+    else match refs? rs with
+    | some invs => .ok (.named ⟨p.span,d⟩ invs u)
+    | none => .error .unsupported
+  | [.set p (.mk (.seq rs) u) d,.set z (.mk (.bool flag) v) e] =>
+    if p.text ≠ "invariants" then .error (.order 3 d "invariants" p.text)
+    else if z.text ≠ "deadlock" then .error (.order 4 e "deadlock" z.text)
+    else match refs? rs with
+    | some invs => .ok (.explicit ⟨p.span,d⟩ invs u ⟨z.span,e⟩ flag v)
+    | none => .error .unsupported
+  | _ => .error .unsupported
+
 def read : List ModelEntry → Except Failure Header
-  | [.atoms t labels a, .set i x b, .set n y c, .set p (.mk (.seq rs) u) d,
-     .set z (.mk (.bool flag) v) e] =>
+  | .atoms t labels a :: .set i x b :: .set n y c :: rest =>
     if i.text ≠ "init" then .error (.order 1 b "init" i.text)
     else if n.text ≠ "next" then .error (.order 2 c "next" n.text)
-    else if p.text ≠ "invariants" then .error (.order 3 d "invariants" p.text)
-    else if z.text ≠ "deadlock" then .error (.order 4 e "deadlock" z.text)
-    else match ref? x, ref? y, refs? rs with
-    | some init, some next, some invs =>
-      .ok ⟨t,labels,a,⟨i.span,b⟩,init,⟨n.span,c⟩,next,⟨p.span,d⟩,invs,u,⟨z.span,e⟩,flag,v⟩
+    else match ref? x, ref? y, readTail rest with
+    | some init, some next, .ok tail =>
+      .ok ⟨t,labels,a,⟨i.span,b⟩,init,⟨n.span,c⟩,next,tail⟩
+    | _,_,.error e => .error e
     | _,_,_ => .error .unsupported
   | _ => .error .unsupported
 
@@ -114,6 +145,32 @@ theorem refs_iff : refs? es = some rs ↔ es = rs.map Ref.expr := by
     | nil => rfl
     | cons r rs ih => simp [refs?, ih, ref?, Ref.expr]
 
+theorem tail_iff : readTail xs = .ok t ↔ xs = t.entries := by
+  constructor
+  · intro ok
+    unfold readTail at ok
+    split at ok
+    · cases ok; rfl
+    · split at ok <;> try contradiction
+      split at ok <;> try contradiction
+      rename_i key _ rs eq
+      cases Except.ok.inj ok
+      simp at key
+      rw [refs_iff.mp eq]
+      simp [Tail.entries, Slot.properties, Slot.entry, ← key]
+    · split at ok <;> try contradiction
+      split at ok <;> try contradiction
+      split at ok <;> try contradiction
+      rename_i key policy _ rs eq
+      cases Except.ok.inj ok
+      simp at key policy
+      rw [refs_iff.mp eq]
+      simp [Tail.entries, Slot.properties, Slot.entry, ← key, ← policy]
+    · contradiction
+  · rintro rfl
+    have round (rs : List Ref) := (refs_iff (es := rs.map Ref.expr) (rs := rs)).mpr rfl
+    cases t <;> simp [Tail.entries, Slot.properties, Slot.entry, readTail, round]
+
 theorem read_iff : read xs = .ok h ↔ xs = h.entries := by
   constructor
   · intro ok
@@ -122,15 +179,13 @@ theorem read_iff : read xs = .ok h ↔ xs = h.entries := by
     split at ok <;> try contradiction
     split at ok <;> try contradiction
     split at ok <;> try contradiction
-    split at ok <;> try contradiction
-    split at ok <;> try contradiction
-    rename_i first second third fourth _ _ _ l r rs hl hr hs
+    rename_i first second _ _ _ l r tail hl hr ht
     cases Except.ok.inj ok
-    simp at first second third fourth
-    rw [ref_iff.mp hl, ref_iff.mp hr, refs_iff.mp hs]
-    simp [Header.entries, Slot.entry, ← first, ← second, ← third, ← fourth]
+    simp at first second
+    rw [ref_iff.mp hl, ref_iff.mp hr, tail_iff.mp ht]
+    simp [Header.entries, Slot.entry, ← first, ← second]
   · rintro rfl
-    simp [Header.entries, Slot.entry, read, (refs_iff (es := h.invs.map Ref.expr) (rs := h.invs)).mpr rfl,
+    simp [Header.entries, Slot.entry, read, (tail_iff (xs := h.tail.entries) (t := h.tail)).mpr rfl,
       ref?, Ref.expr]
 
 def Source (g : Graph) (name : String) (h : Header) : Prop :=
@@ -175,9 +230,10 @@ theorem produce_iff : (∃ c, produce g name = .ok c ∧ c.header = h) ↔ Sourc
       contradiction
 
 theorem Checked.request (c : Checked g name) (index : Nat) :
-    ∃ f m es, g.files = [f] ∧ .model m ∈ f.ast.items ∧ m.name.text = name ∧
-      m.entries[3]? = some (c.header.properties.entry "invariants" (.mk (.seq es) c.header.listSpan)) ∧
-      es[index]? = (c.header.invs[index]?).map Ref.expr := by
+    ∃ f m, g.files = [f] ∧ .model m ∈ f.ast.items ∧ m.name.text = name ∧
+      ((m.entries[3]? = none ∧ c.header.invs = []) ∨
+        ∃ slot sp es, m.entries[3]? = some (Slot.entry slot "invariants" (.mk (.seq es) sp)) ∧
+          es[index]? = (c.header.invs[index]?).map Ref.expr) := by
   obtain ⟨f, m, files, _, names, _, entries⟩ := c.origin
   have hit : m ∈ named f.ast.items name := by simp [names]
   obtain ⟨item, mem, test⟩ := List.mem_filterMap.mp hit
@@ -186,7 +242,12 @@ theorem Checked.request (c : Checked g name) (index : Nat) :
   split at test <;> try contradiction
   rename_i same
   cases Option.some.inj test
-  exact ⟨f, _, c.header.invs.map Ref.expr, files, mem, same,
-    by rw [entries]; rfl, List.getElem?_map⟩
+  refine ⟨f, _, files, mem, same, ?_⟩
+  rw [entries]
+  unfold Header.entries Header.invs
+  cases c.header.tail with
+  | plain => exact .inl ⟨rfl,rfl⟩
+  | named p rs sp | explicit p rs sp _ _ _ =>
+    exact .inr ⟨p,sp,rs.map Ref.expr,rfl,List.getElem?_map⟩
 
 end F0029.Frame

@@ -21,6 +21,7 @@ structure Selected (c : Checked graph name) (labels : List String) : Prop where
   next : c.source.frame.header.next.key = ("State","next")
   policy : c.model.deadlock = false
   requested : c.source.frame.header.invs.map Frame.Ref.key = [("State","no_lost_update")]
+  position : c.source.index 0 = 0
   retained : c.model.invs.length = 1
 
 -- The state record in declaration order. Both traces are newest first,
@@ -56,7 +57,7 @@ theorem one_proc :
   have path : isTraceB one.model solo = true := by decide +kernel
   have cover : (SearchK.search one.model 32).all (fun v => decide (v ∈ solo)) = true := by
     decide +kernel
-  refine ⟨⟨produce_complete one,one.typed,?_,?_,?_,?_,?_,?_⟩,
+  refine ⟨⟨produce_complete one,one.typed,?_,?_,?_,?_,?_,?_,?_⟩,
     (one.verified ok).1,(one.verified ok).2,one.exact_reach ok path cover,?_⟩ <;> decide +kernel
 
 theorem two_procs :
@@ -65,8 +66,8 @@ theorem two_procs :
     two.source.observations (pairState 1 .third .third) = [.ok (.bool false)] := by
   have replay : replayInv two.model bothReadZero 0 = true := by decide +kernel
   have clean : two.clean bothReadZero = true := by decide +kernel
-  refine ⟨⟨produce_complete two,two.typed,?_,?_,?_,?_,?_,?_⟩,?_,
-    two.violation replay clean,?_⟩ <;> decide +kernel
+  refine ⟨⟨produce_complete two,two.typed,?_,?_,?_,?_,?_,?_,?_⟩,?_,
+    two.violation (i := 0) replay clean,?_⟩ <;> decide +kernel
 
 #print axioms Checked.exact_reach
 #print axioms Checked.violation

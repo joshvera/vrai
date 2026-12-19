@@ -27,6 +27,8 @@ inductive Term where
   | right (e : Term)
   | eq (x y : Term)
   | implies (x y : Term)
+  | sub (x y : Term)
+  | range (lo hi : Term)
   | add (x y : Term)
   | index (table key : Term)
   | update (table key value : Term)
@@ -39,6 +41,7 @@ inductive Step where
   | require (condition : Term) (tail : Step)
   | call (method formal : String) (argument : Term) (body : Step)
   | either (first second : Step)
+  | over (x : String) (domain : Term) (body : Step)
   | each (x : String) (body : Step)
 
 def number (z : Int) : EvalRes :=
@@ -104,6 +107,14 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
     | .ok (.bool false) => .ok (.bool true)
     | .ok (.bool true) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
     | _ => .err
+  | .sub a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.int x), .ok (.int y) => number (x-y)
+    | _, _ => .err
+  | .range a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.int x), .ok (.int y) => .ok (.set (makeRangeSet x y))
+    | _, _ => .err
   | .add a b =>
     match a.eval n ρ, b.eval n ρ with
     | .ok (.int x), .ok (.int y) => number (x+y)
@@ -146,6 +157,10 @@ def Step.run (n : Nat) (ρ : ValEnv) : Step → Outcomes
     | .ok v => b.run n (ρ.extend x v)
     | .err => ([],true)
   | .either a b => together (a.run n ρ) (b.run n ρ)
+  | .over x d b =>
+    match d.eval n ρ with
+    | .ok (.set xs) => collect (fun v => b.run n (ρ.extend x v)) (sortVals xs)
+    | _ => ([],true)
   | .each x b => collect (fun v => b.run n (ρ.extend x v)) (sortVals (domain (List.range n)))
 
 end F0029.Machine

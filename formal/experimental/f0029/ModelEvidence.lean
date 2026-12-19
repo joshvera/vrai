@@ -22,6 +22,8 @@ inductive Value : TyEnv → Term → Ty → Type where
   | right : Value Γ a (.pair t u) → Value Γ (.right a) u
   | eq : Value Γ a t → Value Γ b t → Value Γ (.eq a b) .bool
   | implies : Value Γ a .bool → Value Γ b .bool → Value Γ (.implies a b) .bool
+  | sub : Value Γ a .int → Value Γ b .int → Value Γ (.sub a b) .int
+  | range : Value Γ a .int → Value Γ b .int → Value Γ (.range a b) (.set .int)
   | add : Value Γ a .int → Value Γ b .int → Value Γ (.add a b) .int
   | index : Value Γ a (.map .atom t) → Value Γ b .atom → Value Γ (.index a b) t
   | update : Value Γ a (.map .atom t) → Value Γ b .atom → Value Γ c t →
@@ -37,6 +39,7 @@ inductive Body : TyEnv → Step → Ty → Type where
   | call (method x : String) : Value Γ a .atom → Body (TyEnv.extend Γ x .atom) b t →
       Body Γ (.call method x a b) t
   | either : Body Γ a t → Body Γ b t → Body Γ (.either a b) t
+  | over (x : String) : Value Γ d (.set k) → Body (TyEnv.extend Γ x k) a t → Body Γ (.over x d a) t
   | each (x : String) : Body (TyEnv.extend Γ x .atom) a t → Body Γ (.each x a) t
 
 abbrev Result (Γ : TyEnv) (e : Term) := Option (Σ t, Value Γ e t)
@@ -85,6 +88,10 @@ def infer (Γ : TyEnv) : (e : Term) → Result Γ e
     return ⟨_, .eq l (← expect t (infer Γ b))⟩
   | .implies a b => do
     return ⟨_, .implies (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
+  | .sub a b => do
+    return ⟨_, .sub (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
+  | .range a b => do
+    return ⟨_, .range (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
   | .add a b => do
     return ⟨_, .add (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
   | .index a b => do
@@ -108,6 +115,9 @@ def check (Γ : TyEnv) (t : Ty) : (b : Step) → Option (Body Γ b t)
   | .call key x a b => do
     return .call key x (← expect .atom (infer Γ a)) (← check (Γ.extend x .atom) t b)
   | .either a b => do return .either (← check Γ t a) (← check Γ t b)
+  | .over x d a => do
+    let ⟨.set k, v⟩ ← infer Γ d | none
+    return .over x v (← check (Γ.extend x k) t a)
   | .each x a => do return .each x (← check (Γ.extend x .atom) t a)
 
 theorem Value.complete (v : Value Γ e t) : infer Γ e = some ⟨t,v⟩ := by
@@ -125,6 +135,7 @@ theorem Body.complete (v : Body Γ a t) : check Γ t a = some v := by
   induction v with
   | give h => simp [check, h.complete, expect]
   | require h _ ih | call _ _ h _ ih => simp [check, h.complete, expect, ih]
+  | over _ h _ ih => simp [check, h.complete, ih]
   | _ => simp_all [check]
 
 end F0029.Machine

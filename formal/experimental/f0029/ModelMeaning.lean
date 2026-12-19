@@ -12,7 +12,7 @@ def bind (v : Val) := ValEnv.extend (fun _ => none) "self" v
 def initial (s : Source g name) := s.plan.init.run s.size (fun _ => none)
 def successors (s : Source g name) (v : Val) := s.plan.next.run s.size (bind v)
 def observations (s : Source g name) (v : Val) :=
-  s.invs.map fun e => e.eval s.size (bind v)
+  s.checks.map fun e => e.eval s.size (bind v)
 
 def starts (s : Source g name) (v : Val) := v ∈ s.initial.1
 def follows (s : Source g name) (v w : Val) := w ∈ (s.successors v).1
@@ -73,16 +73,22 @@ theorem observations (v : Val) :
     c.model.invs.map (c.model.ev (Model.env v)) = c.source.observations v :=
   emit_preserves c.proof.invs
 
-/-- At each index there is a core predicate iff there was a raw request.
+theorem generated (h : c.source.plan.generated = some e) (v : Val) :
+    (c.model.invs[0]?).map (c.model.ev (Model.env v)) =
+      some (e.eval c.source.size (Source.bind v)) := by
+  have eq := congrArg (fun xs => xs[0]?) (c.observations v)
+  simpa [Source.observations,Source.checks,h] using eq
+
+/-- After any generated predicate, a core index is occupied iff there was a raw request.
 Its evaluation is the observation of precisely the referenced declaration. -/
 theorem request (i : Nat) (v : Val) :
-    (c.model.invs[i]?).isSome = (c.source.frame.header.invs[i]?).isSome ∧
-    (c.model.invs[i]?).map (c.model.ev (Model.env v)) =
+    (c.model.invs[c.source.index i]?).isSome = (c.source.frame.header.invs[i]?).isSome ∧
+    (c.model.invs[c.source.index i]?).map (c.model.ev (Model.env v)) =
       ((c.source.frame.header.invs[i]?).bind c.source.plan.lookup).map
         (fun e => e.eval c.source.size (Source.bind v)) := by
   obtain ⟨origin,present⟩ := Program.position c.source.origins i
-  have eq := congrArg (fun xs => xs[i]?) (c.observations v)
-  simp only [Source.observations, List.getElem?_map] at eq
+  have eq := congrArg (fun xs => xs[c.source.index i]?) (c.observations v)
+  simp only [Source.observations, List.getElem?_map, Source.position] at eq
   exact ⟨by simpa [present] using congrArg Option.isSome eq, by rw [eq,origin]⟩
 
 theorem starts : c.model.Init = c.source.starts := by

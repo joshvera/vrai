@@ -27,6 +27,8 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
   | .right a => .snd (a.emit n)
   | .eq a b => .eq (a.emit n) (b.emit n)
   | .implies a b => .imp (a.emit n) (b.emit n)
+  | .sub a b => .sub (a.emit n) (b.emit n)
+  | .range a b => .rangeSet (a.emit n) (b.emit n)
   | .add a b => .add (a.emit n) (b.emit n)
   | .index a b => .mapIdx (a.emit n) (b.emit n)
   | .update a b c => .mapUpdate (a.emit n) (b.emit n) (c.emit n)
@@ -39,6 +41,7 @@ def Body.emit (n : Nat) : Body Γ a t → Action
   | .require e b => .req (e.emit n) (b.emit n)
   | .call _ x a b => .letAct x (a.emit n) (b.emit n)
   | .either a b => .any [a.emit n, b.emit n]
+  | .over x d b => .oneOf x (d.emit n) (b.emit n)
   | .each x b => .oneOf x (atoms (List.range n)) (b.emit n)
 
 theorem atoms_typed : HasTypeM .empty Γ (atoms ns) (.set .atom) := by
@@ -64,6 +67,8 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ (v.emit n) t := by
   | right _ h => exact .snd h
   | eq _ _ l r => exact .eq l r
   | implies _ _ l r => exact .imp l r
+  | sub _ _ l r => exact .subOp l r
+  | range _ _ l r => exact .rangeSet l r
   | add _ _ l r => exact .add l r
   | index _ _ a b => exact .mapIdx a b
   | update _ _ _ a b c => exact .mapUpdate a b c
@@ -77,6 +82,7 @@ theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ (b.emit n) t := 
   | require h _ ih => exact .req h.typed ih
   | call _ _ h _ ih => exact .letAct h.typed ih
   | either _ _ l r => exact .anyCons l (.anyCons r .anyNil)
+  | over _ d _ h => exact .oneOf d.typed h
   | each _ _ h => exact .oneOf atoms_typed h
 
 theorem atoms_eval (ns : List Nat) : evalM cfg .empty ρ (atoms ns) = .ok (.set (domain ns)) := by

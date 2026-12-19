@@ -83,6 +83,8 @@ def reversed (g : Graph) := editItems g (·.map fun
 #print axioms produce_complete
 #print axioms produce_iff
 #print axioms Checked.typed
+#print axioms Source.position
+#print axioms Checked.generated
 #print axioms Checked.request
 #print axioms Checked.safe_iff
 end F0029.Machine.Controls
