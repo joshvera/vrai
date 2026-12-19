@@ -382,3 +382,117 @@ equations and executable checks are separate from the assignment theorem.
 In particular, the mixed join has been exercised in the production checker
 but has no heterogeneous preservation proof here. There is no theorem
 connecting arbitrary Surface expressions or final tables to the pilot.
+
+## HANDOFF before deliverable 4
+
+**Next task.** Assess migration to the *present* #440 proof frontier.
+Keep the experiment isolated. No architecture switch has been authorized.
+Continue on `codex/f0029` from the current remote head. Original base
+`fe7348d005f4c8db5fe1cef3a6aa2bace1b0bb71`. The handoff commit is
+documentation only. Refresh branch status and diffs, read
+[#543](https://github.com/vrai-lang/vrai/issues/543) and check for new
+challenge results before editing. Push only this branch. Do not open
+issues or PRs, push main, change `Reached` or the frozen #440 interface,
+or resume any paused lane. Report HANDOFF 4 with the pushed SHA,
+checks and gaps. End each turn with a STATUS line.
+
+### Evidence already delivered
+
+| Revision | Result and review boundary |
+|---|---|
+| [44a35d8ba](https://github.com/vrai-lang/vrai/commit/44a35d8ba) | Design, literature and source inspection, F0028 obligations and decision rule above. |
+| [2dda29f09](https://github.com/vrai-lang/vrai/commit/2dda29f09) | Frozen base. Independent challenge READY for feasibility at this SHA only. No arithmetic operators, declaration search, specialization or production depth argument. Base working within the 40-checkpoint stop rule. |
+| [70d3ab968](https://github.com/vrai-lang/vrai/commit/70d3ab968) | Held-out flattened conditional assignment. Five proofs, no base proof edits. The input fixes the destination. Its arms all have intrinsic type Int. |
+| [732819eb7](https://github.com/vrai-lang/vrai/commit/732819eb7) | Challenge follow-up with real recording equations, a typed misplaced-conversion counterexample, open inputs and mixed join checks. Include this revision in the separate extension challenge. No extension verdict recorded here. |
+
+All pilot code is in [formal/experimental/f0029](../formal/experimental/f0029).
+Read `Source` and `Assignment` for the independent semantics,
+`Elaboration` and `Rows` for the producers, `Base` and `Extension` for
+emission and the proofs. `Controls`, `ExtensionControls` and `Recording`
+hold the challenges. The key contracts use the following indices.
+
+```lean
+elaborate (Γ : Scope Kind) (e : Term) : Option (Σ t, Evidence Γ e t)
+checkRows (Γ : Scope Kind) (d : Destination) (e : Term) : Option (Rows Γ d e)
+endToEnd (h : Valid Γ e t) :
+  ∃ code, translate Γ e = some (t, code) ∧
+    HasType (liftScope layout Γ) code (layout t) ∧ Agrees e code
+Assignment.endToEnd (h : Assignment.Valid Γ s t) :
+  ∃ code, s.translate Γ = some (t, code) ∧
+    HasType (liftScope layout Γ) code (layout t) ∧ s.Agrees code
+```
+
+Each `accepted` goes back from an arbitrary returned pair to validity,
+typing and agreement. Both `Agrees` predicates quantify over every value
+environment, with faults collapsed. The first client extends a let scope.
+The second keeps every guard, arm and fallback in the input scope and
+exports only the selected checked binding. A shared key cannot identify
+the right visit, as `Recording.sharedKey` and `misplaced` illustrate.
+Neither assuming a vacant table nor deriving success from an already
+translated child solves completeness. No production theorem has changed.
+
+**Checks to date.** Use the `experimental-elaboration` recipe with the
+absolute delivery-v2 lane runner and a fresh empty absolute output
+directory. The recipe records the exact invocations, pinned Lean 4.37.0,
+one job and a 16 GiB limit. Its commands ran directly through the runner,
+module by module. The recipe itself was dry-run and shell syntax checked.
+Six TypedTLA modules, five Surface dependencies and nine pilot modules
+checked. Existing unused-binding warnings in Surface's generated mutual
+block remain. The last module also passed with warnings as errors.
+There are 25 examples and five Surface guards. Eight axiom reports
+cover both pairs of headline theorems, three semantic mutations and
+`sharedKey`. Only `propext`, `Classical.choice` and `Quot.sound` appeared.
+No full Pipeline build, corpus run, generated-module audit, CI verdict
+or model-level proof. Use Lean core only, no Mathlib or SMT. Lean runs
+only through `delivery-v2/lane_lean.py`, single-crate Cargo only through
+`delivery-v2/cargo_guard.py`. Keep repeatable commands in recipes.
+
+### Resume the comparison
+
+Read [F0028](F0028-translation-completeness-plan.md) and
+[F0020](F0020-lowering-validation.md) alongside the three pinned resume
+notes linked under **What can survive**. The checkout owner's local
+fleet notes are in `.codex-fleet/research` at the primary repository
+root (`abstraction-audit.md`, `scoped-sound-440.md`,
+`lean-skills-eval.md`) and `.codex-fleet/briefs/proof-architecture.md`.
+Treat historical estimates as calibration. Keep distinct units for
+focused hours, proof checkpoints and model counts.
+
+1. Inventory what survives unchanged, what needs a new caller or proof
+   and what can retire **only after the final read disappears**. Check
+   whole bodies at proof head `6c17a694b` (last READY `adc383abd`, 32
+   later proof commits unreviewed). `declarationFirstWrite` localizes a
+   visit. Computed endpoints, `Expressions` and `Remainder` still block
+   `BodyLayout.families`. Expression head `b99137748` at checkpoint 602
+   has ten open cases. `VisitPath.joinReads` still needs nested vacancy.
+   Statement head `3444d35ea` has seven inputs to `statementCases`,
+   including `OtherRhs` and both branch providers. Include the records
+   and quantified children. Do not charge work already outstanding
+   against either architecture twice.
+2. Measure actual executable costs separately for Rust and Lean.
+   No timing or retained-memory results exist at this checkpoint.
+   Preparation verified the guarded single-crate `spock_types`
+   `surface_ast_dump` example build and decoded the dump as JSON for
+   `hour_clock`, `lost_update` and `btree`. Rust reported successful
+   lowering for their six models. Surface `Check/Model` and `Json`
+   compiled through the lane runner. Regenerate fixtures in scratch.
+   No branch code depends on those files. Compare opt-in capture to
+   the same workload without it, check equal outputs and exclude
+   parsing when timing checking. Separate a compact Rust trace from
+   a full tree and existing Lean recording from constructing actual
+   pilot evidence. Report sample counts, spread, payload or peak
+   memory, interpretation mode and unmeasured costs. Preserve the
+   ordinary Rust path.
+3. Estimate work to reproduce the **same conditional results and
+   outstanding premises**, then separately identify work to finish
+   `checkedSound`, #248 and #249. Include the producer, call and
+   specialization environments, heterogeneous joins, alias policy,
+   fuel, compatibility with current recording and the legacy
+   translator, regression tests and independent review. Give ranges
+   and assumptions. The audit's 250–450+ checkpoint analogy concerns
+   a universal simulation and migration. It is not a measurement of
+   this prototype.
+4. Apply the decision rule above. A zero-edit extension in a smaller
+   grammar cannot justify a rewrite. State which unresolved result
+   would change the recommendation. Keep every F0028 guarantee,
+   opt-in certification and source independence explicit.
