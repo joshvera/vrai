@@ -685,6 +685,13 @@ The diagnostic requires NV0 and cannot be combined with `--no-vacuity`. These ar
 engine observations. A witnessed antecedent establishes neither the response nor
 a replayable Lean certificate.
 
+The hosted `just nonvacuity-corpus` check runs the finite policy over the F0023
+inventory. It reports complete fairness analyses out of 104 fairness models and
+counts a declared temporal request as active if at least one concrete antecedent
+instance was checked. Generated refinement children do not inflate the 155
+requests. The report lists concrete loader refusals and incomplete searches
+separately. It does not rerun SMT.
+
 ## Shortcuts
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
