@@ -2789,4 +2789,60 @@ theorem BodyUse.boundaryRows {test arm other raw mid result Φ Γ σ u hint y wa
   exact chain.translate later final (initial.transport (blockPreserves block)) scan.tail reads
     (terms chain seed guard block later final)
 
+/-- The selected side consumes the only expression stamp. The other
+side gets a disjoint frame, independent of evaluation order. -/
+theorem JoinOperand.pair {l r kind sp} (pick : JoinOperand s l ∨ JoinOperand s r)
+    (walk : ∀ i, BodyLimits.Occurrence.visit (i+1) (.expr (.mk kind sp)) =
+      (BodyLimits.Occurrence.add .expression sp >>= fun _ =>
+        BodyLimits.Occurrence.visit i (.expr l) >>= fun _ =>
+        BodyLimits.Occurrence.visit i (.expr r)))
+    (quiet : ∀ {i a u}, (Check.actionCallAt i (.mk kind sp)).run a = .ok (none,u) → u = a)
+    (body : ∀ {j hint} {k : Focus}, j+3 ≤ checkDepth → JoinFrame k l → JoinFrame k r →
+      Walks (wantPolicy k.key) k (Check.exprBodyAt (j+1) (.mk kind sp) hint)) :
+    JoinOperand s (.mk kind sp) := by
+  refine JoinOperand.enclose (sites := fun i =>
+    BodyLimits.Occurrence.visit i (.expr l) >>= fun _ =>
+    BodyLimits.Occurrence.visit i (.expr r)) walk ?_ quiet ?_
+  · intro i
+    rcases pick with h | h
+    · exact Cost.seq (h.cost i) growsVisit
+    · exact Cost.seq growsVisit (h.cost i)
+  intro i j mode hint le room k
+  rcases pick with h | h
+  · obtain ⟨left,right⟩ := room.split (h.cost i) growsVisit
+    exact body le (h.frame left) (.disjoint (child.expr (d := i) fun _ => right.none growsVisit))
+  · obtain ⟨left,right⟩ := room.split growsVisit (h.cost i)
+    exact body le (.disjoint (child.expr (d := i) fun _ => left.none growsVisit)) (h.frame right)
+
+theorem JoinOperand.index {l r sp} (pick : JoinOperand s l ∨ JoinOperand s r) :
+    JoinOperand s (.mk (.index l r) sp) := by
+  apply JoinOperand.pair pick (fun _ => rfl) (by rintro (_|j) a u miss <;> cases miss <;> rfl)
+  intro j hint k le left right a v z run
+  obtain ⟨_,_,_,_,base,_,key⟩ := indexRun run
+  exact (left.value (by omega) base).trans (right.value (by omega) key)
+
+theorem JoinOperand.range {l r inc sp} (pick : JoinOperand s l ∨ JoinOperand s r) :
+    JoinOperand s (.mk (.range l r inc) sp) := by
+  apply JoinOperand.pair pick (fun _ => rfl) (by rintro (_|j) a u miss <;> cases miss <;> rfl)
+  intro j hint k le left right
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k]
+  apply Walks.bind (left.value (d := j) (by omega))
+  intro _
+  apply Walks.bind (right.value (d := j) (by omega))
+  intro _; exact Walks.pure _
+
+theorem JoinOperand.field {e f sp} (base : JoinOperand s e) :
+    JoinOperand s (.mk (.field e f) sp) := by
+  apply JoinOperand.enclose (sites := fun n => BodyLimits.Occurrence.visit n (.expr e) >>=
+    fun _ => BodyLimits.Occurrence.add .resolution f.span)
+    (fun _ => rfl) (fun n => Cost.seq (base.cost n) growsAdd)
+    (by rintro (_|j) a u miss <;> cases miss <;> rfl)
+  intro n j mode hint le room k a v z run
+  obtain ⟨_,_,_,_,call,_,_,last⟩ := fieldRun run
+  have saved := (base.frame (mode := mode) (room.split (base.cost n) growsAdd).1).value
+    (by omega) call
+  cases last with
+  | stored _ _ eq => cases eq; exact saved
+  | derived _ _ write => exact saved.trans (BodyExpr.Ordinary.nameRecord (wantPassive _) _ _ write)
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

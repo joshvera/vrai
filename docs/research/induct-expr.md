@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 598
+# F0019 expression induction, #440 checkpoint 599
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 599, branchJoin, one charged operand on either side
+
+Pilot 10 of 30. `JoinOperand.pair` splits the occurrence allowance once
+and supplies both frames in source order, independent of which side runs
+first. Index and range checks consume them in sequence. Field projection
+retains the receiver result through both stored lookup and the derived
+name write. No existing proofs changed. Ten named obligations remain.
 
 ### Checkpoint 598, branchJoin, callable contexts through a negative probe
 
