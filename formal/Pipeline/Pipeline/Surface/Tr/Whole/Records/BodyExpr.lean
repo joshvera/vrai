@@ -1287,14 +1287,15 @@ def NameChildren (rs : BodyLimits.RequestRoots st) (d i : Nat) (Φ : FnTyEnv)
 /-- The scanner's replay chooses the translator branch. On the direct
 branch the term and layout come from the actual checker child, so no
 equality of the declaration and occurrence types is required. -/
-theorem DirectAnn.term {ann p s ss σ} {a : Tm Φ Γ σ}
+theorem DirectAnn.child {ann p s ss σ} {a : Tm Φ Γ σ}
     (direct : DirectAnn cx ann e)
     (reads : NameReads cx (.let_ p ann e s :: ss))
     (layout : Front.lay cx.st Front.layDepth v.ty = some σ)
     (ok : tr k Φ Γ cx e = .ok ⟨σ,a⟩) :
-    ∃ t, trLetValue (k+1) Φ Γ cx ann e = .ok ⟨σ,t⟩ := by
+    ∃ hint, BodyStmt.Replay cx ann e hint ∧
+      BodyStmt.LetChild Φ Γ cx (k+1) e hint v.ty σ := by
   cases ann with
-  | none => exact BodyStmt.letTerm (w := none) ⟨layout,k,rfl,a,ok⟩ rfl
+  | none => exact ⟨none,rfl,layout,k,rfl,a,ok⟩
   | some te =>
     obtain ⟨t,_,hit,_⟩ := reads (List.mem_cons_self ..)
     have read : BodyStmt.Replay cx (some te) e (some t) := by
@@ -1305,7 +1306,7 @@ theorem DirectAnn.term {ann p s ss σ} {a : Tm Φ Γ σ}
       cases h : t == .nat with
       | false => rfl
       | true => cases eq_of_beq h; contradiction
-    refine BodyStmt.letTerm ⟨layout,k,rfl,?_⟩ read
+    refine ⟨_,read,layout,k,rfl,?_⟩
     simp only [BodyStmt.RhsTerm,natNested,plain,Bool.and_false,other,Bool.false_eq_true,↓reduceIte]
     exact ⟨a,ok⟩
 
@@ -1360,15 +1361,16 @@ theorem NatStep.term {t : Check.Ty} {σ : Ty} {a : Tm Φ Γ σ}
     simp only [met,nested,↓reduceIte,read,ok,converted,Bind.bind,Except.bind,Tm.at?]
     exact ⟨_,rfl⟩
 
-theorem NameRoute.term {ann p s ss σ extra}
+theorem NameRoute.child {ann p s ss σ extra}
     (route : NameRoute cx e ann extra) (reads : NameReads cx (.let_ p ann e s :: ss))
     (layout : Front.lay cx.st Front.layDepth v.ty = some σ)
     (record : RecordedLayout cx e.sp σ) (ready : Ready k Φ Γ cx e σ) :
-    ∃ t, trLetValue (k+extra+1) Φ Γ cx ann e = .ok ⟨σ,t⟩ := by
+    ∃ hint, BodyStmt.Replay cx ann e hint ∧
+      BodyStmt.LetChild Φ Γ cx (k+extra+1) e hint v.ty σ := by
   cases route with
   | direct plain =>
     obtain ⟨_,ok⟩ := ready.1
-    exact plain.term (v := v) reads layout ok
+    exact plain.child (v := v) reads layout ok
   | @destination te t τ hit nat lay read =>
     obtain ⟨u,_,replayed,step⟩ := reads (List.mem_cons_self ..)
     cases Option.some.inj (hit.symm.trans replayed)
@@ -1379,7 +1381,7 @@ theorem NameRoute.term {ann p s ss σ extra}
       simp [BodyStmt.Replay,Option.mapM,ann]; rfl
     obtain ⟨_,ok⟩ := ready.2
     have dest := step.term nat record lay ok
-    refine BodyStmt.letTerm ⟨layout,k+2,rfl,?_⟩ replay
+    refine ⟨_,replay,layout,k+2,rfl,?_⟩
     cases scalar : t == .nat with
     | true =>
       have eq := eq_of_beq scalar
@@ -1391,6 +1393,14 @@ theorem NameRoute.term {ann p s ss σ extra}
       have nested : natNested t = true := by simp [natNested,nat,scalar,bne]
       rw [BodyStmt.RhsTerm,ite_eq_left nested]
       exact ⟨by rw [Cx.lay,lay]; rfl,dest⟩
+
+theorem NameRoute.term {ann p s ss σ extra}
+    (route : NameRoute cx e ann extra) (reads : NameReads cx (.let_ p ann e s :: ss))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some σ)
+    (record : RecordedLayout cx e.sp σ) (ready : Ready k Φ Γ cx e σ) :
+    ∃ t, trLetValue (k+extra+1) Φ Γ cx ann e = .ok ⟨σ,t⟩ := by
+  obtain ⟨_,replay,child⟩ := route.child (v := v) reads layout record ready
+  exact BodyStmt.letTerm child replay
 
 theorem NamedLets.translate {ss tail}
     (names : NamedLets cx ss) (reads : NameReads cx ss) (smaller : i ≤ d)
