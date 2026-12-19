@@ -250,3 +250,18 @@ fn an_expected_deadlock_is_unsupported_before_any_collection() {
     assert_eq!(out["evidence"]["certification"]["status"], "unsupported", "{out}");
     assert_eq!(out["engine"], Value::Null, "{out}");
 }
+
+#[test]
+fn a_checker_that_accepts_without_reading_the_whole_artifact_exits_150() {
+    // Enough predicates that the artifact outgrows any pipe buffer.
+    let predicates: String =
+        (0..600).map(|i| format!("    fn p{i}(self) -> Bool {{ self.n < 3 }}\n")).collect();
+    let listed: Vec<String> = (0..600).map(|i| format!("S::p{i}")).collect();
+    let text = PASS
+        .replace("    fn safe(self)", &format!("{predicates}    fn safe(self)"))
+        .replace("[S::safe, S::safe]", &format!("[{}]", listed.join(", ")));
+    let run = Run::new("exec 0<&-; echo certified");
+    let (code, out) = run.strict(&run.spec("large.spock", &text));
+    assert_eq!(code, 150, "{out}");
+    assert!(out["error"].as_str().is_some_and(|e| e.contains("did not read")), "{out}");
+}

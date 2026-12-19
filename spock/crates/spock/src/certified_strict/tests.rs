@@ -290,3 +290,24 @@ fn an_artifact_whose_program_differs_from_the_lowered_one_is_rejected() {
         failure.detail
     );
 }
+
+#[test]
+fn a_checker_that_stops_reading_early_is_never_an_acceptance() {
+    // Larger than any pipe buffer: the write fails once the checker closes its stdin.
+    let dir = tempfile::tempdir().unwrap();
+    let early = script(dir.path(), "early", "exec 0<&-; echo certified");
+    let sent = artifact(&format!("{{\"pad\":\"{}\"}}", "x".repeat(8 << 20)));
+    let result = run_checker(&early, &sent, Duration::from_secs(30));
+    let accepted =
+        CheckerVerdict::from_process(sent.digest().ok().unwrap(), Some(0), b"certified\n");
+    match result {
+        Ok(verdict) => assert_ne!(verdict, accepted, "a partly read artifact was accepted"),
+        Err(failure) => {
+            assert!(
+                matches!(failure.error, EvidenceError::ToolFailure { .. }),
+                "{}",
+                failure.detail
+            )
+        }
+    }
+}

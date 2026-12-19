@@ -714,8 +714,16 @@ fn run_checker(
         let _ = child.wait();
         return Ok(CheckerVerdict::timed_out());
     };
-    // A checker that stopped reading early is judged by its exit and output, not the write.
-    let _ = writer.join();
+    // The verdict is about the artifact only if the checker read all of it: a checker that
+    // closed its input early and still printed `certified` has not seen what it accepted.
+    match writer.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let detail = format!("checker did not read the whole artifact: {e}");
+            return fail(EvidenceError::ToolFailure { exit: status.code() }, detail);
+        }
+        Err(_) => return fail(EvidenceError::ToolFailure { exit: status.code() }, "checker input"),
+    }
     let stdout = match reader.join() {
         Ok(Ok(out)) => out,
         _ => return fail(EvidenceError::ToolFailure { exit: status.code() }, "checker output"),
