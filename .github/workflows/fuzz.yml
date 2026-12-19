@@ -2,7 +2,7 @@
 # checker, the Lean checker, the Lean translator and spock's IR and verdicts. Not required, never
 # red for a finding. The fuzz job is bounded to 15 minutes and only restores executables; `seed` builds
 # them (and saves them) when their cache misses, so a cold build never counts against the fuzz budget.
-# No pull_request trigger.
+# Pull requests run only the experimental specialization matrix (#551).
 # A finding is minimised and written to FINDINGS.md in the `fuzz-findings` artifact:
 #   gh run download "$(gh run list --workflow fuzz.yml --branch BRANCH --json databaseId \
 #     --jq '.[0].databaseId')" -n fuzz-findings
@@ -11,6 +11,7 @@
 name: fuzz
 
 on:
+  pull_request:
   schedule:
     - cron: "30 6 * * *"
   push:
@@ -50,6 +51,7 @@ jobs:
   # actions it uses, so a changed build command cannot restore a stale binary. A cold Lean build takes
   # about 15 minutes, hence its own generous bound; a hit makes this job a few seconds.
   seed:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     continue-on-error: true
@@ -189,9 +191,47 @@ jobs:
           path: fuzz-findings
           retention-days: 14
 
+  specialization:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: b97ea61d6f7120e0e23dfd266201afc68713f2ae
+          sparse-checkout: formal/experimental/f0029
+          path: .si-baseline
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: '1.50.0'
+      - uses: ./.github/actions/spock-bins
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: 'false'
+      - name: Compare specialization families and check the three controls
+        shell: bash
+        run: |
+          count=0
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then count=16; fi
+          first=$((GITHUB_RUN_NUMBER * count))
+          just experimental-specialization-hosted .si-baseline/formal/experimental/f0029 "$RUNNER_TEMP/si" "$first" "$count"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: specialization-findings
+          path: |
+            ${{ runner.temp }}/si/*.spock
+            ${{ runner.temp }}/si/*.json*
+            ${{ runner.temp }}/si/*/observed.jsonl
+          retention-days: 7
+
   scan-logs:
     if: ${{ !cancelled() || contains(needs.*.result, 'cancelled') }}
-    needs: [seed, fuzz]
+    needs: [seed, fuzz, specialization]
     permissions:
       actions: read
       contents: read
