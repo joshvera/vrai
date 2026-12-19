@@ -1443,4 +1443,42 @@ theorem NameChildren.initializer {Γ : TyEnv} {Φ : FnTyEnv} {p ann e ss tail de
   rw [go.functions,show n-2-extra+extra+1 = n-1 by omega] at child
   exact ⟨_,child⟩
 
+/-- The nested type checker runs in the callable's substitution and
+receiver context. Replay uses the final cache after the annotation. -/
+theorem NameReads.replay {p ann e ss entry} {a : St}
+    (reads : NameReads c (.let_ p ann e s :: ss))
+    (start : BodyEntry.entryAt c.st c.key = .ok entry)
+    (unit : b.cur = c.unit) (sub : b.tySubst = entry.tySubst) (self : b.selfTy? = entry.selfTy?)
+    (tables : BodyStmt.Log.indexes true c.st = BodyStmt.Log.indexes true b)
+    (run : (ann.mapM (Check.tyAt d)).run b = .ok (w,a))
+    (later : Annotation.Caches a c.st) :
+    BodyStmt.Replay c ann e w := by
+  cases ann with
+  | none =>
+    cases run
+    rfl
+  | some te =>
+    obtain ⟨t,⟨source,finish,src,checked⟩,hit,_⟩ := reads (List.mem_cons_self ..)
+    rw [Option.mapM_some,← bind_pure_comp] at run
+    obtain ⟨ty,_,check,ret⟩ := BodyHistory.bindRun run
+    cases ret
+    change (do
+      let start ← (BodyEntry.entryAt c.st c.key).toOption
+      guard (start.cur == c.unit && start.within == some c.key)
+      return { c.st with tySubst := start.tySubst, selfTy? := start.selfTy?,
+                         within := start.within, inMono := start.inMono, synthetic := start.synthetic }
+      : Option St) = some source at src
+    rw [start] at src
+    simp only [Except.toOption,Option.bind_eq_bind,Option.bind_some] at src
+    generalize eq : (guard (entry.cur == c.unit && entry.within == some c.key) : Option Unit) = test at src
+    cases test <;> cases src
+    have same : ty = t := by
+      refine (Annotation.checked check).agree (f := checkDepth) (s := b) rfl ?_ check checked ?_
+      · exact Annotation.contextEq tables unit.symm sub.symm self.symm
+      · exact later.trans ⟨.same rfl rfl rfl rfl rfl rfl rfl,fun _ _ h => h⟩
+    subst ty
+    have found := BodyStmt.replayRead (c := c) hit
+    simp [BodyStmt.Replay,Option.mapM,found]
+    rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
