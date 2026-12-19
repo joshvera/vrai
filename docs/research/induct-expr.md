@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 590
+# F0019 expression induction, #440 checkpoint 591
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 591, branchJoin, callable row translation
+
+Pilot 2 of 30. `IfChain.translate` now supplies the checker cursor
+and frame to `IfRows.translate`. `VisitPath.joinReads` consumes the
+site check from the shared traversal. These two proofs replace the
+independent recursion and retire `IfScan.nested`, `IfScan.rowTerm`,
+`IfChain.nestedSites` and `IfChain.reads`. The callable budget equation
+still needs vacancy. No new obligations, ten remain.
 
 ### Checkpoint 590, branchJoin, shared conditional provider
 

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIfRows
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
@@ -1999,55 +2000,16 @@ theorem BodyUse.checkedIf {Φ Γ τ test yes other raw mid result u hint y walk 
   have budget : PathBudget rs cx := (VisitScan.scans here.selected here.scan cx).budgetAt
   exact ⟨TypeHistory.layouts history here.selected budget,step eq smaller enter pos path⟩
 
-/-- Nested value conditionals spend one expected-type step and
-one value step. The checker depth does not enter this calculation. -/
-theorem IfScan.nested {walk test yes no}
-    (scan : AtTypeScan walk c n (.mk (.if_ test yes (some no)) s))
-    (plain : c.wantAtRec c.unit s = none) :
-    0 < walk ∧ 2 < n ∧ IfScan (walk-1) c (n-2) test yes no := by
-  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (ScanTrace.atTypeRoom scan))
-  obtain ⟨q,same,job,child,_⟩ := BodyRecords.contextOf c
-  have pass := (child _ _ _).mpr scan
-  have ordinary : Failure.immediate c (.mk (.if_ test yes (some no)) s) = false := by
-    unfold Failure.immediate
-    split <;> first | rfl | contradiction
-  rw [Failure.expectedSucc,same,ordinary] at pass
-  have value := (job _ _ _).mp pass
-  cases walk with
-  | zero => contradiction
-  | succ walk =>
-    obtain ⟨_,eq,found⟩ := ScanTrace.valueBranches value
-    cases eq
-    have row := found plain
-    have := row.room
-    exact ⟨Nat.zero_lt_succ _,by omega,row⟩
-
-/-- Assemble a nested row at its expected type. The guard, block
-and remaining suffix all use the same caller and function environment. -/
-theorem IfScan.rowTerm {walk test ss tail p no Φ Γ σ}
-    (scan : AtTypeScan walk c n (.mk (.if_ test (.mk ss tail p) (some no)) s))
-    (plain : c.wantAtRec c.unit s = none) (read : c.tyAt s = .ok σ)
-    (children : IfScan (walk-1) c (n-2) test (.mk ss tail p) no →
-      (∃ t, trAt (n-2) Φ Γ c .bool test = .ok t) ∧
-      (∃ a, trBlockAt (n-2) Φ Γ c σ ss tail = .ok a) ∧
-      (∃ b, trAt (n-2) Φ Γ c σ no = .ok b)) :
-    ∃ t, trAt n Φ Γ c σ (.mk (.if_ test (.mk ss tail p) (some no)) s) = .ok t := by
-  obtain ⟨_,room,row⟩ := IfScan.nested scan plain
-  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
-  obtain ⟨⟨_,guard⟩,⟨_,branch⟩,⟨_,rest⟩⟩ := children row
-  exact (readyOfValue (by rintro ⟨_,h⟩; cases h)
-    ⟨_,BodyStmt.valueIf p s plain read guard branch rest⟩).2
-
-/-- Translate a flattened suffix in source order. The child proofs can
-use the entire consumed prefix and remaining schedule, including the
-seed interval. Only translation and scan budgets decrease at each row. -/
+/-- The callable cursor advances with the checker schedule. The shared
+translator supplies each row's actual scan, including the site check. -/
 theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ σ}
     (chain : IfChain root rows sites last)
     (checks : LaterBranches d b a ty rows.toList start finish)
     (final : FinalCheck d b a ty last finish z alt)
     (entry : Frame st start Γ c)
     (scan : AtTypeScan walk c n root)
-    (reads : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ)
+    (reads : ∀ p ∈ sites.toList, BodyLimits.site c p = .ok () →
+      c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ)
     (children : ∀ {pre spans test ss tail p no pos rest ps u mid post x i k},
       RowTail root pre spans (.mk (.if_ test (.mk ss tail p) (some no)) pos) →
       IfChain no rest ps last → LaterBranches d b a ty pre start u →
@@ -2064,66 +2026,56 @@ theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ
       i = walk - pre.length → k = n - 2 * pre.length →
       AtTypeScan i c k last → ∃ t, trAt k Φ Γ c σ last = .ok t) :
     ∃ t, trAt n Φ Γ c σ root = .ok t := by
-  suffices loop : ∀ {other rs qs pre spans u i k},
-      IfChain other rs qs last → RowTail root pre spans other →
-      LaterBranches d b a ty pre start u → LaterBranches d b a ty rs.toList u finish →
-      i = walk - pre.length → k = n - 2 * pre.length → AtTypeScan i c k other →
-      (∀ p ∈ qs.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ) →
-      ∃ t, trAt k Φ Γ c σ other = .ok t from
-    loop chain .here .nil checks rfl rfl scan reads
-  clear chain
-  intro other rs qs pre spans u i k suffix
-  induction suffix generalizing pre spans u i k with
-  | last stop =>
-    intro path before after depth fuel seen _
-    cases after
-    exact terminal path stop before (before.transport entry) final depth fuel seen
-  | @more test arm no pos rest ps last tail ih =>
-    intro path before after depth fuel seen read
-    obtain ⟨ss,t,p⟩ := arm
-    simp only [Array.toList_append,List.cons_append,List.nil_append] at after read
+  obtain ⟨q,same,job,atType,_⟩ := BodyRecords.contextOf c
+  let P : IfRows.Evidence := fun cx i k other rest ps =>
+    cx = c ∧ (∀ p ∈ ps, BodyLimits.site c p = .ok () →
+      c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ) ∧
+    ∃ pre spans u, RowTail root pre spans other ∧
+      LaterBranches d b a ty pre start u ∧ LaterBranches d b a ty rest u finish ∧
+      i = walk - pre.length ∧ k = n - 2 * pre.length
+  refine IfRows.translate (P := P) chain (by rw [same]; exact ⟨rfl,rfl,rfl⟩)
+    ((atType _ _ _).mpr scan) ⟨rfl,reads,[],[],_,.here,.nil,checks,rfl,rfl⟩ ?_ ?_
+  · rintro cx i j test ss x p no pos rs ps tail
+      ⟨rfl,read,pre,spans,u,path,before,after,depth,fuel⟩ _ clean
+    rw [same] at clean
+    obtain ⟨plain,typed⟩ := read pos List.mem_cons_self clean
+    have marker : IfRows.after q cx pos = cx := by simp [IfRows.after,same,plain]
+    have paid : BodyLayout.valueBudget q j pos = j-1 := by
+      unfold BodyLayout.valueBudget
+      rw [same]
+      simp [Failure.charge,plain]
+    dsimp only
+    rw [marker]
+    intro testScan yesScan noScan
     cases after with
     | cons guard branch more =>
       have frame := before.transport entry
       have mid := frame.transport (exprPreserves guard)
-      obtain ⟨plain,typed⟩ := read pos (by simp)
-      apply IfScan.rowTerm seen plain typed
-      intro row
+      have row : IfScan i cx (BodyLayout.valueBudget q j pos) test (.mk ss x p) no :=
+        ⟨ScanTrace.atTypeRoom ((atType _ _ _).mp testScan),(atType _ _ _).mp testScan,
+          (job _ _ _).mp yesScan,(atType _ _ _).mp noScan⟩
       obtain ⟨testTerm,armTerm⟩ := children path tail before frame guard mid branch more
-        (congrArg (· - 1) depth) (congrArg (· - 2) fuel) row
-      refine ⟨testTerm,armTerm,ih final children terminal (.next path) (before.snoc guard branch) more
-        (by simp; omega) (by simp; omega) row.tail ?_⟩
-      exact fun q mem => read q (by simp [mem])
-
-/-- The first scanned site of each unmarked suffix is precisely its
-nested write, even when guards repeat. -/
-theorem IfChain.nestedSites {root rows sites last walk}
-    (chain : IfChain root rows sites last) (scan : AtTypeScan walk c n root)
-    (plain : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none) :
-    ∀ p ∈ sites.toList, BodyLimits.site c p = .ok () := by
-  induction chain generalizing walk n with
-  | last => simp
-  | @more test arm no pos rest ps last tail ih =>
-    have row := (IfScan.nested scan (plain pos (by simp))).2.2
-    simp only [Array.toList_append,List.cons_append,List.nil_append,List.mem_cons]
-    intro p mem
-    rcases mem with rfl | later
-    · exact VisitScan.expectedSlot scan
-    exact ih row.tail (fun q mem => plain q (by simp [mem])) p later
-
-theorem IfChain.reads {root rows sites last walk first vs alt y σ}
-    (chain : IfChain root rows sites last) (scan : AtTypeScan walk c n root)
-    (close : (BodyLayout.Conditions.close sites first vs alt).run b = .ok (y,z))
-    (record : z.record = true) (unit : z.cur = c.unit) (owner : z.within = some c.key)
-    (unmet : c.met = none) (layout : Front.lay c.st Front.layDepth y.ty = some σ)
-    (plain : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none)
-    (keep : ∀ p ∈ sites.toList, Conditional.Retained c z p) :
-    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ := by
-  intro p mem
-  refine ⟨plain p mem,(keep p mem).read (Conditional.closeWrites close record mem)
-    unit owner ?_ layout⟩
-  rw [VisitScan.normalSite,← unmet]
-  exact chain.nestedSites scan plain p mem
+        (by omega) (by omega) row
+      refine ⟨?_,?_,testTerm,armTerm,rfl,fun p mem => read p (.tail _ mem),_,_,_,
+        .next path,before.snoc guard branch,more,by simp; omega,by simp; omega⟩
+      · rw [same]
+        unfold NumericRead
+        unfold Cx.tyAt Cx.checkTy Cx.lay at typed
+        cases eq : cx.tyAtRec cx.unit pos with
+        | none => rw [eq] at typed; contradiction
+        | some t =>
+          rw [eq] at typed
+          cases ly : Front.lay cx.st Front.layDepth t with
+          | none => simp [ly,Bind.bind,Except.bind,pure,Except.pure] at typed
+          | some τ =>
+            simp [ly,Bind.bind,Except.bind,pure,Except.pure] at typed
+            exact ly.trans (congrArg some typed)
+      · rw [same,plain]
+        intro _ bad
+        contradiction
+  · rintro cx i j stop ⟨rfl,_,_,_,_,path,before,after,depth,fuel⟩ seen
+    cases after
+    exact terminal path stop before (before.transport entry) final depth fuel ((atType _ _ _).mp seen)
 
 section JoinWrites
 local instance : LawfulBEq Check.TypeSite where
@@ -2166,7 +2118,7 @@ end JoinWrites
 
 /-- Recover each nested type read from the enclosing value visit.
 The checker never performs a separate expression check at that site. -/
-theorem VisitPath.joinReads {test arm other rows sites last a hint g u m y v walk k σ}
+theorem VisitPath.joinReads {test arm other rows sites last a hint g u m y v σ}
     (path : ValuePath rs c (d+4) b (.mk (.if_ test arm (some other)) s) w n)
     (selected : roots st = .ok rs)
     (body : (Check.exprBodyAt (d+2) (.mk (.if_ test arm (some other)) s) w).run b = .ok (v,z))
@@ -2174,24 +2126,27 @@ theorem VisitPath.joinReads {test arm other rows sites last a hint g u m y v wal
     (seed : IfSeed d b w (#[(test,arm)] ++ rows) last a hint)
     (guard : (Check.exprAt d test (some .bool)).run a = .ok (g,u))
     (block : (Check.blockAt d arm hint).run u = .ok (y,m))
-    (scan : AtTypeScan walk c k other)
     (layout : Front.lay c.st Front.layDepth v.ty = some σ)
     (plain : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none) :
-    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ := by
+    ∀ p ∈ sites.toList, BodyLimits.site c p = .ok () →
+      c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ := by
   obtain ⟨_,_,_,_,_,_,_,close⟩ := chain.replay seed guard block body
   have progress := ((BodyHistory.Pass.step (d+2)).exprBodyAt _ _).progress (b := true) body
   obtain ⟨active,unit⟩ := ((path.facts selected).advance progress).recording
   have owner := (((Lexical.step (d+2)).exprBodyAt _ _).run body).2.trans path.owner
-  apply chain.reads scan close active unit owner path.unmet layout plain
-  obtain ⟨_,_,checked⟩ := path.checkedModel
-  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
-  obtain ⟨full,_,_,_,_,_,boundary,lift⟩ := path.anchored
-  intro p mem
-  obtain ⟨next,yes,no,_,_,_⟩ := chain.nodeAt mem
-  have slot := chain.joinDuring (x := .mk (.if_ next yes (some no)) p)
-    seed guard block body mem full
-  obtain ⟨same,_,_,_,saved⟩ := boundary.committed h selected (lift slot)
-  exact saved.joinRetained same unit owner (path.afterExit selected body)
+  intro p mem clean
+  have retained : Conditional.Retained c z p := by
+    obtain ⟨_,_,checked⟩ := path.checkedModel
+    obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+    obtain ⟨full,_,_,_,_,_,boundary,lift⟩ := path.anchored
+    obtain ⟨next,yes,no,_,_,_⟩ := chain.nodeAt mem
+    have slot := chain.joinDuring (x := .mk (.if_ next yes (some no)) p)
+      seed guard block body mem full
+    obtain ⟨same,_,_,_,saved⟩ := boundary.committed h selected (lift slot)
+    exact saved.joinRetained same unit owner (path.afterExit selected body)
+  refine ⟨plain p mem,retained.read (Conditional.closeWrites close active mem) unit owner ?_ layout⟩
+  rw [VisitScan.normalSite,← path.unmet]
+  exact clean
 
 /-- The inactive table cannot introduce a conversion at a saved
 address. A generated owner may overlap an ordinary formula signature
