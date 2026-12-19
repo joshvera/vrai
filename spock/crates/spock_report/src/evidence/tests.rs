@@ -294,8 +294,6 @@ fn a_certified_violation_fails_the_model_and_keeps_the_raw_violation() {
         },
     };
     let certification = accept(candidate, checked(), &expected(&id, &inv)).unwrap();
-    let Certification::Violation(replay) = &certification else { panic!("{certification:?}") };
-    assert!(EngineObservation::replayed(replay, &keys[1]).is_none());
     let violation = RawViolation { exit: 12, reported: text("State::count_ok") };
     let mut claims = engine_pass(&keys).0;
     claims[0] = ClaimResult::new(
@@ -313,7 +311,7 @@ fn a_certified_violation_fails_the_model_and_keeps_the_raw_violation() {
     assert_eq!(verdict.exit_code(), EXIT_VIOLATION);
     let record = ReportRecord::of(&report);
     assert_eq!(
-        record.claims[0].engine,
+        record.claims[0].engine_reported,
         ClaimStatus::Unknown(UnknownReason::UnvalidatedViolation { violation })
     );
     assert_eq!(record.claims[0].certified, ClaimStatus::Refuted);
@@ -972,4 +970,37 @@ fn an_accepted_certificate_does_not_move_to_another_inventory() {
         certification,
     );
     assert!(dropped.is_err(), "{dropped:?}");
+}
+
+#[test]
+fn a_certified_replay_promotes_only_the_engine_violation_it_replayed() {
+    let keys = keys();
+    let id = identity("one_proc");
+    let inv = inventory(&keys);
+    let candidate = CertificationCandidate {
+        identity: id.clone(),
+        scope: CertifiedScope::TypedModel,
+        claim: CandidateClaim::Violation {
+            key: keys[0].clone(),
+            origin: model("one_proc"),
+            trace: digest('d'),
+            receipt: digest('c'),
+        },
+    };
+    let certification = accept(candidate, checked(), &expected(&id, &inv)).unwrap();
+    let mut claims = engine_pass(&keys).0;
+    claims[0] = ClaimResult::new(
+        keys[0].clone(),
+        vec![],
+        EngineObservation::reported_violation(RawViolation {
+            exit: 12,
+            reported: text("State::count_ok"),
+        }),
+        None,
+    );
+    let report = report_with(&keys, claims, certification);
+    assert_eq!(report.engine_outcome(), EngineOutcome(Aggregate::Failure));
+    let record = ReportRecord::of(&report);
+    assert_eq!(record.claims[0].engine, ClaimStatus::Refuted);
+    assert_eq!(record.claims[1].engine, ClaimStatus::Established);
 }

@@ -152,7 +152,10 @@ pub struct ClaimRecord {
     pub key: RequestKey,
     pub resolution: Resolution,
     pub dependencies: Vec<DependencyResult>,
+    /// The engine tier's status, after any promotion by this report's accepted replay.
     pub engine: ClaimStatus,
+    /// What the engine reported, before any promotion.
+    pub engine_reported: ClaimStatus,
     pub lean: Option<LeanObservation>,
     pub comparison: Comparison,
     pub certified: ClaimStatus,
@@ -195,7 +198,8 @@ impl ReportRecord {
                 key: claim.key().clone(),
                 resolution: request.resolution.clone(),
                 dependencies: claim.dependencies().to_vec(),
-                engine: claim.engine().status().clone(),
+                engine: report.engine_status(claim),
+                engine_reported: claim.engine().status().clone(),
                 lean: claim.lean().cloned(),
                 comparison: claim.comparison().clone(),
                 certified: report.certified_status(claim),

@@ -531,7 +531,8 @@ impl ClaimStatus {
 }
 
 /// What the Rust search said about one claim or mandatory obligation. A complete exploration
-/// establishes; a reported violation stays unknown until an accepted replay names this claim.
+/// establishes; a reported violation stays unknown. Only a [`VerificationReport`] promotes it,
+/// in [`VerificationReport::engine_status`], when its accepted replay names this request.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct EngineObservation {
     status: ClaimStatus,
@@ -548,11 +549,6 @@ impl EngineObservation {
         EngineObservation {
             status: ClaimStatus::Unknown(UnknownReason::UnvalidatedViolation { violation }),
         }
-    }
-
-    /// The engine's violation of `key`, after an accepted replay of that exact request.
-    pub fn replayed(replay: &AcceptedReplay, key: &RequestKey) -> Option<EngineObservation> {
-        (replay.key == *key).then_some(EngineObservation { status: ClaimStatus::Refuted })
     }
 
     pub fn unknown(reason: UnknownReason) -> EngineObservation {
@@ -1401,7 +1397,7 @@ impl VerificationReport {
     pub fn engine_outcome(&self) -> EngineOutcome {
         let tier = Tier {
             mandatory: self.mandatory.iter().map(|m| &m.engine.status).collect(),
-            claims: self.claims.iter().map(|c| (c.engine.status.clone(), true)).collect(),
+            claims: self.claims.iter().map(|c| (self.engine_status(c), true)).collect(),
         };
         EngineOutcome(aggregate(&tier))
     }
@@ -1417,6 +1413,20 @@ impl VerificationReport {
                 .collect(),
         };
         CertifiedOutcome(aggregate(&tier))
+    }
+
+    /// The claim's status in the engine tier. A reported violation becomes refuted only here,
+    /// when this report's accepted replay names the same request of the same run and inventory
+    /// (F0023 §2, decision 5). [`ClaimResult::engine`] keeps the observation as reported.
+    pub fn engine_status(&self, claim: &ClaimResult) -> ClaimStatus {
+        match &self.certification {
+            Certification::Violation(replay)
+                if replay.key == claim.key && claim.engine.status.is_unvalidated_violation() =>
+            {
+                ClaimStatus::Refuted
+            }
+            _ => claim.engine.status.clone(),
+        }
     }
 
     /// Engine results that contradict the accepted certificate: a run error (F0023 §4).
