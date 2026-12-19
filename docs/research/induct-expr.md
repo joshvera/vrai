@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 550
+# F0019 expression induction, #440 checkpoint 551
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 551, nestedBlock, use checker positions for initializer translation
+
+`Anchored.letSites` derives the checker positions of a block.
+`LetSites.afterLet` carries them through the actual move. With the
+cache interval after the annotation, `LetSites.initializer` derives
+replay, the scan site, the successor frame, tuple targets and the
+typed child term. Deriving that interval and composing the suffix
+children remain open. The gate verifies 1,543 expression reports.
+Eleven named obligations remain.
 
 ### Checkpoint 550, nestedBlock, recover the checked position before routing
 

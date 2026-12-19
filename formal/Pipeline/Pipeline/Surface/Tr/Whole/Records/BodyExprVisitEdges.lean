@@ -1427,7 +1427,7 @@ theorem NameChildren.initializer {Γ : TyEnv} {Φ : FnTyEnv} {p ann e ss tail de
     (reads : NameReads c (.let_ p ann e s :: ss))
     (replay : BodyStmt.Replay c ann e hint)
     (seen : BodyLimits.site c e.sp = .ok ()) :
-    Frame st z Γ c ∧ MatchScope c ∧
+    Frame st z Γ c ∧ MatchScope c ∧ TupleTargets c ∧
       (∃ raw, c.checkTy e.sp = .ok raw ∧ Check.compatible raw v.ty = true) ∧
       ∃ σ, BodyStmt.LetChild .empty Γ c (n-1) e hint v.ty σ := by
   obtain ⟨g,model,modelOK⟩ := checked
@@ -1436,7 +1436,7 @@ theorem NameChildren.initializer {Γ : TyEnv} {Φ : FnTyEnv} {p ann e ss tail de
   obtain ⟨extra,route⟩ := reads.route replay run read compat seen
   obtain ⟨visit,_,steps⟩ := children (.rhs route annotation)
   have go := steps Γ
-  refine ⟨current.transport (exprPreserves run),visit.matchScope,⟨_,read,compat⟩,?_⟩
+  refine ⟨current.transport (exprPreserves run),visit.matchScope,visit.tupleTargets,⟨_,read,compat⟩,?_⟩
   have slot := initializerSlot read
   obtain ⟨σ,layout⟩ := siteLayout seen slot
   have record : RecordedLayout c e.sp σ := by unfold RecordedLayout; rw [slot]; exact layout
@@ -1554,5 +1554,46 @@ theorem NameChildren.afterPattern {Γ Φ tail depth ss p ann e j a t o raw σ}
   obtain ⟨r,child,ready,post,step⟩ := frame.nestedPattern (Φ := .empty) (ann := ann)
     (s := s) fresh slots off pat complex read compat layout seen
   exact ⟨r,child,ready,post,step,children.afterLet head step⟩
+
+/-- Every initializer and the tail have a committed checker position,
+including before the scanner's destination cost is known. -/
+def LetSites (rs : RequestRoots st) (c : Cx) (d : Nat) (b : St)
+    (ss : List SStmt) (tail : SExpr) (w : Option Check.Ty) : Prop :=
+  ∀ {a e t}, LetPosition d tail w b ss a e t → Enclosed rs c d a e t
+
+theorem Anchored.letSites {ss tail p a}
+    (parent : Anchored rs c (d+4) b (.mk (.block (.mk ss tail p)) s) w)
+    (enter : Check.enter.run b = .ok ((),a)) :
+    LetSites rs c d a ss tail w :=
+  fun pos => parent.letPosition enter pos
+
+theorem LetSites.afterLet {Γ Δ next cost j ss p ann e tail}
+    (sites : LetSites rs c d b (.let_ p ann e s :: ss) tail w)
+    (head : (binding d (.let_ p ann e s)).run b = .ok ((),z))
+    (move : Move Γ c j z false (.let_ p ann e s) cost Δ next) :
+    LetSites rs next d z ss tail w :=
+  fun pos => (sites (.later head pos)).scope (moveCaller move)
+
+/-- Use the committed checker position and the suffix scan before
+selecting the recursive visit. The cache interval begins just after
+the checked annotation, before the initializer itself runs. -/
+theorem LetSites.initializer {Γ Φ p ann e ss tail depth hint a i} {v : V} {q : ScanCx}
+    (sites : LetSites rs c d b (.let_ p ann e s :: ss) tail w)
+    (children : NameChildren rs depth d Φ c b (.let_ p ann e s :: ss) tail w n)
+    (smaller : d ≤ depth) (start : Frame st b Γ c)
+    (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (hint,a))
+    (run : (Check.exprAt d e hint).run a = .ok (v,z))
+    (checked : ∃ g model, Check.checkModel g model true = .ok st)
+    (selected : roots st = .ok rs)
+    (reads : NameReads c (.let_ p ann e s :: ss))
+    (scope : CallableScope st c.key b) (later : Annotation.Caches a st)
+    (fresh : c.met = none) (same : q.toCx = scanCx { c with met := none })
+    (walk : Failure.suffix i q n false (.let_ p ann e s :: ss) tail = .ok ()) :
+    BodyStmt.Replay c ann e hint ∧ Frame st z Γ c ∧ MatchScope c ∧ TupleTargets c ∧
+      (∃ raw, c.checkTy e.sp = .ok raw ∧ Check.compatible raw v.ty = true) ∧
+      ∃ σ, BodyStmt.LetChild .empty Γ c (n-1) e hint v.ty σ := by
+  have replay := reads.scopedReplay scope start annotation later
+  exact ⟨replay,children.initializer smaller start annotation run (sites (.rhs annotation))
+    checked selected reads replay (VisitScan.initializerSite fresh same walk)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
