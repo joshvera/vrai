@@ -27,7 +27,7 @@ theorem pastScope (initial : Index.State (Index.extent b) b)
   exact ⟨cost,(fun _ eq => nomatch eq),fun n room => ⟨⟨n,room⟩,fun _ =>
     ⟨fun h => (Safe.enter h enter).1,fun h => (Safe.leave h leave).1⟩⟩⟩
 
-private theorem nextWindow (initial : Index.State (Index.extent b) b)
+theorem nextWindow (initial : Index.State (Index.extent b) b)
     (head : (binding d x).run b = .ok ((),a)) (dest : Index.Good (Index.extent b) w) :
     Window b z (.block (.mk (x :: ss) t s)) a z (.block (.mk ss t s)) ∧
       Index.Good (Index.extent a) w := by
@@ -76,7 +76,7 @@ private theorem nextWindow (initial : Index.State (Index.extent b) b)
     exact ⟨fun h => (afterHead (act := false) (stmt := x) (d := d)
       (child.stmt (k := k) (d := n) fun _ => first.none growsStmt) h head).1,id⟩
 
-private theorem finalWindow (valid : Index.State (Index.extent b) b) :
+theorem finalWindow (valid : Index.State (Index.extent b) b) :
     Window b z (.block (.mk [] t s)) b z (.expr t) := by
   refine ⟨.refl _,.refl _,fun _ h => h,valid,?_⟩
   intro y site
@@ -123,7 +123,7 @@ private theorem preserve {k : Focus} {n}
 
 variable {p : Pattern} {ann : Option TypeExpr} {rhs : Expr} {pos : Span}
 
-private theorem inputWindow {before after : St} {r : V} {want}
+theorem inputWindow {before after : St} {r : V} {want}
     (initial : Index.State (Index.extent b) b)
     (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,before))
     (pat : (Check.letPatternAt d p r.ty r.plain).run after = .ok ((),a))
