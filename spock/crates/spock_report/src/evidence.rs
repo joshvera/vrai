@@ -728,6 +728,8 @@ impl EvidenceRequirement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedSafety {
     identity: RunIdentity,
+    /// The complete inventory, mandatory obligations included, that acceptance checked.
+    inventory: RequestInventory,
     scope: CertifiedScope,
     covered: BTreeSet<RequestKey>,
     obligations: u64,
@@ -765,6 +767,8 @@ impl AcceptedSafety {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedReplay {
     identity: RunIdentity,
+    /// The complete inventory, mandatory obligations included, that acceptance checked.
+    inventory: RequestInventory,
     scope: CertifiedScope,
     key: RequestKey,
     trace: Digest,
@@ -872,10 +876,11 @@ impl Certification {
         }
     }
 
-    fn accepted_identity(&self) -> Option<&RunIdentity> {
+    /// The run and complete inventory an accepted certificate was checked against.
+    fn accepted_binding(&self) -> Option<(&RunIdentity, &RequestInventory)> {
         match self {
-            Certification::Safe(safe) => Some(&safe.identity),
-            Certification::Violation(replay) => Some(&replay.identity),
+            Certification::Safe(safe) => Some((&safe.identity, &safe.inventory)),
+            Certification::Violation(replay) => Some((&replay.identity, &replay.inventory)),
             _ => None,
         }
     }
@@ -989,7 +994,7 @@ pub enum CoverageError {
     DuplicateMandatory(Mandatory),
     MissingMandatory(Mandatory),
     UnexpectedMandatory(Mandatory),
-    /// The report's identity and its inventory or accepted certificate name different runs.
+    /// The report and its accepted certificate name different runs or inventories.
     Identity,
 }
 
@@ -1021,6 +1026,7 @@ pub fn accept(
             let covered = exact_safety_cover(inventory, covered)?;
             Ok(Certification::Safe(AcceptedSafety {
                 identity: candidate.identity,
+                inventory: inventory.clone(),
                 scope: candidate.scope,
                 covered,
                 obligations,
@@ -1040,6 +1046,7 @@ pub fn accept(
             }
             Ok(Certification::Violation(AcceptedReplay {
                 identity: candidate.identity,
+                inventory: inventory.clone(),
                 scope: candidate.scope,
                 key,
                 trace,
@@ -1319,8 +1326,8 @@ impl VerificationReport {
         if inventory.model != identity.model {
             return Err(coverage(CoverageError::Identity));
         }
-        if let Some(accepted) = certification.accepted_identity()
-            && *accepted != identity
+        if let Some((accepted, checked)) = certification.accepted_binding()
+            && (*accepted != identity || *checked != inventory)
         {
             return Err(coverage(CoverageError::Identity));
         }

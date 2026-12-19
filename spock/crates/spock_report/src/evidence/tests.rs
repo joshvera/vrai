@@ -933,3 +933,43 @@ fn a_failing_raw_engine_exit_is_never_strict_success() {
         assert_ne!(verdict.exit_code(), EXIT_CERTIFIED, "raw exit {exit}: {verdict:?}");
     }
 }
+
+#[test]
+fn an_accepted_certificate_does_not_move_to_another_inventory() {
+    let all = keys();
+    let id = identity("one_proc");
+    let wide = inventory(&all);
+    let certification =
+        accept(safe_candidate(safety(&all)), checked(), &expected(&id, &wide)).unwrap();
+    let narrow = safety(&all);
+    let (claims, mandatory) = engine_pass(&narrow);
+    let moved = VerificationReport::assemble(
+        id.clone(),
+        inventory(&narrow),
+        RunScope::Model,
+        fresh(),
+        claims,
+        mandatory,
+        certification.clone(),
+    );
+    assert!(moved.is_err(), "{moved:?}");
+    let fewer = RequestInventory::new(
+        model("one_proc"),
+        all.iter().cloned().map(resolved).collect(),
+        BTreeSet::from([Mandatory::Initialization]),
+    )
+    .unwrap();
+    let dropped = VerificationReport::assemble(
+        id,
+        fewer,
+        RunScope::Model,
+        fresh(),
+        engine_pass(&all).0,
+        vec![MandatoryResult {
+            obligation: Mandatory::Initialization,
+            engine: EngineObservation::established(),
+        }],
+        certification,
+    );
+    assert!(dropped.is_err(), "{dropped:?}");
+}
