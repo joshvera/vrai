@@ -116,7 +116,7 @@ fn safe_candidate(covered: Vec<RequestKey>) -> CertificationCandidate {
 }
 
 fn checked() -> CheckerVerdict {
-    CheckerVerdict::Accepted { receipt: digest('c') }
+    CheckerVerdict::from_process(digest('c'), Some(0), b"certified\n")
 }
 
 fn expected<'a>(identity: &'a RunIdentity, inventory: &'a RequestInventory) -> Expected<'a> {
@@ -365,7 +365,7 @@ fn refusals_and_inconclusive_certification_exit_fifteen() {
     };
     for candidate in [refusal, inconclusive] {
         let certification =
-            accept(candidate, CheckerVerdict::NotRun, &expected(&id, &inv)).unwrap();
+            accept(candidate, CheckerVerdict::not_run(), &expected(&id, &inv)).unwrap();
         let report = report_with(&keys, engine_pass(&keys).0, certification);
         assert_eq!(report.outcome(), CertifiedOutcome(Aggregate::Incomplete));
         assert_eq!(strict(Ok(&report), CertifiedScope::TypedModel).exit_code(), EXIT_INCOMPLETE);
@@ -638,15 +638,18 @@ fn a_safe_claim_needs_the_checker_to_accept_that_receipt() {
     let inv = inventory(&keys);
     let id = identity("one_proc");
     let outcomes = [
-        (CheckerVerdict::NotRun, EvidenceError::Missing),
-        (CheckerVerdict::TimedOut, EvidenceError::TimedOut),
-        (CheckerVerdict::Failed { exit: None }, EvidenceError::ToolFailure { exit: None }),
+        (CheckerVerdict::not_run(), EvidenceError::Missing),
+        (CheckerVerdict::timed_out(), EvidenceError::TimedOut),
         (
-            CheckerVerdict::Refused { reason: text("lowering mismatch") },
+            CheckerVerdict::from_process(digest('c'), None, b""),
+            EvidenceError::ToolFailure { exit: None },
+        ),
+        (
+            CheckerVerdict::from_process(digest('c'), Some(1), b"uncertified: lowering mismatch\n"),
             EvidenceError::Rejected(Rejection::CheckerRefused(text("lowering mismatch"))),
         ),
         (
-            CheckerVerdict::Accepted { receipt: digest('f') },
+            CheckerVerdict::from_process(digest('f'), Some(0), b"certified\n"),
             EvidenceError::Rejected(Rejection::Receipt {
                 candidate: digest('c'),
                 checker: digest('f'),
@@ -812,7 +815,7 @@ fn a_well_formed_safe_record_is_only_a_candidate() {
     let candidate = wire::decode_certification(&safe_json().to_string()).unwrap();
     // Without the checker's own verdict, the record's word is not evidence.
     assert_eq!(
-        accept(candidate.clone(), CheckerVerdict::NotRun, &expected(&id, &inv)),
+        accept(candidate.clone(), CheckerVerdict::not_run(), &expected(&id, &inv)),
         Err(EvidenceError::Missing)
     );
     // With it, but for another invocation, still not.
@@ -1071,4 +1074,23 @@ fn lean_observations_are_shown_as_their_own_tier_and_never_certify() {
     let record = ReportRecord::of(&report);
     assert_eq!(record.lean_outcome, wire::LeanAggregate::LeanComplete);
     assert_eq!(record.mandatory[0].lean, Some(lean));
+}
+
+#[test]
+fn only_the_exact_checker_protocol_accepts() {
+    let keys = safety(&keys());
+    let id = identity("one_proc");
+    let inv = inventory(&keys);
+    for (exit, stdout) in [
+        (Some(1), &b"certified\n"[..]),
+        (Some(0), &b"certified"[..]),
+        (Some(0), &b"certified\nextra\n"[..]),
+        (Some(0), &b"uncertified: no\n"[..]),
+        (None, &b"certified\n"[..]),
+        (Some(1), &b"uncertified: \n"[..]),
+    ] {
+        let verdict = CheckerVerdict::from_process(digest('c'), exit, stdout);
+        let result = accept(safe_candidate(keys.clone()), verdict, &expected(&id, &inv));
+        assert!(result.is_err(), "{exit:?} {stdout:?}: {result:?}");
+    }
 }

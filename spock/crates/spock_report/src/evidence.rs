@@ -349,8 +349,21 @@ pub enum Generator {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Origin {
-    Source { site: SourceSite },
-    Generated { by: Generator, site: SourceSite, index: u32 },
+    Source {
+        site: SourceSite,
+    },
+    /// A declaration named by a model setting list (`invariants`, `step_properties`, ...) at
+    /// `position`. The IR keeps the declaration's site but not the list entry's, so the
+    /// position is what tells two listings of one declaration apart.
+    Setting {
+        site: SourceSite,
+        position: u32,
+    },
+    Generated {
+        by: Generator,
+        site: SourceSite,
+        index: u32,
+    },
 }
 
 /// One requested claim (roadmap §5.3): the F0023 key extended with the effective occurrence
@@ -962,10 +975,20 @@ pub enum CandidateClaim {
 }
 
 /// What the independent checker process did with the candidate's artifact, as the invoking
-/// process observed it.
+/// process observed it. Opaque: the only way to an accepting verdict is
+/// [`CheckerVerdict::from_process`], given the digest of the bytes the caller itself sent and
+/// the process's own exit and output. It never decodes from input:
+///
+/// ```compile_fail,E0277
+/// fn decodable<T: serde::de::DeserializeOwned>() {}
+/// decodable::<spock_report::evidence::CheckerVerdict>();
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckerVerdict {
-    /// The checker accepted the artifact with this receipt digest.
+pub struct CheckerVerdict(Verdict);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Verdict {
+    /// The checker accepted the artifact whose bytes have this digest.
     Accepted {
         receipt: Digest,
     },
@@ -977,6 +1000,36 @@ pub enum CheckerVerdict {
     },
     TimedOut,
     NotRun,
+}
+
+impl CheckerVerdict {
+    /// The checker process the caller ran on the bytes whose digest is `sent`: exit 0 with
+    /// exactly `certified` accepts them, exit 1 with `uncertified: <reason>` refuses, and
+    /// anything else, a signal included (`exit` None), is a tool failure.
+    pub fn from_process(sent: Digest, exit: Option<i32>, stdout: &[u8]) -> CheckerVerdict {
+        let refusal = std::str::from_utf8(stdout)
+            .ok()
+            .and_then(|out| out.strip_prefix("uncertified: "))
+            .and_then(|reason| Text::parse(reason.trim_end_matches('\n')).ok());
+        CheckerVerdict(match (exit, stdout) {
+            (Some(0), b"certified\n") => Verdict::Accepted { receipt: sent },
+            (Some(1), _) if refusal.is_some() => match refusal {
+                Some(reason) => Verdict::Refused { reason },
+                None => Verdict::Failed { exit },
+            },
+            _ => Verdict::Failed { exit },
+        })
+    }
+
+    /// The checker did not finish within the caller's limit.
+    pub fn timed_out() -> CheckerVerdict {
+        CheckerVerdict(Verdict::TimedOut)
+    }
+
+    /// No checker ran: enough for a refusal, never for an accepted certificate.
+    pub fn not_run() -> CheckerVerdict {
+        CheckerVerdict(Verdict::NotRun)
+    }
 }
 
 /// What the invocation expects a candidate to be about.
@@ -1135,27 +1188,25 @@ fn bind_identity(found: &RunIdentity, expected: &RunIdentity) -> Result<(), Evid
 }
 
 fn checker_accepted(checker: &CheckerVerdict, receipt: &Digest) -> Result<(), EvidenceError> {
-    match checker {
-        CheckerVerdict::Accepted { receipt: checked } if checked == receipt => Ok(()),
-        CheckerVerdict::Accepted { receipt: checked } => {
+    match &checker.0 {
+        Verdict::Accepted { receipt: checked } if checked == receipt => Ok(()),
+        Verdict::Accepted { receipt: checked } => {
             Err(reject(Rejection::Receipt { candidate: receipt.clone(), checker: checked.clone() }))
         }
-        CheckerVerdict::Refused { reason } => {
-            Err(reject(Rejection::CheckerRefused(reason.clone())))
-        }
-        CheckerVerdict::Failed { exit } => Err(EvidenceError::ToolFailure { exit: *exit }),
-        CheckerVerdict::TimedOut => Err(EvidenceError::TimedOut),
-        CheckerVerdict::NotRun => Err(EvidenceError::Missing),
+        Verdict::Refused { reason } => Err(reject(Rejection::CheckerRefused(reason.clone()))),
+        Verdict::Failed { exit } => Err(EvidenceError::ToolFailure { exit: *exit }),
+        Verdict::TimedOut => Err(EvidenceError::TimedOut),
+        Verdict::NotRun => Err(EvidenceError::Missing),
     }
 }
 
 /// A refusal needs no checker, but a checker that accepted something contradicts it.
 fn checker_declined(checker: &CheckerVerdict) -> Result<(), EvidenceError> {
-    match checker {
-        CheckerVerdict::NotRun | CheckerVerdict::Refused { .. } => Ok(()),
-        CheckerVerdict::Accepted { .. } => Err(reject(Rejection::CheckerContradiction)),
-        CheckerVerdict::Failed { exit } => Err(EvidenceError::ToolFailure { exit: *exit }),
-        CheckerVerdict::TimedOut => Err(EvidenceError::TimedOut),
+    match &checker.0 {
+        Verdict::NotRun | Verdict::Refused { .. } => Ok(()),
+        Verdict::Accepted { .. } => Err(reject(Rejection::CheckerContradiction)),
+        Verdict::Failed { exit } => Err(EvidenceError::ToolFailure { exit: *exit }),
+        Verdict::TimedOut => Err(EvidenceError::TimedOut),
     }
 }
 
