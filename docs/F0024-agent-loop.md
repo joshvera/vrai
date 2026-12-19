@@ -229,8 +229,10 @@ complete observations and reset evidence.
 
 [#562](https://github.com/vrai-lang/vrai/issues/562) saves such a failure as a
 file. `spock_trace::recording::Recording` (format `spock-recording/2`) holds
-the spec path, the model, the spec digest (the spec's bytes and every module
-it uses), the adapter build (its identity and the digest of the system
+the spec path, the model, the spec digest (the bytes the drive loaded the
+checked program from, once: the spec and every module it uses, each module
+named by its path from the spec's folder, or by the loader's own spelling,
+which may be absolute, for a module outside it), the adapter build (its identity and the digest of the system
 source it compiled), the digest of the inputs in order (computed by the
 reader, never taken from the caller), where the inputs came from (a sampled seed or a
 directed schedule), the inputs, and the failure: class, step and the checked
@@ -244,10 +246,13 @@ name its input. `Recording::replay` reports `reproduced` only for the same
 class, step and byte-identical trace. Every input conforming is `passed`,
 and anything else, an adapter error included, is `differs`, with the drive's
 message. `replay_command` is the same as a command for an adapter's own
-binary, so each replay runs in a fresh process. Before and after the run it
-refuses, with exit 3 and no verdict, a recording of another spec path or
-model, spec files whose digest differs, another adapter, or a system source
-the adapter does not support. The adapter's own source may differ from the
+binary, so each replay runs in a fresh process. It refuses, with exit 3 and
+no verdict, a recording of another spec path or model, another adapter, or a
+system source the adapter does not support, and after the run, one whose
+spec digest is not that of the files the replay's own drive loaded. A
+module outside the spec's folder is bound by its path as the loader spells
+it, so moving the checkout can refuse a recording that still matches: a
+conservative refusal, not a false verdict. The adapter's own source may differ from the
 recorded one, among those it supports: that is how a repair replays as
 `passed`.
 

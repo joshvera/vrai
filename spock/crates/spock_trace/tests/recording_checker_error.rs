@@ -119,3 +119,35 @@ fn a_coverage_recheck_that_cannot_reload_the_spec_is_not_conformance() {
     assert!(made.is_err(), "{made:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// #562 R3 review: a recording binds the spec the drive was checked against. Here the spec
+/// changes between the drive's load and the end of the run, as an adapter's `start` may do:
+/// the recording must carry the digest of the program that diverged, so a replay under the
+/// restored spec is refused rather than passed.
+#[test]
+fn a_recording_binds_the_spec_the_drive_loaded() {
+    let dir = std::env::temp_dir().join(format!("spock-bound-spec-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = dir.join("divides.spock");
+    let by_one = std::fs::read_to_string(SPEC).unwrap();
+    let by_three = by_one.replace("x: self.x + 1", "x: self.x + 3");
+    assert_ne!(by_one, by_three);
+    std::fs::write(&spec, &by_three).unwrap();
+    let spec_path = spec.to_str().unwrap().to_string();
+
+    let inputs = [inc()];
+    let recording =
+        Recording::capture(&spec_path, Some("m"), build(), "one increment", &inputs, || {
+            // The drive already loaded the by-three program: put the by-one spec back.
+            std::fs::write(&spec, &by_one).map_err(|e| DriverError::Broken(e.to_string()))?;
+            Ok(Counter(0))
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(recording.failed().step, 1);
+
+    let under =
+        Replaying { spec: &spec_path, model: Some("m"), build: build(), sources: &["counter"] };
+    let replayed = recording.replay(&under, || Ok(Counter(0)));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(replayed.is_err(), "replayed under another spec than it failed against: {replayed:?}");
+}

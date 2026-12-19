@@ -142,15 +142,22 @@ impl spock_types::Files for Reading {
     }
 }
 
-/// The digest of the spec at `spec` with `model`, as a drive loads it: the spec's bytes and
-/// every module it uses, each named by its path from the spec's folder.
+/// The digest of the spec at `spec` with `model` as it is on disk now: the spec's bytes and
+/// every module it uses, each named by its path from the spec's folder, or by the loader's own
+/// spelling of it (which may be absolute) for a module outside that folder. A drive computes
+/// it from the very bytes it loads, once ([`crate::drive::Failed::spec_digest`]).
 pub fn spec_digest(spec: &str, model: Option<&str>) -> Result<String, String> {
+    load(spec, model).map(|(_, digest)| digest)
+}
+
+/// Loads `spec`'s `model` as a drive does, and the [`spec_digest`] of the bytes it read.
+pub(crate) fn load(spec: &str, model: Option<&str>) -> Result<(spock_ir::Program, String), String> {
     let resolved = resolve_spec_path(Path::new(spec));
     let path = resolved.display().to_string();
     let source =
         std::fs::read_to_string(&resolved).map_err(|e| format!("can't read {path}: {e}"))?;
     let reading = Reading(RefCell::new(Vec::new()));
-    spock_types::load_all_with(&path, &source, model, &reading)
+    let program = spock_types::load_all_with(&path, &source, model, &reading)
         .map_err(|errors| spock_report::diagnostics(&errors, &path, &source, false))?;
     let folder = resolved.parent().unwrap_or(Path::new(""));
     let mut files: Vec<(String, String)> = reading
@@ -168,7 +175,7 @@ pub fn spec_digest(spec: &str, model: Option<&str>) -> Result<String, String> {
     files.dedup();
     let entry = [b"".as_slice(), source.as_bytes()];
     let modules = files.iter().flat_map(|(name, text)| [name.as_bytes(), text.as_bytes()]);
-    Ok(digest("spock-recording/2 spec", entry.into_iter().chain(modules)))
+    Ok((program, digest("spock-recording/2 spec", entry.into_iter().chain(modules))))
 }
 
 /// Where a recording's inputs came from.
@@ -280,7 +287,11 @@ impl Recording {
         origin: Origin,
         failed: &Failed,
     ) -> Result<Recording, RecordingError> {
-        let spec_digest = spec_digest(spec, model).map_err(RecordingError::Invalid)?;
+        // The spec the drive checked the run against, not the file as it is now.
+        let spec_digest = failed
+            .spec_digest
+            .clone()
+            .ok_or_else(|| RecordingError::Invalid("the drive loaded no spec to bind".into()))?;
         Recording {
             format: Format::V2,
             spec: spec.to_string(),
@@ -428,8 +439,8 @@ impl Recording {
     /// Gives the recorded inputs, in order, to the fresh system `start` makes, and compares
     /// the run with the recorded failure.
     /// Refuses unless `under` replays what this recording binds: the same spec path and model,
-    /// spec files with the recorded digest, the recorded adapter, and system sources the
-    /// adapter supports, the recorded one and its own.
+    /// the recorded adapter, and system sources the adapter supports, the recorded one and its
+    /// own. [`Recording::replay`] also checks the spec digest, of the files the drive loads.
     pub fn bound(&self, under: &Replaying<'_>) -> Result<(), Refused> {
         let refuse = |why: String| Err(Refused(why));
         if self.spec != under.spec || self.model() != under.model {
@@ -439,13 +450,6 @@ impl Recording {
                 self.model().unwrap_or("(default)"),
                 under.spec,
                 under.model.unwrap_or("(default)")
-            ));
-        }
-        let digest = spec_digest(under.spec, under.model).map_err(Refused)?;
-        if digest != self.spec_digest {
-            return refuse(format!(
-                "the spec digest is {digest}, not the recorded {}: the spec's files changed",
-                self.spec_digest
             ));
         }
         if self.build.adapter != under.build.adapter {
@@ -467,41 +471,50 @@ impl Recording {
     }
 
     /// [`Recording::bound`], then the recorded inputs, in order, given to the fresh system
-    /// `start` makes, the run compared with the recorded failure. The bindings are checked
-    /// again after the run, so a spec changed while it ran is refused too.
+    /// `start` makes, the run compared with the recorded failure. The verdict stands only if
+    /// the drive checked the run against spec files with the recorded digest, the digest of
+    /// the bytes that drive loaded, once.
     pub fn replay<A: Adapter>(
         &self,
         under: &Replaying<'_>,
         start: impl FnMut() -> Result<A, DriverError>,
     ) -> Result<Verdict, Refused> {
         self.bound(under)?;
-        let verdict = self.run(start);
-        self.bound(under)?;
-        Ok(verdict)
+        let (loaded, verdict) = self.run(start);
+        match loaded {
+            Some(digest) if digest == self.spec_digest => Ok(verdict),
+            Some(digest) => Err(Refused(format!(
+                "the spec digest is {digest}, not the recorded {}: the spec's files changed",
+                self.spec_digest
+            ))),
+            None => Err(Refused(format!("the drive loaded no spec: {verdict:?}"))),
+        }
     }
 
-    fn run<A: Adapter>(&self, start: impl FnMut() -> Result<A, DriverError>) -> Verdict {
+    /// The verdict, and the digest of the spec files the drive loaded, if it loaded any.
+    fn run<A: Adapter>(
+        &self,
+        start: impl FnMut() -> Result<A, DriverError>,
+    ) -> (Option<String>, Verdict) {
         let seed = match self.origin {
             Origin::Sampled { seed } => seed,
             Origin::Directed { .. } => 0,
         };
         let Ok(steps) = u32::try_from(self.inputs.len()) else {
             let why = "too many inputs".to_string();
-            return Verdict::Differs {
-                got: Outcome {
-                    failure: Failure::Runtime(DriverError::Broken(why.clone())),
-                    step: 0,
-                    trace: String::new(),
-                },
-                why,
+            let got = Outcome {
+                failure: Failure::Runtime(DriverError::Broken(why.clone())),
+                step: 0,
+                trace: String::new(),
             };
+            return (None, Verdict::Differs { got, why });
         };
         let result = Drive::new(&self.spec, self.model.as_deref())
             .steps(steps)
             .experimental_run_recorded(seed, &self.inputs, start);
         match result {
             Ok(report) if report.steps == self.inputs.len() as u64 => {
-                Verdict::Passed { steps: report.steps }
+                (report.spec_digest, Verdict::Passed { steps: report.steps })
             }
             Ok(report) => {
                 let why = format!(
@@ -509,22 +522,21 @@ impl Recording {
                     report.steps,
                     self.inputs.len()
                 );
-                Verdict::Differs {
-                    got: Outcome {
-                        failure: Failure::Runtime(DriverError::Broken(why.clone())),
-                        step: u32::try_from(report.steps).unwrap_or(u32::MAX),
-                        trace: String::new(),
-                    },
-                    why,
-                }
+                let got = Outcome {
+                    failure: Failure::Runtime(DriverError::Broken(why.clone())),
+                    step: u32::try_from(report.steps).unwrap_or(u32::MAX),
+                    trace: String::new(),
+                };
+                (report.spec_digest, Verdict::Differs { got, why })
             }
             Err(failed) => {
                 let got = Outcome::of(&failed);
-                if got == self.failed && failed.inputs == self.inputs {
+                let verdict = if got == self.failed && failed.inputs == self.inputs {
                     Verdict::Reproduced
                 } else {
-                    Verdict::Differs { got, why: failed.message }
-                }
+                    Verdict::Differs { got, why: failed.message.clone() }
+                };
+                (failed.spec_digest, verdict)
             }
         }
     }
@@ -657,6 +669,7 @@ mod tests {
             .join("\n"),
             rejected: None,
             message: "line 3".into(),
+            spec_digest: Some("b".repeat(64)),
         }
     }
 

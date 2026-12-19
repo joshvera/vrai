@@ -25,7 +25,7 @@
 //! The code `spock types --lang rust` generates for a model (a `Driver` trait, `Action`,
 //! `dispatch`) becomes an adapter with [`crate::adapter!`].
 
-use std::{collections::BTreeMap, fmt, ops::Range, path::Path};
+use std::{collections::BTreeMap, fmt, ops::Range};
 
 use serde::{Deserialize, Serialize};
 pub use serde_json::Value;
@@ -36,7 +36,7 @@ use spock_engine::{
 };
 use spock_ir::{Event, Program};
 
-use crate::check::{Coverage, CoverageSuite, Rejected, check_str, resolve_spec_path};
+use crate::check::{Coverage, CoverageSuite, Rejected, check_str};
 
 /// One input: an action's name and its arguments after `self`, as a trace line writes them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,9 +302,31 @@ impl<'a> Drive<'a> {
         recorded: Option<&[Input]>,
         mut start: impl FnMut() -> Result<A, DriverError>,
     ) -> Result<DriveReport, Box<Failed>> {
-        let program = self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
+        let (program, digest) =
+            self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
+        // What the run is checked against, for a recording to bind (#562).
+        match self.drive_loaded(&program, seed, seeds, recorded, start) {
+            Ok(mut report) => {
+                report.spec_digest = Some(digest);
+                Ok(report)
+            }
+            Err(mut failed) => {
+                failed.spec_digest = Some(digest);
+                Err(failed)
+            }
+        }
+    }
+
+    fn drive_loaded<A: Adapter>(
+        &self,
+        program: &Program,
+        seed: u64,
+        seeds: impl Iterator<Item = u64>,
+        recorded: Option<&[Input]>,
+        mut start: impl FnMut() -> Result<A, DriverError>,
+    ) -> Result<DriveReport, Box<Failed>> {
         let options = Options { max_states: self.max_states };
-        let mut session = Session::open(&program, &options).map_err(|outcome| {
+        let mut session = Session::open(program, &options).map_err(|outcome| {
             self.failed(seed, Failure::Spec, format!("the model can't be driven: {outcome:?}"))
         })?;
         // A refusal of an input the model enables fails only when every step is observed.
@@ -315,7 +337,7 @@ impl<'a> Drive<'a> {
                 .map_err(|e| self.failed(run_seed, Failure::Runtime(e.clone()), e.to_string()))?;
             let mut run = Run {
                 drive: self,
-                program: &program,
+                program,
                 session: &mut session,
                 rng: Rng::new(run_seed),
                 seed: run_seed,
@@ -340,13 +362,10 @@ impl<'a> Drive<'a> {
         Ok(driven)
     }
 
-    fn load(&self) -> Result<Program, String> {
-        let resolved = resolve_spec_path(Path::new(self.spec));
-        let path = resolved.display().to_string();
-        let source =
-            std::fs::read_to_string(&resolved).map_err(|e| format!("can't read {path}: {e}"))?;
-        spock_types::load_all(&path, &source, self.model)
-            .map_err(|errors| spock_report::diagnostics(&errors, &path, &source, false))
+    /// The program the drive checks against, and the digest of the exact files it was
+    /// built from ([`crate::recording::spec_digest`]).
+    fn load(&self) -> Result<(Program, String), String> {
+        crate::recording::load(self.spec, self.model)
     }
 
     fn failed(&self, seed: u64, failure: Failure, message: String) -> Box<Failed> {
@@ -358,6 +377,7 @@ impl<'a> Drive<'a> {
             trace: String::new(),
             rejected: None,
             message,
+            spec_digest: None,
         })
     }
 }
@@ -377,6 +397,8 @@ pub struct DriveReport {
     /// How many times each action was taken.
     pub taken: BTreeMap<String, u64>,
     pub coverage: CoverageSuite,
+    /// The digest of the spec files the drive loaded ([`crate::recording::spec_digest`]).
+    pub spec_digest: Option<String>,
 }
 
 /// Why a drive failed, in the turmoil runner's terms, and the refusal check it lacks.
@@ -413,6 +435,9 @@ pub struct Failed {
     pub rejected: Option<Rejected>,
     /// `spock trace`'s report, or why the run stopped.
     pub message: String,
+    /// The digest of the spec files the drive loaded and checked the run against
+    /// ([`crate::recording::spec_digest`]); `None` if it loaded none.
+    pub spec_digest: Option<String>,
 }
 
 impl fmt::Display for Failed {
@@ -701,6 +726,7 @@ impl Run<'_, '_> {
             trace: self.lines.join("\n"),
             rejected: None,
             message,
+            spec_digest: None,
         })
     }
 }
