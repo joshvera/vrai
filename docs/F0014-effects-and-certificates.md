@@ -950,12 +950,16 @@ A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
   ends the log (rev 9). That is the driver's and is unchanged here.
 
 An operation on a per-key instance may say its key, `{"op": "append", "on": 1, "args":
-[1]}`; a line without `on` says nothing of it, and `on` on an operation of a field with
-one instance is an error. Not yet: a line's `state` may still name an interface field
-(rev 9.1 says it should be compared on the other fields only); logs mapped by a `log` action
-(RFD0008 slice 2) and multi-log checks don't read `ops`.
+[1]}`. A line without `on` says nothing of it, and `on` on an operation of a field with
+one instance is an error. A line's `state` may still name an interface field
+(rev 9.1 says it should be compared on the other fields only).
 
-Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
+In a multi-log check (RFD0008 slice 3), the same `init` transition must
+match any `ops` on the first line of each log. Both breadth-first and
+depth-first search check later events' `ops` against their matching steps.
+Mapped log lines (RFD0008 slice 2) reject `ops`.
+
+The `traces` module in `spock_engine/tests/effects.rs` has seven tests.
 
 ### Observing one send in a sequence
 
