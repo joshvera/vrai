@@ -436,8 +436,37 @@ semantics. Apply the general safety and replay results to the produced
 model. Require a fault-free trace where both processes read zero and
 the retained invariant is false. Neither existing hand-built core
 models nor verdicts from the old checker establish this connection.
-The [#550](https://github.com/vrai-lang/vrai/issues/550) corpus check is
-separate. No end-to-end verdict is claimed at this checkpoint.
+No end-to-end verdict is claimed at this checkpoint.
+
+### Corpus reachability of [#550](https://github.com/vrai-lang/vrai/issues/550)
+
+**No observed hit.** At `6dba394d6` I traced every write in the
+flattened suffix loop, including attempts before a later refusal.
+Neither run reached the write in an instance or synthetic body.
+The two-instance positive control recorded both writes to unit 1,
+span [4,5) and reproduced the wrong-block error and single-stamp repair.
+
+| Input sources | Files | Models | Plain and recording accepted, each | Refused, each | Suffix writes | Models writing | Instance or synthetic |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Current specs and examples | 166 | 294 | 274 | 20 | 49 | 32 | 0 |
+| Archived at `8fa28feb6` | 153 | 264 | 186 | 78 | 35 | 25 | 0 |
+
+The archive matches all 264 [inventory](../research/translation-gaps/README.md)
+identities. Both runs use today's exporter and Lean checker. Historical
+acceptance counts need not recur. The current corpus also contains every
+pinned identity. Its exported bytes matched the 3b input. For each corpus,
+the unmodified and traced checker snapshots matched byte for byte in both
+modes, including diagnostics and all tables compared in 3b. This checks
+reachability in these executions only. It cannot exclude a latent hit
+past a refusal or in other inputs. No full translator or verdict rerun
+was needed to exclude the prerequisite write.
+
+[`experimental-suffix`](../formal/experimental/f0029/justfile) takes the
+lane runner, a completed `experimental-row-controls` directory, the
+`surface_ast_dump` binary from `experimental-study` and a fresh scratch
+path. I ran its checks individually through the guarded runner, checked
+the dry-run shell syntax, reproduced the exact source instrumentation
+from the recipe and ran the summary on both logs. No production edits.
 
 ### Historical findings and review
 

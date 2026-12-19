@@ -221,3 +221,99 @@ experimental-frame runner out:
     for module in Frame FrameControls; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
+
+# Supply the lane runner, a completed experimental-row-controls directory,
+# surface_ast_dump from experimental-study, and a fresh /private/tmp directory.
+experimental-suffix runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* && "$out" = /private/tmp/* ]]
+    root=$(git rev-parse --show-toplevel)
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    cp -R "$modules" "$out/original"
+    mkdir "$out/pin"
+    git -C "$root" archive 8fa28feb63178f2a4ad68dd500343afe10a7ba20 spock/specs spock/examples | tar -xf - -C "$out/pin"
+    for tree in "$root" "$out/pin"; do
+        family=corpus
+        if [[ "$tree" != "$root" ]]; then family=pinned; fi
+        (cd "$tree/spock" && find specs examples -name '*.spock' | sort > "$out/$family.txt" && "$dump" $(cat "$out/$family.txt") > "$out/$family.jsonl")
+    done
+    cp Study.lean "$out"
+    cd "$out"
+    lane() {
+        python3 -B "$runner" --lean-path "$out/$side" "$lean" -j1 -M16384 "$@"
+    }
+    side=original
+    (cd "$root/formal/Surface" && lane -o "$out/$side/Surface/Json.olean" Surface/Json.lean)
+    lane -o "$out/$side/Study.olean" Study.lean
+    cp -R original probe
+    cp "$root"/formal/Surface/Surface/Check/{Expr,Model}.lean probe/Surface/Check/
+    python3 - <<'PY'
+    from pathlib import Path
+    p = Path('probe/Surface/Check/Expr.lean')
+    s = p.read_text()
+    anchor = '        for sp in nested do\n'
+    assert s.count(anchor) == 1
+    p.write_text(s.replace(anchor, anchor + '''          let st ← get
+              dbg_trace s!"F550WRITE {st.inMono} {st.synthetic} {st.cur} {sp.lo} {sp.hi} {reprStr st.within} {reprStr outTy}"
+    '''))
+    p = Path('probe/Surface/Check/Model.lean')
+    s = p.read_text()
+    i = s.index('  let some entry', s.index('def checkModelInfo'))
+    p.write_text(s[:i] + '''  dbg_trace s!"F550MODEL {record} {g.entry} {model}"
+    ''' + s[i:])
+    PY
+    side=probe
+    (cd probe && for m in Expr Model; do lane -o "$out/probe/Surface/Check/$m.olean" -Dlinter.unusedVariables=false "Surface/Check/$m.lean"; done)
+    lane -o "$out/probe/Study.olean" Study.lean
+    cat > Positive.lean <<'LEAN'
+    import LayoutControls
+    open F0029.Raw.Provider.Controls
+    #eval match (checkBoth "Bool" "Int").run (forImpl polymorphic) with
+      | .ok ([], s) => sharedSuffix s .int && wrongBlock (boolRun s) && success { s with monoTy := s.monoTy.insert (boolKey,1,4,5) .bool }
+      | _ => false
+    LEAN
+    lane Positive.lean 2>&1 | tee positive.log
+    grep -qx true positive.log
+    test "$(grep -c '^F550WRITE true false 1 4 5 ' positive.log)" -eq 2
+    for family in corpus pinned; do
+        for side in original probe; do
+            printf 'import Study\n#eval Study.snapshot "%s.jsonl" "%s-%s.txt"\n' "$family" "$side" "$family" > Scan.lean
+            lane Scan.lean > "$side-$family.log" 2>&1
+        done
+        cmp "original-$family.txt" "probe-$family.txt"
+        python3 - "$root" "$family" <<'PY'
+    import json, sys
+    from pathlib import Path
+    root, family = sys.argv[1:]
+    rows = [json.loads(line) for line in Path(f'{family}.jsonl').read_text().splitlines()]
+    ids = [g['entry'] + ' ' + m for g in rows for m in g['models']]
+    pin = Path(root, 'research/translation-gaps/inventory.jsonl')
+    pinned = {json.loads(l)['model'] for l in pin.read_text().splitlines()[1:]}
+    assert len(ids) == len(set(ids)) and pinned <= set(ids)
+    if family == 'pinned':
+        assert set(ids) == pinned
+    checked, writes, special = [], [], []
+    for line in Path(f'probe-{family}.log').read_text().splitlines():
+        if line.startswith('F550MODEL '):
+            _, mode, identity = line.split(' ', 2)
+            checked.append((mode, identity))
+        elif line.startswith('F550WRITE '):
+            assert mode == 'true'
+            writes.append(identity)
+            if not line.startswith('F550WRITE false false '):
+                special.append((identity, line))
+        elif 'accepted=' in line:
+            print(line)
+    assert checked == [(mode, i) for mode in ('false','true') for i in ids]
+    print(f'{family}: {len(rows)} files, {len(ids)} models, {len(writes)} writes in {len(set(writes))} models, {len(special)} specialized or synthetic writes')
+    for hit in special:
+        print(hit)
+    PY
+    done
