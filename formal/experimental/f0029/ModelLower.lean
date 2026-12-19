@@ -49,6 +49,9 @@ def ValueIn.emit (n : Nat) : ValueIn Φ Γ e t → Expr
   | .lt a b => .lt (a.emit n) (b.emit n)
   | .add a b => .add (a.emit n) (b.emit n)
   | .index a b => .mapIdx (a.emit n) (b.emit n)
+  | .emptySeq => .seqEmpty
+  | .head a => .head (a.emit n)
+  | .tail a => .tail (a.emit n)
   | .seqOne a => .seqSingle (a.emit n)
   | .append a b => .seqAppend (a.emit n) (b.emit n)
   | .size a => .seqLen (a.emit n)
@@ -118,6 +121,9 @@ theorem ValueIn.typed (v : ValueIn Φ Γ e t) : HasTypeM Φ.core Γ.core (v.emit
   | lt _ _ l r => exact .lt l r
   | add _ _ l r => exact .add l r
   | index _ _ a b => exact .mapIdx a b
+  | emptySeq => exact .seqEmpty
+  | head _ a => exact .head a
+  | tail _ a => exact .tail a
   | seqOne _ a => exact .seqSingle a
   | append _ _ a b => exact .seqAppend a b
   | size _ a => exact .seqLen a

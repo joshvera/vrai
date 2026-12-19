@@ -15,6 +15,23 @@ def stepAt (a b : Model) (v : Val) : Bool :=
   decide (a.evA (Model.env v) a.next = b.evA (Model.env v) b.next) &&
   decide (observations a v = observations b v)
 
+/-- Compare unfiltered transitions and all state predicates even for
+successors which the filter will exclude. -/
+def statePolicy (a b : Model) : Bool :=
+  samePolicy {a with constraints := []} {b with constraints := []} &&
+    decide (a.cfg = b.cfg) && !a.constraints.isEmpty &&
+    a.constraints.length == b.constraints.length
+
+def stateTests (a b : Model) (v : Val) : Bool :=
+  decide (a.constraints.map (a.ev (Model.env v)) = b.constraints.map (b.ev (Model.env v))) &&
+    decide (a.stateIn v = b.stateIn v) && decide (observations a v = observations b v)
+
+def compareConstrained (a b : Model) : Bool :=
+  let i := a.evA (fun _ => none) a.init
+  statePolicy a b && decide (i = b.evA (fun _ => none) b.init) && !i.2 && !i.1.isEmpty &&
+    i.1.all (fun v => stateTests a b v && stepAt a b v &&
+      (a.evA (Model.env v) a.next).1.all (stateTests a b))
+
 -- CohortWitness proves these particular starts on the raw fixtures.
 -- Dropping the domain size for a separate run is only a differential.
 def probes (path : String) : List Val :=

@@ -2403,6 +2403,73 @@ The axiom reports for `all_words` and `medium_safe` list only
 `propext`, `Classical.choice` and `Quot.sound`. No native decision,
 solver, production compatibility theorem or Rust change is involved.
 
+### M4 follow-up. FIFO with state constraints
+
+**Result.** FIFO raises the kernel verdict count to **25/26** (20 safe,
+five violations). B-tree remains open. The new model required hand-written
+Lean (0/1 automatic). [`safety`](../formal/experimental/f0029/FifoSafety.lean)
+proves `SafeC` and source constrained safety for
+`fifo.three_messages`. All 36 starts initialize without error and at least
+one is admitted. No user invariant was requested. The obligations include
+the generated bounds for both channels, raw progress, action and constraint
+fault freedom, and invariant checks even on excluded states.
+
+**What changed.** [Frame selection](../formal/experimental/f0029/ModelConstraintInput.lean)
+factors only a final, nonempty list of state constraints from the selected
+model in a single-file graph. The proof reconstructs its exact header,
+entries, paths, spans and remaining graph. Plain production of evidence
+still refuses the original constrained graph. [The constrained producer](../formal/experimental/f0029/ModelConstraints.lean)
+checks the base and gathers ordered predicate evidence at every filter
+occurrence. It proves completeness for that resolved input, target typing,
+request correspondence including duplicates, equality of short-circuit
+filter results, equality of admitted starts and moves and a safety
+equivalence. The source test interprets the resolved requests directly.
+Step constraints, terminal declarations and fairness remain outside this
+fragment.
+
+Auxiliary records retain declaration names through construction, spread,
+projection and generated bounds. Contextual noninteger empty sequences,
+head and tail have evidence and lowering rules. Empty head and tail
+fault. The proof closes on arbitrary message values and arbitrary queue
+length by splitting the four handshake bits and the queue's empty versus
+nonempty cases. It checks the unfiltered steps, including length four.
+
+**Controls and comparison.** The raw `buf_rcv` mutant sets acknowledgement
+to two only when appending to an already full queue. The seven-move
+admitted trace reaches the last sender. The eighth move gives an excluded
+state violating the generated invariant. It cannot be appended as an
+admitted step. Both implementations replay the failure at its predecessor
+and reject the failure on the original. Kernel controls check earlier
+truth, action and predicate fault freedom, and the exact false observation.
+They also test a missing predicate, duplicate requests, ordered fault
+handling and invalid sequence operations. Reusing one insertion span for
+several new expressions in a development mutant led to a production
+recording refusal. Distinct spans made both modes agree.
+
+The separate differential compared all 3,864 admitted states in search
+order, 9,624 raw successor occurrences, including 1,944 excluded, and
+every state predicate, constraint result and step fault. The full census
+also found a collateral constrained hit on `boulanger.three_procs`. Neither
+it nor `die_harder.three_and_five` counts toward 26.
+
+
+**Checks and cost.** The six new modules of `experimental-fifo` took
+9.48 s summed wall and at most 1,651.3 MiB RSS, excluding dependencies.
+`experimental-machine-census` took 187.96 s and 609.8 MiB. Both used
+`delivery-v2/lane_lean.py` with the same guard and pinned options as
+medium. Of 294 current and 264 pinned selections, production accepted
+274 and 186 respectively in both modes. The replacement compared 27 on
+each with zero differences, leaving 267 and 237 untested for agreement.
+B-tree was the one cohort refusal. There were no replacement hits on
+the 200 seeded and 64 focused inputs (113 and 48 production accepts).
+These comparisons do not establish full frontend equivalence.
+
+There are 25 new named theorems and one edited proof body,
+`ValueIn.typed`. The `first_refusals` statement drops FIFO with its
+proof body unchanged. The printed axiom sets for safety, preservation,
+completeness and the mutant use only `propext`, `Classical.choice` and
+`Quot.sound`. No Rust execution or reviewed claim changed.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

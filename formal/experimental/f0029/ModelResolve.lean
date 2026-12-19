@@ -72,6 +72,7 @@ structure Layout where
   ranges : List (String × Term) := []
   labels : List (String × Term) := []
   hints : List (String × Shape) := []
+  records : List (String × List (String × Shape)) := []
   payloadChecks : List (String × Term) := []
   tests : List (String × Term) := []
   family : Option Family := none
@@ -360,14 +361,42 @@ def caseLabels (l : Layout) (arms : List Arm) : Option (List (Term × Expr)) := 
   return cs.map fun (c,v) => (Term.eq (.name "#case") (c.inject (.flag false)),v)
 
 -- Syntax budget only. Exhaustion refuses the input before evidence or search.
+def subrecord (visit : Reader) (l : Layout) (receiver : Bool) (xs : List String)
+    (key : String) (cols : List (String × Shape)) (fields : List (Ident × Option Expr))
+    (base : Option Expr) : Option Term := do
+  let keys := cols.map Prod.fst
+  let supplied := fields.map (·.1.text)
+  guard (distinct supplied && supplied.all keys.contains)
+  let values ← cols.mapM fun (k,t) => do
+    match fields.find? (·.1.text == k) with
+    | some (_,some e) => visit l receiver xs (some t) e
+    | some (id,none) =>
+      guard (xs.contains k)
+      return .piece (.inline (Raw.path id id.span id.span))
+    | none =>
+      guard base.isSome
+      project k (.name "#base") keys
+  let v := Term.brand key (← pack Term.join values)
+  match base with
+  | none => return v
+  | some e =>
+    let b ← visit l receiver xs (l.variants.lookup key) e
+    return .bind "#base" (.unbrand key b) v
+
+def recordField (l : Layout) (t : Shape) (e : Term) (k : String) : Option Term := do
+  let .named key _ := t | none
+  let cols ← l.records.lookup key
+  project k (.unbrand key e) (cols.map Prod.fst)
+
 def visit : Nat → Reader
   | 0 => fun _ _ _ _ _ => none
   | fuel + 1 => fun l receiver locals want input =>
     let expression := visit fuel
     match input with
     | .mk (.seq []) sp => do
-      guard (want == some (.seq .int))
-      return .piece (.emptyInts sp)
+      let some (.seq t) := want | none
+      if t == .int then return .piece (.emptyInts sp)
+      return .emptySeq t
     | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _)
     | e@(.mk (.seq _) _) => do
       guard (shared l locals e)
@@ -384,7 +413,10 @@ def visit : Nat → Reader
         if let some c := l.constants.find? (·.key == x.text) then return .ascribe c.result c.body
         if let some a := l.labels.lookup x.text then return a
       literal l locals e
-    | e@(.mk (.struct ..) _) => literal l locals e
+    | e@(.mk (.struct ⟨[id],_⟩ [] fields base) _) => do
+      if let some cols := l.records.lookup id.text then
+        return ← subrecord expression l receiver locals id.text cols fields base
+      literal l locals e
     | .mk (.unary .not e) _ => do return .negate (← expression l receiver locals none e)
     | .mk (.set []) _ => do
       let some (.set t) := want | none
@@ -398,8 +430,14 @@ def visit : Nat → Reader
       guard args.isEmpty
       l.tests.lookup m.text
     | .mk (.field (.mk (.field (.mk .selfValue _) parent) _) f) _ => do
-      guard (receiver && l.outer.map Prod.fst == some parent.text)
-      project f.text (.name "self") l.fields
+      guard receiver
+      if l.outer.map Prod.fst == some parent.text then return ← project f.text (.name "self") l.fields
+      guard l.outer.isNone
+      recordField l (← l.columns.lookup parent.text)
+        (← project parent.text (.name "self") l.fields) f.text
+    | .mk (.field (.mk (.path ⟨[x],_⟩) _) f) _ => do
+      guard (locals.contains x.text)
+      recordField l (← l.hints.lookup x.text) (.name x.text) f.text
     | .mk (.field (.mk .selfValue _) f) _ => do
       guard (receiver && l.outer.isNone)
       project f.text (.name "self") l.fields
@@ -445,6 +483,8 @@ def visit : Nat → Reader
     | .mk (.method t m []) _ => do
       let v ← expression l receiver locals none t
       if let some (.seq _) := hint l t then
+        if m.text == "head" then return .head v
+        if m.text == "tail" then return .tail v
         if m.text == "is_empty" then return .eq (.size v) (.int 0)
         guard (m.text == "len")
         return .size v

@@ -1,3 +1,4 @@
+import ModelConstraints
 import ModelDifferential
 import Study
 
@@ -18,8 +19,9 @@ def census (file : String) (expected : List (String × String))
     let r := (Surface.Check.checkModel g n true).toOption.isSome
     if p then accepted := accepted + 1
     if r then recorded := recorded + 1
+    let constrained := produceConstrained g n
     if refusals.contains (g.entry,n) then
-      unless p && r && (reference g n).isSome && (produce g n).isNone do
+      unless p && r && (reference g n).isSome && (produce g n).isNone && constrained.isNone do
         throw (IO.userError s!"changed refusal for {g.entry} {n}")
       outside := (g.entry,n) :: outside
     if let some c := produce g n then
@@ -28,16 +30,22 @@ def census (file : String) (expected : List (String × String))
       let some (t,m) := reference g n | throw (IO.userError s!"no translation for {key}")
       unless p && r && decide (t = c.source.plan.state.core) && compareSelection g n c.model m do
         throw (IO.userError s!"different verdict or behavior for {key}")
+    if let some c := constrained then
+      let key := (g.entry,n)
+      hits := key :: hits
+      let some (t,m) := reference g n | throw (IO.userError s!"no translation for {key}")
+      unless p && r && decide (t = c.source.base.plan.state.core) && compareConstrained c.model m do
+        throw (IO.userError s!"different constrained policy or behavior for {key}")
   IO.println s!"{file} total={inputs.size} plain={accepted} recorded={recorded} compared={hits.length} refusedInCohort={outside.length} skipped={inputs.size - hits.length} hits={hits}"
   unless outside.length == refusals.length && refusals.all outside.contains &&
       hits.length == expected.length && expected.all hits.contains do
     throw (IO.userError "unexpected coverage")
 
 def scan (study suffix : String) : IO Unit := do
-  let refusals := [("specs/fifo.spock","three_messages"),
-    ("specs/btree.spock","mc")]
-  -- die_harder is a collateral hit. It does not count toward the 26.
-  let expected := [("specs/hanoi.spock","three_disks"),
+  let refusals := [("specs/btree.spock","mc")]
+  -- die_harder and boulanger are collateral hits. Neither counts toward the 26.
+  let expected := [("specs/fifo.spock","three_messages"),
+    ("specs/hanoi.spock","three_disks"),
     ("specs/hanoi.spock","five_disks"),
     ("specs/missionaries_and_cannibals.spock","three_each"),
     ("specs/consensus.spock","inductive"),
@@ -53,6 +61,7 @@ def scan (study suffix : String) : IO Unit := do
     ("specs/queens.spock","four"),
     ("specs/least_circular_substring.spock","small"),
     ("specs/least_circular_substring.spock","medium"),
+    ("specs/boulanger.spock","three_procs"),
     ("specs/die_harder.spock","three_and_five")] ++
     [("specs/kvstore.spock","three_keys"), ("specs/key_value_store.spock","small"),
      ("specs/two_phase.spock","three_rms"), ("specs/asynch_interface.spock","three_data"),

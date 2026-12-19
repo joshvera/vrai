@@ -133,7 +133,9 @@ def runBlock (l : Layout) (hs : List Helper) (recv : Bool) (state : String) (f :
 A non-Boolean property outside these requests cannot substitute for an
 invariant. Calls require a previously resolved declaration. -/
 def resolveInline (items : List Item) (h : Frame.Input) : Except Stop Program := do
-  let [s] := items.filterMap (fun | .struct s => some s | _ => none) | throw .declarations
+  let [s] := items.filterMap (fun
+    | .struct s => if s.name.text == h.init.owner.text then some s else none
+    | _ => none) | throw .declarations
   let [impl] := items.filterMap (fun | .impl i => some i | _ => none) | throw .declarations
   let fs := impl.items
   let globals := items.filterMap (fun | .fn f => some f | _ => none)

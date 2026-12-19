@@ -76,13 +76,31 @@ def choicesFor (l : Layout) (v : TypeItem) (ctors : List CtorDecl) : Option Layo
     variants := (key,.named key t) :: l.variants,tags := all,
     payloadChecks := check.toList.map (key,·) ++ l.payloadChecks}
 
+/-- A previously declared auxiliary record is registered under its own
+name. Project its fields when generating the enclosing state's bounds. -/
+def recordLayout (l : Layout) (r : StructItem) : Option Layout := do
+  let key := r.name.text
+  let keys := r.fields.map (·.name.text)
+  guard (r.typeParams.isEmpty && r.derived.isEmpty && distinct keys)
+  let cols ← r.fields.mapM fun f => do return (f.name.text, ← column l f.ty)
+  let repr ← pack Shape.pair (cols.map Prod.snd)
+  let checks ← r.fields.mapM fun f => do
+    let field ← project f.name.text (.unbrand key (.name "#variant")) keys
+    invariant l 1 field f.ty
+  let bounds := (pack Term.conj (checks.filterMap id)).toList.map (key,·)
+  return {l with
+    variants := (key,.named key repr) :: l.variants
+    records := (key,cols) :: l.records
+    payloadChecks := bounds ++ l.payloadChecks}
+
 def environment (h : Frame.Input) (items : List Item) (s : StructItem) : Except Stop Layout := do
   let atoms := items.filterMap fun
     | .type ⟨k,[],.atoms,_⟩ => some k.text
     | _ => none
   let types := items.filterMap fun | .type t => some t.name.text | _ => none
+  let records := items.filterMap fun | .struct r => some r.name.text | _ => none
   let cs := items.filterMap fun | .const c => some c.name.text | _ => none
-  unless distinct (["Int","Bool","Nat","Set","Seq","Map","Option","Self",s.name.text] ++ types) &&
+  unless distinct (["Int","Bool","Nat","Set","Seq","Map","Option","Self"] ++ records ++ types) &&
     distinct (s.fields.map (·.name.text)) && !s.fields.isEmpty &&
     atoms == h.domains.map (·.name.text) && h.domains.all (fun d => !d.labels.isEmpty) &&
     distinct cs && distinct (h.given.map (·.id.text)) &&
@@ -109,7 +127,9 @@ def environment (h : Frame.Input) (items : List Item) (s : StructItem) : Except 
     | .const c =>
       let f ← need (.constant c.name.text) (lookupConstant l h.given c)
       l := {l with constants := l.constants ++ [f]}
-    | .struct _ | .impl _ | .fn _ | .model _ | .spec _ => pure ()
+    | .struct r =>
+      if r.name.text != s.name.text then l ← need .declarations (recordLayout l r)
+    | .impl _ | .fn _ | .model _ | .spec _ => pure ()
     | _ => throw .declarations
   let cols ← s.fields.mapM fun f => do
     let t ← need (.column f.name.text) (column l f.ty)

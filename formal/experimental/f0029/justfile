@@ -238,7 +238,7 @@ experimental-machine runner out: (experimental-row-controls runner out)
     for module in Frame FrameControls ModelScalar ModelSource ModelSourceControls \
         ModelPiece ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
         ModelInputs ModelResolve ModelResolveControls ModelDeclarations ModelBlocks ModelLink \
-        ModelCheck ModelMeaning ModelMeaningControls ModelVerdicts ModelLoad MapWitness DrawSamples \
+        ModelCheck ModelMeaning ModelConstraintInput ModelConstraints ModelMeaningControls ModelVerdicts ModelLoad MapWitness DrawSamples \
         SurfaceQuote LostUpdateInput LostUpdate LostUpdateControls LostUpdateDifferential \
         Study ModelDifferential ModelCensus; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
@@ -729,6 +729,24 @@ experimental-medium runner modules:
     for module in SourceBool SubstringMachine SubstringTable SubstringPredicates SubstringBounds \
         SubstringLabels SubstringStep SubstringReduction SubstringChecks SubstringShort \
         SubstringSeven{0..2} SubstringEight{0..2}{0..2} SubstringMedium; do
+        build "$module"
+    done
+
+
+# After experimental-cohort. Includes the excluded-successor control and comparison.
+experimental-fifo runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in ModelConstraintInput ModelConstraints FifoInput FifoSafety FifoControls FifoCompare; do
         build "$module"
     done
 

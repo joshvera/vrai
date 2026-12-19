@@ -116,6 +116,9 @@ inductive Term where
   | lt (x y : Term)
   | add (x y : Term)
   | index (table key : Term)
+  | emptySeq (element : Shape)
+  | head (e : Term)
+  | tail (e : Term)
   | seqOne (e : Term)
   | append (a b : Term)
   | size (s : Term)
@@ -282,6 +285,15 @@ def Term.evalIn (n : Nat) (δ : Calls) (ρ : ValEnv) : Term → EvalRes
     match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.map m), .ok k => match mapLookup m k with | some v => .ok v | none => .err
     | _, _ => .err
+  | .emptySeq _ => .ok (.seq [])
+  | .head e =>
+    match e.evalIn n δ ρ with
+    | .ok (.seq (v :: _)) => .ok v
+    | _ => .err
+  | .tail e =>
+    match e.evalIn n δ ρ with
+    | .ok (.seq (_ :: vs)) => .ok (.seq vs)
+    | _ => .err
   | .seqOne e =>
     match e.evalIn n δ ρ with
     | .ok v => .ok (.seq [v])

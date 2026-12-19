@@ -37,6 +37,9 @@ inductive ValueIn : Signatures → Context → Term → Shape → Type where
   | lt : ValueIn Φ Γ a .int → ValueIn Φ Γ b .int → ValueIn Φ Γ (.lt a b) .bool
   | add : ValueIn Φ Γ a .int → ValueIn Φ Γ b .int → ValueIn Φ Γ (.add a b) .int
   | index : ValueIn Φ Γ a (.map k t) → ValueIn Φ Γ b k → ValueIn Φ Γ (.index a b) t
+  | emptySeq : ValueIn Φ Γ (.emptySeq t) (.seq t)
+  | head : ValueIn Φ Γ a (.seq t) → ValueIn Φ Γ (.head a) t
+  | tail : ValueIn Φ Γ a (.seq t) → ValueIn Φ Γ (.tail a) (.seq t)
   | seqOne : ValueIn Φ Γ a t → ValueIn Φ Γ (.seqOne a) (.seq t)
   | append : ValueIn Φ Γ a (.seq t) → ValueIn Φ Γ b (.seq t) → ValueIn Φ Γ (.append a b) (.seq t)
   | size : ValueIn Φ Γ s (.seq t) → ValueIn Φ Γ (.size s) .int
@@ -155,6 +158,13 @@ def inferIn (Φ : Signatures) (Γ : Context) : (e : Term) → Result Φ Γ e
   | .index a b => do
     let ⟨.map k _, v⟩ ← inferIn Φ Γ a | none
     return ⟨_, .index v (← expect k (inferIn Φ Γ b))⟩
+  | .emptySeq _ => some ⟨_,.emptySeq⟩
+  | .head e => do
+    let ⟨.seq _, v⟩ ← inferIn Φ Γ e | none
+    return ⟨_,.head v⟩
+  | .tail e => do
+    let ⟨.seq _, v⟩ ← inferIn Φ Γ e | none
+    return ⟨_,.tail v⟩
   | .seqOne e => do
     let ⟨_,v⟩ ← inferIn Φ Γ e
     return ⟨_, .seqOne v⟩
