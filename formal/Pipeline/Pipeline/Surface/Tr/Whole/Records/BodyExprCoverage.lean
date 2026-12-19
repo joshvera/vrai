@@ -1319,6 +1319,35 @@ theorem LaterBranches.transport {ty Γ rest} (later : LaterBranches d b a ty res
   | nil => exact frame
   | cons guard branch _ ih => exact ih (branch.transport (frame.transport (exprPreserves guard)))
 
+/-- Recover the frame at the actual entry to the block, retaining
+the execution interval even for a seed from before the first guard. -/
+theorem BranchCheck.framed {ty Γ σ} (branch : BranchCheck d b a ty yes u z)
+    (initial : Frame st b Γ c) (current : Frame st u Γ c)
+    (layout : Front.lay st Front.layDepth ty = some σ) :
+    ∃ start stop want y, Frame st start Γ c ∧
+      (Check.blockAt d yes want).run start = .ok (y,stop) ∧
+      Front.lay st Front.layDepth y.ty = some σ ∧
+      ((start = b ∧ stop = a ∧ want = none ∧ u = z) ∨
+       (start = u ∧ stop = z ∧ want = some ty)) := by
+  obtain ⟨start,stop,want,y,run,eq,origin⟩ := branch.checked
+  refine ⟨_,_,_,_,?_,run,(eq _ _).trans layout,origin⟩
+  rcases origin with ⟨rfl,_⟩ | ⟨rfl,_⟩
+  · exact initial
+  · exact current
+
+theorem FinalCheck.framed {ty y Γ σ} (check : FinalCheck d b a ty last u z y)
+    (initial : Frame st b Γ c) (current : Frame st u Γ c)
+    (layout : Front.lay st Front.layDepth ty = some σ) :
+    ∃ start stop want, Frame st start Γ c ∧
+      (Check.exprAt d (ifElse last) want).run start = .ok (y,stop) ∧
+      Front.lay st Front.layDepth y.ty = some σ ∧
+      ((start = b ∧ stop = a ∧ want = none ∧ u = z) ∨
+       (start = u ∧ stop = z ∧ want = some ty)) := by
+  have result := (check.layout st Front.layDepth).trans layout
+  cases check with
+  | early run _ => exact ⟨_,_,_,initial,run,result,.inl ⟨rfl,rfl,rfl,rfl⟩⟩
+  | current run => exact ⟨_,_,_,current,run,result,.inr ⟨rfl,rfl,rfl⟩⟩
+
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
 
