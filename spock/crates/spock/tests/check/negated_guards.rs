@@ -217,6 +217,240 @@ fn unsupported_alternative_has_a_reason_and_no_case() {
 }
 
 #[test]
+fn replay_requires_refusal_in_every_compatible_initial_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("ambiguous.spock");
+    let cases = dir.path().join("cases");
+    let c = cases.to_str().unwrap();
+    fs::write(
+        &spec,
+        "
+        struct S { n: Int }
+        impl S {
+            action init() -> S { any n in 0..=1 { S { n } } }
+            action attempt(self) -> S { require self.n == 1; self }
+            action next(self) -> S { self.attempt() }
+        }
+        model m { init = S::init; next = S::next; deadlock = false; }
+        ",
+    )
+    .unwrap();
+    let run =
+        spock(&["check", spec.to_str().unwrap(), FLAG, "--cover", "negated-guards", "--cases", c]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let inputs = case_inputs(&cases, "negated_guard", "S::attempt", None).unwrap();
+    assert_eq!(inputs, json!([{"action":"S::attempt", "args":[], "expect":"refused"}]));
+
+    // F0001: the empty prefix also admits n = 1, where the action is taken.
+    let (code, report) = json(&["cases", "check", c]);
+    assert_eq!(code, 21, "{report}");
+    assert_eq!(report["conflicts"][0]["input"], 0, "{report}");
+}
+
+const PREFIX: &str = "
+    struct S { n: Int }
+    impl S {
+        action init() -> S { S { n: 2 } }
+        action pick(self) -> S { any n in {0, 1} { S { n } } }
+        action attempt(self) -> S { require self.n == 1 || self.n == 2; self }
+        action next(self) -> S { any { self.pick(), self.attempt() } }
+        fn start(self) -> Bool { self.n == 2 }
+        fn keep(self, after: S) -> Bool { after.n == self.n }
+        fn allowed(self) -> Bool { self.n != 1 }
+        fn change(self, after: S) -> Bool { after.n != self.n }
+        fn to_zero(self, after: S) -> Bool { after.n == 0 && after.n != self.n }
+        fn key(self) -> Int { 0 }
+    }
+    model m { init = S::init; next = S::next; deadlock = false; }
+";
+
+fn generate_refusal(root: &std::path::Path, source: &str) -> serde_json::Value {
+    let spec = root.join("model.spock");
+    let cases = root.join("cases");
+    fs::write(&spec, source).unwrap();
+    let run = spock(&[
+        "check",
+        spec.to_str().unwrap(),
+        FLAG,
+        "--cover",
+        "negated-guards",
+        "--cases",
+        cases.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    case_inputs(&cases, "negated_guard", "S::attempt", None).unwrap()
+}
+
+fn replay_against(root: &std::path::Path, model: &str, conflict: Option<usize>) {
+    let spec = root.join("changed.spock");
+    fs::write(&spec, model).unwrap();
+    let run = spock(&[
+        "cases",
+        "check",
+        root.join("cases").to_str().unwrap(),
+        "--spec",
+        spec.to_str().unwrap(),
+        "--json",
+    ]);
+    let expected = if conflict.is_some() { 21 } else { 0 };
+    assert_eq!(run.code, expected, "{model}\n{}{}", run.stdout, run.stderr);
+    let report: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(report["cases"], 1, "{report}");
+    if let Some(index) = conflict {
+        assert_eq!(report["conflicts"][0]["input"], index, "{report}");
+        assert_eq!(report["agree"], json!([]));
+    } else {
+        assert_eq!(report["agree"].as_array().unwrap().len(), 1);
+    }
+}
+
+fn prefix_case() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        generate_refusal(dir.path(), PREFIX),
+        json!([
+            {"action":"S::pick", "args":[], "expect":"taken"},
+            {"action":"S::attempt", "args":[], "expect":"refused"}
+        ])
+    );
+    dir
+}
+
+fn constrained(rule: &str) -> String {
+    PREFIX.replace("deadlock = false;", &format!("deadlock = false; {rule}"))
+}
+
+#[test]
+fn replay_checks_all_states_after_a_nondeterministic_prefix() {
+    let dir = prefix_case();
+    replay_against(dir.path(), &PREFIX.replace("{0, 1}", "{0, 3}"), None);
+    replay_against(dir.path(), PREFIX, Some(1));
+}
+
+fn excluded_prefix(rule: &str) {
+    let dir = prefix_case();
+    let model = constrained(rule);
+    let spec = dir.path().join("limited.spock");
+    fs::write(&spec, &model).unwrap();
+    let (code, report) =
+        json(&["check", spec.to_str().unwrap(), FLAG, "--cover", "negated-guards"]);
+    assert_eq!(code, 0, "{report}");
+    let goal = &report["coverage"]["negated_guards"][0];
+    assert_eq!(goal["status"], "unreachable_within_constraints", "{report}");
+    assert!(goal.get("probe").is_none());
+    replay_against(dir.path(), &model, Some(0));
+}
+
+#[test]
+fn replay_rejects_a_prefix_excluded_by_a_state_constraint() {
+    excluded_prefix("constraints = [S::start];");
+}
+
+#[test]
+fn replay_rejects_a_prefix_excluded_by_a_step_constraint() {
+    excluded_prefix("step_constraints = [S::keep];");
+}
+
+#[test]
+fn replay_cannot_turn_an_excluded_hidden_step_into_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = constrained("hidden = [S::pick];").replace("{0, 1}", "{0}");
+    assert_eq!(generate_refusal(dir.path(), &model)[0]["expect"], "either");
+    replay_against(dir.path(), &model, None);
+    // The new initial state itself refuses attempt. But pick is enabled,
+    // and its only successor is excluded, so the prefix cannot stay here.
+    let limited =
+        model.replace("n: 2", "n: 3").replace("deadlock", "step_constraints = [S::keep]; deadlock");
+    replay_against(dir.path(), &limited, Some(0));
+}
+
+#[test]
+fn replay_constrains_only_the_real_prefix() {
+    let dir = prefix_case();
+    for rule in ["constraints = [S::allowed];", "step_constraints = [S::to_zero];"] {
+        // Only n = 0 remains. The final probe need not satisfy a non-stutter constraint.
+        replay_against(dir.path(), &constrained(rule), None);
+    }
+    // Both prefix states remain. Excluding the accepting stutter at 1 cannot disable it.
+    replay_against(dir.path(), &constrained("step_constraints = [S::change];"), Some(1));
+}
+
+#[test]
+fn replay_requires_a_nonempty_concrete_initial_frontier() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = PREFIX.replace("S { n: 2 }", "S { n: 0 }");
+    assert_eq!(generate_refusal(dir.path(), &source).as_array().unwrap().len(), 1);
+    replay_against(
+        dir.path(),
+        &source.replace("deadlock", "constraints = [S::start]; deadlock"),
+        Some(0),
+    );
+    // A constant view must not hide the second initial state.
+    let mixed = source.replace("S { n: 0 }", "any n in 0..=1 { S { n } }");
+    replay_against(dir.path(), &mixed.replace("deadlock", "view = S::key; deadlock"), Some(0));
+}
+
+#[test]
+fn replay_needs_a_false_guard_even_when_the_action_cannot_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "
+        struct S { n: Int }
+        impl S {
+            action init() -> S { S { n: 2 } }
+            action attempt(self) -> S { any i in {1} { require i / self.n == 1; self } }
+            action next(self) -> S { self.attempt() }
+        }
+        model m { init = S::init; next = S::next; deadlock = false; }
+    ";
+    generate_refusal(dir.path(), source);
+    replay_against(dir.path(), source, None);
+    for model in [
+        source.replace("{1}", "0..0"),
+        source.replace("{1}", "{1, 2}"),
+        source.replace("n: 2", "n: 0"),
+    ] {
+        replay_against(dir.path(), &model, Some(0));
+    }
+}
+
+#[test]
+fn replay_does_not_run_operations_on_the_final_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "
+        effect Storage {
+            action new() -> Self;
+            action save(self, n: Int) -> Self;
+        }
+        struct Disk { last: Int }
+        impl Storage for Disk {
+            action new() -> Disk { Disk { last: 0 } }
+            action save(self, n: Int) -> Disk { Disk { last: n } }
+        }
+        struct S { disk: any Storage, n: Int }
+        impl S {
+            action init() -> S { let disk = Storage::new(); S { disk, n: 0 } }
+            action attempt(self, x: Int) -> S {
+                require x == 1;
+                let disk = self.disk.save(self.n);
+                S { ..self, disk }
+            }
+            action next(self) -> S { any x in 0..=1 { self.attempt(x) } }
+        }
+        model m { type Storage = Disk; init = S::init; next = S::next; deadlock = false; }
+    ";
+    assert_eq!(generate_refusal(dir.path(), source)[0]["args"], json!([0]));
+    // The other offered argument would commit and fault if replay enumerated real next.
+    let fault = source.replace("last: n", "last: 1 / n");
+    replay_against(dir.path(), &fault, None);
+    // A possible acceptance for the same argument needs a partial operation.
+    let partial = source
+        .replace("Disk { last: n }", "require n == 0; Disk { last: n }")
+        .replace("require x == 1;", "any i in 0..=1 { if i == 0 { require x == 1; self } else {")
+        .replace("S { ..self, disk }", "S { ..self, disk } } }");
+    replay_against(dir.path(), &partial, Some(0));
+}
+
+#[test]
 fn replay_requires_the_recorded_refusal_in_the_callers_domain() {
     let dir = tempfile::tempdir().unwrap();
     let cases = dir.path().join("cases");

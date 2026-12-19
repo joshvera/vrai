@@ -20,7 +20,7 @@ match-guards-test:
 
 # Keep the opt-in VM separate from the default release binary used by the census.
 result-patterns-test:
-    cd spock && cargo +1.97 build --release --locked -p spock-cli --features spock_types/experimental-upstream --target-dir target/result-patterns
+    cd spock && cargo +1.97 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns
     python3 -B -OO ci/result_patterns_test.py
 
 # Experimental. List translation-rule mutants without building either implementation.
@@ -641,9 +641,21 @@ experimental-spec-isolation-controls:
 experimental-spec-controls:
     python3 -B ci/spec_freeze_controls.py
 
+# The experimental evidence contract (docs/evidence-contract.md): unit tests, the doctests
+# that pin accepted certificates as never deserializable, and the strict CLI controls. The
+# spock workflow's test step runs the same commands.
+evidence-test:
+    cd spock && cargo +1.97 test --locked -p spock_report --features experimental-evidence
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --test certified_strict
+
 # Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:
     cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
+
+# Generated cases and whole-action refusal replay through the CLI (#541).
+negated-guards-cli-test:
+    cd spock && cargo test --locked -p spock-cli --test check negated_guards::
 
 # Hosted engine-perf checks out both revisions independently of the measurement code.
 paired-engine-perf:
@@ -684,16 +696,27 @@ history-flat:
 history-carriers:
     cd spock && cargo +1.97 test --locked -p spock_types --test ghost_carriers --test effects --test traits
     cd spock && cargo +1.97 test --locked -p spock_types --lib effects::cases::
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --lib effects::cases::
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test ghost_carriers
-    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost --test ghost_carriers
-    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-ghost-carriers,experimental-upstream --test ghost --test ghost_carriers
+    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-ghost-carriers --test ghost_carriers
     cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits
+
+# P0. Each experimental flag admits only its own syntax, alone and combined.
+admission-test:
+    cd spock && cargo +1.97 test --locked -p spock_types --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-struct-lets --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
+    cd spock && cargo +1.97 test --locked -p spock_engine --test admission
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test admission
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-compat-profile --test compat_profile
 
 # F0027 M2. Resolve ghost reads and pin legacy program serialization.
 history-goals-test:
     cd spock && cargo +1.97 test --locked -p spock_types --test history_goals
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test history_goals --test traits
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test history_goals --test traits
     cd spock && cargo +1.97 test --locked -p spock_ir
     cd spock && cargo +1.97 test --locked -p spock_check --test cache
     cd spock && cargo +1.97 test --locked -p spock_engine --lib past::

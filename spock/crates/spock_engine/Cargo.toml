@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 keep-bridge = []
-experimental-history-goals = ["spock_types/experimental-upstream"]
+experimental-history-goals = ["spock_types/experimental-ghost-carriers"]
 experimental-certified-run = ["dep:serde_json"]
 
 [dependencies]

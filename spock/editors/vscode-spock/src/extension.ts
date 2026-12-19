@@ -2,6 +2,7 @@
 // diagnostics, hover, inlay types, formatting, symbols and go to definition (RFD0023).
 import * as vscode from 'vscode';
 import { LanguageClient, type LanguageClientOptions, type ServerOptions } from 'vscode-languageclient/node';
+import { registerCheck } from './checkCommand';
 import { resolveServer, SERVER_PATH_SETTING, type ServerLaunch } from './server';
 
 const RESTART_COMMAND = 'spock.restartServer';
@@ -76,6 +77,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }),
   );
+  registerCheck(context, channel);
   await serialize(() => start(channel));
 }
 

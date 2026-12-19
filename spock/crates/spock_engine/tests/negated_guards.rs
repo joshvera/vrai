@@ -173,6 +173,25 @@ fn options(workers: usize) -> Options {
 }
 
 #[test]
+fn ordinary_replay_can_match_either_behavior_of_an_ambiguous_observation() {
+    let source = model("require self.n == 1; self")
+        .replace("State { n: 0 }", "any n in 0..=1 { State { n } }");
+    let p = common::load(&source, "m");
+    for expect in [Expect::Taken, Expect::Refused] {
+        let replay = Replay {
+            expect: &[expect],
+            matches: &|_, id, args| {
+                p.actions[id.index()].name == "State::try_it" && args == [Value::Int(2)]
+            },
+            found: Default::default(),
+        };
+        let report = spock_engine::replay(&p, &options(1), &replay);
+        assert_eq!(report.outcome, Outcome::Ok);
+        assert_eq!(replay.found.into_inner().unwrap(), None, "{expect:?}");
+    }
+}
+
+#[test]
 fn campaign_refusal_after_removal() {
     let p = common::load(MEMBERSHIP, "m");
     let families = [Family::Guards, Family::Writes];

@@ -1,0 +1,29 @@
+// A counter whose invariant divides by its distance from 2: in the state x == 2 the invariant
+// fails to evaluate, a checker error rather than a conformance failure (#562).
+struct State { x: Int }
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action inc(self) -> State {
+        require self.x < 4;
+        Self { ..self, x: self.x + 1 }
+    }
+
+    action next(self) -> State {
+        self.inc()
+    }
+
+    fn divides(self) -> Bool {
+        10 / (self.x - 2) != 0
+    }
+}
+
+model m {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    invariants = [State::divides];
+}

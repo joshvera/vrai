@@ -29,7 +29,7 @@
   "scripts": {
     "build": "tsc -p .",
     "typecheck": "tsc -p . --noEmit",
-    "test": "tsc -p . && node --test out/test/server.js"
+    "test": "tsc -p . && node --test out/test/server.js out/test/check.js out/test/counterexample.js"
   },
   "contributes": {
     "languages": [
@@ -57,6 +57,30 @@
         "command": "spock.restartServer",
         "title": "Restart Language Server",
         "category": "Spock"
+      },
+      {
+        "command": "spock.checkModel",
+        "title": "Check model",
+        "category": "Spock",
+        "enablement": "config.spock.experimental.check"
+      },
+      {
+        "command": "spock.showCounterexample",
+        "title": "Show Counterexample States",
+        "category": "Spock",
+        "enablement": "config.spock.experimental.check"
+      },
+      {
+        "command": "spock.counterexampleNext",
+        "title": "Next Counterexample State",
+        "category": "Spock",
+        "enablement": "config.spock.experimental.check"
+      },
+      {
+        "command": "spock.counterexamplePrevious",
+        "title": "Previous Counterexample State",
+        "category": "Spock",
+        "enablement": "config.spock.experimental.check"
       }
     ],
     "configuration": {
@@ -67,8 +91,39 @@
           "default": "spock",
           "scope": "machine-overridable",
           "markdownDescription": "The `spock` executable that serves `spock lsp`: a name on `PATH` or a path. Changing it restarts the server."
+        },
+        "spock.experimental.check": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine-overridable",
+          "markdownDescription": "Experimental. Enables `Spock: Check model`, which runs `spock check` on the saved file, shows failures at their declaration and reruns after a save. Needs a spock built with `experimental-diagnostics`. A pass here is the engine alone, not a certification."
+        },
+        "spock.experimental.checkModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Experimental. Check only the model with this name. Empty checks every model in the file."
         }
       }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "spock.checkModel",
+          "when": "config.spock.experimental.check && editorLangId == spock"
+        },
+        {
+          "command": "spock.showCounterexample",
+          "when": "config.spock.experimental.check && editorLangId == spock"
+        },
+        {
+          "command": "spock.counterexampleNext",
+          "when": "config.spock.experimental.check && editorLangId == spock"
+        },
+        {
+          "command": "spock.counterexamplePrevious",
+          "when": "config.spock.experimental.check && editorLangId == spock"
+        }
+      ]
     }
   },
   "dependencies": {
