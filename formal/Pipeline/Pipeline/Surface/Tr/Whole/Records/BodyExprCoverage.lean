@@ -1173,6 +1173,57 @@ theorem BranchCheck.checked {ty} (branch : BranchCheck d b a ty yes u z) :
     exact ⟨_,_,_,_,run,fun _ _ => siblingLayout.symm,.inl ⟨rfl,rfl,rfl,rfl⟩⟩
   | current run => exact ⟨_,_,_,_,run,blockInferred run,.inr ⟨rfl,rfl,rfl⟩⟩
 
+/-- All later guards run in order. A seeded block leaves the loop
+state unchanged even though its translation still follows the guard. -/
+inductive LaterBranches (d : Nat) (b a : St) (ty : Check.Ty) :
+    List BodyLayout.Conditions.Row → St → St → Prop where
+  | nil {u : St} : LaterBranches d b a ty [] u u
+  | cons {test : SExpr} {yes : _root_.Surface.Block} {rest start mid post finish} {x : V}
+      (guard : (Check.exprAt d test (some .bool)).run start = .ok (x,mid))
+      (branch : BranchCheck d b a ty yes mid post)
+      (more : LaterBranches d b a ty rest post finish) :
+      LaterBranches d b a ty ((test,yes)::rest) start finish
+
+theorem SeedSlots.laterBranches {ty count first out}
+    (slots : SeedSlots d b a rows last (some ty) vs prior i)
+    (bound : i + count ≤ rows.size)
+    (run : (BodyLayout.Conditions.loop d rows (List.range' i count) (some ty,first,vs)).run u =
+      .ok (out,z)) :
+    out.1 = some ty ∧
+      LaterBranches d b a ty ((List.range' i count).map fun j => rows[j]!) u z := by
+  induction count generalizing i vs u with
+  | zero =>
+    rw [List.range'_zero,BodyLayout.Conditions.loop,List.forIn_nil] at run
+    cases run
+    exact ⟨rfl,.nil⟩
+  | succ count ih =>
+    rw [List.range'_succ,BodyLayout.Conditions.loop,List.forIn_cons] at run
+    rw [List.range'_succ,List.map_cons]
+    obtain ⟨_,_,row,tail⟩ := bindRun run
+    obtain ⟨_,_,guard,branch⟩ := bindRun row
+    cases hit : vs[i]! with
+    | none =>
+      simp only [hit,Option.isNone_none,↓reduceIte] at branch
+      obtain ⟨y,_,block,done⟩ := bindRun branch
+      cases done
+      obtain ⟨eq,rest⟩ := ih (slots.filled y) (by omega) tail
+      exact ⟨eq,.cons guard (.current block) rest⟩
+    | some y =>
+      simp only [hit,Option.isNone_some,Bool.false_eq_true,↓reduceIte] at branch
+      cases branch
+      obtain ⟨block,eq⟩ := slots.branch i y (by omega) (by omega) hit
+      obtain ⟨same,rest⟩ := ih slots.skipped (by omega) tail
+      exact ⟨same,.cons guard (.early block (Option.some.inj eq)) rest⟩
+
+theorem laterRows (head : BodyLayout.Conditions.Row) (rows : IfRows) :
+    ((List.range' 1 rows.size).map fun j => (#[head] ++ rows)[j]!) = rows.toList := by
+  apply List.ext_getElem
+  · simp
+  intro i hi _
+  simp only [List.length_map,List.length_range'] at hi
+  rw [List.getElem_map,List.getElem_range']
+  simp [Nat.add_comm,hi]
+
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
 
