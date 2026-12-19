@@ -129,3 +129,39 @@ fn empty_family_and_unknown_position_do_not_pass_silently() {
         assert!(!analysis.passes());
     }
 }
+
+#[test]
+fn closure_is_not_evidence_of_an_antecedent_hit() {
+    let source = MACHINE.replace(
+        "fn one(self)",
+        "fn hidden(self) -> Bool { self.n == 1 ==> self.n == 1 }\n    fn one(self)",
+    );
+    let source = format!(
+        "{source}
+        model none {{ ..repaired; properties = []; }}
+        model hidden {{ ..repaired; properties = [always(State::hidden)]; }}
+        model visible {{ ..repaired; properties = [State::later]; }}
+        model mixed {{ ..repaired; properties = [State::later, always(State::hidden)]; }}"
+    );
+    for model in ["visible", "hidden", "mixed", "none"] {
+        let analysis = check(&common::load(&source, model), 1, 100);
+        assert!(matches!(analysis, Analysis::Complete { machine_closed: true, .. }), "{analysis:?}");
+        assert_eq!(analysis.passes(), model == "visible", "{model}: {analysis:?}");
+    }
+}
+
+#[test]
+fn a_witness_does_not_cover_an_empty_sibling_domain() {
+    let source = MACHINE.replace(
+        "all i in 1..=3 { leads_to(fn(s: State) { s.n == i }, State::one) }",
+        "all i in 0..=1 { all j in 1..=i { leads_to(fn(s: State) { s.n == j }, State::one) } }",
+    );
+    let analysis = check(&common::load(&source, "family"), 1, 100);
+    let Analysis::Complete { triggers, .. } = &analysis else { panic!("{analysis:?}") };
+    assert!(!analysis.passes(), "{analysis:?}");
+    assert_eq!(triggers.len(), 2);
+    assert_eq!(triggers[0].bindings, [("i".into(), Value::Int(0))]);
+    assert_eq!(triggers[0].status, Activation::EmptyDomain);
+    assert_eq!(triggers[1].bindings, [("i".into(), Value::Int(1)), ("j".into(), Value::Int(1))]);
+    assert_eq!(triggers[1].status, Activation::Witnessed);
+}

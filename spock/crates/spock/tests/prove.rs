@@ -679,8 +679,11 @@ model no_trigger { ..base; properties = [State::history_only, State::bounded_onl
         assert_eq!(out.status.code(), Some(15), "{out:?}");
     }
     let plain = run("no_trigger", &[flag, "--ignore-expect", "--json"]);
-    assert!(plain.status.success(), "{plain:?}");
     let json: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert_eq!(json["outcome"]["kind"], "proved");
+    assert_eq!(json["nonvacuity"]["machine_closed"], true);
+    assert_eq!(plain.status.code(), Some(15), "{json}");
+    assert_eq!(json["passed"], false);
     assert!(json["nonvacuity"]["triggers"].as_array().unwrap().is_empty());
 
     for (model, reason) in
@@ -718,6 +721,6 @@ model no_trigger { ..base; properties = [State::history_only, State::bounded_onl
     assert_eq!(json["nonvacuity"]["machine_closed"], true);
     // A fair hit does not prove the implication.
     assert_eq!(run("hit", &[flag]).status.code(), Some(15));
-    assert_eq!(run("base", &[flag]).status.code(), Some(0));
+    assert_eq!(run("base", &[flag]).status.code(), Some(15));
     assert_eq!(run("base", &[flag, "--no-vacuity"]).status.code(), Some(2));
 }
