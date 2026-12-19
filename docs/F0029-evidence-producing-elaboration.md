@@ -3497,6 +3497,38 @@ phases. No SMT, native decisions, full Pipeline build or repository-wide
 axiom audit. Explicit quotation still scales with the number of initial
 rows. Large symbolic start families and integer-indexed maps remain open.
 
+### M6 integer-indexed tables protocol (#557)
+
+Fleet reviewer scalar35 reported READY at `e0da3e2fe` for multiple
+starts. Freeze the following inputs from that revision before changing
+the generator. Both originals have one start, the positive-size
+assumption, a generated bounds check and deadlock checking enabled.
+
+| Surface input | Required outcome |
+| --- | --- |
+| [Simple](../spock/specs/simple.spock) `simple.five`, unchanged | Prove initialization, local safety and preservation including `p_correct` and `inv`. Conclude source and core safety. |
+| [Simple Regular](../spock/specs/simple_regular.spock) `simple_regular.eight`, unchanged | Same result including `p_correct`, `type_ok` and `inv`, with every enabled register draw covered. |
+| Wrong write, separate Simple copy | In `a` change only `x.update(p, 1)` to `x.update(p, 0)`. Initialization must pass. Refute preservation on the first write. Require true bounds and `p_correct`, false `inv` at declared occurrence 1 and a clean two-state violation in both semantics. |
+| Missing key, separate Simple copy | In `a` replace only the written 1 with `self.x[N]`. Initialization and its observations must pass. Key 5 is outside the actual map. Require an enabled first-step fault with no successor, a kernel refutation of local safety and error replay refuting both global safety claims. |
+
+Use the same templates on all inputs. Preserve the exact integer keys
+of the three total tables, including wraparound lookup at process 0
+and checked integer arithmetic. Cover updates, the overlapping write's
+two possible values, progress on unfinished processes and the all-Done
+stutter. Any extra representation facts, including valid program-counter
+tags, must hold initially and be preserved. No assumed typing of arbitrary
+rows, edits to the two positive inputs or special cases by model name.
+A refusal, failed proof or finite verdict cannot satisfy a control.
+
+Retain the raw Surface input boundary, stock Lean kernel, three-axiom
+allowlist and 16 GiB guard. No model-specific Lean or imports of model
+proofs, reachable-state enumeration, SMT or native proof decisions.
+Leave production and the finite driver unchanged. Repeat the 14 prior
+induction cases and the corrupted-witness checks. Record per-input
+time and memory, proof counts and edits, reuse and outstanding obligations.
+If repeated attempts yield no new evidence, record the limitation and
+smallest reproducer and escalate.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
