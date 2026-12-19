@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 545
+# F0019 expression induction, #440 checkpoint 546
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 546, nestedBlock, use the callable scope at nested annotations
+
+`VisitPath.enterScope` transports the scope across block entry and
+`CallableScope.afterLet` handles the actual value move, including tuple
+bindings. `NameReads.scopedReplay` now needs only the cache interval
+after annotation in addition to the checked frame, scope and reads.
+Later expression visits still require single names. The expression gate
+verifies 1,531 reports. Eleven named obligations remain.
 
 ### Checkpoint 545, nestedBlock, derive callable type scope at every expression visit
 

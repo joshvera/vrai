@@ -1481,4 +1481,34 @@ theorem NameReads.replay {p ann e ss entry} {a : St}
     simp [BodyStmt.Replay,Option.mapM,found]
     rfl
 
+/-- Enter the nested scope before any annotation or binding. -/
+theorem VisitPath.enterScope {actual e a}
+    (path : VisitPath rs c actual d b e w n) (selected : roots st = .ok rs)
+    (enter : Check.enter.run b = .ok ((),a)) : CallableScope st c.key a :=
+  (CallableScope.steps st c.key).enter (path.callableScope selected) enter
+
+/-- Tuple destructuring can introduce several locals. The statement
+move preserves the caller key, and the checker retains its type scope. -/
+theorem CallableScope.afterLet {p ann e Γ j cost Δ next}
+    (scope : CallableScope st c.key b)
+    (head : (BodyStmt.binding d (.let_ p ann e s)).run b = .ok ((),z))
+    (move : Move Γ c j z false (.let_ p ann e s) cost Δ next) :
+    CallableScope st next.key z := by
+  have key := congrArg Cx.key (moveCaller move)
+  change next.key = c.key at key
+  rw [key]
+  exact (CallableScope.steps st c.key).binding _ _ scope head
+
+/-- Use the propagated callable scope at this initializer. The
+remaining cache interval starts immediately after its annotation. -/
+theorem NameReads.scopedReplay {p ann e ss Γ}
+    (reads : NameReads c (.let_ p ann e s :: ss))
+    (scope : CallableScope st c.key b) (frame : Frame st b Γ c)
+    (run : (ann.mapM (Check.tyAt d)).run b = .ok (w,z))
+    (later : Annotation.Caches z st) :
+    BodyStmt.Replay c ann e w := by
+  obtain ⟨entry,start,sub,self,tables⟩ := scope
+  rw [← frame.finalState] at start tables later
+  exact reads.replay start frame.unit sub self tables run later
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
