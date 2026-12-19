@@ -30,6 +30,9 @@ pub(crate) struct Case {
     /// parsed once instead of once per model.
     pub(crate) parsed: Option<Arc<spock_syntax::ast::File>>,
     pub(crate) subject: Subject,
+    /// One snapshot per selected model, filled once by its worker during lowering.
+    #[cfg(feature = "experimental-diagnostics")]
+    pub(crate) snapshot: Option<std::sync::OnceLock<crate::suite::snapshot::Snapshot>>,
 }
 
 pub(crate) enum Subject {
@@ -116,8 +119,14 @@ pub(crate) fn select(selection: &Selection, color: bool) -> Result<Vec<Case>, Se
 /// The selected models of `file`, or the problem that keeps it from having any.
 fn file_cases(file: &SpecFile, selection: &Selection, color: bool) -> Vec<Case> {
     let spec = specs::display_path(file.path());
-    let case =
-        |source: Arc<str>, parsed, subject| Case { spec: spec.clone(), source, parsed, subject };
+    let case = |source: Arc<str>, parsed, subject| Case {
+        spec: spec.clone(),
+        source,
+        parsed,
+        subject,
+        #[cfg(feature = "experimental-diagnostics")]
+        snapshot: None,
+    };
     let source: Arc<str> = match std::fs::read_to_string(file.path()) {
         Ok(source) => source.into(),
         Err(err) => {
