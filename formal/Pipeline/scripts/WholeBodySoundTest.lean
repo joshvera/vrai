@@ -2227,8 +2227,15 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     .minus (.binary (.scalar .integer) (.scalar .integer))
   have _signed : BodyStmt.Paths.ProductDefinition signedProduct :=
     .minus (.binary (.scalar .digits) (.scalar .integer))
+  let wrapTail (x : SExpr) : SExpr := .mk (.block (.mk [] x ⟨1878,1891⟩)) ⟨1878,1891⟩
+  let hinted := wrapTail (.mk (.int 127) ⟨1880,1883⟩)
+  have _hint : BodyStmt.Paths.ProductDefinition hinted := .tailBlock (.scalar .integer)
+  have _wrap : BodyStmt.Paths.ProductDefinition (wrapTail signedProduct) := .tailBlock _signed
   let samples : List (SExpr × Check.Ty × TypedTLA.Val × Nat) := [
     (negZero,.int,.int 0,6),
+    (wrapTail intProduct,.int,.int (-12),13),
+    (wrapTail signedProduct,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 244),13),
+    (hinted,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 127),8),
     (intProduct,.int,.int (-12),11),
     (signedProduct,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 244),11),
     (.mk (.int 127) ⟨1871,1874⟩,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 127),5),
@@ -2249,7 +2256,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       -- Force a conversion at the signed expression, outside its operand.
       let marked := { back with wantAt := back.wantAt.insert (0,value.sp.lo,value.sp.hi) .nat }
       checkTyped (matched nameN) none (.int 0) 7 (start := marked)
-  IO.println "Checked nested minus and negated products on Int and i8 constants including invalid inner digits"
+  IO.println "Checked nested minus, invalid digits and tail-only constant blocks on Int and i8"
   let lo : SExpr := .mk (.unary .neg (.mk (.int 1) ⟨1924,1925⟩)) ⟨1923,1925⟩
   let deepLo : SExpr := .mk (.unary .neg (.mk (.unary .neg lo) ⟨1922,1925⟩)) ⟨1921,1925⟩
   let hi : SExpr := .mk (.int 1) ⟨1930,1931⟩
@@ -6011,6 +6018,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.invertValue,
   ``BodyStmt.Paths.computedValue,
   ``BodyStmt.Paths.ProductDefinition.minus,
+  ``BodyStmt.Paths.tailBlockRun,
+  ``BodyStmt.Paths.DefinitionSites.tailBlock,
+  ``BodyStmt.Paths.tailBlockValue,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

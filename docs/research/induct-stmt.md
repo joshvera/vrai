@@ -1549,6 +1549,13 @@ listed evaluations. They make no claim about overflow equivalence.
 `-(3 * 4)` and `-(3i8 * 4)` to −12 at the integer and signed byte
 layouts respectively.
 
+For a constant block with no statements, `tailBlockRun` recovers the
+entry, tail check and exit at the original hint. `DefinitionSites.tailBlock`
+protects typed and skipped descendants through both scope operations.
+The translator visits the tail as a value. The controls put the two
+negated products in blocks at thirteen fuel and check the tail `127`
+with a signed byte hint at eight fuel.
+
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the

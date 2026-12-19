@@ -147,6 +147,68 @@ private theorem DefinitionSites.under {mid z a u x} (sites : DefinitionSites c b
     exact exit.keep (fun _ clash => proper n room (clash.trans eq))
       (post (skip.keep eq inner (pre start)))
 
+/-- A block with no statements still opens and closes a scope.
+Its tail sees exactly the enclosing hint. -/
+theorem tailBlockRun {mid raw w pos}
+    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk [] e pos)) s) w).run b = .ok (raw,mid)) :
+    ∃ a u, Check.enter.run b = .ok ((),a) ∧ (Check.exprAt d e w).run a = .ok (raw,u) ∧
+      Check.leave.run u = .ok ((),mid) := by
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [Expr.k] at body
+  rw [blockRun] at body
+  obtain ⟨a,u,enter,seq,leave⟩ := scopeRun body
+  obtain ⟨v,y,tailRun,last⟩ := bindRun seq
+  cases last
+  simp only [values,List.forIn_nil,pure_bind] at tailRun
+  exact ⟨_,_,enter,tailRun,leave⟩
+
+/-- Scope operations preserve both types and conversion slots. The
+block walk consumes one depth step between the expression and tail. -/
+theorem DefinitionSites.tailBlock {mid z raw v w pos a u}
+    (sites : DefinitionSites c b z (.mk (.block (.mk [] e pos)) s))
+    (run : (Check.exprAt (d+4) (.mk (.block (.mk [] e pos)) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk [] e pos)) s) w).run b = .ok (raw,mid))
+    (enter : Check.enter.run b = .ok ((),a)) (leave : Check.leave.run u = .ok ((),mid)) :
+    DefinitionSites c a u e := by
+  apply sites.under (.full ⟨_,.inl run⟩ body) (by cases enter; rfl)
+  intro y cost
+  have inner : ∀ n, Cost y.sp (walk n (.block (.mk [] e pos))) 1 := by
+    intro n
+    cases n with
+    | zero => intro _ _ bad; contradiction
+    | succ n => rw [blockSites]; exact cost n
+  have steps : ∀ n, walk (n+1) (.expr (.mk (.block (.mk [] e pos)) s)) =
+      (do add .expression s; walk n (.block (.mk [] e pos))) := by
+    intro n
+    rw [BodyLimits.Occurrence.visit]
+  refine ⟨?_,?_,?_⟩
+  · intro n
+    cases n with
+    | zero => intro _ _ bad; contradiction
+    | succ n => rw [steps]; exact Cost.seq growsAdd (inner n)
+  · intro n room eq
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      rw [steps] at room
+      obtain ⟨before,_,hit,apart⟩ := (room.split growsAdd (inner n)).1.none growsAdd
+      cases hit
+      change s = y.sp at eq
+      rw [eq] at apart
+      change (pin y.sp :: before).count (pin y.sp) = _ at apart
+      simp at apart
+  intro n room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    rw [steps] at room
+    have child := (room.split growsAdd (inner n)).2
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := child; contradiction
+    | succ n =>
+      rw [blockSites] at child
+      exact ⟨⟨n,child⟩,fun _ => ⟨fun h => (Safe.enter h enter).1,fun h => (Safe.leave h leave).1⟩⟩
+
 end
 
 /-- Read the protected root of any assignment subtree. The slot

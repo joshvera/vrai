@@ -712,6 +712,8 @@ inductive ProductDefinition : SExpr → Prop where
   | scalar {x} : ScalarDefinition x → ProductDefinition x
   | computed {x : SExpr} {pos} : (∀ i, x.k ≠ .int i) → (∀ text, x.k ≠ .bitVec text) →
       ProductDefinition x → ProductDefinition (.mk (.unary .neg x) pos)
+  | tailBlock {x pos outer} : ProductDefinition x →
+      ProductDefinition (.mk (.block (.mk [] x pos)) outer)
   | invert {x pos} : ProductDefinition x → ProductDefinition (.mk (.unary .not x) pos)
   | empty {kind pos} : EmptyRhs kind → ProductDefinition (.mk kind pos)
   | interval {lo hi closed pos} : ProductDefinition lo → ProductDefinition hi →
@@ -879,6 +881,13 @@ private theorem ProductDefinition.probeBody {v z} (form : ProductDefinition e)
     rw [ty] at bits
     contradiction
   cases form with
+  | tailBlock =>
+    rw [Check.exprBodyAt.eq_def] at run
+    simp only [Expr.k] at run
+    have layout := Conditional.blockLayout run b layDepth
+    cases ty : v.ty <;> rw [ty] at bits layout <;> try contradiction
+    obtain ⟨_,_,bad⟩ := BodyExpr.bitsLayout (τ := .int) layout rfl
+    contradiction
   | map => exact (mapBad run).elim
   | empty shape =>
     cases shape with
@@ -952,7 +961,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
     | computed ordinary => exact minusRegular ordinary
-    | invert | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
+    | tailBlock | invert | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -1545,6 +1554,67 @@ theorem membershipValue {outer z v w l r}
         exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
           (Fuel.atType (Nat.succ_le_succ le) term)
 
+open BodyLayout BodyLimits.Failure in
+/-- A tail-only block charges for the enclosing value and the empty
+statement list. Its tail is a value visit even under an outer hint. -/
+theorem tailBlockValue {z v w outer x pos}
+    (run : (Check.exprAt d (.mk (.block (.mk [] x pos)) s) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.block (.mk [] x pos)) s))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : visit depth q n (.value (.mk (.block (.mk [] x pos)) s)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (child : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i x) :
+    ∃ t, tr n .empty Γ c (.mk (.block (.mk [] x pos)) s) = .ok ⟨σ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,room⟩ := valueSite pass
+    obtain ⟨_,read,_,_,target⟩ := DefinitionSites.root (c := c) sites run active same site layout
+    have block : visit depth q (valueBudget q n s) (.block false (.mk [] x pos)) = .ok () :=
+      BranchChild.passes (d := depth) .block pass
+    rw [same] at room
+    change charge c s < n at room
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    have intrinsic := trace.intrinsicLayout.trans layout
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      cases i with
+      | zero =>
+        rw [Check.exprBodyAt.eq_def] at body
+        simp only [Expr.k,Check.blockAt.eq_1] at body
+        contradiction
+      | succ i =>
+        obtain ⟨a,u,enter,tailRun,leave⟩ := tailBlockRun body
+        have sub := sites.tailBlock run body enter leave
+        have flag : a.record = true := by cases enter; exact active
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m enough _ skip
+        change n - charge c s ≤ j at enough
+        let cx := { c with met := m }
+        have bound := operandBudget (c := c) same enough
+        cases depth with
+        | zero => contradiction
+        | succ depth =>
+          generalize valueBudget q n s = k at block bound
+          cases k with
+          | zero => contradiction
+          | succ k =>
+            rw [blockSucc,BodyLimits.Failure.empty] at block
+            obtain ⟨_,term⟩ := ((child (a := cx) same).2 tailRun flag sub block intrinsic).1
+            have lifted := trBlock_mono bound (valueNil term)
+            have bypass : cx.wantAtRec cx.unit s = none ∨
+                ∃ dst, cx.wantAtRec cx.unit s = some dst ∧
+                  (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
+              skipMeeting (c := c) (s := s) (mark := m) skip
+            change ∃ t, tr j .empty Γ cx _ = .ok ⟨_,t⟩
+            rw [show j = j-1+1 by omega]
+            rcases bypass with plain | ⟨_,eq,off⟩
+            · exact ⟨_,valueBlock pos s plain lifted⟩
+            simp only [tr,eq,off,Bool.false_eq_true,↓reduceIte]
+            exact ⟨_,lifted⟩
+
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
@@ -1556,6 +1626,10 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | scalar leaf =>
     exact BodyExpr.readyOfValue (by cases leaf <;> simp [Expr.k])
       (leaf.value run active sites same pass layout)
+  | tailBlock form ih =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    exact tailBlockValue run active sites same pass layout
+      (fun eq => ⟨form,fun check flag part seen ty => ih check flag part eq seen ty⟩)
   | @computed x pos ordinary unsuffixed form ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     refine computedValue ordinary unsuffixed run active sites same pass layout ?_
