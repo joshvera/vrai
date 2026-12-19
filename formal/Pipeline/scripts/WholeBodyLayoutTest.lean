@@ -2538,6 +2538,38 @@ open _root_.Surface in
       slot out (sum 184) == some .int && (out.tyAt.get? (0,184,187)).isNone do
     throw <| IO.userError "qualified pattern lost its alias endpoint or stamped a skipped prefix"
   IO.println "Checked match scrutinee, reordered arms and qualified pattern endpoint writes"
+  -- The second alternative binds y in a temporary scope before forcing
+  -- Relay = leaf::R. Even in a specialized caller, the declaration owns
+  -- its endpoint. A hit at the terminal alias skips the entire target.
+  let main := { (default : Check.SrcUnit) with uses := [("leaf",1)] }
+  let leaf := { (default : Check.SrcUnit) with pre := "leaf::" }
+  let relay := _root_.Surface.TypeExpr.mk
+    (.path ⟨[⟨"leaf",232,236⟩,⟨"R",238,239⟩],⟨232,239⟩⟩ []) ⟨232,239⟩
+  let setup := {start with
+    units := #[main,leaf]
+    names := (start.names.insert "Relay" (.alias relay 0)).insert "leaf::R" (.alias target 1)}
+  let (inner,_) ← IO.ofExcept ((Check.tyAt 60 target).run {setup with cur := 1} |>.mapError (·.msg))
+  let localPat (i : Nat) := _root_.Surface.Pattern.mk
+    (.path ⟨[⟨"y",i,i+1⟩],⟨i,i+1⟩⟩) ⟨i,i+1⟩
+  let direct := _root_.Surface.Pattern.mk
+    (.path ⟨[⟨"None",245,249⟩],⟨245,249⟩⟩) ⟨245,249⟩
+  let via := _root_.Surface.Pattern.mk
+    (.path ⟨[⟨"Relay",257,262⟩,⟨"None",264,268⟩],⟨257,268⟩⟩) ⟨257,268⟩
+  let alt := _root_.Surface.Pattern.mk (.or [
+    .mk (.tuple [localPat 242,direct]) ⟨241,250⟩,
+    .mk (.tuple [localPat 254,via]) ⟨253,269⟩]) ⟨241,269⟩
+  for cached in [false,true] do
+    let caller := {setup with
+      within := some "G<Int>::test", inMono := true
+      aliasTys := if cached then setup.aliasTys.insert "leaf::R" inner else setup.aliasTys}
+    let (_,done) ← IO.ofExcept ((Check.patternAt 60 alt (.tuple [.int,inner]) none).run caller
+      |>.mapError (·.msg))
+    unless done.aliasTys.get? "Relay" == some inner && done.aliasTys.get? "leaf::R" == some inner &&
+        done.cur == 0 && done.inMono && done.within == caller.within &&
+        done.tyAt.get? (1,184,189) == (if cached then none else some .int) &&
+        (done.tyAt.get? (1,184,187)).isNone && (slot done (sum 184)).isNone && done.monoTy.isEmpty do
+      throw <| IO.userError s!"wrong declaration owner or cache behavior in pattern (cached={cached})"
+  IO.println "Checked scoped pattern alias writes across units on cache miss and hit"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3804,6 +3836,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``StatementSlot.Slice.scrutinee, ``Early.Safe.variantCtors, ``Early.Safe.heads,
     ``Early.Safe.uncoveredAt, ``Early.Safe.uncovered, ``Early.Safe.missing, ``Early.Safe.exhaustive,
     ``Early.Written.arms, ``Early.Written.matching,
+    ``Early.AliasWrite.before, ``Early.Written.pattern, ``Early.Written.matchInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
