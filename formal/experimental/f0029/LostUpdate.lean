@@ -15,7 +15,7 @@ def two : Checked graph "two_procs" :=
 /-- Fix the entire request list, not just the presence of a false predicate. -/
 structure Selected (c : Checked graph name) (labels : List String) : Prop where
   input : produce graph name = some c
-  state : c.model.Typed c.source.plan.state
+  state : c.model.Typed c.source.plan.state.core
   domain : c.source.frame.header.labels.map (·.text) = labels
   init : c.source.frame.header.init.key = ("State","init")
   next : c.source.frame.header.next.key = ("State","next")

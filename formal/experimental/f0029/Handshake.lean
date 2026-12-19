@@ -34,7 +34,7 @@ def bits : Term :=
 
 structure Verified (c : Checked g "three_data") : Prop where
   produced : produce g "three_data" = some c
-  typed : c.model.Typed c.source.plan.state
+  typed : c.model.Typed c.source.plan.state.core
   domain : c.source.frame.header.labels.map (·.text) = ["d1","d2","d3"]
   requests : c.source.frame.header.invs = []
   generated : c.source.plan.generated = some bits

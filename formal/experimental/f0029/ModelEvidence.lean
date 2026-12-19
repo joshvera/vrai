@@ -3,20 +3,28 @@ import ModelSource
 namespace F0029.Machine
 open TypedTLA
 
+abbrev Context := String → Option Shape
+
+def Context.extend (Γ : Context) (x : String) (t : Shape) : Context :=
+  fun y => if y = x then some t else Γ y
+
+def Context.receiver (t : Shape) := Context.extend (fun _ => none) "self" t
+
 /-- Expression evidence is indexed by the exact resolved source term,
 before lowering, and the full lexical context at this occurrence. -/
-inductive Value : TyEnv → Term → Ty → Type where
+inductive Value : Context → Term → Shape → Type where
   | name (x : String) : Γ x = some t → Value Γ (.name x) t
   | int (z : Int) : Value Γ (.int z) .int
   | flag (b : Bool) : Value Γ (.flag b) .bool
-  | inl (u : Ty) : Value Γ a t → Value Γ (.inl u a) (.sum t u)
-  | inr (t : Ty) : Value Γ a u → Value Γ (.inr t a) (.sum t u)
+  | inl (u : Shape) : Value Γ a t → Value Γ (.inl u a) (.sum t u)
+  | inr (t : Shape) : Value Γ a u → Value Γ (.inr t a) (.sum t u)
   | negate : Value Γ a .bool → Value Γ (.negate a) .bool
   | conj : Value Γ a .bool → Value Γ b .bool → Value Γ (.conj a b) .bool
   | disj : Value Γ a .bool → Value Γ b .bool → Value Γ (.disj a b) .bool
-  | ascribe (t : Ty) : Value Γ e t → Value Γ (.ascribe t e) t
+  | brand (key : String) : Value Γ e t → Value Γ (.brand key e) (.named key t)
+  | ascribe (t : Shape) : Value Γ e t → Value Γ (.ascribe t e) t
   | union : Value Γ a (.set t) → Value Γ b (.set t) → Value Γ (.union a b) (.set t)
-  | emptySet (t : Ty) : Value Γ (.emptySet t) (.set t)
+  | emptySet (t : Shape) : Value Γ (.emptySet t) (.set t)
   | singleton : Value Γ a t → Value Γ (.singleton a) (.set t)
   | insert : Value Γ a t → Value Γ b (.set t) → Value Γ (.insert a b) (.set t)
   | member : Value Γ a t → Value Γ b (.set t) → Value Γ (.member a b) .bool
@@ -32,26 +40,26 @@ inductive Value : TyEnv → Term → Ty → Type where
   | update : Value Γ a (.map .atom t) → Value Γ b .atom → Value Γ c t →
       Value Γ (.update a b c) (.map .atom t)
   | len : Value Γ a (.map .atom t) → Value Γ (.len a) .int
-  | all (x : String) : Value (TyEnv.extend Γ x .atom) a .bool → Value Γ (.all x a) .bool
-  | tabulate (x : String) : Value (TyEnv.extend Γ x .atom) a t →
+  | all (x : String) : Value (Context.extend Γ x .atom) a .bool → Value Γ (.all x a) .bool
+  | tabulate (x : String) : Value (Context.extend Γ x .atom) a t →
       Value Γ (.tabulate x a) (.map .atom t)
 
-inductive Body : TyEnv → Step → Ty → Type where
+inductive Body : Context → Step → Shape → Type where
   | give : Value Γ a t → Body Γ (.give a) t
   | require : Value Γ a .bool → Body Γ b t → Body Γ (.require a b) t
-  | call (method x : String) : Value Γ a .atom → Body (TyEnv.extend Γ x .atom) b t →
+  | call (method x : String) : Value Γ a .atom → Body (Context.extend Γ x .atom) b t →
       Body Γ (.call method x a b) t
   | either : Body Γ a t → Body Γ b t → Body Γ (.either a b) t
-  | over (x : String) : Value Γ d (.set k) → Body (TyEnv.extend Γ x k) a t → Body Γ (.over x d a) t
-  | each (x : String) : Body (TyEnv.extend Γ x .atom) a t → Body Γ (.each x a) t
+  | over (x : String) : Value Γ d (.set k) → Body (Context.extend Γ x k) a t → Body Γ (.over x d a) t
+  | each (x : String) : Body (Context.extend Γ x .atom) a t → Body Γ (.each x a) t
 
-abbrev Result (Γ : TyEnv) (e : Term) := Option (Σ t, Value Γ e t)
+abbrev Result (Γ : Context) (e : Term) := Option (Σ t, Value Γ e t)
 
-def expect (t : Ty) (r : Result Γ e) : Option (Value Γ e t) := do
+def expect (t : Shape) (r : Result Γ e) : Option (Value Γ e t) := do
   let ⟨u,v⟩ ← r
   if h : u = t then some (h ▸ v) else none
 
-def infer (Γ : TyEnv) : (e : Term) → Result Γ e
+def infer (Γ : Context) : (e : Term) → Result Γ e
   | .name x =>
     match eq : Γ x with
     | none => none
@@ -69,6 +77,9 @@ def infer (Γ : TyEnv) : (e : Term) → Result Γ e
     return ⟨_, .conj (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
   | .disj a b => do
     return ⟨_, .disj (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
+  | .brand key e => do
+    let ⟨_,v⟩ ← infer Γ e
+    return ⟨_,.brand key v⟩
   | .ascribe t e => do return ⟨_, .ascribe t (← expect t (infer Γ e))⟩
   | .union a b => do
     let ⟨.set t, v⟩ ← infer Γ a | none
@@ -119,7 +130,7 @@ def infer (Γ : TyEnv) : (e : Term) → Result Γ e
     let ⟨_, v⟩ ← infer (Γ.extend x .atom) a
     return ⟨_, .tabulate x v⟩
 
-def check (Γ : TyEnv) (t : Ty) : (b : Step) → Option (Body Γ b t)
+def check (Γ : Context) (t : Shape) : (b : Step) → Option (Body Γ b t)
   | .give a => do return .give (← expect t (infer Γ a))
   | .require a b => do return .require (← expect .bool (infer Γ a)) (← check Γ t b)
   | .call key x a b => do

@@ -4,8 +4,8 @@ import ModelSourceControls
 namespace F0029.Machine
 open TypedTLA
 
-def closed : TyEnv := fun _ => none
-def inScope := TyEnv.extend closed "q" .atom
+def closed : Context := fun _ => none
+def inScope := Context.extend closed "q" .atom
 #guard (expect .int (infer inScope missing)).isSome
 #guard (infer closed missing).isNone
 #guard (infer closed (.eq (.inl (.sum .bool .bool) (.flag false)) (.int 0))).isNone

@@ -13,6 +13,8 @@ def evaluate (n : Nat) (b : Step) : Option Outcomes := do
 #guard evaluate 0 (.each "p" (.give maxPlus)) == some ([],false)
 #guard evaluate 2 (.give (.len (.update table (.int 1) (.int 2)))) == none
 
+#print axioms Context.core_extend
+#print axioms Context.core_receiver
 #print axioms Value.typed
 #print axioms Body.typed
 #print axioms Value.preserves

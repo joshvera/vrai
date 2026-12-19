@@ -15,7 +15,7 @@ def weaken (g : _root_.Surface.Graph) :=
 
 def compareCommit (g : _root_.Surface.Graph) : Bool :=
   plain g "three_rms" && match produce g "three_rms", reference g "three_rms" with
-    | some c, some (t,m) => decide (c.source.plan.state = t) && agree c.model m
+    | some c, some (t,m) => decide (c.source.plan.state.core = t) && agree c.model m
     | _,_ => false
 
 #guard compareCommit graph

@@ -10,7 +10,7 @@ structure Helper where
 
 structure Program where
   owner : String
-  state : TypedTLA.Ty
+  state : Shape
   init : Step
   next : Step
   helpers : List Helper
@@ -22,10 +22,10 @@ uses false for its unit. A named payload is checked before injection. -/
 structure Tag where
   name : String
   field : Option String
-  arg : TypedTLA.Ty
+  arg : Shape
   inject : Term → Term
 
-def alternatives : List Tag → Option (TypedTLA.Ty × List Tag)
+def alternatives : List Tag → Option (Shape × List Tag)
   | [] => none
   | [a] => some (a.arg,[a])
   | a :: b :: rest => do
@@ -39,12 +39,12 @@ One atom domain, variant declarations and a nonempty record, possibly
 nested in a single field, with one non-generic inherent implementation. -/
 structure Layout where
   atom : String
-  variants : List (String × TypedTLA.Ty)
+  variants : List (String × Shape)
   owner : String
   outer : Option (String × String)
   tags : List (String × Tag)
   fields : List String
-  sets : List (String × TypedTLA.Ty) := []
+  sets : List (String × Shape) := []
   tests : List (String × Term) := []
 
 def bare : TypeExpr → Option String
@@ -54,14 +54,14 @@ def bare : TypeExpr → Option String
 def distinct (xs : List String) : Bool :=
   xs.all (!·.isEmpty) && decide xs.Nodup
 
-def scalar (l : Layout) (t : TypeExpr) : Option TypedTLA.Ty := do
+def scalar (l : Layout) (t : TypeExpr) : Option Shape := do
   let id ← bare t
   if id == "Int" then return .int
   if id == "Bool" then return .bool
   if id == l.atom then return .atom
   l.variants.lookup id
 
-def column (l : Layout) : TypeExpr → Option TypedTLA.Ty
+def column (l : Layout) : TypeExpr → Option Shape
   | .mk (.range (.mk (.int lo) _) (.mk (.int hi) _) true) _ => do
     guard (lo ≤ hi)
     return .int
@@ -277,7 +277,7 @@ def dispatchArms (l : Layout) (hs : List Helper) (xs : List String) : List Expr 
   | a :: rest => do return (← dispatch l hs xs a) :: (← dispatchArms l hs xs rest)
 end
 
-def declarations (l : Layout) (state : TypedTLA.Ty) (generated : Option Term)
+def declarations (l : Layout) (state : Shape) (generated : Option Term)
     (fs : List FnItem) (h : Frame.Header) :
     Option Program := do
   guard (distinct (fs.map (·.name.text)) && h.init.owner.text == l.owner &&
@@ -318,7 +318,7 @@ def tag (atom : String) (c : CtorDecl) : Option Tag := do
   | _ => none
 
 structure Variants where
-  types : List (String × TypedTLA.Ty)
+  types : List (String × Shape)
   tags : List (String × Tag)
   rest : List Item
 
@@ -327,17 +327,18 @@ def variants (atom : String) : List Item → Option Variants
     guard (ctors.length >= 2)
     let (t,tags) ← alternatives (← ctors.mapM (tag atom))
     let more ← variants atom rest
-    return ⟨(v.text,t) :: more.types,(tags.map fun c => (c.name,c)) ++ more.tags,more.rest⟩
+    let constructors := tags.map fun c =>
+      (c.name,{c with inject := Term.brand v.text ∘ c.inject})
+    return ⟨(v.text,.named v.text t) :: more.types,constructors ++ more.tags,more.rest⟩
   | xs => some ⟨[],[],xs⟩
 
 def resolve (g : Graph) (h : Frame.Header) : Option Program := do
   let [file] := g.files | none
   let .type ⟨a,[],.atoms,_⟩ :: items := file.ast.items | none
+  guard h.more.isEmpty
   guard (a.text == h.carrier.text && !h.labels.isEmpty && distinct (h.labels.map (·.text)))
   let ⟨types,tags,items⟩ ← variants a.text items
   guard (distinct ("self" :: tags.map Prod.fst))
-  -- Equal sum layouts would lose nominal distinctions during checking.
-  guard (decide (types.map Prod.snd).Nodup)
   let .struct ⟨s,[],fields,[],_⟩ :: rest := items | none
   let (outer,stateName,rest) ← match rest with
     | .struct ⟨r,[],[f],[],_⟩ :: tail => do
@@ -351,7 +352,7 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
   let l : Layout := ⟨a.text,types,stateName,outer,tags,fields.map (·.name.text),[],[]⟩
   guard (distinct l.fields)
   let columns ← fields.mapM (fun f => column l f.ty)
-  let state ← pack TypedTLA.Ty.pair columns
+  let state ← pack Shape.pair columns
   let sets := (l.fields.zip columns).filterMap fun
     | (x,.set t) => some (x,t)
     | _ => none

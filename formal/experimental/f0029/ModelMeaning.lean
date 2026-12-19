@@ -36,13 +36,15 @@ def emitPreds (n : Nat) : Evidence (Predicate t) es → List Expr
   | .cons v vs => v.emit n :: emitPreds n vs
 
 theorem emit_typed (vs : Evidence (Predicate t) es) :
-    ∀ φ ∈ emitPreds n vs, HasTypeM .empty (Model.selfTy t) φ .bool := by
+    ∀ φ ∈ emitPreds n vs, HasTypeM .empty (Model.selfTy t.core) φ .bool := by
   induction vs with
   | nil => simp [emitPreds]
   | cons v _ ih =>
     intro φ h
     rcases List.mem_cons.mp h with rfl | mem
-    · exact v.typed
+    · have ht := v.typed (n := n)
+      rw [Context.core_receiver] at ht
+      exact ht
     · exact ih φ mem
 
 theorem emit_preserves (vs : Evidence (Predicate t) es) :
@@ -59,8 +61,10 @@ def model : Model where
   invs := emitPreds c.source.size c.proof.invs
   deadlock := c.source.frame.header.deadlock
 
-theorem typed : c.model.Typed c.source.plan.state := by
-  refine ⟨c.proof.init.typed,c.proof.next.typed,emit_typed c.proof.invs,?_,?_,?_,?_,?_,?_⟩ <;>
+theorem typed : c.model.Typed c.source.plan.state.core := by
+  have nextTy := c.proof.next.typed (n := c.source.size)
+  rw [Context.core_receiver] at nextTy
+  refine ⟨c.proof.init.typed,nextTy,emit_typed c.proof.invs,?_,?_,?_,?_,?_,?_⟩ <;>
     simp [model]
 
 theorem initial : c.model.evA (fun _ => none) c.model.init = c.source.initial :=

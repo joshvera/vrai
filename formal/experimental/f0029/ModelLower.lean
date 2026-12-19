@@ -4,6 +4,17 @@ import TypedTLA.TypingM
 namespace F0029.Machine
 open TypedTLA
 
+def Context.core (Γ : Context) : TyEnv := fun x => (Γ x).map Shape.core
+
+theorem Context.core_extend (Γ : Context) (x : String) (t : Shape) :
+    (Γ.extend x t).core = Γ.core.extend x t.core := by
+  funext y
+  by_cases h : y = x <;> simp [core,extend,TyEnv.extend,h]
+
+theorem Context.core_receiver (t : Shape) :
+    (Context.receiver t).core = TyEnv.extend (fun _ => none) "self" t.core :=
+  Context.core_extend _ _ _
+
 def cfg : Cfg := { ints := .checked64 }
 
 def atoms : List Nat → Expr
@@ -19,7 +30,7 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
   | .negate a => .not (a.emit n)
   | .conj a b => .and (a.emit n) (b.emit n)
   | .disj a b => .or (a.emit n) (b.emit n)
-  | .ascribe _ e => e.emit n
+  | .brand _ e | .ascribe _ e => e.emit n
   | .union a b => .setUnion (a.emit n) (b.emit n)
   | .emptySet _ => .setEmpty
   | .singleton a => .setInsert (a.emit n) .setEmpty
@@ -52,9 +63,9 @@ theorem atoms_typed : HasTypeM .empty Γ (atoms ns) (.set .atom) := by
   | nil => exact .setEmpty
   | cons _ _ ih => exact .setInsert .atomLit ih
 
-theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ (v.emit n) t := by
+theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.core := by
   induction v with
-  | name _ h => exact .var h
+  | name _ h => exact .var (by simp [Context.core,h])
   | int => exact .intLit
   | flag => exact .boolLit
   | inl _ _ h => exact .inl h
@@ -62,7 +73,7 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ (v.emit n) t := by
   | negate _ h => exact .not h
   | conj _ _ l r => exact .and l r
   | disj _ _ l r => exact .or l r
-  | ascribe _ _ h => exact h
+  | brand _ _ h | ascribe _ _ h => exact h
   | union _ _ a b => exact .setUnion a b
   | emptySet => exact .setEmpty
   | singleton _ h => exact .setInsert h .setEmpty
@@ -79,17 +90,17 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ (v.emit n) t := by
   | index _ _ a b => exact .mapIdx a b
   | update _ _ _ a b c => exact .mapUpdate a b c
   | len _ a => exact .setCard (.mapDom a)
-  | all _ _ h => exact .forallIn atoms_typed h
-  | tabulate _ _ h => exact .mapOf atoms_typed h
+  | all _ _ h => rw [Context.core_extend] at h; exact .forallIn atoms_typed h
+  | tabulate _ _ h => rw [Context.core_extend] at h; exact .mapOf atoms_typed h
 
-theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ (b.emit n) t := by
+theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ.core (b.emit n) t.core := by
   induction b with
   | give h => exact .ret h.typed
   | require h _ ih => exact .req h.typed ih
-  | call _ _ h _ ih => exact .letAct h.typed ih
+  | call _ _ h _ ih => rw [Context.core_extend] at ih; exact .letAct h.typed ih
   | either _ _ l r => exact .anyCons l (.anyCons r .anyNil)
-  | over _ d _ h => exact .oneOf d.typed h
-  | each _ _ h => exact .oneOf atoms_typed h
+  | over _ d _ h => rw [Context.core_extend] at h; exact .oneOf d.typed h
+  | each _ _ h => rw [Context.core_extend] at h; exact .oneOf atoms_typed h
 
 theorem atoms_eval (ns : List Nat) : evalM cfg .empty ρ (atoms ns) = .ok (.set (domain ns)) := by
   induction ns <;> simp_all [atoms, evalM, domain]

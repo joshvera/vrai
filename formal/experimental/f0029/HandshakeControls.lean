@@ -6,7 +6,7 @@ open Machine Machine.Controls LostUpdate.Differential Pipeline
 
 def compare (g : _root_.Surface.Graph) : Bool :=
   plain g "three_data" && match produce g "three_data", reference g "three_data" with
-    | some c, some (t,m) => decide (c.source.plan.state = t) && agree c.model m
+    | some c, some (t,m) => decide (c.source.plan.state.core = t) && agree c.model m
     | _,_ => false
 
 #guard compare flat && compare nested

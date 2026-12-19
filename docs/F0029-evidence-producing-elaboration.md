@@ -81,7 +81,7 @@ separate unless a dependency changes.
 | M2 · Compositional lowering | Use one provider for a callable body and a constant assignment. Derive child order, conversion presence and absence, scope, layout and fuel. Prove typed output and preservation. Hold out one specialization or probe and add it without weakening earlier results. | New obligations for the held-out case, existing proofs disturbed, remaining legacy reads and exact boundary failures. |
 | M3 · First complete model | Derive both `lost_update` outcomes from general frontend proofs, including the one-process safety case and two-process violation with replay. Keep model-specific facts separate from reusable proofs. | Origins and order of retained requests, reachable behavior, failing trace and mutants killed, including swapped actions and dropped duplicate. |
 | M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Run the production differential below as each family widens, including all previous families. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
-| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
+| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence as **SI-05** ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
 
 At **every** milestone report the semantic guarantees and residual
 premises, formerly necessary obligations eliminated, new obligations
@@ -803,6 +803,34 @@ clean-trace check fails. The domain loop now requires a clean replay
 on both failing sizes. The guarded `TwoPhaseControls` rerun passed all
 15 guards, including the simultaneous-fault control. The independent
 review found no other material issue. No proof or production change.
+
+### M4. Nominal checking and multiple domains
+
+Scalar35 accepted M3 and the first six verdicts at `5dc99118f` after
+the clean replay correction. The shared resolution, values and
+collection primitives and open production equivalence remain explicit
+boundaries for [integration before 26](https://github.com/vrai-lang/vrai/issues/552).
+
+[Shape](../formal/experimental/f0029/ModelSource.lean) keeps variant
+names in the evidence index, including in maps, sets and binder
+contexts. Injection records the declaring variant. Only lowering to the
+core type erases the name. The collision refusal is gone. The formerly
+failing control with an unrelated same-layout declaration now agrees
+with production, while substituting its constructor still fails.
+This tests nominal separation, not the general SI-05 theorem.
+
+[Frames](../formal/experimental/f0029/Frame.lean) now reconstruct any
+nonempty leading group of atom bindings including spans. Later entry
+indices account for that group. Both [store graphs](../formal/experimental/f0029/Stores.lean)
+select with the expected domains, labels, request list and policy.
+Their bodies are still outside this checkpoint. Four new proofs cover
+domain splitting and context erasure. Three frame proofs changed for
+offsets, four general typing proofs for erasure, and the state type in
+application statements and the oracle now names its core projection.
+No evaluation preservation proof edits. The same guarded checks passed
+27 modules with 57 theorems, 114 guards and 37 standard axiom reports.
+Module time was 36.08 s, peak 8,134.9 MiB. The 6.08 s census retained
+all six matches per corpus and the same skips. No new Rust or CI run.
 
 ### Historical findings and review
 

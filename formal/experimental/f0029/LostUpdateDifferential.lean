@@ -32,7 +32,7 @@ def agree (a b : Model) : Bool :=
 def compareBoth (g : _root_.Surface.Graph) : Bool :=
   ["one_proc","two_procs"].all fun name =>
     plain g name && match produce g name, reference g name with
-    | some c, some (t,m) => decide (c.source.plan.state = t) && agree c.model m
+    | some c, some (t,m) => decide (c.source.plan.state.core = t) && agree c.model m
     | _,_ => false
 
 #guard compareBoth graph

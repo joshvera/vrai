@@ -60,6 +60,8 @@ def mutations (m : ModelItem) : Bool :=
 
 #print axioms ref_iff
 #print axioms refs_iff
+#print axioms domains_read
+#print axioms domains_exact
 #print axioms tail_iff
 #print axioms read_iff
 #print axioms select_iff

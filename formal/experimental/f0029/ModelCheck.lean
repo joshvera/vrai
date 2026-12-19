@@ -76,12 +76,12 @@ theorem Evidence.complete {P : α → Type} {f : (x : α) → Option (P x)}
   | nil => rfl
   | @cons x _ d _ ih => simp [gather, all x d, ih]
 
-def Helper.scope (h : Helper) (t : Ty) : TyEnv :=
+def Helper.scope (h : Helper) (t : Shape) : Context :=
   match h.formal with
-  | none => Model.selfTy t
-  | some x => (Model.selfTy t).extend x .atom
+  | none => Context.receiver t
+  | some x => (Context.receiver t).extend x .atom
 
-abbrev Helpers (t : Ty) (h : Helper) := Body (h.scope t) h.body t
+abbrev Helpers (t : Shape) (h : Helper) := Body (h.scope t) h.body t
 
 def Source.checks (s : Source g name) := s.plan.generated.toList ++ s.invs
 
@@ -92,22 +92,22 @@ theorem Source.position (s : Source g name) (i : Nat) :
   unfold checks index
   cases s.plan.generated <;> simp [Nat.add_comm]
 
-abbrev Predicate (t : Ty) (e : Term) := Value (Model.selfTy t) e .bool
+abbrev Predicate (t : Shape) (e : Term) := Value (Context.receiver t) e .bool
 
 structure Derivation (s : Source g name) where
   init : Body (fun _ => none) s.plan.init s.plan.state
-  next : Body (Model.selfTy s.plan.state) s.plan.next s.plan.state
+  next : Body (Context.receiver s.plan.state) s.plan.next s.plan.state
   helpers : Evidence (Helpers s.plan.state) s.plan.helpers
   predicates : Evidence (Predicate s.plan.state) (s.plan.predicates.map Prod.snd)
   invs : Evidence (Predicate s.plan.state) s.checks
 
-def checkPred (t : Ty) (e : Term) : Option (Predicate t e) :=
-  expect .bool (infer (Model.selfTy t) e)
+def checkPred (t : Shape) (e : Term) : Option (Predicate t e) :=
+  expect .bool (infer (Context.receiver t) e)
 
 def derive (s : Source g name) : Option (Derivation s) := do
   let t := s.plan.state
   let i ← check (fun _ => none) t s.plan.init
-  let n ← check (Model.selfTy t) t s.plan.next
+  let n ← check (Context.receiver t) t s.plan.next
   let hs ← gather (P := Helpers t)
     (fun h => check (h.scope t) t h.body) s.plan.helpers
   let ps ← gather (checkPred t) (s.plan.predicates.map Prod.snd)

@@ -6,7 +6,7 @@ open Machine Machine.Controls LostUpdate.Differential Pipeline
 
 def compare (g : _root_.Surface.Graph) :=
   plain g "three_rms" && match produce g "three_rms", reference g "three_rms" with
-    | some c, some (t,m) => decide (c.source.plan.state = t) && agree c.model m
+    | some c, some (t,m) => decide (c.source.plan.state.core = t) && agree c.model m
     | _,_ => false
 
 #guard compare graph
@@ -48,7 +48,7 @@ def wrongField := LostUpdate.Controls.changeRecord graph "tm_commit" "tm_state" 
 #guard (result wrongField "three_rms").isNone && !plain wrongField "three_rms"
 
 -- A declaration with the same sum encoding as a different variant
--- would erase nominal distinctions this fragment cannot recover.
+-- must stay distinct until checks finish. The unused declaration is harmless.
 def aliasLayout := editItems graph (·.flatMap fun
   | .type t => match t.name.text, t.def_ with
     | "TMState", .variant cs =>
@@ -64,7 +64,7 @@ def mixed := LostUpdate.Controls.changeRecord aliasLayout "init" "tm_state" fun
 
 #guard plain aliasLayout "three_rms" && !plain mixed "three_rms"
 #guard (result mixed "three_rms").isNone
-#guard (result aliasLayout "three_rms").isNone
+#guard compare aliasLayout
 
 -- A wrong payload can otherwise look well typed when both operands
 -- of equality use the same erroneous argument type.

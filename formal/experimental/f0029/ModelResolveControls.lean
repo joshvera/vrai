@@ -24,7 +24,7 @@ def ready (g : Graph) (name : String) : Bool :=
   match load g name with
   | some p => p.owner == "State" && p.helpers.map (·.key) == ["read","write"] &&
     p.predicates.map Prod.fst == ["no_lost_update","terminated"] &&
-    decide (p.state = .pair .int (.pair (.map .atom (.sum .bool (.sum .bool .bool))) (.map .atom .int)))
+    decide (p.state.core = .pair .int (.pair (.map .atom (.sum .bool (.sum .bool .bool))) (.map .atom .int)))
   | none => false
 
 #guard graph?.any fun g => ready g "one_proc" && ready g "two_procs"

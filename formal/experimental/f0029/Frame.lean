@@ -23,10 +23,18 @@ inductive Tail where
   | explicit (properties : Slot) (invs : List Ref) (listSpan : Span)
       (policy : Slot) (deadlock : Bool) (flagSpan : Span)
 
+structure Domain where
+  name : Ident
+  labels : List Ident
+  span : Span
+
+def Domain.entry (d : Domain) := ModelEntry.atoms d.name d.labels d.span
+
 structure Header where
   carrier : Ident
   labels : List Ident
   atomSpan : Span
+  more : List Domain
   initial : Slot
   init : Ref
   step : Slot
@@ -65,8 +73,26 @@ def Tail.entries : Tail → List ModelEntry
 /-- Reconstruct exactly the raw entries, including duplicates, spans
 and absent defaults. -/
 def Header.entries (h : Header) : List ModelEntry :=
-  .atoms h.carrier h.labels h.atomSpan :: h.initial.entry "init" h.init.expr ::
-  h.step.entry "next" h.next.expr :: h.tail.entries
+  .atoms h.carrier h.labels h.atomSpan :: (h.more.map Domain.entry ++
+    h.initial.entry "init" h.init.expr :: h.step.entry "next" h.next.expr :: h.tail.entries)
+
+def domains : List ModelEntry → List Domain × List ModelEntry
+  | .atoms x ys s :: rest => (⟨x,ys,s⟩ :: (domains rest).1, (domains rest).2)
+  | es => ([],es)
+
+theorem domains_exact (es : List ModelEntry) :
+    es = (domains es).1.map Domain.entry ++ (domains es).2 := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    cases e <;> try rfl
+    exact congrArg (List.cons _) ih
+
+theorem domains_read (ds : List Domain) (k v s rest) :
+    domains (ds.map Domain.entry ++ .set k v s :: rest) = (ds,.set k v s :: rest) := by
+  induction ds with
+  | nil => rfl
+  | cons d ds ih => simp [Domain.entry, domains, ih]
 
 def ref? : Expr → Option Ref
   | .mk (.path ⟨[a,b],p⟩) s => some ⟨a,b,p,s⟩
@@ -76,30 +102,33 @@ def refs? : List Expr → Option (List Ref)
   | [] => some []
   | e :: es => do return (← ref? e) :: (← refs? es)
 
-def readTail : List ModelEntry → Except Failure Tail
+def readTail (offset : Nat) : List ModelEntry → Except Failure Tail
   | [] => .ok .plain
   | [.set p (.mk (.seq rs) u) d] =>
-    if p.text ≠ "invariants" then .error (.order 3 d "invariants" p.text)
+    if p.text ≠ "invariants" then .error (.order (offset + 3) d "invariants" p.text)
     else match refs? rs with
     | some invs => .ok (.named ⟨p.span,d⟩ invs u)
     | none => .error .unsupported
   | [.set p (.mk (.seq rs) u) d,.set z (.mk (.bool flag) v) e] =>
-    if p.text ≠ "invariants" then .error (.order 3 d "invariants" p.text)
-    else if z.text ≠ "deadlock" then .error (.order 4 e "deadlock" z.text)
+    if p.text ≠ "invariants" then .error (.order (offset + 3) d "invariants" p.text)
+    else if z.text ≠ "deadlock" then .error (.order (offset + 4) e "deadlock" z.text)
     else match refs? rs with
     | some invs => .ok (.explicit ⟨p.span,d⟩ invs u ⟨z.span,e⟩ flag v)
     | none => .error .unsupported
   | _ => .error .unsupported
 
 def read : List ModelEntry → Except Failure Header
-  | .atoms t labels a :: .set i x b :: .set n y c :: rest =>
-    if i.text ≠ "init" then .error (.order 1 b "init" i.text)
-    else if n.text ≠ "next" then .error (.order 2 c "next" n.text)
-    else match ref? x, ref? y, readTail rest with
-    | some init, some next, .ok tail =>
-      .ok ⟨t,labels,a,⟨i.span,b⟩,init,⟨n.span,c⟩,next,tail⟩
-    | _,_,.error e => .error e
-    | _,_,_ => .error .unsupported
+  | .atoms t labels a :: es =>
+    match domains es with
+    | (ds,.set i x b :: .set n y c :: rest) =>
+      if i.text ≠ "init" then .error (.order (ds.length + 1) b "init" i.text)
+      else if n.text ≠ "next" then .error (.order (ds.length + 2) c "next" n.text)
+      else match ref? x, ref? y, readTail ds.length rest with
+      | some init, some next, .ok tail =>
+        .ok ⟨t,labels,a,ds,⟨i.span,b⟩,init,⟨n.span,c⟩,next,tail⟩
+      | _,_,.error e => .error e
+      | _,_,_ => .error .unsupported
+    | _ => .error .unsupported
   | _ => .error .unsupported
 
 def named (items : List Item) (name : String) : List ModelItem :=
@@ -145,7 +174,7 @@ theorem refs_iff : refs? es = some rs ↔ es = rs.map Ref.expr := by
     | nil => rfl
     | cons r rs ih => simp [refs?, ih, ref?, Ref.expr]
 
-theorem tail_iff : readTail xs = .ok t ↔ xs = t.entries := by
+theorem tail_iff (n : Nat) : readTail n xs = .ok t ↔ xs = t.entries := by
   constructor
   · intro ok
     unfold readTail at ok
@@ -176,16 +205,20 @@ theorem read_iff : read xs = .ok h ↔ xs = h.entries := by
   · intro ok
     unfold read at ok
     split at ok <;> try contradiction
+    rename_i es
     split at ok <;> try contradiction
     split at ok <;> try contradiction
     split at ok <;> try contradiction
-    rename_i first second _ _ _ l r tail hl hr ht
+    split at ok <;> try contradiction
+    rename_i eq first second _ _ _ l r tail hl hr ht
+    have exactEs := domains_exact es
+    rw [eq] at exactEs
     cases Except.ok.inj ok
     simp at first second
-    rw [ref_iff.mp hl, ref_iff.mp hr, tail_iff.mp ht]
+    rw [exactEs,ref_iff.mp hl, ref_iff.mp hr, (tail_iff _).mp ht]
     simp [Header.entries, Slot.entry, ← first, ← second]
   · rintro rfl
-    simp [Header.entries, Slot.entry, read, (tail_iff (xs := h.tail.entries) (t := h.tail)).mpr rfl,
+    simp [Header.entries, Slot.entry, read,domains_read, (tail_iff h.more.length (xs := h.tail.entries) (t := h.tail)).mpr rfl,
       ref?, Ref.expr]
 
 def Source (g : Graph) (name : String) (h : Header) : Prop :=
@@ -231,8 +264,8 @@ theorem produce_iff : (∃ c, produce g name = .ok c ∧ c.header = h) ↔ Sourc
 
 theorem Checked.request (c : Checked g name) (index : Nat) :
     ∃ f m, g.files = [f] ∧ .model m ∈ f.ast.items ∧ m.name.text = name ∧
-      ((m.entries[3]? = none ∧ c.header.invs = []) ∨
-        ∃ slot sp es, m.entries[3]? = some (Slot.entry slot "invariants" (.mk (.seq es) sp)) ∧
+      ((m.entries[c.header.more.length + 3]? = none ∧ c.header.invs = []) ∨
+        ∃ slot sp es, m.entries[c.header.more.length + 3]? = some (Slot.entry slot "invariants" (.mk (.seq es) sp)) ∧
           es[index]? = (c.header.invs[index]?).map Ref.expr) := by
   obtain ⟨f, m, files, _, names, _, entries⟩ := c.origin
   have hit : m ∈ named f.ast.items name := by simp [names]
@@ -244,7 +277,14 @@ theorem Checked.request (c : Checked g name) (index : Nat) :
   cases Option.some.inj test
   refine ⟨f, _, files, mem, same, ?_⟩
   rw [entries]
-  unfold Header.entries Header.invs
+  simp only [Header.entries, List.getElem?_cons_succ]
+  have drop (ds : List Domain) (tail : List ModelEntry) :
+      (ds.map Domain.entry ++ tail)[ds.length + 2]? = tail[2]? := by
+    induction ds with
+    | nil => rfl
+    | cons _ _ ih => exact ih
+  rw [drop]
+  unfold Header.invs
   cases c.header.tail with
   | plain => exact .inl ⟨rfl,rfl⟩
   | named p rs sp | explicit p rs sp _ _ _ =>

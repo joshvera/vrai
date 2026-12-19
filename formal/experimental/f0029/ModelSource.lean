@@ -8,20 +8,42 @@ Values, finite collection primitives and the value environment are shared. -/
 namespace F0029.Machine
 open TypedTLA
 
+/-- Source types keep the identity of each declaration. Only lowering
+forgets names. The distinguished atom domain is the first binding. -/
+inductive Shape where
+  | bool | int | atom
+  | named (key : String) (repr : Shape)
+  | pair (left right : Shape)
+  | sum (left right : Shape)
+  | set (element : Shape)
+  | map (key value : Shape)
+  deriving DecidableEq, Repr
+
+def Shape.core : Shape → Ty
+  | .bool => .bool
+  | .int => .int
+  | .atom => .atom
+  | .named _ t => t.core
+  | .pair t u => .pair t.core u.core
+  | .sum t u => .sum t.core u.core
+  | .set t => .set t.core
+  | .map k t => .map k.core t.core
+
 /-- After resolution field positions are paths in a right-nested record.
 An atom binder ranges over the selected declaration's labels in order. -/
 inductive Term where
   | name (x : String)
   | int (n : Int)
   | flag (b : Bool)
-  | inl (other : Ty) (x : Term)
-  | inr (other : Ty) (x : Term)
+  | inl (other : Shape) (x : Term)
+  | inr (other : Shape) (x : Term)
   | negate (x : Term)
   | conj (x y : Term)
   | disj (x y : Term)
-  | ascribe (t : Ty) (e : Term)
+  | brand (key : String) (e : Term)
+  | ascribe (t : Shape) (e : Term)
   | union (left right : Term)
-  | emptySet (element : Ty)
+  | emptySet (element : Shape)
   | singleton (e : Term)
   | insert (element set : Term)
   | member (element set : Term)
@@ -86,7 +108,7 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
     | .ok (.bool true) => .ok (.bool true)
     | .ok (.bool false) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
     | _ => .err
-  | .ascribe _ e => e.eval n ρ
+  | .brand _ e | .ascribe _ e => e.eval n ρ
   | .union a b =>
     match a.eval n ρ, b.eval n ρ with
     | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs ++ ys)))

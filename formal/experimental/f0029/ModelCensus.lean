@@ -20,7 +20,7 @@ def census (file : String) (expected : List (String × String)) : IO Unit := do
       let key := (g.entry,n)
       hits := key :: hits
       let some (t,m) := reference g n | throw (IO.userError s!"no translation for {key}")
-      unless p && r && decide (t = c.source.plan.state) && agree c.model m do
+      unless p && r && decide (t = c.source.plan.state.core) && agree c.model m do
         throw (IO.userError s!"different verdict or behavior for {key}")
   IO.println s!"{file} total={inputs.size} plain={accepted} recorded={recorded} compared={hits.length} skipped={inputs.size - hits.length} hits={hits}"
   unless hits.length == expected.length && expected.all hits.contains do
