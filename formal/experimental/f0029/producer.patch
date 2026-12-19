@@ -1,0 +1,218 @@
+--- a/Surface/Check/Base.lean
++++ b/Surface/Check/Base.lean
+@@ -3,6 +3,7 @@
+ import Surface.Syntax
+ import Surface.Effects
+ import Surface.Pure
++import Slice
+
+ /-!
+ # `check`: names and types of the `.spock` surface (F0019 S2)
+@@ -245,6 +246,21 @@
+   map : String
+   deriving Inhabited
+
++inductive Conversion where
++  | absent | retype | narrow
++  deriving BEq, Repr
++
++structure Visit where
++  owner : Option String
++  unit : Nat
++  span : Span
++  intrinsic : Ty
++  want : Option Ty
++  actual : Ty
++  conversion : Conversion
++  seed : Option Nat
++  plan : F0029.Slice.Packed
++
+ structure St where
+   units : Array SrcUnit
+   cur : Nat := 0
+@@ -358,6 +374,7 @@
+   resClash : Std.HashSet (Option String × Nat × Nat × Nat) := {}
+   /-- Only for comparisons with Spock built with experimental-upstream. -/
+   structLets : Bool := false
++  visits : Array Visit := #[]
+
+ /-- Keep this reducible so scope and type updates commute with recording
+ by projection. Only the two resolution tables and their history matter. -/
+@@ -658,6 +675,8 @@
+   lit : Option Int := none
+   /-- `-n` for a negated positive literal `Unary(Neg, Int(n))`. -/
+   negLit : Option Int := none
++  plan : Option F0029.Slice.Packed := none
++  seed : Option Nat := none
+   deriving Inhabited
+
+ def V.natural (v : V) : Bool := v.ty == .nat || (v.lit.map (fun n => decide (n ≥ 0))).getD false
+--- a/Surface/Check/Expr.lean
++++ b/Surface/Check/Expr.lean
+@@ -10,6 +10,39 @@
+ namespace Surface.Check
+ open Surface
+
++open F0029.Slice
++
++def shape : Ty → Option Shape
++  | .int | .nat => some (.scalar .int)
++  | .bool => some (.scalar .bool)
++  | .seq .int => some .seqInt
++  | _ => none
++
++def decision (v : V) (want : Option Ty) : Conversion :=
++  if want == some .nat && v.ty == .int then
++    if (v.lit.map fun z => decide (z ≥ 0)).getD false then .retype else .narrow
++  else .absent
++
++def capture (e : Expr) (before after : V) (want : Option Ty) : M V := do
++  let .mk kind span := e
++  match kind with
++  | .bool .. | .int .. | .path .. | .if_ .. | .block .. | .seq .. | .unary .neg (.mk (.int _) _) => pure ()
++  | _ => return { after with plan := none }
++  let some ⟨k, p⟩ := before.plan | return after
++  unless shape before.ty == some k && shape after.ty == some k do
++    return { after with plan := none }
++  let conversion := decision before want
++  let plan : Packed ← match conversion with
++    | .narrow =>
++      let some v := getPlan (.scalar .int) before.plan | return { after with plan := none }
++      pure ⟨_, .narrow v⟩
++    | _ => pure ⟨k, p⟩
++  modify fun s =>
++    let owner := if s.inMono || s.synthetic then s.within else none
++    { s with visits := s.visits.push ⟨owner, s.cur, span, before.ty, want, after.ty,
++      conversion, before.seed, plan⟩ }
++  return { after with plan := some plan }
++
+ def _root_.Surface.Expr.sp : Expr → Span | .mk _ s => s
+ def _root_.Surface.Expr.k : Expr → ExprKind | .mk k _ => k
+ def _root_.Surface.Pattern.sp : Pattern → Span | .mk _ s => s
+@@ -711,7 +744,9 @@
+     let stepBranch := stepBranchAt depth
+     let step := stepAt depth
+     do
+-      expectedV e (← exprInner e want) want
++      let v ← exprInner e want
++      let result ← expectedV e v want
++      capture e v result want
+
+ /-- `expr_inner`: an expression's own type, recorded for D0.5. -/
+ def exprInnerAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
+@@ -852,10 +887,10 @@
+         -- Rust uses the first source arm even if type inference visited another first.
+         return { ty := rt, plain := (sorted.head?.map (·.2.2.plain)).getD .none }
+       match e.k with
+-      | .bool _ => return { ty := .bool }
++      | .bool b => return { ty := .bool, plan := some ⟨_, .flag b⟩ }
+       | .int n =>
+         if let some t ← bvWant n want span then return { ty := t }
+-        return { ty := .int, lit := some n }
++        return { ty := .int, lit := some n, plan := some ⟨_, .num n⟩ }
+       | .floatLit raw =>
+         unless (← get).staticOnly do bad span "unsupported float literal"
+         let some t := decimalType? raw want | err span "invalid decimal literal"
+@@ -905,10 +940,14 @@
+         let elem := match want with | some (.seq t) => some t | _ => none
+         if items.isEmpty then
+           match want with
+-          | some w => return { ty := w }
++          | some w => return { ty := w, plan := if w == .seq .int then some ⟨_, .nil⟩ else none }
+           | none => err span "an empty sequence needs a type here, such as a field's"
+-        let (_, t) ← sameType items elem
+-        return { ty := .seq t }
++        let (vs, t) ← sameType items elem
++        let plan : Option Packed := do
++          let [v] := vs | none
++          let a ← getPlan (.scalar .int) v.plan
++          return ⟨_, .one a⟩
++        return { ty := .seq t, plan }
+       | .map pairs =>
+         let (kw, vw) := match want with | some (.map k v) => (some k, some v) | _ => (none, none)
+         let mut kt := kw
+@@ -975,7 +1014,10 @@
+         expectTy ov.ty want x.sp
+         let ov := coerce ov want
+         let negLit := if op == .neg then (ov.lit.bind fun n => if n > 0 then some (-n) else none) else none
+-        return { ty := want, negLit }
++        let plan : Option Packed := match op, x.k with
++          | .neg, .int n => if 0 ≤ n && n < 2^63 then some ⟨_, .num (-n)⟩ else none
++          | _, _ => none
++        return { ty := want, negLit, plan }
+       | .binary op l r => binary op l r want span
+       | .range lo hi _ =>
+         let _ ← expr lo (some .int)
+@@ -1120,7 +1162,10 @@
+       if let [n] := p.segments then
+         if let some (t, plain) ← lookup n.text then
+           noteRes span (.local_ n.text)
+-          return { ty := t, plain }
++          let plan : Option Packed := match shape t with
++            | some (.scalar k) => some ⟨_, .read n.text k⟩
++            | _ => none
++          return { ty := t, plain, plan }
+       let (u, rest) ← scopedPath p
+       if let [n] := rest then
+         let key := (← get).units[u]!.pre ++ n.text
+@@ -2108,20 +2153,24 @@
+       let tail (b : Block) : Expr := match b with | .mk _ t _ => t
+       let mut t := want
+       let mut first : Option Ty := none
++      let mut guards : Array (Option Packed) := #[]
++      let mut seed : Option Nat := none
+       let mut thens : Array (Option V) := branches.map fun _ => none
+       let mut elseV : Option V := none
+       if t.isNone && (← needsContext (tail branches[0]!.2)) then
+         let idx ← (List.range branches.size).findM? fun i => do return !(← needsContext (tail branches[i]!.2))
+         match idx with
+         | some i =>
++          seed := some i
+           let v ← block branches[i]!.2 none
+           first := some v.ty; t := some (siblingTy v.ty); thens := thens.set! i (some v)
+         | none =>
+           if !(← needsContext finalElse) then
++            seed := some branches.size
+             let v ← expr finalElse none
+             first := some v.ty; t := some (siblingTy v.ty); elseV := some v
+       for i in List.range branches.size do
+-        let _ ← expr branches[i]!.1 (some .bool)
++        guards := guards.push (← expr branches[i]!.1 (some .bool)).plan
+         if thens[i]!.isNone then
+           let v ← block branches[i]!.2 t
+           if t.isNone then first := some v.ty; t := some (siblingTy v.ty)
+@@ -2140,7 +2189,10 @@
+       if (← get).record then
+         for sp in nested do
+           modify fun s => { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy }
+-      return { ty := outTy, plain := vs.head!.plain }
++      let mut plan := acc.plan
++      for (g, arm) in (guards.toList.zip vs).reverse do
++        plan := joinPlan g arm.plan plan
++      return { ty := outTy, plain := vs.head!.plain, plan, seed }
+
+ /-- `block`: a block as an expression, in its own scope. -/
+ def blockAt (depth : Nat) (b : Block) (want : Option Ty) : M V :=
+@@ -2186,6 +2238,7 @@
+     let step := stepAt depth
+     scope do
+       let .mk stmts tail _ := b
++      let mut bindings : List (String × Option Packed) := []
+       for s in stmts do
+         match s with
+         | .require _ sp | .requireLet _ _ sp =>
+@@ -2194,9 +2247,13 @@
+           let w ← t.mapM ty
+           let vv ← expr v w
+           letPattern p vv.ty vv.plain
++          match p with
++          | .mk (.path q) _ => bindings := (pathText q, vv.plan) :: bindings
++          | _ => bindings := ("", none) :: bindings
+       let v ← expr tail want
+       -- `with_lets` wraps the value in `Let`s, so it is no longer a literal.
+-      return if stmts.isEmpty then v else { ty := v.ty, plain := v.plain }
++      let plan := bindings.foldl (fun b (x, a) => bindPlan x a b) v.plan
++      return if stmts.isEmpty then v else { ty := v.ty, plain := v.plain, plan }
+
+ /-- `let_pattern`: a name, or a tuple of names. -/
+ def letPatternAt (depth : Nat) (p : Pattern) (t : Ty) (plain : Opaque) : M Unit :=

@@ -496,3 +496,134 @@ focused hours, proof checkpoints and model counts.
    grammar cannot justify a rewrite. State which unresolved result
    would change the recommendation. Keep every F0028 guarantee,
    opt-in certification and source independence explicit.
+
+## Deliverable 3b. Evidence in the production checking pass
+
+**The copied checker can produce and use evidence for the hard cases
+without changing the observed checker answers.** This is a bounded
+result. The independent challenge at `732819eb7` accepted step 3 on
+that basis and found insufficient evidence for migration. It predates
+3b. [Recording](../formal/experimental/f0029/Recording.lean) now also
+checks the root type and absence at the fallback.
+
+[The patch](../formal/experimental/f0029/producer.patch) applies to a
+scratch copy of [Surface.Check](../formal/Surface/Surface/Check).
+Both builds use the same Syntax, Effects, Pure, Model and Json sources.
+The copy adds a plan to `V` and committed visit data to `St`. It still
+calls production `exprInnerAt`, `expectedV`, `lookup`, `blockAt`,
+`sameTypeAt` and `ifExprAt`. There is no call to the step 2 elaborator.
+The existing recording tables remain to permit comparison. Only the
+copy incurs these allocations, including when `record = false`.
+
+* `exprAt` returns the plan after the actual expected-type check.
+  A rejected negative literal emits nothing. At successful visits,
+  `capture` classifies the conversion from the intrinsic value,
+  literal fact and expectation. The test for retyping is duplicated
+  here and must stay aligned with `expectedV`. Store unit, instance
+  key when present, span, intrinsic and returned types, hint, absent,
+  retyped or narrowed edge, optional prechecked seed index and plan.
+  An absent edge says nothing about a previous visitor at this key.
+* Local evidence is created at a successful lexical lookup.
+  Simple let initializers wrap the tail in reverse binding order.
+  Production computes the joined Surface type. Both Int and Nat
+  inhabit the Int core layout. The arm array keeps a prechecked
+  operand at its source index. Guards are retained in order. Folding
+  the completed rows from the right emits a nested conditional.
+  The last alternative is a possible seed. Skipped nested stamps
+  remain in the production type table, outside the visit array.
+* [Plan](../formal/experimental/f0029/Slice.lean) is indexed by core
+  shape. Missing children propagate absence of a plan. Unsupported
+  inputs may still check successfully. A plan exists for some proper
+  subexpressions even when the root has none. Emission reads no final
+  span table. The extra sequence cases are empty and singleton
+  `Seq<Int>`, needed to make later inference observable.
+
+### The precise proof boundary
+
+Seven new named theorems, zero edits to existing proof declarations.
+[Plan.typed and Plan.preserves](../formal/experimental/f0029/SliceProof.lean)
+prove core typing given lexical scope agreement and outcome equality
+for every environment. `narrowResult` instantiates step 3's
+`Mark.correct` with a variable returning the child outcome, including
+failure. Leaves reuse step 2's `Evidence.preserves`. Binder transport
+reuses `lift_put`. The independent `Input.eval` uses source values and
+explicit Nat boundaries. It reads neither tables nor emitted code.
+
+[Boundary](../formal/experimental/f0029/Boundary.lean) supplies four
+proofs. `noConversion` proves both conversion maps unchanged for Nat
+meeting Int, with an explicit absent visit. It preserves any existing
+vacancy, including inside instances. `specialized` proves the actual
+first-write update for Int meeting Nat in an instance. `negative`
+proves refusal at −1 for every incoming state. These concern the
+post-intrinsic boundary, not a descent through arbitrary parent runs.
+`compiled` proves evaluation agreement with an independently supplied
+source expression when the emitted plan matches it, and typing under
+the scope condition. The executable checker and emitter need no such
+input. Only the comparison client checks it. The proof does **not**
+derive this source match, scope or production of a plan from arbitrary
+raw Surface syntax. Direct definitional reduction of the whole run
+did not establish even the literal example. Full-run fixtures below
+are executable checks. No new trusted axiom was introduced.
+
+[19 controls](../formal/experimental/f0029/Challenge.lean) exercise
+a Nat/Int/Nat chain both inferred and hinted, exact absence including
+the fallback and nested stamp, a shadowing Bool guard over an Int,
+negative literal rejection including dead code, zero retyping and two
+instance keys at one span. Empty sequences force a later then-arm
+or the final alternative to be checked first. Controls check exact
+visit order, one visit to the seed, source-order results, and refusal
+of swapped seed placement and dropped or spurious narrowing.
+The instance test sets up two contexts directly. It does not construct
+generic specializations from declarations.
+
+### Differential and cost
+
+The [experimental-study recipe](../formal/experimental/f0029/justfile)
+takes the absolute delivery-v2 directory and a fresh absolute scratch
+path under `/private/tmp`. It builds both module trees, uses the guarded
+`spock_types` example to export parser trees and recompiles the same
+[Study](../formal/experimental/f0029/Study.lean) against each tree.
+The corpus is the [pipeline file set](../.github/workflows/pipeline.yml#L165-L181)
+at the branch base. The generator is [ci/fuzz/gen.py](../ci/fuzz/gen.py),
+seeds 1 through 200, followed by 64 focused programs with seeds 0–63.
+Every fourth focused program puts a forbidden negative literal in a Nat
+arm. No graph was dropped.
+
+| Inputs | Model selections | Accepted / rejected per mode | Differences, plain + recording | Accepted models with visits | Visits | Conditional roots / late seeds / dynamic narrowings / retypes |
+|---|---:|---:|---:|---:|---:|---:|
+| Corpus, 166 files | 294 | 274 / 20 | 0 / 588 | 252 | 6,496 | 2 / 0 / 0 / 4 |
+| General fuzz | 200 | 113 / 87 | 0 / 400 | 113 | 12,170 | 0 / 0 / 0 / 0 |
+| Focused fuzz | 64 | 48 / 16 | 0 / 128 | 48 | 1,056 | 144 / 48 / 48 / 48 |
+
+Byte-identical snapshots across **1,116 comparisons** cover the verdict,
+complete error on failure, and state type, ordered typed stream, ordinary
+and instance type, conversion, resolution and pattern maps and both
+conflict sets on success. This compares old and new Lean. It does not
+assert Rust parity, equality of all caches, or whole-model preservation.
+[Coverage](../formal/experimental/f0029/Coverage.lean) emits each retained
+plan and counts its outer constructor. All three samples had zero
+instance-keyed visits. The separate instance control matters. The zero
+branch count in general fuzz is why focused generation is necessary.
+
+Five paired runs per mode, alternating order, separate guarded Lean
+4.37.0 processes on arm64. Time covers all 294 checks once after decoding.
+Keep all results alive through timing. RSS is the runner's peak for the
+entire process, including imports and graph decoding. Each cell reports
+median and range. Changes are medians of paired changes.
+
+| Mode | Original ms | With evidence ms | Paired time change | Original peak MiB | With evidence peak MiB | Paired peak change MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain | 568 (563–570) | 613 (607–640) | +7.6% (7.0–12.6) | 334.8 (333.9–335.9) | 339.2 (338.8–339.6) | +4.5 (3.7–4.9) |
+| Recording | 960 (951–964) | 1,009 (1,007–1,012) | +5.1% (4.9–6.0) | 353.3 (352.8–353.8) | 357.2 (356.8–358.4) | +4.2 (3.0–5.1) |
+
+These are interpreter timings with the old tables plus a sparse plan.
+They exclude translation, source comparison and proof checking. They
+cannot predict a native, complete replacement. The copied Base adds
+19 lines, Expr adds 68 and removes 11. The plan and emitter take 49
+lines, source and proofs 134, boundary 86, controls 113, differential
+and coverage 87, excluding recipes. Six transitive reports for the
+seven proofs (including `narrowResult` through `Plan.preserves`) list
+only the three standard axioms above. The guarded commands ran
+individually. The recipe passed dry-run and shell syntax checks.
+Reapplying the patch recreated all three measured checker sources
+byte for byte. No full Pipeline build or hosted differential was run.

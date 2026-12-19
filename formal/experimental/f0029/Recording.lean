@@ -97,7 +97,8 @@ private def mixed : Expr :=
 private def joined (want : Option Ty) (out : Ty) (atInt : Option Ty) : Bool :=
   match check mixed want true with
   | .ok (v, s) =>
-    v.ty == out && s.tyAt.get? (0, 17, 37) == some out &&
+    v.ty == out && s.tyAt.get? (0, 0, 37) == some out &&
+    s.wantAt.get? (0, 36, 37) == none && s.tyAt.get? (0, 17, 37) == some out &&
     s.tyAt.get? (0, 10, 11) == some .nat && s.tyAt.get? (0, 28, 29) == some .int &&
     s.wantAt.get? (0, 28, 29) == atInt && s.wantAt.get? (0, 10, 11) == none
   | .error _ => false

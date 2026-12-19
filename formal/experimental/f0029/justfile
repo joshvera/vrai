@@ -31,3 +31,102 @@ experimental-elaboration runner out:
         done
     )
     check_module Recording
+
+# Rebuild the measured copy from scratch without replacing production modules.
+# Supply the absolute delivery-v2 directory and a fresh absolute scratch path.
+experimental-study delivery out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    delivery={{quote(delivery)}}
+    out={{quote(out)}}
+    [[ "$delivery" = /*/delivery-v2 && "$out" = /private/tmp/* && ! -e "$out" ]]
+    mkdir -p "$out/build" "$out/copy" "$out/fuzz" "$out/focused"
+    root=$(git rev-parse --show-toplevel)
+    here=$PWD
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build="$out/build"
+    lane() {
+        python3 -B "$delivery/lane_lean.py" --lean-path "$build" "$lean" -j1 -M16384 "$@"
+    }
+    compile_module() {
+        lane -o "$build/$1.olean" -Dlinter.unusedVariables=false "$1.lean"
+    }
+    just experimental-elaboration "$delivery/lane_lean.py" "$build"
+    (cd ../../Surface && compile_module Surface/Check/Model && compile_module Surface/Json)
+    for m in Slice SliceProof Study; do compile_module "$m"; done
+    cp -R "$build/." "$out/copy/"
+    cp ../../Surface/Surface/Check/{Base,Expr,Model}.lean "$out/copy/Surface/Check/"
+    build="$out/copy"
+    (
+        cd "$build"
+        git apply "$here/producer.patch"
+        for m in Base Expr Model; do compile_module "Surface/Check/$m"; done
+    )
+    for m in Study Boundary Challenge; do compile_module "$m"; done
+
+    python3 -B "$delivery/cargo_guard.py" "$root/spock" -- build -p spock_types --locked --example surface_ast_dump
+    cp "$HOME/Library/Caches/vrai-fleet-cargo-target/debug/examples/surface_ast_dump" "$out/"
+    (
+        cd "$root/spock"
+        find specs examples -name '*.spock' | sort > "$out/specs.txt"
+        "$out/surface_ast_dump" $(cat "$out/specs.txt") > "$out/corpus.jsonl"
+    )
+    cd "$out"
+    PYTHONPATH="$root/ci/fuzz" python3 -B - <<'PY'
+    import gen
+    from pathlib import Path
+    for i in range(1,201):
+        Path(f"fuzz/{i:03}.spock").write_text(gen.generate(i))
+    PY
+    python3 -B - <<'PY'
+    import random
+    from string import Template
+    from pathlib import Path
+    for i in range(64):
+        r = random.Random(i)
+        p, q = (r.choice(["true", "false", "b"]) for _ in range(2))
+        x = r.choice(["x", "j"])
+        a, b = ("[]", "[x]") if i % 2 else ("[x]", "[]")
+        tail = "-1" if i % 4 == 0 else str(r.randrange(10))
+        body = Template("""struct State { n: Int }
+    fn test(x: Int, n: Nat, b: Bool) -> Nat {
+        let j = if $p { n } else if $q { x } else { n };
+        let xs = if $q { [] } else if $p { $a } else { $b };
+        let y: Nat = if $p { let x = $x; x } else if $q { n } else { $tail };
+        y
+    }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action next(self) -> State { self }
+    }
+    model m { init = State::init; next = State::next; }
+    """).substitute(p=p, q=q, a=a, b=b, x=x, tail=tail)
+        Path(f"focused/{i:02}.spock").write_text(body)
+    PY
+    for family in fuzz focused; do
+        ./surface_ast_dump "$family"/*.spock > "$family.jsonl"
+    done
+    for side in build copy; do
+        build="$out/$side"
+        echo 'import Study' > Diff.lean
+        for family in corpus fuzz focused; do
+            echo "#eval Study.snapshot \"$family.jsonl\" \"$side-$family.txt\"" >> Diff.lean
+        done
+        lane Diff.lean
+    done
+    for family in corpus fuzz focused; do cmp "build-$family.txt" "copy-$family.txt"; done
+    cp "$here/Coverage.lean" .
+    lane Coverage.lean
+    for i in 1 2 3 4 5; do
+        sides="build copy"
+        if (( i % 2 == 0 )); then sides="copy build"; fi
+        for mode in true false; do
+            printf 'import Study\n#eval Study.cost %s\n' "$mode" > Timing.lean
+            for side in $sides; do
+                build="$out/$side"
+                echo "$i $side record=$mode"
+                lane Timing.lean
+            done
+        done
+    done
