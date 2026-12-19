@@ -65,8 +65,7 @@ operation marks or reads to the extra checks. Lean Discipline consumes exported 
 and does not infer effects from the shape of a plain field.
 
 The same name cannot bind both kinds in one scope, including through imports. Distinct
-qualified names may coexist. Laws belong to pure `trait` declarations. The `trait-effect`
-lint is advisory and disabled unless lint runs with `--experimental-trait-effect`.
+qualified names may coexist. Laws belong to pure `trait` declarations.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.
 Both sides of `type I = any I;` must resolve to the same interface and arguments.
 Range arguments use closed bounds in expanded model names. For instance, `0..3`

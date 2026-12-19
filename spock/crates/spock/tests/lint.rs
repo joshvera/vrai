@@ -292,30 +292,6 @@ fn a_symmetry_over_one_atom_is_inert() {
 }
 
 #[test]
-fn trait_effect_is_advisory_and_opt_in_only() {
-    for (spec, model, enabled, count) in [
-        ("bench/traits/dual_pipeline_traits.spock", "dual_8", false, 0),
-        ("bench/traits/dual_pipeline_traits.spock", "dual_8", true, 1),
-        ("examples/effects/two_counters.spock", "m", true, 0),
-    ] {
-        let mut args = vec![spec, "--model", model, "--no-search"];
-        if enabled {
-            args.push("--experimental-trait-effect");
-        }
-        let (code, report) = lint(&args);
-        assert_eq!(code, 0, "{report}");
-        let notes: Vec<_> = report["lints"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|l| l["code"] == "trait-effect")
-            .map(|l| &l["severity"])
-            .collect();
-        assert_eq!(notes, vec!["note"; count], "{report}");
-    }
-}
-
-#[test]
 fn a_static_choose_warning_needs_no_search() {
     let (code, report) = lint(&[
         "crates/spock/tests/fixtures/symmetry_choose.spock",
@@ -385,38 +361,6 @@ fn lint_discovers_all_models_across_files_and_default_spec_dir() {
     let single: Value = serde_json::from_slice(&filtered.stdout).expect("single filtered JSON");
     assert_eq!(single["model"], "sym");
     assert!(single["lints"].as_array().unwrap().iter().any(|l| l["code"] == "symmetry-inert"));
-}
-
-#[test]
-fn suite_selection_keeps_trait_effect_opt_in_and_located() {
-    for enabled in [false, true] {
-        let mut args = vec![
-            "--root",
-            "bench/traits",
-            "--filter",
-            "dual_pipeline_traits.spock dual_8",
-            "--no-search",
-        ];
-        if enabled {
-            args.push("--experimental-trait-effect");
-        }
-        let (code, report) = lint(&args);
-        assert_eq!(code, 0, "{report}");
-        assert_eq!(report["model"], "dual_8");
-        let notes: Vec<_> = report["lints"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|l| l["code"] == "trait-effect")
-            .collect();
-        assert_eq!(notes.len(), usize::from(enabled), "{report}");
-        if let Some(note) = notes.first() {
-            assert_eq!(note["class"], "verification");
-            assert_eq!(note["severity"], "note");
-            assert_eq!(note["location"]["file"], report["spec"]);
-            assert_eq!(note["location"]["line"], 10);
-        }
-    }
 }
 
 fn write_profiles(dir: &std::path::Path) -> std::path::PathBuf {

@@ -91,7 +91,7 @@ pub fn spell_effects(source: &str) -> Result<String, Diagnostic> {
     Ok(out)
 }
 
-/// Non-pure plain traits eligible for the optional lint and explicit formatter conversion.
+/// Non-pure plain traits eligible for explicit formatter conversion.
 pub fn effects_written_trait(file: &File) -> impl Iterator<Item = &TraitItem> {
     file.items.iter().filter_map(|item| match item {
         Item::Trait(t) if t.keyword == TraitKeyword::Trait && !is_pure(t) => Some(t),

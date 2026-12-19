@@ -47,9 +47,6 @@ pub struct LintArgs {
     /// Skip the state-space searches: report only static IR findings.
     #[arg(long)]
     no_search: bool,
-    /// Experimental advisory suggesting F0014 opt-in for plain stateful traits.
-    #[arg(long)]
-    experimental_trait_effect: bool,
     /// Show only models with lints or errors, plus the summary.
     #[arg(short, long, conflicts_with = "json")]
     quiet: bool,
@@ -185,9 +182,6 @@ pub fn run(args: LintArgs) -> ExitCode {
                     .iter()
                     .map(|w| choose_lint(&case.spec, &case.source, w))
                     .collect();
-                if args.experimental_trait_effect {
-                    findings.extend(trait_effects(&case.spec, &case.source));
-                }
                 if !static_only {
                     // A sequence built in atom order can distinguish renamings even
                     // without a choose. Check the same restriction as a declared symmetry.
@@ -348,32 +342,6 @@ fn format_counts(warnings: usize, notes: usize) -> String {
 
 fn plural(n: usize, singular: &'static str, plural: &'static str) -> &'static str {
     if n == 1 { singular } else { plural }
-}
-
-fn trait_effects(spec: &str, source: &str) -> Vec<Lint> {
-    let Ok(file) = spock_syntax::parse(source) else { return Vec::new() };
-    spock_types::effects_written_trait(&file)
-        .map(|t| Lint {
-            span: None,
-            code: "trait-effect",
-            severity: "note",
-            class: "verification",
-            message: format!(
-                "{} is a plain trait. Experimental `effect` opts into F0014 checks",
-                t.name.text
-            ),
-            location: Some(Location::at(spec, source, t.span.lo)),
-            fix: format!(
-                "If intended, declare `effect {}` to enforce handler identity",
-                t.name.text
-            ),
-            verify: "Recheck each model and inspect its operation marks".into(),
-            breaks: vec![
-                "Stricter checks can reject this model. Upstream Spock lacks `effect`".into(),
-            ],
-            measured: None,
-        })
-        .collect()
 }
 
 fn choose_lint(spec: &str, source: &str, w: &Warning) -> Lint {

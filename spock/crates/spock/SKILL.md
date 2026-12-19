@@ -294,8 +294,7 @@ action receive(self, p: Proc) -> State {
   (`fn`s and laws) can be used as a bound.
   Experimental `effect` adds handler identity checks and operation tracing.
   Use `type Net = GoodNet;` to pin an implementation or `type Net = any Net;` to
-  enumerate implementations. The experimental `spock lint --experimental-trait-effect`
-  note is advisory. `spock fmt --effects` opts non-pure plain declarations in and can
+  enumerate implementations. `spock fmt --effects` opts non-pure plain declarations in and can
   change acceptance. Wrapper structs compose over
   concrete impls (`struct Flaky { inner: Mem }`).
 - **Generics (`<T>`):** `type` (variants and aliases), `struct`, `effect`, `impl`, and
