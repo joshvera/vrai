@@ -74,6 +74,27 @@ separate unless a dependency changes.
 
 ### Implementation plan
 
+**Product acceptance.** A user writes a previously unseen distributed
+protocol in Spock, supplies its invariants and requests certification.
+They get a kernel-checked answer without anyone editing Vrai or writing
+Lean. An unsupported or inconclusive response identifies a gap and
+does not pass this test.
+
+**Graduation order.** The M numbers below identify technical gates.
+Use the following order for the remaining work.
+
+| Stage | Required result |
+|---|---|
+| [Parametric pilot](https://github.com/vrai-lang/vrai/issues/517) | Prove one real corpus safety property for every admissible positive N with one generated proof. Refute a failing inductive obligation on the mutant. Keep fair liveness and ranking proofs as separate M7 work. |
+| G0 · [Migration inventory](https://github.com/vrai-lang/vrai/issues/568) | Review three lists. Identify experimental modules ready to move, those needing generalization with each missing piece named, and retiring legacy modules and proofs with the claim or gate that still depends on each. |
+| G1 · [Unified certification driver](https://github.com/vrai-lang/vrai/issues/569) | Build on [strict certification and typed evidence reports](https://github.com/vrai-lang/vrai/issues/566). One opt-in interface chooses or accepts replay, finite certification, induction or parametric induction. Return a certified result, a certified counterexample, a specific unsupported reason or an inconclusive result naming the open obligation. Preserve ordinary Rust performance. |
+| G2 · [M4c](https://github.com/vrai-lang/vrai/issues/548) | Expand to 42 with the unified driver first. Classify every failure and count manual fallbacks separately. |
+| G3 · [M4.5](https://github.com/vrai-lang/vrai/issues/556) | Pass the blind ten-model finite challenge below. Also test generalization on fresh inductive and parametric inputs with user invariants, including failing obligations. Report these separately from the ten. |
+| G4 · [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549) | Close the replacement and compatibility gates below, including [SI-05](https://github.com/vrai-lang/vrai/issues/551), F0028 completeness and preservation, production differential and human review. |
+| G5 · Per-capability graduation | Keep each capability experimental until its own supported scope, breaking control, clean full-corpus CI and applicable review gates are satisfied. Record what graduates and what remains opt-in. |
+
+### Technical gates and measurements
+
 | Milestone | Acceptance criterion | Measurement specific to this milestone |
 |---|---|---|
 | M0 · [Inventory](research/f0029-proof-inventory.md) | Classify the five parked families as retain, generalize, extract or retire. Identify external contracts, decisive counterexamples and the first producer target. | Pinned heads, mapped families, unclassified dependencies and regression cases. |
@@ -88,16 +109,17 @@ separate unless a dependency changes.
 | M6 · [User-supplied inductive invariants](https://github.com/vrai-lang/vrai/issues/557) | Fix supported invariant and expression families before implementation. Generate initialization, step preservation and safety obligations from surface invariants. Discharge them with checked proofs and report each unresolved obligation. Invariant discovery is outside scope. | Count generated, discharged and open obligations by family. Exercise failing obligations. Use the hand proofs for Bakery, Bosco, Chameneos and the snapshot store as references. |
 | M7 · [Parametric verification](https://github.com/vrai-lang/vrai/issues/517) | Link user-supplied invariants and rankings to the source and prove safety and fair liveness for every N in a documented family, one family at a time, in Lean without SMT. Prove one corpus model and reject a noninductive mutant with the failing obligation. | Report quantified parameters, domain restrictions, fairness assumptions, ranking and invariant obligations, counterexamples and trust per family. Count finite instances separately. |
 
-M4 proceeds in order from M4a through M4c. Each input gets a proved
+M4a and M4b precede the G2 expansion. Each input gets a proved
 result or a justified account of the first refusal or unresolved
 obligation. Repeat the production differential below on all previous
 families as each family widens. The pilot holdout is separate from the
 blind ten-model challenge. Commit the challenge protocol before writing
 the shared driver. M4.5 establishes automated **finite** certification
 before [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549).
-Neither M6 nor M7 blocks M4.5 or M5. M7 does not block M6. All earlier
-completeness, preservation, review and compatibility requirements remain
-in force.
+The pilot and G3 generalization tests exercise M6 and M7. Further
+fixed-size expansion and the rest of M7, including fair liveness, are
+independent of production replacement. All earlier completeness,
+preservation, review and compatibility requirements remain in force.
 
 **Stopping rule.** When repeated attempts yield no new evidence, stop that
 line of work. Record the limitation, revision, minimal reproducer, observed
@@ -3979,6 +4001,150 @@ Record the revision, minimal Surface input, reproduction recipe, exact
 goal or diagnostic and resource use. Escalate before more work on that
 blocker. Retain any proved intermediate results without awarding an
 every-N verdict.
+
+### M7 safety pilot result and handoff (#517)
+
+**One quantified proof passed.** Under the protocol committed at
+`c43fa9377`, the stock kernel checked
+[`everySize`](../formal/experimental/f0029/ParametricStep.lean) for
+[transaction commit](../spock/specs/tcommit.spock). For every positive
+natural N, the selected raw graph with N managers produces a checked
+instance of exactly that size, with the original requests, typed core,
+ready loads and both safety claims. Every reachable state has a total
+manager table in which **no manager is Aborted while any manager is
+Committed**. The theorem `holds` exposes the table and the generated
+two-index predicate directly. Equal indices and stuttering are included.
+There is one fault-free start, no action or observation faults and no
+assumptions. Terminal states are allowed by the input. The only parameter
+premise is positivity. There is no cutoff or checker-success hypothesis.
+
+**What the generator proves.**
+
+* [Input](../formal/experimental/f0029/ParametricInput.lean) edits the
+  selected raw atom list. It proves cardinality, freshness relative to
+  the fixed declarations, distinct nonempty names, selection and equality
+  of the resolved plan for all sizes. It transports the original evidence
+  after checking plan, references and assumptions, then uses
+  `produce_complete` to establish the actual producer result. `Exact`
+  retains init, next, the plan and ordered request list. The only
+  declared request is `State::consistent` at slot 0, with no generated
+  check. `singleton` instantiates N = 1. `original` proves raw graph
+  identity at N = 3 and `anchor` recovers the result for the original
+  checker output. These two regressions do not establish the universal
+  claim on their own.
+* [Maps](../formal/experimental/f0029/ParametricMap.lean) connect
+  `Fin N → Val` to the interpreter's lists via unique keys and exact
+  membership. The initial tabulation, sorted writes, read of the written
+  key and all untouched keys are proved once. [Boolean reflection](../formal/experimental/f0029/ParametricLogic.lean)
+  proves totality and truth conditions through nested universal
+  quantification and short-circuit operations, including the actual
+  sorted atom domain.
+* The [generator](../formal/experimental/f0029/ParametricGenerator.lean)
+  reads the resolved user predicate and action tree. The [base
+  phase](../formal/experimental/f0029/ParametricBase.lean) checks its
+  proposed observation, initialization and successor equations against
+  independent source execution with N still symbolic. The step phase
+  splits both observed indices on equality with the acting manager.
+  Prepare writes neither forbidden tag. Commit and abort instantiate
+  their quantified guard at the other index. All enabled returns preserve
+  the assertion. Disabled alternatives and the complete actor choice
+  are fault-free. `Induction.conclude` and `Checked.safe_iff` give the
+  source and core results.
+
+**Discriminating control.** The [fixture](../formal/experimental/f0029/induction_control.py)
+removes only ` && self.not_committed()`. Selection, evidence and
+initialization still pass. The abort obligation `keepRR` fails when the
+first observed manager is the actor and a different one is already
+Committed. Without the universal guard, membership of the actor in
+`{Working, Prepared}` cannot exclude that second manager.
+
+The [witness](../formal/experimental/f0029/ParametricWitness.lean)
+supplies N = 2 and four proposed writes as data. On the mutant,
+[`failed` and `replay`](../formal/experimental/f0029/ParametricRefute.lean)
+prove the failure of preservation and both safety claims. Prepare r1,
+prepare r2, commit r1, abort r2. The final step changes
+`(Committed, Prepared)` to `(Committed, Aborted)`. All four earlier
+observations are true. The five-state source and core replay fails
+slot 0 at the end, with no error replay. The refutation imports the
+successful base via the witness, independently of the failed step file.
+On the original, [`blocked`](../formal/experimental/f0029/ParametricBlocked.lean)
+checks the same clean prefix, absence of that last edge, no step fault
+and false results for both replay checks. The unsuccessful proof attempt
+alone earns no verdict.
+
+**Accounting.** The original discharges all seven generated theorems,
+`reads`, `base`, `next_eq`, `keepL`, `keepRL`, `keepRR` and `step`.
+Three symbolic return proofs replace nine fixed returns. The mutant
+checks the three base declarations. Its first two return scripts
+elaborate, the third has one unsolved case and the dependent step
+cannot certify. Discard that entire failed module, including the
+error-recovery terms rejected by the axiom audit. The separate
+refutation closes the requested negative outcome. No pilot obligation
+remains open. Nine new files contain 42 explicit theorems in addition
+to the generated declarations. Zero existing proof bodies changed.
+One of one corpus models and its mutant used zero model-specific Lean.
+No model proof imports, reachable-state enumeration, SMT, native proof
+decisions, Rust changes or changes to the frozen finite driver.
+
+**Reproduction.** Use the [experimental recipes](../formal/experimental/f0029/justfile)
+`experimental-induction-modules` and `experimental-parametric-pilot`
+with the lane runner, shared module directory, Surface exporter and a
+fresh output directory. The original export matched the protocol digest.
+The mutated export SHA-256 was
+`b5e4aa984de083a6c572dcb2b88f7e2a47e6c9162ab33621ce97e952bef219fa`.
+Both sides used the same witness with SHA-256
+`232143ad541d39aa885a4e204fad733329f26514febcbe46f3046e75fd4c4dc2`.
+
+The rendered recipe passed shell syntax checks. As in M6, the sandbox
+slot-lock restriction required separate recipe setup, direct guarded
+calls and receipt checks. All 17 staged sources matched the templates.
+The run reused the M6 shared objects at `fc23d7ca2`. Stock Lean 4.37.0
+ran through `delivery-v2/lane_lean.py` with one worker, warnings as errors
+and the unchanged 16 GiB guard. Wall and CPU totals sum the 15 guarded
+phases, including the expected failure. Peak is the maximum per-process
+RSS. Export, orchestration, prebuilt dependencies and development
+attempts are excluded.
+
+| Input | Phase | Wall s | CPU s | Peak MiB |
+|---|---|---:|---:|---:|
+| Shared | `ParametricMap` | 0.52 | 0.44 | 922.9 |
+| Shared | `ParametricLogic` | 0.52 | 0.42 | 916.3 |
+| Shared | `ParametricGenerator` | 0.51 | 0.47 | 927.2 |
+| Original | `InductionSelect` | 0.52 | 0.45 | 621.8 |
+| Original | `ParametricInput` | 1.25 | 1.23 | 1068.9 |
+| Original | `ParametricBase` | 1.03 | 0.93 | 1048.2 |
+| Original | `ParametricStep` | 0.50 | 0.49 | 940.8 |
+| Original | `ParametricWitness` | 0.52 | 0.42 | 919.9 |
+| Original | `ParametricBlocked` | 0.71 | 0.69 | 1134.5 |
+| Mutant | `InductionSelect` | 0.53 | 0.48 | 616.6 |
+| Mutant | `ParametricInput` | 1.25 | 1.17 | 1064.1 |
+| Mutant | `ParametricBase` | 0.95 | 0.90 | 1047.6 |
+| Mutant | `ParametricStep` (expected failure) | 0.51 | 0.47 | 931.8 |
+| Mutant | `ParametricWitness` | 0.42 | 0.41 | 919.8 |
+| Mutant | `ParametricRefute` | 1.47 | 1.41 | 1501.3 |
+| **All** | **14 passed, 1 expected failure** | **11.22** | **10.37** | **1,501.3** |
+
+The original through `ParametricStep` took 3.31 s wall and 3.09 s CPU,
+peaking at 1,068.9 MiB after the three shared phases. During development
+the guard stopped three attempts to elaborate the checked instance
+monolithically. Factoring evidence transport into `reindex` and isolating
+the selection and resolution equalities brought the input proof within
+budget. No guard change was needed.
+
+All nine successful printed axiom reports stayed within `propext`,
+`Classical.choice` and `Quot.sound`. The kernel checks statements about
+the quoted graph. Export, decoding and input identity remain external
+boundaries. No full Pipeline build, repository-wide axiom audit or
+fixed-size cohort rerun was performed for this pilot.
+
+**Scope for G0.** The current templates handle one uniform atom-keyed
+table, one binary universal exclusion predicate, and an actor choice
+with guarded single-key writes. The preservation tactic expects a local
+condition and, when needed, a universal second conjunct. Other shapes
+need new automation. Only this one family has been tested. Production
+equivalence, other distributed protocols, the unified user interface,
+fairness, rankings and liveness remain open. This result covers the
+safety pilot only.
 
 ### Historical findings and review
 

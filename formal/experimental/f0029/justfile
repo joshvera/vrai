@@ -1128,3 +1128,63 @@ experimental-induction-messages runner modules dump out:
     run sender "$out/sender.spock" '[]' "proved initialization safety, refuted preservation at generated slot 0"
     run unsent "$out/unsent.spock" "$props" "proved initialization safety, refuted preservation"
     grep -Fx '(0, some ("State", "received"))' "$out/unsent/InductionRefute.log"
+
+# #517. Reuse experimental-induction-modules. Only the fixture setup
+# names a model. Both proofs use the same parameterized templates.
+experimental-parametric-pilot runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ "$out" = /private/tmp/* && "$out" != *:* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --parametric "$specs/tcommit.spock" "$out"
+    cp Parametric{Map,Logic,Generator}.lean "$out/"
+    for side in safe bad; do
+        mkdir "$out/$side"
+        cp InductionSelect.lean Parametric{Input,Base,Step,Witness,Refute,Blocked}.lean "$out/$side/"
+        cp "$out/witness.json" "$out/$side/"
+        printf '%s' three_rms > "$out/$side/selection"
+    done
+    (cd "$specs" && "$dump" tcommit.spock) > "$out/safe/surface.json"
+    cp "$out/mutant.spock" "$out/bad/tcommit.spock"
+    (cd "$out/bad" && "$dump" tcommit.spock > surface.json)
+    cd "$out"
+    echo '0c580519076e52040ae47f8c109791b315b02d35edba62b3442e9111bb46aca9  safe/surface.json' | shasum -a 256 -c -
+    check() {
+        python3 -B "$runner" --lean-path "$modules:$PWD" "$lean" -j1 -M16384 -o "$PWD/$1.olean" \
+            -DwarningAsError=true "$1.lean" > "$1.log" 2>&1
+    }
+    for module in ParametricMap ParametricLogic ParametricGenerator; do
+        check "$module"
+    done
+    for side in safe bad; do
+        cd "$out/$side"
+        cp "$out"/Parametric*.olean .
+        check InductionSelect
+        grep -Fx 'starts 1, assertions [(State, consistent)], generated 0, deadlock false' InductionSelect.log
+        check ParametricInput
+        grep -Fx '("three_rms", ["r1", "r2", "r3"], ("State", "init"), ("State", "next"), [("State", "consistent")])' ParametricInput.log
+        check ParametricBase
+        grep -Fx '3 symbolic returns' ParametricBase.log
+        if [[ "$side" = safe ]]; then
+            check ParametricStep
+            grep -Fx '3 quantified preservation obligations' ParametricStep.log
+            check ParametricWitness
+            check ParametricBlocked
+            echo 'proved safety for every positive size'
+        else
+            if check ParametricStep; then echo 'unexpected preservation proof' >&2; exit 1; fi
+            grep -F 'error: unsolved goals' ParametricStep.log
+            check ParametricWitness
+            check ParametricRefute
+            grep -Fx '(2, 5, some ("State", "consistent"))' ParametricRefute.log
+            echo 'refuted preservation and replayed slot 0 at size 2'
+        fi
+    done

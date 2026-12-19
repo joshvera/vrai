@@ -1,5 +1,6 @@
 """Build the predeclared negative Surface controls, outside the prover."""
 
+import json
 from pathlib import Path
 import sys
 
@@ -54,6 +55,24 @@ def message_controls(source: Path, directory: Path) -> None:
         receive, f"({receive}) | {{YesFrom(p), NoFrom(p)}}"))
 
 
+def parametric_control(source: Path, directory: Path) -> None:
+    text = source.read_text()
+    guard = " && self.not_committed()"
+    if text.count(guard) != 1:
+        raise ValueError("unexpected abort guard")
+    (directory / "mutant.spock").write_text(text.replace(guard, ""))
+    # Zero-based keys and paths through the declared nullary sum.
+    prepared = [True, False]
+    committed = [True, True, False]
+    aborted = [True, True, True]
+    witness = {
+        "size": 2,
+        "initial": [False],
+        "writes": [[0, prepared], [1, prepared], [0, committed], [1, aborted]],
+    }
+    (directory / "witness.json").write_text(json.dumps(witness) + "\n")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--later-start":
         later_start(Path(sys.argv[2]), Path(sys.argv[3]))
@@ -61,5 +80,7 @@ if __name__ == "__main__":
         table_controls(Path(sys.argv[2]), Path(sys.argv[3]))
     elif sys.argv[1] == "--messages":
         message_controls(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif sys.argv[1] == "--parametric":
+        parametric_control(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
         control(Path(sys.argv[1]), Path(sys.argv[2]))
