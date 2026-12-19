@@ -115,6 +115,23 @@ describe('a violated invariant', () => {
     assert.deepEqual(done(await runCheck({ spock, file })), [{ kind: 'clean', model: 'm' }]);
   });
 
+  test('resolves imports from the enclosing spec root and rejects crossed declaration metadata', async () => {
+    const dir = fixture({});
+    mkdirSync(join(dir, 'spec/sub'), { recursive: true });
+    const file = join(dir, 'spec/sub/main.spock');
+    const library = join(dir, 'spec/lib.spock');
+    writeFileSync(file, `use lib;\n${model().replaceAll('State::', 'lib::State::')}`);
+    writeFileSync(library, LIB.replace('λ', '🐣'));
+    const [result] = done(await runCheck({ spock, file }));
+    assert(result.kind === 'violation');
+    const location = result.findings[0].location;
+    assert(location.kind === 'declaration');
+    assert.equal(location.file, library);
+    assert.equal(location.range.start.character, ' /* 🐣 */ fn '.length);
+    const edit = `const row = JSON.parse(data); row.claim.declaration.file = 'sub/main.spock'; data = JSON.stringify(row) + '\\n'`;
+    assert.equal((await runCheck({ spock: alteredPublication(edit), file })).kind, 'failed');
+  });
+
   test('rejects a changed import even on a clean run', async () => {
     for (const lib of [LIB, BOUNDED]) {
       const dir = fixture({ 'lib.spock': lib, 'main.spock': `use lib;\n${model().replaceAll('State::', 'lib::State::')}` });
@@ -386,6 +403,13 @@ describe('publication identity', () => {
     assert.deepEqual(result, { kind: 'other', model: 'm', outcome: 'unsupported (deadlock)' });
   });
 
+  test('a false incomplete status cannot be attached to a fully checked clean model', async () => {
+    const dir = fixture({ 'main.spock': BOUNDED + model() });
+    const changed = alteredPublication('receipt.reports[0].status = "incomplete"');
+    const result = await runCheck({ spock: changed, file: join(dir, 'main.spock') });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
   test('publication failure at an unwritable destination cannot look clean', async () => {
     const dir = fixture({ 'main.spock': BOUNDED + model() });
     const script = join(dir, 'blocked.sh');
@@ -398,6 +422,7 @@ describe('publication identity', () => {
   for (const [label, mutation] of Object.entries({
     'another invocation': 'receipt.invocation = "0".repeat(64)',
     'another destination': 'receipt.path += ".old"',
+    'a conflicting raw exit': 'receipt.reports[0].raw_exit = 0',
     'a different exit': 'receipt.suite_exit += 1',
     'a crossed report': 'receipt.reports[0].sha256 = "0".repeat(64)',
     'a different graph': 'receipt.reports[0].graph = "0".repeat(64)',

@@ -21,6 +21,14 @@ If the binary is missing, or is a spock from 0.13.0 or earlier with no `lsp` com
 extension shows an error message naming the setting and starts no server. Highlighting,
 comments and bracket pairing keep working.
 
+## Experimental model checking
+
+Enable `spock.experimental.check` with a binary built with `experimental-diagnostics`.
+Run **Spock: Check model** on a saved file. A failing invariant links to its
+declaration, including in an imported module. Saving a repair reruns the check.
+The [integration guide](docs/check-integration.md) describes publication validation,
+trace navigation and the separate VS Code Extension Host test.
+
 ## Run locally
 
 Build the private package first; none of these commands publishes it:

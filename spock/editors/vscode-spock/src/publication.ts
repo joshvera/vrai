@@ -139,7 +139,7 @@ export async function publication(file: string, before: Buffer, path: string, st
     }
     const status = item.status;
     const raw = smallInt(item.raw_exit);
-    if (raw === undefined || !validStatus(status, raw, report.outcome)) {
+    if (raw === undefined || !validStatus(status, raw, report)) {
       return { kind: 'failed', message: 'Inconsistent report status' };
     }
     if (status !== 'execution_failed' || item.graph !== undefined || item.files !== undefined) {
@@ -167,13 +167,17 @@ export async function publication(file: string, before: Buffer, path: string, st
   return { kind: 'verified', results, sources };
 }
 
-function validStatus(status: Json, raw: number, outcome: string): status is Status {
-  switch (status) {
-    case 'success': return raw === 0 && outcome === 'ok';
-    case 'findings': return raw === 12 && outcome === 'invariant';
-    case 'execution_failed': return outcome === 'error';
-    case 'unsupported': return raw !== 0 && outcome !== 'ok';
-    case 'incomplete': return true;
-    default: return false;
+// Mirror the engine's raw outcome, independently of suite expectation grading.
+// In particular, expected violations can exit zero and still have findings.
+function validStatus(status: Json, raw: number, report: Report): status is Status {
+  const { outcome, unchecked } = report;
+  if (outcome === 'error') {
+    return (raw === 150 || raw === 20) && (status === 'execution_failed' || status === 'unsupported');
   }
+  const codes = new Map([['ok', 0], ['assumption', 10], ['deadlock', 11], ['invariant', 12],
+    ['step_property', 13], ['property', 13]]);
+  if (codes.get(outcome) !== raw) return false;
+  if (status === 'findings') return outcome === 'invariant' && !!report.invariant;
+  if (unchecked > 0) return status === 'incomplete';
+  return status === (outcome === 'ok' ? 'success' : 'unsupported');
 }
