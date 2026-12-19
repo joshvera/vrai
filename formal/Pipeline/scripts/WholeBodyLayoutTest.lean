@@ -2660,7 +2660,37 @@ open _root_.Surface in
     unless again.isSome == isAction && (slot last (sum 504)).isNone &&
         last.pending.map (·.key) == [member] do
       throw <| IO.userError s!"cached probe rechecked a method signature (action={isAction})"
+    if !isAction then
+      let (_,direct) ← IO.ofExcept ((Check.exprBodyAt 61 call none).run fresh |>.mapError (·.msg))
+      unless direct.pending.map (·.key) == [member] && slot direct (sum 504) == some .int &&
+          slot direct arg == some .int && direct.resAt.get? (0,432,435) == some (.fn member) &&
+          (direct.tyAt.get? (0,504,507)).isNone && (direct.tyAt.get? (0,438,441)).isNone do
+        throw <| IO.userError "direct value call skipped registration or argument checking"
+      -- A built-in receiver goes through pureMethodAt and selfCallAt.
+      -- The second run must check the argument again but reuse the signature.
+      let intImpl : _root_.Surface.ImplItem :=
+        ⟨[],[],none,[],⟨"Int",461,464⟩,[],[put],⟨452,516⟩⟩
+      let ext := _root_.Surface.Expr.mk
+        (.method (sum 520) ⟨"put",526,529⟩ [.mk none (sum 530)]) ⟨520,536⟩
+      let run := Check.exprBodyAt 61 ext none
+      let (_,cold) ← IO.ofExcept (run.run {start with builtinImpls := [(0,intImpl)]} |>.mapError (·.msg))
+      let (_,warm) ← IO.ofExcept (run.run {cold with tyAt := {}} |>.mapError (·.msg))
+      for (st,ret) in [(cold,some Check.Ty.int),(warm,none)] do
+        unless st.pending.map (·.key) == ["Int::put"] && slot st (sum 504) == ret &&
+            slot st (sum 520) == some .int && slot st (sum 530) == some .int &&
+            st.resAt.get? (0,526,529) == some (.fn "Int::put") && (slot st ext).isNone &&
+            [504,520,530].all (fun i => (st.tyAt.get? (0,i,i+3)).isNone) do
+          throw <| IO.userError "extension dispatch confused signature and argument writes"
   IO.println "Checked first and cached implementation writes on both method probe outcomes"
+  let seq := _root_.Surface.Expr.mk (.seq [num 540]) ⟨539,542⟩
+  let change := _root_.Surface.Expr.mk
+    (.method seq ⟨"update",543,549⟩ [.mk none (sum 550),.mk none (sum 556)]) ⟨539,562⟩
+  let (_,changed) ← IO.ofExcept ((Check.exprBodyAt 61 change none).run start |>.mapError (·.msg))
+  unless slot changed seq == some (.seq .int) && slot changed (sum 550) == some .int &&
+      slot changed (sum 556) == some .int && (changed.resAt.get? (0,543,549)).isNone &&
+      (changed.tyAt.get? (0,550,553)).isNone && (changed.tyAt.get? (0,556,559)).isNone do
+    throw <| IO.userError "built-in update lost an argument or stamped its skipped prefix"
+  IO.println "Checked ordinary method registration, cached extension lookup and built-in argument writes"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3939,6 +3969,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Safe.defKey?At, ``Early.Safe.methodKey, ``Early.Written.afterActionReceiver,
     ``Early.Written.negativeReceiver, ``Early.Written.ordered, ``Early.Written.methodArgument,
     ``Early.Written.actionMethod,
+    ``Early.Safe.expectTy, ``Early.Safe.addRef, ``Early.Safe.scalarType?,
+    ``Arguments.Schedule.trace, ``Arguments.methodSchedule, ``Arguments.namedSchedule,
+    ``Early.Written.dispatch, ``Early.Written.arguments, ``Early.Written.methodInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

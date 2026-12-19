@@ -192,4 +192,65 @@ theorem Written.actionMethod {call} (hit : Written u t b z) (valid : Valid b)
     · exact .inr (.inl reg)
     exact .inr (.inr ⟨rfl,write.methodArgument recv pre ok (Arguments.order args ok good) last⟩)
 
+
+/-- A method on a built-in type can instantiate an implementation
+during fallback search. Keep the checked receiver type at that search. -/
+def FallbackWrite (u : Nat) (t : Span) (d : Nat) (b : St) : Prop :=
+  ∃ h j ty name key, Pass.Progress true b h ∧ Valid h ∧ Index.Good (extent h) ty ∧
+    (Check.pureMethodAt d ty name).run h = .ok (key,j) ∧ Written u t h j
+
+/-- In a named call only a qualified constructor lookup through an
+alias can enter an endpoint before the arguments. -/
+def DispatchWrite (u : Nat) (t : Span) (b : St) : Arguments.Call → Prop
+  | .method d => RegistrationWrite u t d b ∨ FallbackWrite u t d b
+  | .named d => ∃ k, k + 2 ≤ d ∧ AliasWrite u t k b
+  | .generic d => RegistrationWrite u t d b
+
+theorem Written.dispatch {c} (hit : Written u t a z) (valid : Valid a)
+    (pre : Pass.Progress true b a) (setup : Arguments.Setup c a z) :
+    DispatchWrite u t b c := by
+  induction setup with
+  | quiet same => exact (hit.changed same).elim
+  | ensure kind good run =>
+    rcases kind with rfl | rfl
+    · exact Or.inl ⟨_,_,_,pre,valid,good,run,hit⟩
+    exact ⟨_,_,_,pre,valid,good,run,hit⟩
+  | fallback good run => exact Or.inr ⟨_,_,_,_,_,pre,valid,good,run,hit⟩
+  | ctor run =>
+    obtain ⟨k,le,write⟩ := hit.constructorLookup valid run
+    exact ⟨k,le,write.before pre⟩
+  | @seq _ _ mid _ _ step ready _ left right =>
+    rcases hit.cut mid with first | last
+    · exact left first valid pre
+    exact right last ready (pre.trans step)
+
+/-- The checker may still add a reference or record a resolution
+after the arguments. Neither can be the first ordinary type write. -/
+theorem Written.arguments {c loc} (hit : Written u t a z) (valid : Valid a)
+    (pre : Pass.Progress true b a) (schedule : Arguments.Schedule c loc args a z) :
+    DispatchWrite u t b c ∨ ∃ k m, Arguments.Frame a k ∧ Valid k ∧
+      Order k (Arguments.values args) m ∧ Written u t k m ∧ Arguments.Frame m z := by
+  obtain ⟨k,m,first,ready,order,last,setup,same⟩ := schedule
+  rcases hit.cut k with early | late
+  · exact .inl (early.dispatch valid pre setup)
+  exact .inr ⟨k,m,first.types,ready,order,⟨late.1,fun empty => late.2 (by rwa [same])⟩,last.types⟩
+
+theorem Written.methodInputs (hit : Written u t b z) (valid : Valid b)
+    (body : (Check.exprBodyAt (d+2) (.mk (.method x f args) s) w).run b = .ok (v,z)) :
+    ChildWrite u t b z (.mk (.method x f args) s) x ∨ RegistrationWrite u t d b ∨
+      FallbackWrite u t d b ∨
+      ∃ y ∈ Arguments.values args, ChildWrite u t b z (.mk (.method x f args) s) y := by
+  rw [Check.exprBodyAt.eq_def] at body
+  dsimp only [Expr.k] at body
+  obtain ⟨a,r,recv,schedule⟩ := Arguments.methodSchedule body valid
+  rcases splitReceiver (s := s) hit valid ⟨a,r,recv,schedule.trace⟩ with child |
+    ⟨_,_,first,ready,_,pre,later,_⟩
+  · exact .inl child
+  rw [recv] at first
+  cases first
+  rcases later.arguments ready pre schedule with (reg | fallback) | ⟨_,_,before,ok,ord,write,after⟩
+  · exact .inr (.inl reg)
+  · exact .inr (.inr (.inl fallback))
+  exact .inr (.inr (.inr (write.methodArgument recv before ok ord after)))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Early
