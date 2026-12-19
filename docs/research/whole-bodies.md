@@ -1485,3 +1485,22 @@ In `BodyEndpointReceiverWrite`, adding the successful action case after the
 value case required one application of the existing action schedule, zero
 edits to the value proof and no second receiver traversal. The layout gate
 exercises both, including a failed probe before a value retry.
+
+At `12045fea2`, the negative probe exposed only a receiver and a frame
+at an existential depth. That frame allows implementation registration.
+`BodyProbeInputs.ActionPredicate.methodSchedule` now gives both probe
+outcomes at the actual depth, including the optional `ensureMonoAt`
+interval. `methodSetup` transports the slot frame and index bounds.
+The existing positive and negative clients share those two proofs.
+Neither needs first-write evidence or translation.
+
+`Written.actionMethod` in `BodyEndpointReceiverWrite` consumes that schedule.
+Given a valid entry, a first ordinary write and a successful checker run,
+it isolates a receiver, an actual implementation registration, or a value
+argument of a selected action. A negative probe excludes the last case.
+The extension left `Written.methodReceiver` and `Written.actionReceiver`
+unchanged. The new proof obligation was distinguishing lazy registration
+from the read-only lookups around it. The layout control erases an endpoint
+slot after registration and checks that a cached probe does not recreate it.
+Ordinary value dispatch still needs the corresponding distinction for
+`pureMethodAt`, which can search implementations on built-in types.

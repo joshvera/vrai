@@ -53,33 +53,8 @@ theorem negativeReceiver
   cases d with
   | zero => rw [Check.actionCallAt] at probe; contradiction
   | succ d =>
-    rw [Check.actionCallAt.eq_def] at probe
-    dsimp only [Expr.k] at probe
-    obtain ⟨_,_,recv,probe⟩ := bindRun probe
-    obtain ⟨dn,_,key,probe⟩ := bindRun probe
-    refine ⟨d,_,_,recv,?_⟩
-    have prior := Arguments.frame ((Pass.step d).defKey?At _)
-      (fun {_} => (Slots.step d).defKey?At _) key
-    cases dn <;> try solve | cases probe; exact prior
-    dsimp only at probe
-    split at probe
-    case' h_1 =>
-      obtain ⟨_,_,ensure,probe⟩ := bindRun probe
-      replace prior := prior.trans (Arguments.frame ((Pass.step d).ensureMonoAt _)
-        (fun {_} => (Slots.step d).ensureMonoAt _) ensure)
-    all_goals
-      obtain ⟨_,_,lookup,probe⟩ := bindRun probe
-      replace prior := prior.trans (Arguments.frame (Pass.Safe.methodKey _ _ _)
-        (fun {_} => Slots.Safe.methodKey _ _ _) lookup)
-      obtain ⟨_,_,read,probe⟩ := bindRun probe
-      cases read
-      split at probe <;> try solve | cases probe; exact prior
-      split at probe
-      · obtain ⟨_,_,bad,_⟩ := bindRun probe
-        cases bad
-      obtain ⟨_,_,_,probe⟩ := bindRun probe
-      obtain ⟨_,_,_,last⟩ := bindRun probe
-      cases last
+    obtain ⟨r,u,recv,bridge⟩ := ActionPredicate.negativeReceiverAt probe
+    exact ⟨d,r,u,recv,bridge⟩
 
 theorem methodPrefix (good : Good k x) (h : State k b)
     (probe : (Check.actionCallAt d (.mk (.method x f args) s)).run b = .ok (none,a)) :

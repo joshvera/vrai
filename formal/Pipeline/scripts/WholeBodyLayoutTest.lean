@@ -2638,6 +2638,29 @@ open _root_.Surface in
         st.resAt.get? (0,432,435) == some (.fn member) do
       throw <| IO.userError "method dispatch lost a receiver or argument, or stamped a skipped prefix"
   IO.println "Checked stored and derived fields, action receivers and value retry after a negative probe"
+  -- Resolving a generic implementation can enter its return type even
+  -- when the probe subsequently discovers that put is a value method.
+  for isAction in [false,true] do
+    let put : _root_.Surface.FnItem := ⟨false,if isAction then .action else .fn,
+      ⟨"put",480,483⟩,some ⟨.move,484,488⟩,
+      [.mk ⟨"n",490,491⟩ (intTy 493) ⟨490,496⟩],range 500,
+      .mk [] (num 512) ⟨510,514⟩,⟨477,514⟩,[]⟩
+    let imp : _root_.Surface.ImplItem := ⟨[⟨"A",458,459⟩],[],none,[],⟨"Cell",461,465⟩,
+      [.mk (.path ⟨[⟨"A",466,467⟩],⟨466,467⟩⟩ []) ⟨466,467⟩],[put],⟨452,516⟩⟩
+    let fresh := {recordState with genericImpls := .ofList [("Cell",[(0,imp)])]}
+    let (result,first) ← IO.ofExcept ((Check.actionCallAt 60 call).run fresh |>.mapError (·.msg))
+    unless result.isSome == isAction && (slot first arg).isSome == isAction &&
+        (first.resAt.get? (0,432,435)).isSome == isAction &&
+        slot first (sum 504) == some .int && (first.tyAt.get? (0,504,507)).isNone &&
+        first.pending.map (·.key) == [member] do
+      throw <| IO.userError s!"wrong registration or argument write on first probe (action={isAction})"
+    -- Erasing just the recorded result makes a second type check observable.
+    let cached := {first with tyAt := first.tyAt.erase (0,504,509)}
+    let (again,last) ← IO.ofExcept ((Check.actionCallAt 60 call).run cached |>.mapError (·.msg))
+    unless again.isSome == isAction && (slot last (sum 504)).isNone &&
+        last.pending.map (·.key) == [member] do
+      throw <| IO.userError s!"cached probe rechecked a method signature (action={isAction})"
+  IO.println "Checked first and cached implementation writes on both method probe outcomes"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3912,6 +3935,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.NameSlice.field, ``NamedDispatch.NameSlice.receiver,
     ``Early.Safe.derivedField, ``Early.Safe.noteRes, ``Early.Written.fieldInput,
     ``Early.Written.methodReceiver, ``Early.Written.actionReceiver,
+    ``ActionPredicate.methodSchedule, ``ActionPredicate.methodSetup, ``ActionPredicate.negativeReceiverAt,
+    ``Early.Safe.defKey?At, ``Early.Safe.methodKey, ``Early.Written.afterActionReceiver,
+    ``Early.Written.negativeReceiver, ``Early.Written.ordered, ``Early.Written.methodArgument,
+    ``Early.Written.actionMethod,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
