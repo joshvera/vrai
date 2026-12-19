@@ -1,5 +1,39 @@
 # F0019 expression induction, #440 checkpoint 602
 
+## F0029 pause and restart point
+
+The proof head on `codex/induct-expr` is `b99137748` (cp602, 13 of
+30 pilot checkpoints). The next commit adds only this note. Last
+READY was `aba407d7e` (cp595). Review had already started on
+`2b4f9a160` (cp596–600). No review requested for cp601–602.
+Local `lane_lean.py` checks passed for `BodyExprVisitEdges`,
+`WholeBodyExprTest` (1,657 audited declarations) and
+`WholeBodyExprSketch` (the expected admission warning).
+
+The ten open cases in `WholeBodyExprSketch` are `branchJoin`,
+`constReplay`, `effectiveMeet`, `derivedField`, `callableIdentity`,
+`methodDispatch`, `setBinder`, `mapBinder`, `sequenceBinder` and
+`quantifierBlock`.
+
+If the current checker remains, resume at `BodyExprVisitEdges`.
+Connect `Boundary.coverJoins` to `VisitPath` induction. Carry
+`JoinCoverage` at actual checks and the matching operator's
+`JoinSpine` evidence through skipped left prefixes. Implication checks
+its left operand directly. Use `JoinSpine.chain` and `JoinSpine.typed`
+when returning to an actual check. The general proof must still cover
+the other enclosing expressions and stripped alternatives before
+removing the vacancy premise from `VisitPath.joinReads`.
+
+With evidence-producing elaboration, reuse `IfRows.translate`, its
+`valueBudget` accounting, the frame and layout lemmas and the child
+translation callbacks. Have the checked tree identify the chosen
+operand order, actual leaves, skipped accumulators, join type and
+conversion at each occurrence, including stripped alternatives.
+Use that evidence to supply the row callbacks directly. If translation
+still consults the final span tables, retain the committed interval
+proofs to show those reads agree with the evidence. If it consumes
+the tree directly, the table vacancy reconstruction can drop out.
+
 ## Shared conditional translation for induct-stmt
 
 Import `Pipeline.Surface.Tr.Whole.Records.BodyExprIfRows`. The provider
