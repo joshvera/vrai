@@ -746,6 +746,87 @@ inductive ProductDefinition : SExpr → Prop where
   | values {seq x xs pos} : (∀ y ∈ x::xs, ProductDefinition y) →
       ProductDefinition (.mk (listShape seq (x::xs)) pos)
 
+private theorem probeBinary {op : _root_.Surface.BinaryOp} {l r : SExpr} :
+    Check.binaryAt d op l r (some .int) s = Check.binaryAt d op l r none s := by
+  cases d with
+  | zero => rw [Check.binaryAt,Check.binaryAt]
+  | succ d =>
+    have pair : Check.defaultBinaryAt d op l r (some .int) s =
+        Check.defaultBinaryAt d op l r none s := by
+      cases d
+      · rw [Check.defaultBinaryAt,Check.defaultBinaryAt]
+      rw [Check.defaultBinaryAt.eq_def,Check.defaultBinaryAt.eq_def]
+      simp only [Option.map,Option.getD,Check.isSetOrSeq,Bool.and_false,Bool.false_eq_true,↓reduceIte]
+    have chain : Check.typedChainAt d op l r (some .int) s =
+        Check.typedChainAt d op l r none s := by
+      cases d
+      · rw [Check.typedChainAt,Check.typedChainAt]
+      rw [Check.typedChainAt.eq_def,Check.typedChainAt.eq_def]
+      simp only [Option.map,Option.getD,Check.isSetOrSeq,Bool.false_eq_true,↓reduceIte]
+    rw [Check.binaryAt.eq_def,Check.binaryAt.eq_def]
+    simp only [pair,chain]
+
+/-- The integer hint cannot supply a fixed width. For a probe that
+actually produced a bit vector, the same intrinsic run succeeds with
+no hint. Empty collections and maps cannot have this result. -/
+private theorem ProductDefinition.probeBody {v z} (form : ProductDefinition e)
+    (bits : Check.isBv v.ty = true)
+    (run : (Check.exprBodyAt (d+1) e (some Check.Ty.int)).run b = .ok (v,z)) :
+    (Check.exprBodyAt (d+1) e none).run b = .ok (v,z) := by
+  have mapBad {xs pos} (check : (Check.exprBodyAt (d+1) (.mk (.map xs) pos)
+      (some .int)).run b = .ok (v,z)) : False := by
+    obtain ⟨_,_,ty,_⟩ := BodyExpr.mapRun check
+    rw [ty] at bits
+    contradiction
+  cases form with
+  | map => exact (mapBad run).elim
+  | empty shape =>
+    cases shape with
+    | map => exact (mapBad run).elim
+    | tuple | set | seq =>
+      rw [Check.exprBodyAt.eq_def] at run
+      simp only [Expr.k,List.isEmpty_nil,↓reduceIte] at run
+      cases run
+      contradiction
+  | @values seq =>
+    cases seq <;> rw [Check.exprBodyAt.eq_def] at run ⊢ <;>
+      simp only [listShape,Bool.false_eq_true,↓reduceIte,Expr.k,List.isEmpty_cons] at run ⊢ <;>
+      exact run
+  | scalar leaf =>
+    cases leaf <;> rw [Check.exprBodyAt.eq_def] at run ⊢ <;>
+      simp only [Expr.k,Check.bvWant] at run ⊢ <;> exact run
+  | interval | tuple | component | index =>
+    rw [Check.exprBodyAt.eq_def] at run ⊢
+    simp only [Expr.k] at run ⊢
+    exact run
+  | logical | chain | typed | comparison | paired | memberRange =>
+    rw [Check.exprBodyAt.eq_def] at run ⊢
+    simp only [Expr.k,probeBinary] at run
+    exact run
+
+/-- Reuse the recorded intrinsic exit. With no hint the outer
+expected-value step returns the same value and state. -/
+theorem ProductDefinition.fullProbe {v z} (form : ProductDefinition e)
+    (bits : Check.isBv v.ty = true)
+    (inner : (Check.exprInnerAt d e (some (Check.probeTy .int))).run b = .ok (v,z)) :
+    (Check.exprAt (d+1) e none).run b = .ok (v,z) := by
+  suffices hit : (Check.exprInnerAt d e none).run b = .ok (v,z) by
+    rw [Check.exprAt,StateT.run_bind,hit,okBind]
+    rfl
+  cases d with
+  | zero => rw [Check.exprInnerAt] at inner; contradiction
+  | succ d =>
+    obtain ⟨_,body⟩ := BodyExpr.innerRun inner
+    cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ d =>
+      have plain := form.probeBody bits body
+      rw [Check.exprInnerAt.eq_def] at inner ⊢
+      dsimp -zeta only at inner ⊢
+      rw [StateT.run_bind,body,okBind] at inner
+      rw [StateT.run_bind,plain,okBind]
+      exact inner
+
 private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
@@ -818,6 +899,17 @@ theorem LeafReady.term {outer z v w} (ready : LeafReady q c Γ d e)
   | succ n =>
     exact ready.1.atExpected run active sites same pass layout
       (fun seen => ready.2 run active sites seen layout)
+
+theorem ProbeSite.term {p m outer} (site : ProbeSite q d b e p m)
+    (active : b.record = true) (same : q.toCx = scanCx { c with met := outer })
+    (scan : expected depth q n e = .ok ()) (layout : lay c.st layDepth p.ty = some σ)
+    (child : ∀ {i}, LeafReady q c Γ i e) :
+    ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  rcases site with ⟨i,full⟩ | ⟨bits,inner,sites⟩
+  · obtain ⟨_,_,_,_,run,flag,sub,ly⟩ := full.asFull
+    exact child.term run flag sub same scan ((ly _ _).trans layout)
+  have run := (child (i := d+1)).1.fullProbe bits inner
+  exact child.term run active sites same scan layout
 
 open BodyLayout BodyLayout.ValueOperands MemberVisit in
 /-- Membership in a range checks the domain before the probe.
