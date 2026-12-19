@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 567
+# F0019 expression induction, #440 checkpoint 568
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 568, branchJoin, recover seed checks at every pending index
+
+`IfSeed.prepared` and `IfChain.prepared` retain the initial results
+array. `SeedSlots` identifies each populated row with its successful
+unhinted block check and records the analogous fact for a terminal
+else seed. The original resume results are projections. The gate
+verifies 1,577 expression reports. Ten named obligations remain.
 
 ### Checkpoint 567, branchJoin, recover the next flattened row
 

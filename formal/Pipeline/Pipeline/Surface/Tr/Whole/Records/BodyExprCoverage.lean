@@ -1020,12 +1020,23 @@ theorem IfChain.shared (chain : IfChain other rows sites last) :
   | last stop => exact .last stop
   | more _ ih => simpa using Chain.more ih
 
+/-- Each populated slot ahead of the loop cursor comes from the
+initial inference search, in the original checker scope. -/
+structure SeedSlots (d : Nat) (b a : St) (rows : IfRows) (last : SExpr)
+    (hint : Option Check.Ty) (vs : Array (Option V)) (prior : Option V) (cursor : Nat) : Prop where
+  size : vs.size = rows.size
+  branch : ∀ i y, cursor ≤ i → i < rows.size → vs[i]! = some y →
+    (Check.blockAt d rows[i]!.2 none).run b = .ok (y,a) ∧ hint = some (Check.siblingTy y.ty)
+  final : ∀ y, prior = some y →
+    (Check.exprAt d (ifElse last) none).run b = .ok (y,a) ∧ hint = some (Check.siblingTy y.ty)
+
 /-- The first then-block remains unchecked at loop entry. With a
 single row, a changed hint means the final alternative ran early. -/
-theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
+theorem IfSeed.prepared (seed : IfSeed d b w rows last a hint)
     (run : (BodyLayout.Conditions.check d rows sites (ifElse last) w).run b = .ok (v,z)) :
     ∃ first vs prior, (complete d rows sites (ifElse last) (hint,first,vs) prior).run a =
-      .ok (v,z) ∧ (0 < rows.size → vs[0]! = none) ∧
+      .ok (v,z) ∧ SeedSlots d b a rows last hint vs prior 0 ∧
+      (0 < rows.size → vs[0]! = none) ∧
       (rows.size = 1 → (prior = none ↔ hint = w)) := by
   unfold BodyLayout.Conditions.check at run
   obtain ⟨_,_,head,rest⟩ := bindRun run
@@ -1035,7 +1046,8 @@ theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
     rw [probe] at head
     cases head
     rw [ite_eq_right skip] at rest
-    exact ⟨_,_,_,rest,by intro lt; simp [lt],by simp⟩
+    exact ⟨_,_,_,rest,⟨by simp,by intro i y _ lt hit; simp [lt] at hit,by simp⟩,
+      by intro lt; simp [lt],by simp⟩
   | @search pick a hint probe infer choice start =>
     rw [probe] at head
     cases head
@@ -1052,7 +1064,16 @@ theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
       obtain ⟨_,_,seen,finish⟩ := bindRun next
       rw [early] at seen
       cases seen
-      refine ⟨_,_,_,finish,?_,by omega⟩
+      refine ⟨_,_,_,finish,⟨by simp,?_,by simp⟩,?_,by omega⟩
+      · intro j y _ bound hit
+        by_cases same : j = i
+        · subst j
+          simp [Array.set!_eq_setIfInBounds,lt] at hit
+          subst y
+          exact ⟨early,rfl⟩
+        rw [Array.set!_eq_setIfInBounds,getElem!_pos _ _ (by simpa using bound),
+          Array.getElem_setIfInBounds_ne (by simpa using bound) (Ne.symm same),Array.getElem_map] at hit
+        contradiction
       intro size
       rw [Array.set!_eq_setIfInBounds,getElem!_pos _ _ (by simpa using size),
         Array.getElem_setIfInBounds_ne (by simpa using size) (Nat.ne_of_gt later),Array.getElem_map]
@@ -1064,19 +1085,33 @@ theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
       cases flag <;> simp only [Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at finish
       case true =>
         obtain ⟨rfl,rfl⟩ := result
-        exact ⟨_,_,_,finish,by intro lt; simp [lt],by simp⟩
+        exact ⟨_,_,_,finish,⟨by simp,by intro i y _ lt hit; simp [lt] at hit,by simp⟩,
+          by intro lt; simp [lt],by simp⟩
       case false =>
         obtain ⟨_,hit,rfl⟩ := result
         obtain ⟨_,_,seen,done⟩ := bindRun finish
         rw [hit] at seen
         cases seen
-        exact ⟨_,_,_,done,by intro lt; simp [lt],by simp⟩
+        refine ⟨_,_,_,done,⟨by simp,by intro i y _ lt hit; simp [lt] at hit,?_⟩,
+          by intro lt; simp [lt],by simp⟩
+        intro y same
+        cases same
+        exact ⟨hit,rfl⟩
 
-theorem IfChain.resume (chain : IfChain other rows sites last)
+theorem IfSeed.resume (seed : IfSeed d b w rows last a hint)
+    (run : (BodyLayout.Conditions.check d rows sites (ifElse last) w).run b = .ok (v,z)) :
+    ∃ first vs prior, (complete d rows sites (ifElse last) (hint,first,vs) prior).run a =
+      .ok (v,z) ∧ (0 < rows.size → vs[0]! = none) ∧
+      (rows.size = 1 → (prior = none ↔ hint = w)) := by
+  obtain ⟨_,_,_,run,_,head,single⟩ := seed.prepared run
+  exact ⟨_,_,_,run,head,single⟩
+
+theorem IfChain.prepared (chain : IfChain other rows sites last)
     (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
     (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
     ∃ first vs prior, (complete d (#[(e,yes)] ++ rows) sites (ifElse last)
-      (hint,first,vs) prior).run a = .ok (v,z) ∧ vs[0]! = none ∧
+      (hint,first,vs) prior).run a = .ok (v,z) ∧ SeedSlots d b a (#[(e,yes)] ++ rows) last hint vs prior 0 ∧
+      vs[0]! = none ∧
       (rows.size = 0 → (prior = none ↔ hint = w)) := by
   rw [Check.exprBodyAt.eq_def] at body
   change (Check.ifExprAt (d+1) (.mk (.if_ e yes (some other)) sp) w).run b = _ at body
@@ -1085,8 +1120,17 @@ theorem IfChain.resume (chain : IfChain other rows sites last)
   have eq : bs = #[(e,yes)] ++ rows := Array.toList_inj.mp (by simpa using branches)
   have same : ss = sites := Array.toList_inj.mp (List.cons.inj spans).2
   subst bs ss
-  obtain ⟨_,_,_,rest,head,single⟩ := seed.resume run
-  exact ⟨_,_,_,rest,head (by simp; omega),fun empty => single (by simp [empty])⟩
+  obtain ⟨_,_,_,rest,slots,head,single⟩ := seed.prepared run
+  exact ⟨_,_,_,rest,slots,head (by simp; omega),fun empty => single (by simp [empty])⟩
+
+theorem IfChain.resume (chain : IfChain other rows sites last)
+    (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z)) :
+    ∃ first vs prior, (complete d (#[(e,yes)] ++ rows) sites (ifElse last)
+      (hint,first,vs) prior).run a = .ok (v,z) ∧ vs[0]! = none ∧
+      (rows.size = 0 → (prior = none ↔ hint = w)) := by
+  obtain ⟨_,_,_,run,_,head,single⟩ := chain.prepared seed body
+  exact ⟨_,_,_,run,head,single⟩
 
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
