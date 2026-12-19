@@ -1,0 +1,29 @@
+name: experimental-symmetry
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/symmetry-requests]
+    paths:
+      - formal/Pipeline/Pipeline/Ledger/Symmetry*.lean
+      - formal/Pipeline/Pipeline/Ledger/justfile
+      - .github/workflows/experimental-symmetry.yml
+
+permissions:
+  contents: read
+
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: "false"
+      - uses: extractions/setup-just@v3
+      - name: Validate translated symmetry requests
+        working-directory: formal/Pipeline/Pipeline/Ledger
+        run: just experimental-symmetry

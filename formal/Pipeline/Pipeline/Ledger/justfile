@@ -1,0 +1,56 @@
+# F0023, hosted only. The exporter supplies source ASTs and the resolved request lists.
+experimental-symmetry:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${RUNNER_TEMP:?requires a hosted runner}"
+    cd ../..
+    graphs="$RUNNER_TEMP/symmetry.jsonl"
+    rustup toolchain install 1.97 --profile minimal
+    (
+        cd ../../spock
+        cargo +1.97 build --locked -p spock_types --example surface_ast_dump
+        python3 - <<'PY' | xargs target/debug/examples/surface_ast_dump --inventory > "$graphs"
+    import json
+    rows = map(json.loads, open("../research/translation-gaps/inventory.jsonl"))
+    print(*sorted({r["model"].split()[0] for r in rows if "symmetry" in r.get("ignored", [])}))
+    PY
+    )
+    sha256sum "$graphs"
+    lake build Pipeline.Ledger.Symmetry Pipeline.Ledger.SymmetryRefinement Pipeline.Surface.Tr.Sym Pipeline.Surface.Tr.Full Surface.Json
+    # A timeout is an explicit failed discharge. A crash or a missing result
+    # is a failed job. Each process sees exactly the same complete input file.
+    lake env python3 - "$graphs" <<'PY'
+    import concurrent.futures, json, subprocess, sys
+
+    rows = map(json.loads, open("../../research/translation-gaps/inventory.jsonl"))
+    keys = sorted(r["model"] for r in rows if "symmetry" in r.get("ignored", [])
+                  and r["model"] != "specs/paxos.spock one_acceptor")
+    if len(keys) != 15 or len(set(keys)) != 15:
+        sys.exit("expected 15 unique nontrivial declarations")
+
+    def run(key: str) -> str:
+        result = subprocess.run(
+            ["timeout", "-k", "10s", "12m", "lean", "-j1", "--run",
+             "Pipeline/Ledger/SymmetryRun.lean", "--experimental-symmetry", sys.argv[1], key],
+            stdout=subprocess.PIPE, text=True)
+        lines = result.stdout.splitlines()
+        tests = [s for s in lines if s.startswith(("CERTIFIED ", "FAILING "))]
+        if result.returncode == 124 and not tests and any(s.startswith(f"ROOTS {key} ") for s in lines):
+            lines.append(f"FAILING {key} | 12 minute budget exhausted after root checks")
+        elif result.returncode or len(tests) != 1 or not tests[0].startswith(
+                (f"CERTIFIED {key} | ", f"FAILING {key} | ")):
+            raise RuntimeError(f"{key}: invalid result, exit {result.returncode}, {result.stdout}")
+        if sum(s.startswith("Pipeline.Ledger.Symmetry.") and "depends on axioms" in s for s in lines) != 4:
+            raise RuntimeError(f"{key}: missing axiom audit")
+        print("\n".join(lines), flush=True)
+        return "\n".join(lines)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
+        lines = "\n".join(workers.map(run, keys)).splitlines()
+    if (sum(s.startswith("CHECK ") for s in lines) != len(keys) or
+        sum(s.startswith("CONTROL ") for s in lines) != 3 or
+        not any(s.startswith("CERTIFIED examples/museum_capacity.spock ticketed_entry ") for s in lines)):
+        sys.exit("missing model, positive or mutation control")
+    count = sum(s.startswith("CERTIFIED ") for s in lines)
+    print(f"TOTAL certified={count} failing={len(keys)-count}")
+    PY
