@@ -1,8 +1,8 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyEndpointPatternWrite
 
-/-! F0019, #440. Separate writes caused by checking a literal's
-types from writes inside explicit fields and the trailing spread.
-A shorthand path can force a constant's type without an exprAt. -/
+/-! F0019, #440. Separate scalar wrapper writes from lookups that
+can enter declaration types. Record literals share these lookups
+with standalone paths, even for shorthand without an exprAt. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Early
 open _root_.Surface BodyHistory
 open _root_.Surface.Check (St V M)
@@ -80,6 +80,11 @@ local elab "path_type_effect" : tactic => do
     (fun goal => goal.assumption) g
   replaceMainGoal []
 
+private theorem noteFrame (sp res) : Tracks (Check.noteRes sp res) := by
+  apply advance (Pass.Safe.noteRes _ _) (fun _ _ => Index.Safe.noteRes _ _)
+  intro a v z _ _ hit run
+  exact (hit.changed (Safe.noteRes (r := a) sp res rfl run)).elim
+
 private theorem pathFrame {path} : Tracks (Check.pathExprAt (d+1) path w) := by
   have constant : ∀ key sp, Tracks (Check.constTyAt d key sp) := by
     intro key sp
@@ -98,14 +103,7 @@ private theorem pathFrame {path} : Tracks (Check.pathExprAt (d+1) path w) := by
     intro a v z valid env hit run
     obtain ⟨k,le,write⟩ := hit.constructorLookup valid run
     exact (write.source env).more (by omega)
-  have note : ∀ sp res, Tracks (Check.noteRes sp res) := by
-    intro sp res
-    apply advance (Pass.Safe.noteRes _ _) (fun _ _ => Index.Safe.noteRes _ _)
-    intro a v z _ _ hit run
-    have same : Keeps (fun st => entries st = entries a) (Check.noteRes sp res) := by
-      unfold Check.noteRes
-      early_type_effect
-    exact (hit.changed (same rfl run)).elim
+  have note : ∀ sp res, Tracks (Check.noteRes sp res) := noteFrame
   rw [Check.pathExprAt.eq_def]
   dsimp only
   unfold Check.usedCtor Check.lookup Check.qualify Check.scopedPath Check.variantCtors Check.defOf
@@ -120,6 +118,68 @@ theorem Written.pathLookup (hit : Written u t b z) (valid : Valid b)
     have endFrame := pathFrame (r := r) (u := u) (t := t) (w := w)
       (.inr ⟨hit.1,valid,env,good⟩) run
     exact (endFrame.resolve_right (fun empty => hit.2 empty.1)).more (Nat.le_succ _)
+
+private theorem genericFrame {member} :
+    Tracks (Check.exprBodyAt (d+1) (.mk (.genericPath p ts member) s) w) := by
+  have inst : ∀ key sp, Tracks (Check.instGenericAt d key ts sp) := by
+    intro key sp
+    apply advance ((Pass.step _).instGenericAt _ _ _) (fun _ _ => (Index.step _).instGenericAt _ _ _)
+    intro a ty z valid env hit run
+    exact hit.generic valid env run
+  have note : ∀ sp res, Tracks (Check.noteRes sp res) := noteFrame
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [Expr.k]
+  unfold Check.qualify Check.scopedPath Check.variantCtors Check.defOf
+  path_type_effect
+
+/-- A standalone path can force a constant type, a constructor alias
+or a generic instantiation. Recording its resolution cannot fill tyAt. -/
+theorem Written.pathInputs {kind pos} (hit : Written u t b z) (valid : Valid b)
+    (env : Environment r b) (good : Index.Good (extent b) w)
+    (form : PathVisit.Form kind pos)
+    (body : (Check.exprBodyAt (d+1) (.mk kind s) w).run b = .ok (v,z)) : Source u t r d := by
+  cases form with
+  | plain =>
+    rw [Check.exprBodyAt.eq_def] at body
+    dsimp only [Expr.k] at body
+    exact hit.pathLookup valid env good body
+  | generic =>
+    have last := genericFrame (r := r) (u := u) (t := t) (w := w)
+      (.inr ⟨hit.1,valid,env,good⟩) body
+    exact last.resolve_right (fun empty => hit.2 empty.1)
+
+inductive ScalarLeaf : ExprKind → Prop where
+  | boolean : ScalarLeaf (.bool x)
+  | integer : ScalarLeaf (.int n)
+  | decimal : ScalarLeaf (.floatLit raw)
+  | character : ScalarLeaf (.charLit c)
+  | string : ScalarLeaf (.strLit str)
+  | bits : ScalarLeaf (.bitVec raw)
+  | receiver : ScalarLeaf .selfValue
+
+theorem ScalarLeaf.unchanged {kind} (form : ScalarLeaf kind)
+    (body : (Check.exprBodyAt d (.mk kind s) w).run b = .ok (v,z)) : z.tyAt = b.tyAt := by
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    have keep : Keeps (fun st => entries st = entries b)
+        (Check.exprBodyAt (d+1) (.mk kind s) w) := by
+      rw [Check.exprBodyAt.eq_def]
+      cases form <;> dsimp only [Expr.k]
+      all_goals try unfold Check.bvWant
+      all_goals early_type_effect
+    exact keep rfl body
+
+/-- Both an intrinsic probe and a full scalar check first record the
+type at the wrapper, even when the expected check narrows a literal. -/
+theorem Written.scalar {kind} (hit : Written u t b z) (form : ScalarLeaf kind)
+    (run : ValueRun d b (.mk kind s) w z) :
+    ∃ raw a m, (Check.exprBodyAt d (.mk kind s) w).run b = .ok (raw,a) ∧
+      (Check.exprInnerAt (d+1) (.mk kind s) w).run b = .ok (raw,m) ∧
+      RootWrite u t b a m (.mk kind s) raw := by
+  obtain ⟨_,_,_,body,inner,_,child | root⟩ := hit.value run
+  · exact (child.changed (form.unchanged body)).elim
+  exact ⟨_,_,_,body,inner,root⟩
 
 /-- Cut the ordered row trace at the first change. A shorthand can
 contribute a declaration endpoint, but it has no exprAt of its own. -/
