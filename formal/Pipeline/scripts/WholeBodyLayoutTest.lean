@@ -2740,7 +2740,8 @@ open _root_.Surface in
       throw <| IO.userError s!"qualified call confused alias and argument writes (cached={cached})"
   IO.println "Checked named constructor writes across units with and without a cached alias"
   let tag : _root_.Surface.TypeItem := ⟨⟨"Tag",650,653⟩,[⟨"T",654,655⟩],
-    .variant [⟨⟨"Box",660,663⟩,.positional [range 666],⟨660,676⟩⟩],⟨645,678⟩⟩
+    .variant [⟨⟨"Box",660,663⟩,.positional [range 666],⟨660,676⟩⟩,
+      ⟨⟨"Nil",677,680⟩,.none,⟨677,680⟩⟩],⟨645,680⟩⟩
   let owner := {start with genericTypes := start.genericTypes.insert "Tag" (tag,0)}
   let head := _root_.Surface.Expr.mk
     (.genericPath ⟨[⟨"Tag",680,683⟩],⟨680,683⟩⟩ [range 686] (some ⟨"Box",698,701⟩)) ⟨680,701⟩
@@ -2755,6 +2756,30 @@ open _root_.Surface in
         (tagged.tyAt.get? (0,i,i+3)).isNone) do
     throw <| IO.userError "generic variant lost a declaration, type argument or payload write"
   IO.println "Checked generic instantiation, registration and arguments across action probes and cache hits"
+  let plain := _root_.Surface.Expr.mk (.path ⟨[⟨"K",711,712⟩],⟨711,712⟩⟩) ⟨710,713⟩
+  let (value,first) ← IO.ofExcept ((Check.exprBodyAt 61 plain none).run recordState |>.mapError (·.msg))
+  let (_,again) ← IO.ofExcept ((Check.exprAt 63 plain none).run first |>.mapError (·.msg))
+  unless first.resAt.get? (0,711,712) == some (.const "K") && (slot first plain).isNone &&
+      (first.tyAt.get? (0,711,712)).isNone && slot first (sum 324) == some .int &&
+      (first.tyAt.get? (0,324,327)).isNone && slot again plain == some value.ty &&
+      again.typed.size == first.typed.size + 1 do
+    throw <| IO.userError "constant path confused resolution, declaration and wrapper writes"
+  let empty := _root_.Surface.Expr.mk
+    (.genericPath ⟨[⟨"Tag",680,683⟩],⟨680,683⟩⟩ [range 686] (some ⟨"Nil",698,701⟩)) ⟨680,701⟩
+  let (_,first) ← IO.ofExcept ((Check.exprBodyAt 61 empty none).run owner |>.mapError (·.msg))
+  let (_,again) ← IO.ofExcept ((Check.exprAt 63 empty none).run first |>.mapError (·.msg))
+  let extra := (again.typed.toList.drop first.typed.size).map (·.2.1)
+  unless first.resAt.get? (0,680,683) == some (.ctor (.def_ 0) 1) &&
+      (first.tyAt.get? (0,680,683)).isNone && (slot first empty).isNone &&
+      [670,690].all (fun i => slot first (sum i) == some .int &&
+        (first.tyAt.get? (0,i,i+3)).isNone) && slot again empty == some (.def_ 0) &&
+      extra == [(num 686).sp,(num 690).sp,(num 692).sp,(num 694).sp,(sum 690).sp,empty.sp] do
+    throw <| IO.userError s!"generic path lost type writes or replayed a cached declaration: {repr extra}"
+  let .error bad := (Check.exprBodyAt 61 head none).run owner
+    | throw <| IO.userError "bare generic constructor accepted a required payload"
+  unless bad.span == head.sp && bad.msg.contains "takes fields" do
+    throw <| IO.userError s!"unexpected bare constructor rejection: {bad.msg}"
+  IO.println "Checked declaration and argument writes on cold and cached ordinary and generic paths"
   let invoke (name : String) (i : Nat) (args : List _root_.Surface.Arg) (whole : Span) :=
     let pos : Span := ⟨i,i+name.length⟩
     _root_.Surface.Expr.mk (.call (.mk (.path ⟨[⟨name,pos.lo,pos.hi⟩],pos⟩) pos) args) whole
@@ -3010,6 +3035,17 @@ open _root_.Surface in
   unless bad.span == invalid.sp && bad.msg.contains "doesn't apply" do
     throw <| IO.userError s!"unexpected xor rejection: {bad.msg}"
   IO.println "Checked body, intrinsic and full write order for all 21 binary operators"
+  let scalars := {start with staticOnly := true, body := {start.body with hasSelf := true, selfTy := .int}}
+  for kind in ([.bool true,.int 1,.floatLit "1.5f64",.charLit 'c',.strLit "s",.bitVec "1u8",.selfValue] :
+      List _root_.Surface.ExprKind) do
+    let x := _root_.Surface.Expr.mk kind ⟨30,36⟩
+    let (raw,body) ← IO.ofExcept ((Check.exprBodyAt 40 x none).run scalars |>.mapError (·.msg))
+    let (_,inner) ← IO.ofExcept ((Check.exprInnerAt 41 x none).run scalars |>.mapError (·.msg))
+    let (_,full) ← IO.ofExcept ((Check.exprAt 42 x none).run scalars |>.mapError (·.msg))
+    unless body.tyAt.isEmpty && [inner,full].all (fun st =>
+        st.tyAt.size == 1 && slot st x == some raw.ty) do
+      throw <| IO.userError "scalar check did not first write at its wrapper"
+  IO.println "Checked wrapper-only type writes for all seven scalar leaves"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4287,6 +4323,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.orderedPair, ``Early.Written.logical, ``Early.Written.membership,
     ``StatementSlot.Position.smaller, ``Early.Written.binary,
     ``Early.ChildWrite.finish, ``Early.Written.binaryValue,
+    ``Early.ScalarLeaf.unchanged, ``Early.Written.scalar, ``Early.Written.pathInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

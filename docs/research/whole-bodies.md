@@ -1829,3 +1829,37 @@ all three exits and rejects xor on Int operands.
 
 Next, distinguish scalar leaves from ordinary and generic path
 lookups that can enter declaration types.
+
+### Scalar leaves and standalone paths
+
+At whole-bodies `1125d745a`, shorthand fields already used
+`Written.pathLookup` and record headers used `Written.generic`.
+A standalone path also has a wrapper that records its own type.
+
+* On induct-expr `aba407d7e`, `BodyExprPaths.pathRun` and
+  `genericRun` expose the lookup and instantiation runs. The latter
+  starts with a present member. Here the path may have no member
+  and the proof needs the first change of an ordinary type slot.
+* On induct-records `f4d45856f`, `BodyRecordNullary.genericRun`
+  keeps the constructor resolution in `NullaryRun` and drops the
+  instantiation interval. On induct-stmt `4c86c0085`,
+  `BodyStmtSubst.genericRun` starts with a type expression.
+* On induct-quant `4d5a8f26c`, `BodyQuantCases.LiteralReturn.receiver`
+  identifies the receiver type. The scalar case needs equality of
+  the entry and exit tables even when the receiver type is unknown.
+
+In `BodyEndpointRecordWrite`, `Written.pathInputs` reuses both
+lookup proofs for `PathVisit.Form`. A body write at depth `d+1`
+gives `Source u t r d`. Both forms use the same frame for
+`noteRes`. For seven scalar forms `ScalarLeaf.unchanged` gives
+`z.tyAt = b.tyAt`, so `Written.scalar` locates any first write
+in the full or intrinsic check at the wrapper.
+
+The layout controls separate the path and wrapper spans, check
+cold and cached constant and variant paths, and reject a bare
+constructor that requires a payload. The generic cache hit checks
+the argument again and skips the declaration. All seven scalar
+forms leave the body table empty and record one wrapper type.
+
+Next, exclude the non-value forms from successful expression
+checks and assemble the expression dispatch.
