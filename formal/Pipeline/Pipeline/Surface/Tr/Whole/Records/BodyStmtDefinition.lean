@@ -1663,6 +1663,62 @@ theorem inferredScan {x : Ident} {path pat pos ss tail}
   obtain ⟨_,rhs,_⟩ := BodyLimits.splitRun first
   exact rhs
 
+/-- Agreement for just the names introduced by this constant block.
+A new occurrence of a name replaces its earlier type in both scopes. -/
+def LocalBindings (names : List String) (b : St) (Γ : TyEnv) (c : Cx) : Prop :=
+  ∀ name ∈ names, ∃ ty info τ,
+    BodyBindings.visible b name = some (ty,info) ∧ lay c.st layDepth ty = some τ ∧
+    c.locals.lookup name = some (c.name name) ∧ Γ (c.name name) = some τ
+
+theorem LocalBindings.empty : LocalBindings [] b Γ c := by
+  intro name mem
+  contradiction
+
+theorem LocalBindings.extend {names v u z path pat} {x : Ident}
+    (locals : LocalBindings names b Γ c)
+    (run : (Check.exprAt d e none).run b = .ok (v,u))
+    (write : (Check.letPatternAt d (.mk (.path ⟨[x],path⟩) pat) v.ty v.plain).run u =
+      .ok ((),z))
+    (layout : lay c.st layDepth v.ty = some σ) :
+    LocalBindings (x.text :: names) z (Γ.extend (c.name x.text) σ) (c.bind x.text) := by
+  have post : z = BodyBindings.push u ⟨.source x.text,v.ty,v.plain⟩ := by
+    cases d with
+    | zero => rw [Check.letPatternAt.eq_1] at write; contradiction
+    | succ d => rw [Check.letPatternAt] at write; cases write; rfl
+  subst z
+  intro name mem
+  rw [BodyBindings.visiblePush]
+  change ∃ ty info τ, (if name = x.text then some (v.ty,v.plain) else BodyBindings.visible u name) =
+    some (ty,info) ∧ lay c.st layDepth ty = some τ ∧
+    (c.bind x.text).locals.lookup name = some (c.name name) ∧
+    (Γ.extend (c.name x.text) σ) (c.name name) = some τ
+  by_cases eq : name = x.text
+  · subst name
+    exact ⟨v.ty,v.plain,σ,by simp,layout,by simp [Cx.bind,Cx.bindVar,Cx.name],
+      by simp [TyEnv.extend]⟩
+  obtain ⟨ty,info,τ,seen,decl,found,bound⟩ := locals name ((List.mem_cons.mp mem).resolve_left eq)
+  have ne : c.name name ≠ c.name x.text := fun same =>
+    eq ((String.append_right_inj (c.fn ++ ".")).mp same)
+  refine ⟨ty,info,τ,?_,decl,?_,?_⟩
+  · rw [ite_eq_right eq]
+    unfold BodyBindings.visible at seen ⊢
+    rwa [(BodyExpr.exprPreserves run).1]
+  · simpa only [Cx.bind,Cx.bindVar,Cx.name,List.lookup_cons,beq_eq_false_iff_ne.mpr eq,
+      Bool.false_eq_true,↓reduceIte] using found
+  · change (Γ.extend (c.name x.text) σ) (c.name name) = _
+    rwa [TyEnv.extend,ite_eq_right ne]
+
+/-- The names available at an operand are precisely the preceding
+inferred bindings. An initializer cannot see its own write. -/
+inductive PrefixInput (tail : SExpr) :
+    List String → List SStmt → List String → SExpr → Prop where
+  | last {pre} : PrefixInput tail pre [] pre tail
+  | first {pre x path pat arg pos ss} :
+      PrefixInput tail pre (.let_ (.mk (.path ⟨[x],path⟩) pat) none arg pos :: ss) pre arg
+  | later {pre} {x : Ident} {path pat arg pos ss names e} :
+      PrefixInput tail (x.text :: pre) ss names e →
+      PrefixInput tail pre (.let_ (.mk (.path ⟨[x],path⟩) pat) none arg pos :: ss) names e
+
 open BodyLimits.Failure in
 /-- Infer the layout from this initializer's recorded type. The
 enclosing block result only fixes its tail, never this binding. -/
@@ -1671,7 +1727,8 @@ theorem inferredTerm {z v outer}
     (active : b.record = true) (sites : DefinitionSites q b z e)
     (same : q.toCx = scanCx { c with met := outer })
     (pass : visit depth q (n-1) (.value e) = .ok ())
-    (child : LeafReady q c Γ d e) :
+    (child : ∀ {τ}, lay c.st layDepth v.ty = some τ →
+      ∃ t, tr (n-1) .empty Γ c e = .ok ⟨τ,t⟩) :
     ∃ τ, lay c.st layDepth v.ty = some τ ∧
       ∃ t, trLetValue n .empty Γ c none e = .ok ⟨τ,t⟩ := by
   cases depth with
@@ -1686,27 +1743,29 @@ theorem inferredTerm {z v outer}
     cases n with
     | zero => contradiction
     | succ n =>
-      obtain ⟨t,term⟩ := (child.2 run active sites pass layout).1
+      obtain ⟨t,term⟩ := child layout
       exact ⟨_,layout,letTerm (w := none) ⟨layout,n,rfl,t,term⟩ rfl⟩
 
 open BodyLimits.Failure in
 /-- Each child is tied to the checker state at its translation position.
 The tail alone inherits the block hint. -/
-theorem inferredSequence {ss tail w v z outer}
-    (names : InferredNames ss)
+theorem inferredSequence {ss tail w v z outer pre}
+    (names : InferredNames ss) (locals : LocalBindings pre b Γ c)
     (run : (values d w ss tail).run b = .ok (v,z))
     (layout : lay c.st layDepth v.ty = some σ)
     (same : q.toCx = scanCx { c with met := outer })
     (scan : suffix depth q n false ss tail = .ok ())
-    (children : ∀ {cx a x t k}, BodyExpr.NameVisit d tail w c b ss n cx a x t k →
-      a.record = true ∧ (∀ Δ, LeafReady q cx Δ d x) ∧
-      ∃ y u, (Check.exprAt d x t).run a = .ok (y,u) ∧ DefinitionSites q a u x) :
+    (children : ∀ {cx a x t k ns}, BodyExpr.NameVisit d tail w c b ss n cx a x t k →
+      PrefixInput tail pre ss ns x → a.record = true ∧
+      ∃ y u, (Check.exprAt d x t).run a = .ok (y,u) ∧ DefinitionSites q a u x ∧
+        ∀ {Δ τ}, LocalBindings ns a Δ cx → visit depth q k (.value x) = .ok () →
+          lay cx.st layDepth y.ty = some τ → ∃ term, tr k .empty Δ cx x = .ok ⟨τ,term⟩) :
     ∃ t, trBlock n .empty Γ c ss tail = .ok ⟨σ,t⟩ := by
-  induction names generalizing b c Γ n with
+  induction names generalizing b c Γ n pre with
   | nil =>
     rw [BodyLimits.Failure.empty] at scan
     simp only [values,List.forIn_nil,pure_bind] at run
-    obtain ⟨active,ready,_,_,actual,sites⟩ := children .tailValue
+    obtain ⟨_,_,_,actual,_,ready⟩ := children .tailValue .last
     rw [run] at actual
     cases actual
     cases depth with
@@ -1716,22 +1775,27 @@ theorem inferredSequence {ss tail w v z outer}
       cases n with
       | zero => contradiction
       | succ n =>
-        obtain ⟨_,term⟩ := ((ready Γ).2 run active sites scan layout).1
+        obtain ⟨_,term⟩ := ready locals scan layout
         exact ⟨_,valueNil term⟩
   | @cons x path pat e pos ss _ ih =>
     obtain ⟨_,head,rest⟩ := valuesCons run
     obtain ⟨pass,later⟩ := inferredScan scan
-    obtain ⟨active,ready,_,_,actual,sites⟩ :=
-      children (.rhs (.direct (by intro _ _ h; cases h)) rfl)
+    obtain ⟨active,_,_,actual,sites,ready⟩ :=
+      children (.rhs (.direct (by intro _ _ h; cases h)) rfl) .first
     obtain ⟨j,rfl⟩ : ∃ j, n = j+1 := by
       cases depth with
       | zero => contradiction
       | succ i =>
         have := (valueSite (d := i) (e := e) pass).2
         exact ⟨n-1,by omega⟩
-    obtain ⟨τ,_,_,term⟩ := inferredTerm (n := j) actual active sites same pass (ready Γ)
-    obtain ⟨_,done⟩ := ih (n := j) (Γ := Γ.extend (c.name x.text) τ)
-      (c := c.bind x.text) rest layout same later (fun sub => children (.later head sub))
+    obtain ⟨τ,decl,_,term⟩ := inferredTerm (Γ := Γ) (n := j) actual active sites same pass
+      (ready locals pass)
+    obtain ⟨_,_,⟨_,_,_,ann,expr,_,patRun⟩⟩ := rhsRun head
+    cases ann
+    rw [actual] at expr
+    cases expr
+    obtain ⟨_,done⟩ := ih (n := j) (locals.extend actual patRun decl) rest layout same later
+      (fun sub loc => children (.later head sub) (.later loc))
     exact ⟨_,valueName path pat pos term done⟩
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
@@ -1750,6 +1814,57 @@ private theorem checkedTail {x pos j}
       obtain ⟨_,term⟩ := (ready.2 run active sites scan layout).1
       exact ⟨_,trBlock_mono bound (valueNil term)⟩
 
+open BodyLimits.Failure in
+/-- A block consumer supplies translation at the actual checker visit.
+The scanner does not change as the target context gains local names. -/
+def NameTerms (q : ScanCx) (d : Nat) (start : St) (w : Option Check.Ty)
+    (ss : List SStmt) (tail : SExpr) (outer : Option (Nat × Nat × Nat)) : Prop :=
+  ∀ {base n cx a x t k ns y u Δ i τ},
+    BodyExpr.NameVisit d tail w base start ss n cx a x t k →
+    PrefixInput tail [] ss ns x → q.toCx = scanCx { cx with met := outer } →
+    (Check.exprAt d x t).run a = .ok (y,u) → a.record = true → DefinitionSites q a u x →
+    LocalBindings ns a Δ cx → visit i q k (.value x) = .ok () →
+    lay cx.st layDepth y.ty = some τ → ∃ term, tr k .empty Δ cx x = .ok ⟨τ,term⟩
+
+theorem closedNames {ss x pos outer w}
+    (ready : ∀ arg, RowInput (.mk ss x pos) arg → ∀ {a Δ},
+      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ d arg) :
+    NameTerms q d b w ss x outer := by
+  intro base n cx a arg t k ns y u Δ i τ atArg _ same run active sites _ pass layout
+  exact ((ready arg (nameSource atArg) same).2 run active sites pass layout).1
+
+open BodyLayout BodyLimits.Failure in
+/-- Standalone and branch blocks share this application of the sequence
+induction. Retain the concrete loop so a local read can use its exit. -/
+theorem checkedLoop {ss x pos j outer w v z}
+    (names : InferredNames ss)
+    (loop : (values d w ss x).run b = .ok (v,z)) (flag : b.record = true)
+    (result : lay c.st layDepth v.ty = some σ)
+    (inputs : ∀ {base n cx a arg t k}, BodyExpr.NameVisit d x w base b ss n cx a arg t k →
+      ∃ y u, (Check.exprAt d arg t).run a = .ok (y,u) ∧ DefinitionSites q a u arg)
+    (same : q.toCx = scanCx { c with met := outer })
+    (terms : NameTerms q d b w ss x outer)
+    (scan : visit depth q n (.block false (.mk ss x pos)) = .ok ()) (bound : n ≤ j) :
+    ∃ t, trBlock j .empty Γ c ss x = .ok ⟨σ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    cases n with
+    | zero => contradiction
+    | succ fuel =>
+      rw [blockSucc] at scan
+      suffices hit : ∃ t, trBlock (fuel+1) .empty Γ c ss x = .ok ⟨σ,t⟩ by
+        obtain ⟨_,term⟩ := hit
+        exact ⟨_,trBlock_mono bound term⟩
+      refine inferredSequence names .empty loop result same scan ?_
+      intro ctx start arg hint k ns atArg reached
+      obtain ⟨y,u,actual,sites⟩ := inputs atArg
+      have active := atArg.progress.record.trans flag
+      have eq := same.trans
+        (congrArg (fun a : Cx => { a with self := none, met := outer }) atArg.sameCaller.symm)
+      exact ⟨active,_,_,actual,sites,fun locals pass layout =>
+        terms atArg reached eq actual active sites locals pass layout⟩
+
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- The standalone value and a conditional arm share the same
 inferred sequence. Only the surrounding scan consumes different fuel. -/
@@ -1762,22 +1877,7 @@ theorem checkedNames {ss x pos j outer}
     (scan : visit depth q n (.block false (.mk ss x pos)) = .ok ()) (bound : n ≤ j) :
     ∃ t, trBlock j .empty Γ c ss x = .ok ⟨σ,t⟩ := by
   obtain ⟨_,_,_,_,loop,flag,result,inputs⟩ := h
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    cases n with
-    | zero => contradiction
-    | succ fuel =>
-      rw [blockSucc] at scan
-      suffices hit : ∃ t, trBlock (fuel+1) .empty Γ c ss x = .ok ⟨σ,t⟩ by
-        obtain ⟨_,term⟩ := hit
-        exact ⟨_,trBlock_mono bound term⟩
-      refine inferredSequence names loop result same scan ?_
-      intro ctx start arg hint k atArg
-      refine ⟨atArg.progress.record.trans flag,?_,inputs atArg⟩
-      intro Δ
-      exact ready arg (nameSource atArg) (same.trans
-        (congrArg (fun a : Cx => { a with self := none, met := outer }) atArg.sameCaller.symm))
+  exact checkedLoop names loop flag result inputs same (closedNames ready) scan bound
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 private theorem checkedThen {ss x pos j outer}
@@ -1805,9 +1905,10 @@ theorem inferredBlockValue {z v w outer x pos ss}
     (same : q.toCx = scanCx { c with met := outer })
     (pass : visit depth q n (.value (.mk (.block (.mk ss x pos)) s)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (inputs : ∀ arg, Initializer ss arg → ∀ {a Δ i},
-      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i arg)
-    (child : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i x) :
+    (terms : ∀ {i raw mid a u y}, d = i+4 →
+      (Check.exprBodyAt (i+2) (.mk (.block (.mk ss x pos)) s) w).run b = .ok (raw,mid) →
+      Check.enter.run b = .ok ((),a) → (values i w ss x).run a = .ok (y,u) →
+      Check.leave.run u = .ok ((),mid) → NameTerms q i a w ss x outer) :
     ∃ t, tr n .empty Γ c (.mk (.block (.mk ss x pos)) s) = .ok ⟨σ,t⟩ := by
   cases depth with
   | zero => contradiction
@@ -1830,7 +1931,7 @@ theorem inferredBlockValue {z v w outer x pos ss}
         simp only [Expr.k,Check.blockAt.eq_1] at body
         contradiction
       | succ i =>
-        obtain ⟨a,u,y,enter,loop,_,ty⟩ := valuesBlockRun body
+        obtain ⟨a,u,y,enter,loop,leave,ty⟩ := valuesBlockRun body
         have flag : a.record = true := by cases enter; exact active
         have result : lay c.st layDepth y.ty = some σ := by rw [ty]; exact intrinsic
         refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
@@ -1838,13 +1939,9 @@ theorem inferredBlockValue {z v w outer x pos ss}
         change n - charge c s ≤ j at enough
         let cx := { c with met := m }
         have bound := operandBudget (c := c) same enough
-        have reached : Conditional.Recording.CheckedBlock q i cx.st ss x σ :=
-          ⟨_,_,_,_,loop,flag,result,fun loc => sites.namedInput run body enter loc⟩
-        obtain ⟨_,lifted⟩ := checkedNames (Γ := Γ) (c := cx) names reached same
-          (fun arg whereAt {_ _} eq => by
-            rcases whereAt with rfl | earlier
-            · exact child eq
-            exact inputs _ earlier eq) block bound
+        obtain ⟨_,lifted⟩ := checkedLoop (Γ := Γ) (c := cx) names loop flag result
+          (fun loc => sites.namedInput run body enter loc) same
+          (terms rfl body enter loop leave) block bound
         have bypass : cx.wantAtRec cx.unit s = none ∨
             ∃ dst, cx.wantAtRec cx.unit s = some dst ∧
               (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
@@ -2066,12 +2163,16 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
       (fun r h arg hit {_ _ _} eq => ⟨blocks r h arg hit,fun check flag sub seen ty =>
         ibs r h arg hit check flag sub eq seen ty⟩)
       (fun eq => ⟨no,fun check flag sub seen ty => ino check flag sub eq seen ty⟩)
-  | block names inputs form init ih =>
+  | @block ss x pos _ names inputs form init ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
-    exact inferredBlockValue names run active sites same pass layout
-      (fun arg h {_ _ _} eq => ⟨inputs arg h,fun check flag part seen ty =>
-        init arg h check flag part eq seen ty⟩)
-      (fun eq => ⟨form,fun check flag part seen ty => ih check flag part eq seen ty⟩)
+    refine inferredBlockValue names run active sites same pass layout ?_
+    intro i raw mid a u y _ _ _ _ _
+    apply closedNames (pos := pos)
+    intro arg hit ctx Δ eq
+    rcases hit with rfl | earlier
+    · exact ⟨form,fun check flag part seen ty => ih check flag part eq seen ty⟩
+    exact ⟨inputs arg earlier,fun check flag part seen ty =>
+      init arg earlier check flag part eq seen ty⟩
   | @computed x pos ordinary unsuffixed form ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     refine computedValue ordinary unsuffixed run active sites same pass layout ?_
@@ -2559,51 +2660,6 @@ theorem inferredLocalRead {ss tail w base start cx hint k result stop a arg y}
     rw [← ty]
     exact trace.intrinsicLayout.symm
 
-/-- Agreement for just the names introduced by this constant block.
-A new occurrence of a name replaces its earlier type in both scopes. -/
-def LocalBindings (names : List String) (b : St) (Γ : TyEnv) (c : Cx) : Prop :=
-  ∀ name ∈ names, ∃ ty info τ,
-    BodyBindings.visible b name = some (ty,info) ∧ lay c.st layDepth ty = some τ ∧
-    c.locals.lookup name = some (c.name name) ∧ Γ (c.name name) = some τ
-
-theorem LocalBindings.empty : LocalBindings [] b Γ c := by
-  intro name mem
-  contradiction
-
-theorem LocalBindings.extend {names v u z path pat} {x : Ident}
-    (locals : LocalBindings names b Γ c)
-    (run : (Check.exprAt d e none).run b = .ok (v,u))
-    (write : (Check.letPatternAt d (.mk (.path ⟨[x],path⟩) pat) v.ty v.plain).run u =
-      .ok ((),z))
-    (layout : lay c.st layDepth v.ty = some σ) :
-    LocalBindings (x.text :: names) z (Γ.extend (c.name x.text) σ) (c.bind x.text) := by
-  have post : z = BodyBindings.push u ⟨.source x.text,v.ty,v.plain⟩ := by
-    cases d with
-    | zero => rw [Check.letPatternAt.eq_1] at write; contradiction
-    | succ d => rw [Check.letPatternAt] at write; cases write; rfl
-  subst z
-  intro name mem
-  rw [BodyBindings.visiblePush]
-  change ∃ ty info τ, (if name = x.text then some (v.ty,v.plain) else BodyBindings.visible u name) =
-    some (ty,info) ∧ lay c.st layDepth ty = some τ ∧
-    (c.bind x.text).locals.lookup name = some (c.name name) ∧
-    (Γ.extend (c.name x.text) σ) (c.name name) = some τ
-  by_cases eq : name = x.text
-  · subst name
-    exact ⟨v.ty,v.plain,σ,by simp,layout,by simp [Cx.bind,Cx.bindVar,Cx.name],
-      by simp [TyEnv.extend]⟩
-  obtain ⟨ty,info,τ,seen,decl,found,bound⟩ := locals name ((List.mem_cons.mp mem).resolve_left eq)
-  have ne : c.name name ≠ c.name x.text := fun same =>
-    eq ((String.append_right_inj (c.fn ++ ".")).mp same)
-  refine ⟨ty,info,τ,?_,decl,?_,?_⟩
-  · rw [ite_eq_right eq]
-    unfold BodyBindings.visible at seen ⊢
-    rwa [(BodyExpr.exprPreserves run).1]
-  · simpa only [Cx.bind,Cx.bindVar,Cx.name,List.lookup_cons,beq_eq_false_iff_ne.mpr eq,
-      Bool.false_eq_true,↓reduceIte] using found
-  · change (Γ.extend (c.name x.text) σ) (c.name name) = _
-    rwa [TyEnv.extend,ite_eq_right ne]
-
 open BodyLimits.Failure in
 /-- Translate a read at its actual suffix, using the most recent
 binding in that prefix and the assignment's own resolution table. -/
@@ -2644,6 +2700,23 @@ theorem inferredLocalTerm {ss tail w base start cx hint k result stop a arg y na
       unwrapped (c := cx) (s := s) (mark := inner) .simple skip,trPath,res]
     simp only [Bind.bind,Except.bind,found]
     exact BodyLayout.Reads.variable bound
+
+/-- A local operand may read only an earlier binding. Closed operands
+continue to use the ordinary recursive constant proof. -/
+def ScopedInputs (ss : List SStmt) (tail : SExpr) : Prop :=
+  ∀ {names x}, PrefixInput tail [] ss names x →
+    ProductDefinition x ∨ ∃ a path pos,
+      x = .mk (.path ⟨[a],path⟩) pos ∧ a.text ∈ names
+
+theorem scopedNames {ss tail w v stop outer}
+    (forms : ScopedInputs ss tail)
+    (loop : (values d w ss tail).run b = .ok (v,stop))
+    (flag : b.record = true) (unit : b.cur = q.unit) (exitAt : ConstantExit q stop) :
+    NameTerms q d b w ss tail outer := by
+  intro base n cx start arg hint k ns y u Δ i τ atArg reached same run active sites locals pass layout
+  rcases forms reached with closed | ⟨a,path,pos,rfl,mem⟩
+  · exact (closed.ready run active sites same pass layout).1
+  exact inferredLocalTerm atArg loop flag unit exitAt run sites rfl locals mem same pass layout
 
 /-- The name slot determines the index. Keep the type's offset even
 when another atom declaration uses the same label. -/

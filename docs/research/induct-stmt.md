@@ -1580,10 +1580,27 @@ type and the target environment entry on shadowing.
 `inferredLocalTerm` translates a reached read using this agreement,
 including any recorded conversion. The two controls read the first
 integer across a Boolean binding of a different name, then read the
-Boolean when it shadows the integer. Wiring these reads into the
-block induction remains separate.
+Boolean when it shadows the integer.
 
-Resume after the #440 abstraction audit at `08668cd28` by carrying `LocalBindings` through `inferredSequence` for initializer and tail reads.
+The same sequence induction now handles closed products and reads.
+At statement `fb37ebc46` and expression `fd2011adf`, `NameVisit`
+in `BodyExprReach` supplies the checker and translation position.
+`NameVisit.locals` in `BodyExprShort` preserves absence of unbound locals
+and `BodyExprScope` addresses callable scope. Neither supplies a
+typed variable in the constant environment. Whole-bodies `a875f065c`
+has no equivalent name sequence translation.
+
+`PrefixInput` identifies the names preceding the current operand.
+`inferredSequence` consumes the actual RHS and pattern run before
+extending `LocalBindings`. Both standalone blocks and branch blocks
+use `checkedLoop`, whose `NameTerms` callback supplies translation at
+that visit's fuel and result layout. `closedNames` uses the existing
+product proof. `scopedNames` additionally uses the active assignment's
+unit and exit for a local path. The control checks
+`let x = (1 + 2) + 3` followed by `let y = x` and a read of `y` and rejects `let y = y` in
+the same position. Connecting the scoped callback to assignments
+and the shared conditional theorem remains open.
+
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
 

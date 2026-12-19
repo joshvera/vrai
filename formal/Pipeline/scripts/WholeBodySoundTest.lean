@@ -2938,6 +2938,39 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     throw <| IO.userError "the second x must shadow the integer binding at the tail"
   checkTyped (matched nameN) none (.bool false) 15 (start := back)
   IO.println "Checked that a Boolean binding shadows an integer in a constant block"
+  let aliasRhs : SExpr := .mk (.path ⟨[⟨"x",2030,2031⟩],⟨2030,2031⟩⟩) ⟨2029,2032⟩
+  let aliasPat : _root_.Surface.Pattern := .mk (.path ⟨[⟨"y",2025,2026⟩],⟨2025,2026⟩⟩) ⟨2025,2026⟩
+  let aliasStmt : SStmt := .let_ aliasPat none aliasRhs ⟨2021,2033⟩
+  let aliasTail : SExpr := .mk (.path ⟨[⟨"y",2036,2037⟩],⟨2036,2037⟩⟩) ⟨2035,2038⟩
+  let copy : SExpr := .mk (.block (.mk [first,aliasStmt] aliasTail ⟨2000,2039⟩)) ⟨2000,2039⟩
+  have _reads : BodyStmt.Paths.ScopedInputs [first,aliasStmt] aliasTail := by
+    intro ns arg loc
+    dsimp only [first,aliasStmt,aliasPat] at loc
+    cases loc with
+    | first => exact .inl (.binary (.binary (.scalar .integer) (.scalar .integer)) (.scalar .integer))
+    | later loc =>
+      cases loc with
+      | first => exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+      | later loc =>
+        cases loc
+        exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+  let setup := { setup with
+    consts := table.consts.insert "N" ⟨default,0,some copy,0,false⟩
+    constTys := table.constTys.insert "N" .int }
+  let .ok (_,assigned) := (Check.exprAt 32 copy (some .int)).run setup
+    | throw <| IO.userError "a constant initializer could not see the preceding x"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  unless cx.resAtRec 0 ⟨2030,2031⟩ == some (.local_ "x") &&
+      cx.resAtRec 0 ⟨2036,2037⟩ == some (.local_ "y") do
+    throw <| IO.userError "the initializer and tail must read different bindings"
+  checkTyped (matched nameN) none (.int 6) 15 (start := back)
+  let early : SExpr := .mk (.path ⟨[⟨"y",2030,2031⟩],⟨2030,2031⟩⟩) ⟨2029,2032⟩
+  let premature : SStmt := .let_ aliasPat none early ⟨2021,2033⟩
+  let bad : SExpr := .mk (.block (.mk [first,premature] aliasTail ⟨2000,2039⟩)) ⟨2000,2039⟩
+  let .error _ := (Check.exprAt 32 bad (some .int)).run setup
+    | throw <| IO.userError "a binding became visible to its own initializer"
+  IO.println "Checked preceding and premature local reads in inferred constant initializers"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -6256,6 +6289,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.inferredLocalRead,
   ``BodyStmt.Paths.LocalBindings.extend,
   ``BodyStmt.Paths.inferredLocalTerm,
+  ``BodyStmt.Paths.checkedLoop,
+  ``BodyStmt.Paths.closedNames,
+  ``BodyStmt.Paths.scopedNames,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
