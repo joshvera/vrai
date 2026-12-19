@@ -11,11 +11,11 @@ struct Probe {
     admitted: bool,
 }
 
-fn model(state: &str, next: &str, items: &str, model_entries: &str) -> String {
+fn model(state: &str, init: &str, next: &str, items: &str, model_entries: &str) -> String {
     format!(
         "{state}
          impl State {{
-             action init() -> State {{ State {{ x: (0, 1) }} }}
+             action init() -> State {{ {init} }}
              action next(self) -> State {{ {next} }}
              {items}
          }}
@@ -24,7 +24,7 @@ fn model(state: &str, next: &str, items: &str, model_entries: &str) -> String {
 }
 
 fn plain(next: &str, items: &str, entries: &str) -> String {
-    model("struct State { x: (Int, Int) }", next, items, entries)
+    model("struct State { x: (Int, Int) }", "State { x: (0, 1) }", next, items, entries)
 }
 
 fn ghost() -> bool {
@@ -65,13 +65,19 @@ fn probes() -> Vec<Probe> {
         },
         Probe {
             name: "generic function",
-            source: plain("self", "fn id<T>(v: T) -> T { v }", ""),
+            source: format!("fn id<T>(v: T) -> T {{ v }}\n{}", plain("self", "", "")),
             refusal: "unsupported generic functions",
             admitted: compat(),
         },
         Probe {
             name: "ghost field",
-            source: model("struct State { x: (Int, Int), #seen: Int }", "self", "", ""),
+            source: model(
+                "struct State { x: (Int, Int), #seen: Int }",
+                "State { x: (0, 1), #seen: 0 }",
+                "self",
+                "",
+                "",
+            ),
             refusal: "unsupported ghost fields",
             admitted: ghost(),
         },
@@ -88,16 +94,21 @@ fn probes() -> Vec<Probe> {
 fn each_flag_admits_exactly_its_own_syntax() {
     let mut wrong = Vec::new();
     for probe in probes() {
-        let refused = match load("m.spock", &probe.source, Some("m")) {
-            Ok(_) => false,
-            Err(d) => d.message.contains(probe.refusal),
+        let outcome = load("m.spock", &probe.source, Some("m"));
+        let ok = match (&outcome, probe.admitted) {
+            (Ok(_), true) => true,
+            (Err(d), false) => d.message.contains(probe.refusal),
+            _ => false,
         };
-        if refused == probe.admitted {
+        if !ok {
+            let got = match &outcome {
+                Ok(_) => "loaded".to_owned(),
+                Err(d) => format!("failed with {:?}", d.message),
+            };
             wrong.push(format!(
-                "{}: expected {}, got {}",
+                "{}: expected {}, got {got}",
                 probe.name,
-                if probe.admitted { "admitted" } else { "refused" },
-                if refused { "refused" } else { "admitted" },
+                if probe.admitted { "a clean load" } else { probe.refusal },
             ));
         }
     }

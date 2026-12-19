@@ -103,8 +103,25 @@ model M {
     assert!(report.distinct > 1);
 }
 
-// These cases destructure a struct in `let`, which only the compatibility flag admits.
+// Destructures a struct in `let`, which only the compatibility flags admit.
 #[cfg(any(not(feature = "experimental-ghost-carriers"), feature = "experimental-upstream"))]
+#[test]
+fn ghost_noninterference_rejects_indirect_writes_through_destructuring() {
+    // 3. Indirect write via `let` and destructuring.
+    let let_leak = r#"
+struct S { x: Int, #g: Int }
+impl S {
+    action init() -> S { S { x: 0, #g: 0 } }
+    action step(self) -> S {
+        let S { #g, .. } = self;
+        S { ..self, x: g }
+    }
+}
+model M { init = S::init; next = S::step; }
+"#;
+    assert_ghost_error(let_leak, "ghost `#field`");
+}
+
 #[test]
 fn ghost_noninterference_rejects_guards_branches_and_observable_writes() {
     // 1. Guard depending on ghost field.
@@ -133,20 +150,6 @@ impl S {
 model M { init = S::init; next = S::step; }
 "#;
     assert_ghost_error(field_leak, "non-ghost field `x`");
-
-    // 3. Indirect write via `let` and destructuring.
-    let let_leak = r#"
-struct S { x: Int, #g: Int }
-impl S {
-    action init() -> S { S { x: 0, #g: 0 } }
-    action step(self) -> S {
-        let S { #g, .. } = self;
-        S { ..self, x: g }
-    }
-}
-model M { init = S::init; next = S::step; }
-"#;
-    assert_ghost_error(let_leak, "ghost `#field`");
 
     // 4. Indirect flow via pure helper fn.
     let fn_leak = r#"
