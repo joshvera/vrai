@@ -34,8 +34,8 @@ spec-pin repo=(home_directory() / "github/conformance-testbed"):
 test:
     env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 test --locked --offline -p raftrs-replay
 
-# Drive raft-rs with a schedule and save the failure. OUT must not exist.
-record schedule="fixtures/removed_campaign.schedule.json" out="recordings/removed_campaign.json":
+# Drive raft-rs with a schedule and save the failure in OUT, which must be a new file.
+record out schedule="fixtures/removed_campaign.schedule.json":
     cargo +1.97 build --locked --offline -p raftrs-replay
     env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
 

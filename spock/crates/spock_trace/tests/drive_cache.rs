@@ -364,7 +364,8 @@ fn a_saved_recording_reproduces_passes_on_the_fix_and_never_counts_a_broken_adap
     let saved =
         Recording::of(SPEC, Some("hook"), Origin::Sampled { seed: original.seed }, &original)
             .unwrap()
-            .to_json();
+            .to_json()
+            .unwrap();
     let recording = Recording::from_json(&saved).unwrap();
     assert_eq!(recording.inputs(), original.inputs.as_slice());
 

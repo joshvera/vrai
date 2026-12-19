@@ -55,6 +55,7 @@ mod check;
 #[cfg(feature = "check")]
 pub mod drive;
 #[cfg(feature = "check")]
+#[doc(hidden)]
 pub mod recording;
 #[cfg(feature = "check")]
 pub use check::{

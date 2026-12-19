@@ -65,6 +65,7 @@ pub enum Applied {
 
 /// A failure of the adapter, not of the system: the run stops.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DriverError {
     /// The adapter or its harness broke.
     Broken(String),
@@ -380,6 +381,7 @@ pub struct DriveReport {
 
 /// Why a drive failed, in the turmoil runner's terms, and the refusal check it lacks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Failure {
     /// The spec doesn't load, or its model can't be driven.
     Spec,

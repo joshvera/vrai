@@ -19,8 +19,8 @@ fn record(schedule: &str, out: &str) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(out);
     let mut file = file.map_err(|e| format!("{out}: {e}"))?;
-    std::io::Write::write_all(&mut file, recording.to_json().as_bytes())
-        .map_err(|e| format!("{out}: {e}"))?;
+    let text = recording.to_json().map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| format!("{out}: {e}"))?;
     println!(
         "recorded {:?} at step {} in {out}",
         recording.failed().failure,

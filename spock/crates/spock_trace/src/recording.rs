@@ -1,5 +1,6 @@
-//! Experimental (F0024, #562): a drive's failure saved as a file, to replay later against a
-//! fresh build of the system, in a fresh process.
+//! Experimental, and hidden from the docs as [`Drive::experimental_run_recorded`] is (F0024,
+//! #562): a drive's failure saved as a file, to replay later against a fresh build of the
+//! system, in a fresh process.
 //!
 //! A [`Recording`] holds the spec and model the run was checked against, where its inputs came
 //! from ([`Origin`]), the inputs in order, and the failure they led to ([`Outcome`]): its class,
@@ -190,9 +191,10 @@ impl Recording {
         })
     }
 
-    pub fn to_json(&self) -> String {
-        // A recording holds only strings, numbers and JSON values: it always serializes.
-        serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
+    pub fn to_json(&self) -> Result<String, RecordingError> {
+        serde_json::to_string_pretty(self)
+            .map(|text| text + "\n")
+            .map_err(|e| RecordingError::Json(e.to_string()))
     }
 
     pub fn spec(&self) -> &str {
@@ -383,7 +385,7 @@ mod tests {
     #[test]
     fn a_recording_round_trips_through_its_json() {
         let original = recording();
-        let read = Recording::from_json(&original.to_json()).unwrap();
+        let read = Recording::from_json(&original.to_json().unwrap()).unwrap();
         assert_eq!(read, original);
         assert_eq!(read.inputs(), failed().inputs.as_slice());
         assert_eq!(read.failed().failure, Failure::Conformance);
@@ -394,7 +396,7 @@ mod tests {
             &failed(),
         )
         .unwrap();
-        assert_eq!(Recording::from_json(&directed.to_json()).unwrap(), directed);
+        assert_eq!(Recording::from_json(&directed.to_json().unwrap()).unwrap(), directed);
     }
 
     #[test]
