@@ -1189,7 +1189,21 @@ experimental-parametric-pilot runner modules dump out:
         fi
     done
 
-# Experimental G1. Supply fresh experimental-induction-modules, feature-built
+# Build the extra shared inputs once in a fresh experimental-induction-modules tree.
+experimental-driver-modules runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
+            -o "$modules/$leaf.olean" "$leaf.lean"
+    done
+
+# Experimental G1. Supply fresh experimental-driver-modules, feature-built
 # surface_ast_dump and spock, and a new private installation directory.
 experimental-driver-install runner modules dump cli out:
     #!/usr/bin/env bash
@@ -1205,6 +1219,11 @@ experimental-driver-install runner modules dump cli out:
     mkdir "$dir"
     cp {{quote(dump)}} "$dir/surface_ast_dump"
     cp driver.py Finite{Generate,Verify}.lean "$dir/"
+    cp Driver{Select,Probe,Result,Universal}.lean Induction{Input,Base,Safety,Advance}.lean \
+        Parametric{Input,Base,Step}.lean "$dir/"
+    for leaf in DriverInput FiniteSearch InductionProgress ParametricGenerator; do
+        test -f "$modules/$leaf.olean"
+    done
     cp -R "$modules" "$dir/modules"
     printf '%s' "$runner" > "$dir/runner"
     ln -s "$(command -v python3)" "$dir/python"

@@ -106,6 +106,13 @@ the semantic scope and records that Rust search did not run. The tests
 exercise process observations. No model has been certified through the
 new interface yet.
 
+**G1 checkpoints 2 to 4.** The [experimental CLI and kernel adapter](research/f0029-unified-driver.md#checkpoint-2-cli-request-and-process-boundary)
+now bind the independent request and select finite closure, replay,
+fixed induction or positive-size parametric induction. The linked
+measurements are guarded component checks. The fleet installation
+test still needs a host with permission to launch the nested guard.
+The legacy strict path and the frozen M4b driver are unchanged.
+
 ### Technical gates and measurements
 
 | Milestone | Acceptance criterion | Measurement specific to this milestone |

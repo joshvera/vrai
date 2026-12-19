@@ -41,6 +41,8 @@ pub enum Domain {
 pub enum Method {
     FiniteClosure,
     Replay,
+    Induction,
+    ParametricInduction,
 }
 
 /// Untrusted. The selected strategy is part of the invocation's certification setup.
@@ -275,21 +277,26 @@ pub fn assess(
             )));
         }
         if run.tools.checker.is_none()
-            || candidate.domain != Domain::Instance
             || run.profile != ExecutionProfile::Standard
             || !run.model.binding.bindings.is_empty()
-            || !matches!(strategy, Some("finite" | "replay"))
+            || !matches!(
+                (strategy, &candidate.domain),
+                (Some("finite" | "replay" | "inductive"), Domain::Instance)
+                    | (Some("parametric"), Domain::PositiveAtoms { .. })
+            )
         {
             return Err(reject(Rejection::Identity));
         }
     }
     let method = match &candidate.conclusion {
         Conclusion::Safe { covered, mandatory, obligations } => {
-            if strategy != Some("finite") {
-                return Err(reject(Rejection::CheckerContradiction));
-            }
             check_safety(inventory, covered, mandatory, *obligations)?;
-            Some(Method::FiniteClosure)
+            Some(match strategy {
+                Some("finite") => Method::FiniteClosure,
+                Some("inductive") => Method::Induction,
+                Some("parametric") => Method::ParametricInduction,
+                _ => return Err(reject(Rejection::CheckerContradiction)),
+            })
         }
         Conclusion::Violation { key, origin, .. } => {
             if origin != &run.model {
@@ -322,6 +329,9 @@ pub fn assess(
         }
         Conclusion::Inconclusive { .. } => None,
     };
+    if method == Some(Method::Replay) && !matches!(strategy, Some("finite" | "replay")) {
+        return Err(reject(Rejection::CheckerContradiction));
+    }
     let claims = inventory
         .requests()
         .iter()

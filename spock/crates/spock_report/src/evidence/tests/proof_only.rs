@@ -382,3 +382,31 @@ fn replay_of_a_required_check_needs_its_own_policy_and_preserves_named_goals() {
         assert_eq!(json["claims"][0]["status"], "unchecked");
     }
 }
+
+#[test]
+fn an_induction_certificate_cannot_change_domain_or_claim_a_replay() {
+    use crate::evidence::Name;
+    let (mut run, inventory, mut candidate) = fixture();
+    let family = Domain::PositiveAtoms { carrier: Name::parse("Actor").unwrap() };
+    for (strategy, domain, method) in [
+        ("inductive", Domain::Instance, Method::Induction),
+        ("parametric", family.clone(), Method::ParametricInduction),
+    ] {
+        run.certification.as_mut().unwrap().strategy = text(strategy);
+        candidate.identity = run.clone();
+        candidate.domain = domain.clone();
+        let checked = |c: Candidate| verify(&run, &inventory, c.clone(), &output(&inventory, &c));
+        assert_eq!(checked(candidate.clone()).unwrap().method(), Some(method));
+        let mut crossed = candidate.clone();
+        crossed.domain = if domain == Domain::Instance { family.clone() } else { Domain::Instance };
+        assert!(checked(crossed).is_err());
+        let mut violation = candidate.clone();
+        violation.conclusion = Conclusion::Violation {
+            key: Box::new(inventory.requests()[0].key.clone()),
+            origin: run.model.clone(),
+            trace: digest('d'),
+            slot: 0,
+        };
+        assert!(checked(violation).is_err());
+    }
+}

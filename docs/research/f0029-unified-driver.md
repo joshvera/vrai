@@ -109,6 +109,54 @@ The installed CLI failed closed at 150 there. These are component
 checks, with the full `experimental-driver-test` still owed on a host
 allowed to invoke the guard as a child.
 
+### Checkpoint 4. Induction and positive atom families
+
+`experimental-driver-modules` adds the shared proofs and generators
+to a fresh `experimental-induction-modules` build. The CLI selects
+fixed induction for explicit `inductive` hints or a pinned request.
+[DriverInput](../../formal/experimental/f0029/DriverInput.lean) reads
+the selected entry model, recognizes one nonempty list of qualified
+references alongside an explicit invariant list, and defines two
+views of the raw input. One removes just the proof hint. The other
+also appends the hints to the goals. Both must produce typed evidence.
+[DriverSelect](../../formal/experimental/f0029/DriverSelect.lean)
+proves the exact reference list and the equality of loads, assumptions,
+starts, successors and deadlock policies. The general transfer theorem
+projects the observation prefix and proves safety in both semantics
+for the original goals. Only the original goals get requested rows.
+
+With `--family RM` the first supported family has one atom carrier with
+numbered labels from 1, a uniform table, one binary universal assertion
+and deadlock disabled. The driver reuses the M7 proof at arbitrary
+positive N, including freshness, selection, exact declarations and
+predicates, N = 1 and recovery of the original input. It requires the
+raw graph unchanged and matches the requested carrier, stem and anchor
+in the checked summary. Additional family hints are unsupported.
+
+Shape diagnostics precede the attempt. The proposer tries the actual
+proof once so it can return an open goal and phase. For a candidate
+the verifier regenerates and audits all proofs in a fresh directory.
+Any failure on this second pass is an evidence error. There is no
+reachable-state enumeration in either pass. This duplicates successful
+proof work and avoids trusting a cached per-request module.
+
+| Direct guarded pass, including probe | Seconds | Peak RSS bytes |
+|---|---:|---:|
+| Snapshot store, small | 15.13 | 1,459,961,856 |
+| Lost update, one process with separate phases hint | 5.81 | 1,157,726,208 |
+| Transaction commit, three managers | 5.34 | 1,128,939,520 |
+| Transaction commit, all positive sizes | 5.05 | 1,123,745,792 |
+
+The same CLI-captured inputs passed the supervisor's subject checks.
+A false auxiliary predicate left initialization open. Omitting the
+phases predicate left checked addition open in `InductionSafety`.
+The store's no-open predicate and the abort mutant left goals in
+`InductionAdvance` and `ParametricStep`. A different carrier was
+unsupported. No failed obligation yielded a violation. Guarded Rust
+tests passed 75 report checks and six CLI controls. The times cover
+one pass, excluding installation, CLI binding and the repeated verifier.
+The nested guard restriction at checkpoint 3 still applies.
+
 ## One request
 
 Under the `experimental-certified-run` feature, extend `spock check`

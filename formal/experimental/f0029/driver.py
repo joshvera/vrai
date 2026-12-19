@@ -72,7 +72,15 @@ def check_request(q: dict) -> None:
     require(selection(q) in q["surface"]["models"], "selection")
     limit = q["limits"]["states"]
     require(q["limits"]["memory_mib"] == 16384 and q["limits"]["threads"] == 1, "guard")
-    require(q["domain"] == "instance" and not q["inductive"], "wrong proof scope")
+    if strategy(q) == "parametric":
+        require(q["domain"]["positive_atoms"]["carrier"] and limit is None
+                and not q["inductive"], "wrong family")
+        return
+    require(q["domain"] == "instance", "wrong proof scope")
+    if strategy(q) == "inductive":
+        require(limit is None, "induction cannot use a state cap")
+        return
+    require(not q["inductive"], "explicit strengthening requires induction")
     if strategy(q) == "finite":
         require(type(limit) is int and 1 <= limit <= 1024, "invalid search limit")
     else:
@@ -83,17 +91,31 @@ def prepare(work: Path, q: dict) -> None:
     (work / "surface.json").write_bytes(encode(q["surface"]))
     (work / "selection").write_text(selection(q))
     (work / "limit").write_text(str(q["limits"]["states"]))
+    carrier = q["domain"]["positive_atoms"]["carrier"] if strategy(q) == "parametric" else ""
+    (work / "family").write_text(carrier)
 
 
-def run_leaf(work: Path, leaf: str, *, module: bool = False) -> dict:
+class OpenObligation(Exception):
+    """Only proposal may classify an unfinished proof as inconclusive."""
+
+
+def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = False) -> dict:
     """Exit, guard and fresh outputs must agree. No stdout marker suffices."""
     name = leaf + ".lean"
-    shutil.copyfile(HERE / name, work / name)
-    args = [sys.executable, "-B", str(runner()), "--lean-path", f"{MODULES}:{work}",
+    template = "DriverSelect.lean" if leaf == "InductionSelect" else name
+    require(not (MODULES / (leaf + ".olean")).exists(), "prebuilt per-request proof")
+    shutil.copyfile(HERE / template, work / name)
+    args = [sys.executable, "-B", str(runner()), "--lean-path", f"{work}:{MODULES}",
             str(LEAN), "-j1", "-M16384", "-DwarningAsError=true"]
     if module:
         args.extend(["-o", str(work / (leaf + ".olean"))])
     proc = subprocess.run([*args, name], cwd=work, capture_output=True)
+    if proc.returncode == 1 and proposing:
+        status = json.loads(proc.stderr.splitlines()[-1])
+        diagnostic = proc.stdout.decode(errors="replace")
+        if (status["exit"] == 1 and status["stop_reason"] is None
+                and "error: unsolved goals" in diagnostic):
+            raise OpenObligation(leaf + ": " + diagnostic.split("error: unsolved goals", 1)[1][:800])
     if proc.returncode:
         raise ValueError(f"{leaf} exit {proc.returncode}: "
                          + (proc.stdout + proc.stderr)[-1600:].decode(errors="replace"))
@@ -168,12 +190,35 @@ def finite(q: dict, artifact: dict, checked: dict | None = None) -> dict:
     return dict(status="required_violation", failure=cause, **common)
 
 
+def induction_claim(q: dict, summary: dict) -> dict:
+    inventory(q, summary)
+    hints = ["::".join(ref) for ref in summary["inductive"]]
+    require(hints == q["inductive"], "strengthening mismatch")
+    if strategy(q) == "parametric":
+        require(summary["carrier"] == q["domain"]["positive_atoms"]["carrier"]
+                and summary["anchor"] > 0, "wrong family carrier or anchor")
+    return {"proof": strategy(q), "subject": summary}
+
+
+def induction(work: Path, q: dict, *, proposing: bool) -> tuple[dict, list]:
+    phases = (["ParametricInput", "ParametricBase", "ParametricStep", "DriverUniversal"]
+              if strategy(q) == "parametric"
+              else ["InductionInput", "InductionBase", "InductionSafety", "InductionAdvance",
+                    "DriverResult"])
+    metrics = []
+    for leaf in ["InductionSelect", *phases]:
+        metrics.append(run_leaf(work, leaf, module=leaf != phases[-1], proposing=proposing))
+    summary = decode((work / "claim.json").read_bytes())
+    return induction_claim(q, summary), metrics
+
+
 def propose(work: Path, q: dict, witness: str | None) -> dict:
     if strategy(q) == "replay":
         artifact = decode(witness)
     else:
         require(witness is None, "unexpected witness")
-        run_leaf(work, "FiniteGenerate")
+        inductive = strategy(q) in ("inductive", "parametric")
+        run_leaf(work, "DriverProbe" if inductive else "FiniteGenerate")
         result = decode((work / "proposal.json").read_bytes())
         if result["outcome"] == "unsupported":
             return dict(conclusion=dict(status="unsupported", reason=result["reason"], affected=[]),
@@ -182,11 +227,22 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
             return dict(conclusion=dict(status="inconclusive", obligation=result["reason"]),
                         artifact=None)
         require(result["outcome"] == "candidate", "no finite proposal")
+        if inductive:
+            try:
+                artifact, _ = induction(work, q, proposing=True)
+            except OpenObligation as error:
+                return dict(conclusion=dict(status="inconclusive", obligation=str(error)),
+                            artifact=None)
+            return dict(conclusion=safe(q), artifact=artifact)
         artifact = decode((work / "candidate.json").read_bytes())
     return dict(conclusion=finite(q, artifact), artifact=artifact)
 
 
 def verify(work: Path, q: dict, artifact: dict) -> tuple[dict, list]:
+    if strategy(q) in ("inductive", "parametric"):
+        checked, metrics = induction(work, q, proposing=False)
+        require(encode(checked) == encode(artifact), "wrong induction subject")
+        return safe(q), metrics
     (work / "candidate.json").write_bytes(encode(artifact))
     metrics = run_leaf(work, "FiniteVerify")
     summary = decode((work / "claim.json").read_bytes())

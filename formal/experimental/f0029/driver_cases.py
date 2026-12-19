@@ -7,6 +7,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 from finite_cases import SPECS, variants
+from induction_control import control, parametric_control
+from signed_cases import fixtures
 
 
 def check(cli: Path, source: Path, model: str, exit_code: int, *options: str,
@@ -68,6 +70,43 @@ def finite_cases(cli: Path, out: Path) -> None:
         assert not any(row["status"] == "refuted" for row in report["claims"])
 
 
+def induction_cases(cli: Path, out: Path) -> None:
+    lost = SPECS / "lost_update.spock"
+    store = SPECS / "key_value_store.spock"
+    commit = SPECS / "tcommit.spock"
+    fixtures(lost, out)
+    aux = out / "aux.spock"
+    strengthened = (out / "strong.spock").read_text().replace(
+        "[State::no_lost_update, State::phases]",
+        "[State::no_lost_update];\n    inductive = [State::phases]")
+    aux.write_text(strengthened)
+    answer = check(cli, aux, "one_proc", 0)
+    assert answer["strategy"] == "inductive"
+    assert answer["artifact"]["subject"]["inductive"] == [["State", "phases"]]
+    assert len(answer["evidence"]["claims"]) == 1
+    aux.write_text(strengthened.replace("inductive = [State::phases]",
+                                        "inductive = [State::terminated]"))
+    failed = check(cli, aux, "one_proc", 15)
+    assert "initialization" in failed["evidence"]["conclusion"]["obligation"]
+    weak = check(cli, lost, "one_proc", 15, strategy="inductive")
+    assert "InductionSafety" in weak["evidence"]["conclusion"]["obligation"]
+    check(cli, store, "small", 0, strategy="inductive")
+    control(store, out / "no_open.spock")
+    opened = check(cli, out / "no_open.spock", "small", 15, strategy="inductive")
+    assert "InductionAdvance" in opened["evidence"]["conclusion"]["obligation"]
+    fixed = check(cli, commit, "three_rms", 0, strategy="inductive")
+    assert fixed["evidence"]["method"] == "induction"
+    family = check(cli, commit, "three_rms", 0, "--family", "RM")
+    assert family["evidence"]["method"] == "parametric_induction"
+    assert family["artifact"]["subject"]["anchor"] == 3
+    refused = check(cli, commit, "three_rms", 15, "--family", "Proc")
+    assert refused["evidence"]["conclusion"]["status"] == "unsupported"
+    parametric_control(commit, out)
+    mutant = check(cli, out / "mutant.spock", "three_rms", 15, "--family", "RM")
+    assert "ParametricStep" in mutant["evidence"]["conclusion"]["obligation"]
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(dir="/private/tmp") as root:
         finite_cases(Path(sys.argv[1]).resolve(), Path(root))
+        induction_cases(Path(sys.argv[1]).resolve(), Path(root))
