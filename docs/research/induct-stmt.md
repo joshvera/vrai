@@ -1560,8 +1560,25 @@ The standalone block and a then-block share `DefinitionSites.scopedTail`.
 It transfers a `PartFrame` through entry and exit, preserving the
 recordings of the tail and its descendants. `DefinitionSites.branch`
 does the same for an expression tested or returned by a conditional.
-Both require the frame for the actual checker visit. Deriving those
-frames at each scheduled conditional visit remains open.
+Both require the frame for the actual checker visit.
+
+[BodyStmtDefinitionIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtDefinitionIf.lean)
+derives those frames from `Conditional.Schedule`. After each prefix,
+the visited parts and the remaining calls form a permutation of the
+source tests, blocks and final expression. An inference visit removes
+the chosen block or alternative from the remaining calls. Every test
+still runs. `Recording.scheduled` uses the original source counts to
+protect each visit through its neighbors and the closing writes.
+`Recording.children` supplies both the recording and the checked
+layout for each test, each then-block with no bindings, and the
+final expression. Recursive translation of the conditional remains open.
+
+The constant controls check a direct hint and two projections that
+require inference from a later block or the final alternative. They
+check both Boolean tests, every set result, the nested join and the
+absence of a recording for the peeled wrapper. The direct case needs
+fifteen fuel and both projections need nineteen. Each control checks
+both scanner and translator exhaustion one step below that minimum.
 
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals

@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtDefinitionSites
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtDefinitionIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAtomRows
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 

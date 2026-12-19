@@ -2753,6 +2753,39 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let answer : List TypedTLA.Val := [.int 2,.int 3,.int 4] ++ (if closed then [.int 5] else [])
     checkTyped (matched nameN) none (.set answer) (start := back)
   IO.println "Checked computed endpoints of inclusive and exclusive standalone constant ranges"
+  -- A projection checks the tuple without the assignment's result hint.
+  -- The first empty set therefore needs a later sibling to supply the type.
+  for (direct,earlyBlock) in [(true,true),(false,true),(false,false)] do
+    let first : SExpr := .mk (.bool false) ⟨1875,1880⟩
+    let second : SExpr := .mk (.bool earlyBlock) ⟨1894,1899⟩
+    let blank : SExpr := .mk (.set []) ⟨1883,1885⟩
+    let middle : SExpr := .mk (.set (if earlyBlock then [.mk (.int 3) ⟨1903,1904⟩] else []))
+      ⟨1902,1905⟩
+    let last : SExpr := .mk (.set [.mk (.int 7) ⟨1916,1917⟩]) ⟨1915,1918⟩
+    let peeled : SExpr := .mk (.block (.mk [] last ⟨1913,1920⟩)) ⟨1913,1920⟩
+    let nested : SExpr := .mk (.if_ second (.mk [] middle ⟨1900,1907⟩) (some peeled)) ⟨1891,1920⟩
+    let choice : SExpr := .mk (.if_ first (.mk [] blank ⟨1881,1887⟩) (some nested)) ⟨1872,1920⟩
+    let tuple : SExpr := .mk (.tuple [choice,.mk (.bool false) ⟨1922,1927⟩]) ⟨1871,1928⟩
+    let value : SExpr := if direct then choice else .mk (.component tuple 0 ⟨1929,1930⟩) ⟨1871,1930⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" (.set .int)
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 48 value (some (.set .int))).run setup
+      | throw <| IO.userError "conditional constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for x in [first,second] do
+      unless cx.tyAtRec 0 x.sp == some .bool do
+        throw <| IO.userError "conditional constant lost a test"
+    for x in [choice,nested,blank,middle,last] do
+      unless cx.tyAtRec 0 x.sp == some (.set .int) do
+        throw <| IO.userError "conditional constant lost a branch or join recording"
+    unless (cx.tyAtRec 0 peeled.sp).isNone do
+      throw <| IO.userError "conditional constant recorded the peeled wrapper"
+    let answer := TypedTLA.Val.set [.int (if earlyBlock then 3 else 7)]
+    checkTyped (matched nameN) none answer (if direct then 15 else 19) (start := back)
+  IO.println "Checked constant conditional recordings for direct, early block and early final visits"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -6023,6 +6056,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.tailBlockValue,
   ``BodyStmt.Paths.DefinitionSites.scopedTail,
   ``BodyStmt.Paths.DefinitionSites.branch,
+  ``BodyStmt.Conditional.Recording.prefixVisits,
+  ``BodyStmt.Conditional.Recording.scheduled,
+  ``BodyStmt.Conditional.Recording.children,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
