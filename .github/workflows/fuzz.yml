@@ -1,8 +1,8 @@
 # Differential fuzzer for the Lean pipeline (ci/fuzz): small seeded spock programs through spock's
 # checker, the Lean checker, the Lean translator and spock's IR and verdicts. Not required, never
-# red for a finding. The fuzz job is bounded to 15 minutes and only restores executables; `seed` builds
+# red for a finding. The fuzz job is bounded to 15 minutes and restores executables and Lean imports; `seed` builds
 # them (and saves them) when their cache misses, so a cold build never counts against the fuzz budget.
-# No pull_request trigger.
+# Gate runs the deterministic matrix in verdicts. Only the nightly adds generated families (#551).
 # A finding is minimised and written to FINDINGS.md in the `fuzz-findings` artifact:
 #   gh run download "$(gh run list --workflow fuzz.yml --branch BRANCH --json databaseId \
 #     --jq '.[0].databaseId')" -n fuzz-findings
@@ -106,9 +106,12 @@ jobs:
       - id: lean
         uses: actions/cache/restore@v4
         with:
-          path: |
+          # The nightly driver imports the same production modules as pipeline.
+          path: &lean-products |
             formal/Pipeline/.lake/build/bin/pipeline
             formal/Surface/.lake/build/bin/surface
+            formal/*/.lake/build/lib/lean/**/*.olean*
+            formal/*/.lake/build/lib/lean/**/*.ir
           key: ${{ steps.keys.outputs.lean }}
           lookup-only: true
       - if: steps.lean.outputs.cache-hit != 'true'
@@ -123,9 +126,7 @@ jobs:
       - if: steps.lean.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            formal/Pipeline/.lake/build/bin/pipeline
-            formal/Surface/.lake/build/bin/surface
+          path: *lean-products
           key: ${{ steps.keys.outputs.lean }}
       - uses: ./.github/actions/spock-bins
       - id: exporter
@@ -154,9 +155,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/cache/restore@v4
         with:
-          path: |
-            formal/Pipeline/.lake/build/bin/pipeline
-            formal/Surface/.lake/build/bin/surface
+          path: *lean-products
           key: ${{ needs.seed.outputs.lean-key }}
           fail-on-cache-miss: true
       - uses: ./.github/actions/spock-bins
@@ -188,6 +187,16 @@ jobs:
           name: fuzz-findings
           path: fuzz-findings
           retention-days: 14
+      - if: github.event_name == 'schedule'
+        uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: 'off'
+      - name: Compare generated specialization families
+        if: github.event_name == 'schedule'
+        uses: ./.github/actions/specialization
+        with:
+          count: '16'
 
   scan-logs:
     if: ${{ !cancelled() || contains(needs.*.result, 'cancelled') }}

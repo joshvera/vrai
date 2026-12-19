@@ -850,9 +850,65 @@ symmetry-verdict:
     fi
     PYTHONPATH="$pilot/research/vrai-symmetry" python3 -B "$root/ci/symmetry_verdict.py"
 
+# Experimental #551. The input directory must be fresh. Keep the generated
+# sources, graphs and individual observations together for reproduction.
+experimental-specialization-prepare out spock dump start="0" count="0":
+    python3 -B ci/fuzz/specialization.py prepare {{quote(out)}} {{quote(spock)}} {{quote(dump)}} --start {{quote(start)}} --count {{quote(count)}}
+
+experimental-specialization-check out *flags:
+    python3 -B ci/fuzz/specialization.py check {{quote(out)}} {{flags}}
+
+# Both hosted callers already have pipeline’s imports and the spock-bins exporter.
+experimental-specialization-hosted baseline out start="0" count="0":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "${GITHUB_ACTIONS:-}" = true
+    just fuzz-test
+    modules=$(cd formal/Pipeline && lake env python3 -c 'import os; print(os.pathsep.join(map(os.path.abspath, os.environ["LEAN_PATH"].split(os.pathsep))))')
+    just experimental-specialization-prepare {{quote(out)}} spock/target/release/spock spock/target/release/examples/ast_dump {{quote(start)}} {{quote(count)}}
+    just experimental-specialization-lean {{quote(baseline)}} {{quote(out)}} "$modules" hosted
+    just experimental-specialization-check {{quote(out)}}
+
+# Supply the pinned F0029 module sources, an absolute prepared directory,
+# the production Lean module path and the lane_lean.py path on a lane.
+experimental-specialization-lean baseline out modules runner:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    runner={{quote(runner)}}
+    baseline={{quote(baseline)}}
+    [[ "$out" = /* && -s "$out/inputs.jsonl" ]]
+    src="$PWD/formal/experimental/independence"
+    version=$(cat formal/Pipeline/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    lib="$out/lib"
+    mkdir "$lib"
+    path="$lib":{{quote(modules)}}
+    compile() {
+        if [[ "$runner" = hosted && "${GITHUB_ACTIONS:-}" = true ]]; then
+            LEAN_PATH="$path" "$lean" -j1 -M16384 "$@"
+        else
+            [[ "$runner" = /*/delivery-v2/lane_lean.py ]]
+            python3 -B "$runner" --lean-path "$path" "$lean" -j1 -M16384 "$@"
+        fi
+    }
+    (
+        cd "$baseline"
+        for m in Source Assignment Elaboration Base Rows Extension Slice SliceProof Raw Producer Production Provider Callable CallableControls Specialization; do
+            compile -o "$lib/$m.olean" "$m.lean"
+        done
+    )
+    (cd "$src" && compile -DwarningAsError=true Suffix.lean && compile -DwarningAsError=true -o "$lib/Observe.olean" Observe.lean)
+    for side in Original Shared Drop Move; do
+        mkdir "$out/$side"
+        cp "$src/$side.lean" "$out/$side/"
+        (cd "$out/$side" && compile -DwarningAsError=true -o "$side.olean" "$side.lean")
+    done
+
 # Differential fuzzer unit tests (#440 support): generator determinism and coverage, shrinker. No Lean.
 fuzz-test:
     python3 -B ci/fuzz/test_fuzz.py
+    python3 -B ci/fuzz/test_specialization.py
 
 # Differential fuzzer (ci/fuzz): seeded spock programs through spock's checker, the Lean checker
 # and translator, spock's IR and verdicts. Needs spock's examples and the Lean executables built;
