@@ -81,7 +81,7 @@ separate unless a dependency changes.
 | M2 · Compositional lowering | Use one provider for a callable body and a constant assignment. Derive child order, conversion presence and absence, scope, layout and fuel. Prove typed output and preservation. Hold out one specialization or probe and add it without weakening earlier results. | New obligations for the held-out case, existing proofs disturbed, remaining legacy reads and exact boundary failures. |
 | M3 · First complete model | Derive both `lost_update` outcomes from general frontend proofs, including the one-process safety case and two-process violation with replay. Keep model-specific facts separate from reusable proofs. | Origins and order of retained requests, reachable behavior, failing trace and mutants killed, including swapped actions and dropped duplicate. |
 | M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Run the production differential below as each family widens, including all previous families. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
-| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence as **SI-05** ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
+| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence as **SI-05** ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Account for values, faults, refusals and model verdicts at the original requests. Tests for isolated, combined, reordered and repeated instances and the three #551 corruptions supplement the general theorem. SI-05 remains open. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
 
 At **every** milestone report the semantic guarantees and residual
 premises, formerly necessary obligations eliminated, new obligations
@@ -579,11 +579,10 @@ The additional production dependency `Tr.Model` reports an existing
 unused variable warning at line 47. No Rust changes, full Pipeline build,
 CI, public exposure or reviewed statement changes.
 
-An independent in-session reviewer found the bounded M3 proofs
-ready at `90c10548b` after reading the stock audit and controls. Their
-own guarded rerun was blocked before Lean started. They flagged the
-separate #550 recipe below. No human sign-off or scalar35 verdict for
-M3 is implied.
+An internal check of the stock audit and bounded M3 proofs at
+`90c10548b` flagged the separate #550 recipe below. A second guarded
+run was blocked before Lean started. Only fleet reviews count toward
+independent milestone acceptance.
 
 ### Corpus reachability of [#550](https://github.com/vrai-lang/vrai/issues/550)
 
@@ -623,9 +622,9 @@ known-positive corpus, with explicit failures and built-in negative
 controls. I ran the revised summary over the original logs and nine
 corruptions per corpus under optimization levels 0 and 2. All four intact
 runs reproduced the table, all 36 damaged runs failed. The dry-run shell
-syntax passed. No new Lean run was needed for this parser change. The reviewer
-reproduced the counts, failures and detection of an injected specialized
-write, and marked the correction READY at `885328ef1`.
+syntax passed. No new Lean run was needed for this parser change. An internal
+check at `885328ef1` reproduced the counts, failures and detection of an
+injected specialized write.
 
 ### M4. First widening, transaction commit
 
@@ -676,7 +675,7 @@ key-value stores with multiple atom domains.
 
 ### M4. Generated checks in both asynchronous handshakes
 
-The independent review of `f41fa5850` marked the first widening READY.
+Internal checks of the first widening passed at `f41fa5850`.
 I strengthened its conflicting declaration control here. Appending a
 second definition now leaves every original method available, isolating
 duplicate detection from missing names.
@@ -738,8 +737,7 @@ all three scratch input definitions byte for byte. No Rust or full CI run.
 
 ### M4. Two-phase commit
 
-Independent review marked `dd8478721` READY for the two handshakes.
-The reviewer independently counted 12 states and 24 edges per graph,
+Internal checks at `dd8478721` counted 12 states and 24 edges per graph,
 six initial deadlocks per blocked graph and 30 unsafe range selections.
 The census wording above now distinguishes the two corpora from the two
 checker modes.
@@ -801,8 +799,9 @@ overflow to the abort guard just when consistency fails. On the same
 two-manager trace both violation and error replay succeed, and the
 clean-trace check fails. The domain loop now requires a clean replay
 on both failing sizes. The guarded `TwoPhaseControls` rerun passed all
-15 guards, including the simultaneous-fault control. The independent
-review found no other material issue. No proof or production change.
+15 guards, including the simultaneous-fault control. This closed the
+sole finding from scalar35 on M3 and six cohort verdicts, accepted
+at `5dc99118f`. No proof or production change.
 
 ### M4. Nominal checking and multiple domains
 
@@ -899,11 +898,9 @@ before expression integration or further widening.
 
 ### #552. Certification cost before integration
 
-Independent review of `02cb9d5e1` found no blocker for the eight
-translations and six verdicts. The reviewer independently enumerated
-the two depth-four store prefixes and the full request graph, and
-confirmed the snapshot limit. A follow-up guard now checks the exact
-index and span of a misplaced `next` after three atom declarations.
+Internal checks of `02cb9d5e1` enumerated the two depth-four store
+prefixes and the full request graph and confirmed the snapshot limit.
+A follow-up guard now checks the exact index and span of a misplaced `next` after three atom declarations.
 
 **Decision requested.** I recommend external search with chunked
 kernel checking (P5) for larger certificates. Retain the current P2
@@ -921,13 +918,14 @@ request retention. The guard checks the lowered model's policy and
 request count without running search. The other processes import that
 module. Every verdict establishes
 `Safe checked.model ∧ checked.source.safe` using the same correspondence
-theorem. [P2](../formal/experimental/f0029/TwoPhase.lean) retains the
+theorem. [P2](../formal/experimental/f0029/TwoPhaseKernel.lean) retains the
 full `three_rms` statement. No verdict relies on the production oracle,
 a state's position in a tree, an expected state count or an assertion
 that the generator found every state.
 
 **Measurements.** Three sequential passes of the direct guarded module
-commands in `experimental-certification` after `experimental-atom`.
+commands in `experimental-certification` after `experimental-atom` at
+`70ed4cc92`. The #553 recipes below separate the comparison leaves.
 Pinned Lean 4.37.0, one job, 16 GiB guard, warnings as errors. Fresh
 process and output per module, warm dependencies and filesystem caches.
 Wall seconds include imports, elaboration and writing the module.
@@ -973,7 +971,7 @@ or a scaling law for the next cohort.
   generator correctness premise is needed. The certificate itself has
   no axioms. Removing the start fails the global check. Removing an
   immediate successor preserves the global check but fails closure.
-* [P5](../formal/experimental/f0029/TwoPhaseChunks.lean) proves two
+* [P5](../formal/experimental/f0029/CertificateChunks.lean) uses two
   traversal lemmas. The first transfers the list traversal to the tree.
   The second splits an exhaustive list check into a prefix and its
   remainder. Seven blocks of 36 and the entire remainder are checked
@@ -1012,10 +1010,10 @@ to 26 await the certification decision.
 ### #552. Model checking with expression evidence
 
 **Certification decision.** P5 is approved for larger experimental
-certificates. The independent reviewer of the cost checkpoint at
-`70ed4cc92` was the in-session agent `m3_review`. It verified the 27
-receipts and independently counted 288 states, 1,145 successor
-occurrences and 509 edges across blocks. The first scaling target is
+certificates. The cost checkpoint at `70ed4cc92` has 27 successful
+receipts. At `4181a5e19` scalar35 independently counted 288 states,
+1,145 successor occurrences and 509 edges across the eight original
+blocks. The first scaling target is
 the 2,641-state request store with bounded memory under
 [#553](https://github.com/vrai-lang/vrai/issues/553). Leap and slean
 benchmarks are backlog under [#554](https://github.com/vrai-lang/vrai/issues/554).
@@ -1087,8 +1085,8 @@ standalone M1 grammar is unchanged.
 | Strict comparison | Three induction cases for completeness, typing and preservation. Two new application theorems and no new supporting theorem. | One line in `Value.typed`. Existing tactics discharge the other two cases. 13 added lines in four general modules. |
 | Review correction | Three cases for the new argument site, no new theorem | `Site.includes`, `Site.core_result`, `Piece.preserves`. No change to the verdict proofs. |
 
-**Independent challenge.** `m3_review` found the loss of a
-process-valued conditional in `lost_update` at `e5e0f1d25`. A separate
+**Internal checks.** A regression lost a process-valued conditional
+in `lost_update` at `e5e0f1d25`. A separate
 probe found the same regression for a quantified manager in transaction
 commit. Name membership alone sent both to the scalar checker. Both
 [process](../formal/experimental/f0029/LostUpdateDifferential.lean) and
@@ -1096,7 +1094,7 @@ commit. Name membership alone sent both to the scalar checker. Both
 failed before the correction. Routing now uses declared scalar parameters
 and removes shadowed names. Both production modes, both lost-update
 verdicts, the original replay and the manager comparison pass.
-The review also identified missing hints on specialized arguments.
+Specialized arguments were also missing hints.
 An exported variant with formal `x: T` reproduced refusal of a literal
 2 at a Nat call. The destination now reaches the caller's expression
 producer. A negative literal is rejected and the already-natural
@@ -1104,7 +1102,7 @@ formal requires no body conversion. Field puns and explicit range
 endpoints retain their intervals. Generated invariant terms keep
 synthetic spans to preserve the exact handshake requirement.
 
-At `9ba36d1af` the same reviewer found an overcorrection. Restricting
+Further checks at `9ba36d1af` found an overcorrection. Restricting
 whole conditionals to formal names lost a Nat from an action `let`.
 The exported program with `let n = Pick::<Nat>::select_value(...)` and
 `if true { n } else { 0 }` reproduced that refusal. `4a06494f2` uses
@@ -1162,11 +1160,161 @@ syntax checks.
   GitHub's [review workflow](https://github.com/vrai-lang/vrai/actions/runs/50454435513)
   passed. It supplies no human claim signature.
 * Relative to `70ed4cc92`, the integration code and fixtures add 1,160
-  lines and remove 203 across 23 files. The in-session reviewer
-  `m3_review` marked `4a06494f2` READY on the code and focused receipts
-  after both corrections. The reviewer did not rerun Lean or review
-  this final audit. The separate scalar35 milestone review is pending.
-  The next checkpoint is #553 before widening to 26 models.
+  lines and remove 203 across 23 files. Internal checks at `4a06494f2`
+  covered the code and focused receipts after both corrections.
+  **Fleet review.** scalar35 marked #552 and P1–P5 READY at
+  `4181a5e19` with no blocking findings. Production equivalence,
+  general specialization independence and both store verdicts were
+  open at that revision.
+
+### [#553](https://github.com/vrai-lang/vrai/issues/553). Chunked kernel checks and paged storage
+
+**Seven of the eight models now have kernel verdicts.**
+[StoreChunks](../formal/experimental/f0029/StoreChunks.lean) proves
+`three_keys_safe` for the original exported `kvstore.three_keys` graph
+with keys A, B, C and values X, Y, Z. It combines the existing
+[translation theorem](../formal/experimental/f0029/Stores.lean) with
+`Safe requests.model` and `requests.source.safe`. The request has no
+user invariants. Safety requires a nonempty, error-free start and
+error-free, deadlock-free steps at **every reachable state**.
+The theorem has no depth bound. `cover_size` proves that the certificate
+contains 2,641 entries. Closure needs a cover. It does not imply that
+every entry is reachable. The search and production differential give
+the observed count of distinct reachable states.
+
+**Default for the larger certificates.** `experimental-atom` now uses
+P5 for both the request store and two-phase commit. Small proofs retain
+their structural searches. [Quotation](../formal/experimental/f0029/CertificateTree.lean)
+turns untrusted search results into a literal tree. The
+[scheduler](../formal/experimental/f0029/CertificateChunks.lean) walks
+the actual tree in order, charging eight units per state plus one per
+successor occurrence from the model's next action. Each block fits
+640 units unless a single state costs more, in which case it stands
+alone. This heuristic balances state evaluation and membership work.
+It gives no universal RSS bound. The 16 GiB guard stays in force.
+
+The tactic proves the global conditions once and splits the exhaustive
+list check at computed offsets. `checkParts` proves that each prefix
+and the remainder cover exactly the previous suffix. The last goal
+checks **all** remaining states, even with a short or empty schedule.
+Every membership test searches the whole tree. `checkList` recovers
+the original `checkTree` equation. Stock Lean reduces the obligations
+with `decide +kernel` and checks the application of
+`Pipeline.checkTree_sound`. No correctness hypothesis about the
+search, planner, data encoding or tactics enters either verdict.
+Both print only `propext`, `Classical.choice` and `Quot.sound`.
+The compiler axioms remain confined to the optional P4 comparison.
+
+| Model | States | Successor occurrences | Cross-block | Blocks | Width range | Search and quotation | P5 check |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two-phase commit | 288 | 1,145 | 447 | 6 | 24–57 | 0.42 s, 505 MiB | 13.99 s, 2,108 MiB |
+| Request store | 2,641 | 28,584 | 27,813 | 79 | 11–66 | 1.67 s, 603 MiB | 250.01 s, 3,102 MiB |
+
+Single guarded runs of the producer and consumer modules with warm
+dependencies, Lean 4.37.0, one job, warnings as errors. Wall time and
+per-process peak RSS include imports and writing the module. The two
+shared modules took 0.74 s combined. The final `three_rms` wrapper
+took 0.32 s. The original eight fixed blocks crossed 509 transitions
+and peaked at 1,707 MiB. The new two-phase schedule uses more memory
+there. The largest store check peaked at 3,252,404,224 bytes.
+
+**Breaking controls.** `experimental-certification` checks both
+certificates after `experimental-atom`. [Plan checks](../formal/experimental/f0029/CertificateControls.lean)
+count edges from the actual block assignment and require more blocks
+when the budget halves. Removing a cross-block successor outside init
+leaves the source state and global check intact but fails its local
+check and the whole tree on both models.
+[Store controls](../formal/experimental/f0029/StoreCertControls.lean)
+require exhaustion at 2,640. With get responses disabled, the kernel
+checks a fault-free deadlock replay, source trace and refutation of
+both safety claims. Even the original tree cannot certify that mutant.
+The [two-phase controls](../formal/experimental/f0029/TwoPhaseCertControls.lean)
+retain the missing start, missing step, bad tail, zero fuel, wrong type
+and premature commit cases. The original theorem statement for
+`three_rms` is unchanged. Its P2 proof now lives in the optional
+`experimental-certification-comparison` alongside P3 and P4.
+
+**Snapshot storage experiment.** `experimental-snapshot-storage` uses
+the same `key_value_store.small` model as the original exhaustion
+control, including all three transaction IDs, `tx_lifecycle` and
+deadlock checking. A [guarded page worker](../formal/experimental/f0029/SnapshotPages.lean)
+generates the initial states and expands at most 4,096 queued states
+per invocation. It checks actions and predicates and round-trips every
+generated value through a prefix encoding. It preserves constructor,
+length, order and payload. Unsupported values, oversized digits,
+truncation and trailing data are rejected. A [SQLite queue](../formal/experimental/f0029/snapshot_storage.py)
+stores full keys with a unique index and advances the expansion cursor
+in the same transaction as the new states. Memory mapping is disabled,
+the page cache target is 1 MiB and temporary tables use disk. The
+driver streams replies one row at a time. Only the index, queue and
+disk footprint grow with the number of discovered states. Worker
+memory depends on page size and model-specific state size and fan-out.
+
+| Pages including init | Distinct keys | Expanded | Pending | Successors | DB MiB | Lean peak MiB | Driver peak MiB | Elapsed s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 43,397 | 17,407 | 25,990 | 242,160 | 7.26 | 481.8 | 23.5 | 30.35 |
+| 25 | 153,728 | 70,655 | 83,073 | 1,038,792 | 25.95 | 481.8 | 23.6 | 117.13 |
+| 45 | 303,966 | 152,575 | 151,391 | 2,302,012 | 51.59 | 481.8 | 23.6 | 256.69 |
+
+First run, cumulative through each page, stopping at the first full
+page past 300,000 keys. Each page opens fresh processes. Peak RSS
+comes from the Lean guard and the driver's own high-water mark.
+Database sizes exclude the transient journal, exchange files and OS
+cache. Elapsed time includes guard startup, expansion and storage,
+with integrity checking and a streamed unique-key readback at the end.
+The optional membership probe runs afterwards. It re-expanded 4,096
+evenly spaced rows in 6.49 s of guarded Lean time and resolved all
+61,990 successors by full key. Deleting a real target made its lookup
+fail, and rollback restored it. Missing, out-of-order and extra page
+rows rolled back without advancing the queue.
+[Snapshot controls](../formal/experimental/f0029/SnapshotControls.lean)
+show that only the broken rollback emits the failing successor. Both
+models reject that row, since they check the same lifecycle invariant.
+
+A second run with the final driver reproduced all 45 page counts,
+303,966 queue IDs and full keys in order, and all 61,990 sample
+lookups. Both databases passed integrity checks. The repeat took
+262.05 s through readback, peaking at 482.9 MiB in Lean and 23.8 MiB
+in the driver. The separate sample expansion took 6.45 s.
+
+**Boundary.** These are observations of bounded working storage.
+There are still 151,391 unexpanded states. No snapshot verdict follows.
+The stock P5 proof still imports a whole tree. SQLite key order is
+independent of Lean's `Val.cmp`. A future paged proof would need to
+bind all chunks to one checked set, discharge global conditions and
+prove membership across pages for every successor. The database and
+worker supply no proof premises. The export boundary, shared resolution,
+values and collection primitives, production equivalence, SI-05 and
+F0028 obligations remain as at #552.
+
+**Reproduction and audit.** Code at `8162c46f1` and `1c63ed3f3`.
+No language construct changed. Two traversal lemmas moved into the
+generic checker with explicit offsets. The two existing positive
+two-phase proofs now consume the scheduled check. The store adds two
+positive theorems, a cardinality proof and a deadlock control.
+The [experimental recipes](../formal/experimental/f0029/justfile) use
+the guarded modules and raw export from #552. I checked the shell syntax
+of the four affected recipes and ran the relevant commands directly
+through the lane guard, using existing dependencies.
+
+* 26 focused module invocations passed in 308.61 s combined with
+  126 guards, two kernel examples and 26 axiom reports. These include
+  the integrated examples, #551 controls, prior cohort verdicts and
+  replays, store comparisons, chunked proofs and new controls. Four
+  isolated comparison leaves passed in 28.17 s. The P4 leaves printed
+  their expected extra axioms. A separate deliberately false scratch
+  proof with an empty schedule and a missing immediate successor failed
+  in the kernel at the remaining-state obligation.
+* `experimental-machine-census` on the existing exports took 8.73 s
+  and 588 MiB. The same eight identities matched on both snapshots,
+  with 286/294 current and 256/264 pinned outside coverage. Neither
+  the 200 fuzz nor the 64 focused cases reached the model frontend.
+  The store census uses depth four. The separate `StoreSearch`
+  differential checked all 2,641 request states.
+* Rust, the production Pipeline and reviewed statements are unchanged.
+  No Rust or full Pipeline run, human sign-off or independent #553
+  acceptance is claimed. The next widening is the 26-model cohort in
+  [#548](https://github.com/vrai-lang/vrai/issues/548).
 
 ### Historical findings and review
 
