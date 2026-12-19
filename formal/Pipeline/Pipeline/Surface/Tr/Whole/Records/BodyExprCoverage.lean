@@ -1519,6 +1519,73 @@ theorem IfSeed.beforeGuard (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint
         obtain ⟨_,early,_⟩ := alt
         exact ((Slots.step d).exprAt _ _ final h early).1
 
+theorem LaterBranches.keepSlot {ty rest}
+    (later : LaterBranches d b a ty rest u z) (safe : Good k rest) (h : State k u) :
+    State k z := by
+  induction later with
+  | nil => exact h
+  | @cons test arm tail _ _ _ _ _ guard branch _ ih =>
+    have head : Good k (test,arm) := safe _ List.mem_cons_self
+    have mid := ((Slots.step d).exprAt _ _ head.1 h guard).1
+    apply ih (Good.tail safe)
+    cases branch with
+    | early => exact mid
+    | current block => exact ((Slots.step d).blockAt _ _ head.2 mid block).1
+
+/-- A nested conditional is not checked as a standalone expression.
+Its final slot comes from the enclosing join after the last branch. -/
+theorem IfChain.joinDuring {g y m}
+    (chain : IfChain other rows sites last)
+    (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint)
+    (guard : (Check.exprAt d e (some .bool)).run a = .ok (g,u))
+    (block : (Check.blockAt d yes hint).run u = .ok (y,m))
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ e yes (some other)) sp) w).run b = .ok (v,z))
+    (mem : x.sp ∈ sites.toList) (full : Bool) :
+    During b (.mk (.if_ e yes (some other)) sp)
+      (if full then Check.exprAt (d+4) (.mk (.if_ e yes (some other)) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.if_ e yes (some other)) sp) w) x z := by
+  apply encloseEither full (sites := fun n => do
+      walk n (.expr e)
+      walk n (.block yes)
+      walk n (.expr other))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => rfl)
+    (fun _ => Cost.seq growsVisit (Cost.seq growsVisit (chain.stampCost mem)))
+  intro n mode val endState h active room run
+  rw [body] at run
+  cases run
+  obtain ⟨test,rest⟩ := room.split growsVisit (Cost.seq growsVisit (chain.stampCost mem))
+  obtain ⟨arm,suffix⟩ := rest.split growsVisit (chain.stampCost mem)
+  obtain ⟨more,final⟩ := chain.stampChildren (k := focus mode x.sp) mem suffix
+  have start := seed.beforeGuard more final h
+  have testOk : Good (focus mode x.sp) e := child.expr (d := n) fun _ => test.none growsVisit
+  have armOk : Good (focus mode x.sp) yes := child.block (d := n) fun _ => arm.none growsVisit
+  have mid := ((Slots.step d).exprAt _ _ testOk start guard).1
+  have after := ((Slots.step d).blockAt _ _ armOk mid block).1
+  obtain ⟨_,finish,_,_,_,later,alt,close⟩ := chain.replay seed guard block body
+  have post := later.keepSlot more after
+  have ready : State (focus mode x.sp) finish := by
+    cases alt with
+    | early => exact post
+    | current run => exact ((Slots.step d).exprAt _ _ final post run).1
+  have on := (((Pass.step (d+2)).exprBodyAt _ _).run (b := true) body).record.trans active
+  have snap := captureJoin ready (((closePass.run (b := true) close).record).symm.trans on) close
+  exact ⟨snap.1,snap⟩
+
+theorem IfChain.nodeAt (chain : IfChain other rows sites last) (mem : sp ∈ sites.toList) :
+    ∃ test arm no pre spans,
+      RowTail other pre spans (.mk (.if_ test arm (some no)) sp) := by
+  suffices go : ∀ {root pre spans}, RowTail root pre spans other →
+      ∃ test arm no ps ss, RowTail root ps ss (.mk (.if_ test arm (some no)) sp) from
+    go .here
+  induction chain with
+  | last => simp at mem
+  | more tail ih =>
+    intro root pre spans path
+    simp only [Array.toList_append,List.cons_append,List.nil_append,List.mem_cons] at mem
+    rcases mem with rfl | rest
+    · exact ⟨_,_,_,_,_,path⟩
+    exact ih rest (.next path)
+
 /-- The first guard may contain the protected slot. Every later
 test and every block must be disjoint, even if a block was seeded. -/
 private theorem afterTest {i is acc out}
