@@ -89,9 +89,9 @@ theorem NamePiece.argument {head : Nat → Collect}
 
 /-- A method can consume the receiver itself, or jump directly to
 a range endpoint. Keep the receiver's complete visit in either case. -/
-theorem NamePiece.receiver (valid : Index.State (Index.extent b) b)
-    (run : (Check.exprAt d x none).run b = .ok (v,a)) (trace : TraceAt f.span args a z) :
-    NamePiece b z (.mk (.method x f args) s) x := by
+theorem NameSlice.receiver (valid : Index.State (Index.extent b) b)
+    (trace : TraceAt f.span args a z) :
+    NameSlice b z (.mk (.method x f args) s) b a x := by
   obtain ⟨_,_,first,_,order,last⟩ := trace
   have later := first.progress.trans (order.progress.trans last.progress)
   have types := MethodVisit.receiverWindow (x := x) (f := f) (s := s) (args := args) valid
@@ -101,7 +101,7 @@ theorem NamePiece.receiver (valid : Index.State (Index.extent b) b)
       intro y mem
       obtain ⟨⟨id,e⟩,hit,rfl⟩ := List.mem_map.mp mem
       exact good _ hit)
-  refine NamePiece.full ⟨types.slice,?_⟩ run Index.Good.none
+  refine ⟨types.slice,?_⟩
   intro pos site
   have form (m) : walk (m+1) (.expr (.mk (.method x f args) s)) = (do
       add .expression s
@@ -138,6 +138,11 @@ theorem NamePiece.receiver (valid : Index.State (Index.extent b) b)
     have ok : Good k (values args) :=
       fun y mem => (items.each (fun _ => ByRole.growsVisit) y mem).expr
     exact last.safe path.name (orderNames order ok (first.safe path.name (site.keep same here state)))
+
+theorem NamePiece.receiver (valid : Index.State (Index.extent b) b)
+    (run : (Check.exprAt d x none).run b = .ok (v,a)) (trace : TraceAt f.span args a z) :
+    NamePiece b z (.mk (.method x f args) s) x := by
+  exact NamePiece.full (NameSlice.receiver valid trace) run Index.Good.none
 
 theorem ChildVisit.receiver : ChildVisit (.mk (.method x f args) s) x := by
   intro d b v w z valid _ body

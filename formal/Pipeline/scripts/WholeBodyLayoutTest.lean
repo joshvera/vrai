@@ -2606,6 +2606,105 @@ open _root_.Surface in
       (tagged.tyAt.get? (0,184,187)).isNone && (slot tagged variant).isNone do
     throw <| IO.userError "incorrect alias endpoint or variant wrapper stamp"
   IO.println "Checked generic record, shorthand constant, explicit field, spread and variant writes"
+  let some owner := out.types[0]? | throw <| IO.userError "missing Cell instance"
+  let getter := owner.name ++ "::extra"
+  let member := owner.name ++ "::put"
+  let fieldState := {recordState with derived := [(0,"extra",getter,.int)]}
+  for (name,expected) in [("b",none),("extra",some (Check.Res.fn getter))] do
+    let access := _root_.Surface.Expr.mk (.field update ⟨name,425,430⟩) ⟨334,430⟩
+    let (_,st) ← IO.ofExcept ((Check.exprBodyAt 60 access none).run fieldState |>.mapError (·.msg))
+    unless slot st update == some (.def_ 0) && slot st (sum 383) == some .int &&
+        (st.tyAt.get? (0,383,386)).isNone && (st.tyAt.get? (0,425,430)).isNone &&
+        st.resAt.get? (0,425,430) == expected do
+      throw <| IO.userError s!"field {name} changed receiver stamps or chose the wrong getter"
+  let arg := sum 438
+  let call := _root_.Surface.Expr.mk (.method update ⟨"put",432,435⟩ [.mk none arg]) ⟨334,444⟩
+  let ps : List Check.Ty := [.def_ 0,.int]
+  let methodState := {recordState with callables := start.callables.insert member (.fn ps .int)}
+  let (none,probe) ← IO.ofExcept ((Check.actionCallAt 60 call).run methodState |>.mapError (·.msg))
+    | throw <| IO.userError "value method unexpectedly resolved as an action"
+  unless slot probe update == some (.def_ 0) && slot probe (sum 383) == some .int &&
+      (probe.tyAt.get? (0,383,386)).isNone && (slot probe arg).isNone &&
+      (probe.resAt.get? (0,432,435)).isNone do
+    throw <| IO.userError "negative probe lost a receiver write or entered a value argument"
+  let (_,value) ← IO.ofExcept ((Check.exprBodyAt 61 call none).run probe |>.mapError (·.msg))
+  let actionState := {recordState with callables := start.callables.insert member (.action ps (.def_ 0))}
+  let (some _,action) ← IO.ofExcept ((Check.actionCallAt 60 call).run actionState |>.mapError (·.msg))
+    | throw <| IO.userError "missing action dispatch"
+  for st in [value,action] do
+    unless slot st update == some (.def_ 0) && slot st (sum 383) == some .int &&
+        slot st arg == some .int && (st.tyAt.get? (0,383,386)).isNone &&
+        (st.tyAt.get? (0,438,441)).isNone && (slot st call).isNone &&
+        st.resAt.get? (0,432,435) == some (.fn member) do
+      throw <| IO.userError "method dispatch lost a receiver or argument, or stamped a skipped prefix"
+  IO.println "Checked stored and derived fields, action receivers and value retry after a negative probe"
+  -- Resolving a generic implementation can enter its return type even
+  -- when the probe subsequently discovers that put is a value method.
+  for isAction in [false,true] do
+    let put : _root_.Surface.FnItem := ⟨false,if isAction then .action else .fn,
+      ⟨"put",480,483⟩,some ⟨.move,484,488⟩,
+      [.mk ⟨"n",490,491⟩ (intTy 493) ⟨490,496⟩],range 500,
+      .mk [] (num 512) ⟨510,514⟩,⟨477,514⟩,[]⟩
+    let imp : _root_.Surface.ImplItem := ⟨[⟨"A",458,459⟩],[],none,[],⟨"Cell",461,465⟩,
+      [.mk (.path ⟨[⟨"A",466,467⟩],⟨466,467⟩⟩ []) ⟨466,467⟩],[put],⟨452,516⟩⟩
+    let fresh := {recordState with genericImpls := .ofList [("Cell",[(0,imp)])]}
+    let (result,first) ← IO.ofExcept ((Check.actionCallAt 60 call).run fresh |>.mapError (·.msg))
+    unless result.isSome == isAction && (slot first arg).isSome == isAction &&
+        (first.resAt.get? (0,432,435)).isSome == isAction &&
+        slot first (sum 504) == some .int && (first.tyAt.get? (0,504,507)).isNone &&
+        first.pending.map (·.key) == [member] do
+      throw <| IO.userError s!"wrong registration or argument write on first probe (action={isAction})"
+    -- Erasing just the recorded result makes a second type check observable.
+    let cached := {first with tyAt := first.tyAt.erase (0,504,509)}
+    let (again,last) ← IO.ofExcept ((Check.actionCallAt 60 call).run cached |>.mapError (·.msg))
+    unless again.isSome == isAction && (slot last (sum 504)).isNone &&
+        last.pending.map (·.key) == [member] do
+      throw <| IO.userError s!"cached probe rechecked a method signature (action={isAction})"
+    if !isAction then
+      let (_,direct) ← IO.ofExcept ((Check.exprBodyAt 61 call none).run fresh |>.mapError (·.msg))
+      unless direct.pending.map (·.key) == [member] && slot direct (sum 504) == some .int &&
+          slot direct arg == some .int && direct.resAt.get? (0,432,435) == some (.fn member) &&
+          (direct.tyAt.get? (0,504,507)).isNone && (direct.tyAt.get? (0,438,441)).isNone do
+        throw <| IO.userError "direct value call skipped registration or argument checking"
+      -- A built-in receiver goes through pureMethodAt and selfCallAt.
+      -- The second run must check the argument again but reuse the signature.
+      let intImpl : _root_.Surface.ImplItem :=
+        ⟨[],[],none,[],⟨"Int",461,464⟩,[],[put],⟨452,516⟩⟩
+      let ext := _root_.Surface.Expr.mk
+        (.method (sum 520) ⟨"put",526,529⟩ [.mk none (sum 530)]) ⟨520,536⟩
+      let run := Check.exprBodyAt 61 ext none
+      let (_,cold) ← IO.ofExcept (run.run {start with builtinImpls := [(0,intImpl)]} |>.mapError (·.msg))
+      let (_,warm) ← IO.ofExcept (run.run {cold with tyAt := {}} |>.mapError (·.msg))
+      for (st,ret) in [(cold,some Check.Ty.int),(warm,none)] do
+        unless st.pending.map (·.key) == ["Int::put"] && slot st (sum 504) == ret &&
+            slot st (sum 520) == some .int && slot st (sum 530) == some .int &&
+            st.resAt.get? (0,526,529) == some (.fn "Int::put") && (slot st ext).isNone &&
+            [504,520,530].all (fun i => (st.tyAt.get? (0,i,i+3)).isNone) do
+          throw <| IO.userError "extension dispatch confused signature and argument writes"
+  IO.println "Checked first and cached implementation writes on both method probe outcomes"
+  let seq := _root_.Surface.Expr.mk (.seq [num 540]) ⟨539,542⟩
+  let change := _root_.Surface.Expr.mk
+    (.method seq ⟨"update",543,549⟩ [.mk none (sum 550),.mk none (sum 556)]) ⟨539,562⟩
+  let (_,changed) ← IO.ofExcept ((Check.exprBodyAt 61 change none).run start |>.mapError (·.msg))
+  unless slot changed seq == some (.seq .int) && slot changed (sum 550) == some .int &&
+      slot changed (sum 556) == some .int && (changed.resAt.get? (0,543,549)).isNone &&
+      (changed.tyAt.get? (0,550,553)).isNone && (changed.tyAt.get? (0,556,559)).isNone do
+    throw <| IO.userError "built-in update lost an argument or stamped its skipped prefix"
+  IO.println "Checked ordinary method registration, cached extension lookup and built-in argument writes"
+  let callee := _root_.Surface.Expr.mk
+    (.path ⟨[⟨"Relay",570,575⟩,⟨"Some",577,581⟩],⟨570,581⟩⟩) ⟨570,581⟩
+  let ctor := _root_.Surface.Expr.mk (.call callee [.mk none (sum 582)]) ⟨570,588⟩
+  for cached in [false,true] do
+    let caller := {setup with
+      aliasTys := if cached then setup.aliasTys.insert "leaf::R" inner else setup.aliasTys}
+    let (result,st) ← IO.ofExcept ((Check.exprBodyAt 61 ctor none).run caller |>.mapError (·.msg))
+    unless result.ty == inner && st.resAt.get? (0,570,581) == some (.ctor inner 1) &&
+        (slot st callee).isNone && (slot st ctor).isNone && slot st (sum 582) == some .int &&
+        (st.tyAt.get? (0,582,585)).isNone && (st.tyAt.get? (1,184,187)).isNone &&
+        st.tyAt.get? (1,184,189) == (if cached then none else some .int) &&
+        (slot st (sum 184)).isNone do
+      throw <| IO.userError s!"qualified call confused alias and argument writes (cached={cached})"
+  IO.println "Checked named constructor writes across units with and without a cached alias"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3877,6 +3976,17 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Valid.constantStart, ``Early.Written.constructorLookup, ``Early.AliasWrite.source,
     ``Early.Written.generic, ``Early.Written.recordHeader, ``Early.Written.pathLookup,
     ``Early.Written.fieldVisits, ``Early.Written.recordInputs,
+    ``NamedDispatch.NameSlice.field, ``NamedDispatch.NameSlice.receiver,
+    ``Early.Safe.derivedField, ``Early.Safe.noteRes, ``Early.Written.fieldInput,
+    ``Early.Written.methodReceiver, ``Early.Written.actionReceiver,
+    ``ActionPredicate.methodSchedule, ``ActionPredicate.methodSetup, ``ActionPredicate.negativeReceiverAt,
+    ``Early.Safe.defKey?At, ``Early.Safe.methodKey, ``Early.Written.afterActionReceiver,
+    ``Early.Written.negativeReceiver, ``Early.Written.ordered, ``Early.Written.methodArgument,
+    ``Early.Written.actionMethod,
+    ``Early.Safe.expectTy, ``Early.Safe.addRef, ``Early.Safe.scalarType?,
+    ``Arguments.Schedule.trace, ``Arguments.methodSchedule, ``Arguments.namedSchedule,
+    ``Early.Written.dispatch, ``Early.Written.arguments, ``Early.Written.methodInputs,
+    ``Early.Written.namedInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

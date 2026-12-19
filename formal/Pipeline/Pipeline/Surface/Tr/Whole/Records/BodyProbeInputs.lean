@@ -113,40 +113,109 @@ theorem specialized {ts mem call}
 
 variable {x : Expr} {f : Ident}
 
+/-- Both outcomes visit the receiver and look up its owner. An
+implementation can be registered even if no action is selected.
+Only a positive probe checks arguments and records a resolution. -/
+theorem methodSchedule {call}
+    (run : (Check.actionCallAt (d+1) (.mk (.method x f args) s)).run b = .ok (call,z)) :
+    ∃ r a dn h, (Check.exprAt d x none).run b = .ok (r,a) ∧
+      (Check.defKey?At d r.ty).run a = .ok (dn,h) ∧
+      ((dn = none ∧ call = none ∧ z = h) ∨
+        ∃ owner j key k, dn = some owner ∧
+          (j = h ∨ ∃ id, r.ty = .def_ id ∧ (Check.ensureMonoAt d id).run h = .ok ((),j)) ∧
+          (Check.methodKey owner f.text r).run j = .ok (key,k) ∧
+          ((call = none ∧ z = k) ∨ ∃ ps ret vs m,
+            call = some ⟨key,ps,ret⟩ ∧ k.callables.get? key = some (.action ps ret) ∧
+            (Check.callArgsAt d args ps.tail key s).run k = .ok (vs,m) ∧
+            (Check.noteRes f.span (.fn key)).run m = .ok ((),z))) := by
+  rw [Check.actionCallAt.eq_def] at run
+  dsimp only [Expr.k,Expr.sp] at run
+  obtain ⟨r,a,recv,run⟩ := bindRun run
+  obtain ⟨dn,h,defn,run⟩ := bindRun run
+  refine ⟨r,a,dn,h,recv,defn,?_⟩
+  cases dn with
+  | none => cases run; exact .inl ⟨rfl,rfl,rfl⟩
+  | some owner =>
+    dsimp only at run
+    split at run
+    case' h_1 =>
+      rename_i id shape
+      obtain ⟨⟨⟩,j,ensure,run⟩ := bindRun run
+      obtain ⟨key,k,lookup,run⟩ := bindRun run
+      refine .inr ⟨owner,j,key,k,rfl,.inr ⟨id,shape,ensure⟩,lookup,?_⟩
+    case' h_2 =>
+      obtain ⟨key,k,lookup,run⟩ := bindRun run
+      refine .inr ⟨owner,h,key,k,rfl,.inl rfl,lookup,?_⟩
+    all_goals
+      obtain ⟨_,_,read,run⟩ := bindRun run
+      cases read
+      split at run <;> try solve | cases run; exact .inl ⟨rfl,rfl⟩
+      rename_i ps ret found
+      split at run
+      · obtain ⟨_,_,bad,_⟩ := bindRun run
+        cases bad
+      obtain ⟨vs,m,inputs,run⟩ := bindRun run
+      obtain ⟨⟨⟩,_,note,done⟩ := bindRun run
+      cases done
+      exact .inr ⟨ps,ret,vs,m,rfl,found,inputs,note⟩
+
+/-- The setup interval preserves all protected slots. Independently,
+a valid receiver bounds the owner index before any implementation
+is checked and the argument environment afterwards. -/
+theorem methodSetup {r : V} {h j k : St} {owner key}
+    (defn : (Check.defKey?At d r.ty).run a = .ok (some owner,h))
+    (init : j = h ∨ ∃ id, r.ty = .def_ id ∧ (Check.ensureMonoAt d id).run h = .ok ((),j))
+    (lookup : (Check.methodKey owner f.text r).run j = .ok (key,k)) :
+    FrameAt f.span a k ∧
+      (Index.State (Index.extent a) a → Index.Good (Index.extent a) r →
+        Index.State (Index.extent h) h ∧ Index.Good (Index.extent h) r.ty ∧
+        Index.State (Index.extent k) k) := by
+  constructor
+  · have pre := frameAt (loc := f.span) ((Pass.step d).defKey?At _)
+      (fun _ => (Slots.step d).defKey?At _) defn
+    have setup : FrameAt f.span h j := by
+      rcases init with rfl | ⟨_,_,ensure⟩
+      · exact .refl _
+      exact frameAt ((Pass.step d).ensureMonoAt _) (fun _ => (Slots.step d).ensureMonoAt _) ensure
+    exact (pre.trans setup).trans (frameAt (Pass.Safe.methodKey _ _ _)
+      (fun _ => Slots.Safe.methodKey _ _ _) lookup)
+  intro ready typed
+  obtain ⟨le,good,_⟩ := (Index.step d).defKey?At _ (Index.Good.val typed)
+    (Index.Extent.refl _) ready defn
+  have ty := Index.Bound.more le (Index.Good.val typed)
+  refine ⟨good,ty,?_⟩
+  have next : Index.State (Index.extent j) j := by
+    rcases init with rfl | ⟨id,shape,ensure⟩
+    · exact good
+    rw [shape] at ty
+    exact ((Index.step d).ensureMonoAt _ ty (Index.Extent.refl _) good ensure).2.1
+  exact (Index.Safe.methodKey _ _ _ (Index.Extent.refl _) next lookup).2.1
+
+theorem negativeReceiverAt
+    (probe : (Check.actionCallAt (d+1) (.mk (.method x f args) s)).run b = .ok (none,a)) :
+    ∃ v u, (Check.exprAt d x none).run b = .ok (v,u) ∧ Arguments.Frame u a := by
+  obtain ⟨r,u,dn,h,recv,defn,rest⟩ := methodSchedule probe
+  refine ⟨r,u,recv,?_⟩
+  rcases rest with ⟨_,_,rfl⟩ | ⟨_,j,_,_,rfl,init,lookup,tail⟩
+  · exact Arguments.frame ((Pass.step d).defKey?At _)
+      (fun {_} => (Slots.step d).defKey?At _) defn
+  rcases tail with ⟨_,rfl⟩ | ⟨_,_,_,_,bad,_⟩
+  · exact (methodSetup (f := f) defn init lookup).1.types
+  contradiction
+
 theorem methodTrace {call}
     (run : (Check.actionCallAt (d+1) (.mk (.method x f args) s)).run b = .ok (some call,z))
     (valid : Index.State (Index.extent b) b) :
     ∃ a v, (Check.exprAt d x none).run b = .ok (v,a) ∧ TraceAt f.span args a z := by
-  rw [Check.actionCallAt.eq_def] at run
-  dsimp only [Expr.k,Expr.sp] at run
-  obtain ⟨_,_,recv,run⟩ := bindRun run
-  obtain ⟨_,_,defn,run⟩ := bindRun run
-  obtain ⟨_,ready,r⟩ := (Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid recv
-  have pre := frameAt (loc := f.span) ((Pass.step d).defKey?At _) (fun _ => (Slots.step d).defKey?At _) defn
-  obtain ⟨le,good,_⟩ := (Index.step d).defKey?At _ (Index.Good.val r) (Index.Extent.refl _) ready defn
-  have ty := Index.Bound.more le (Index.Good.val r)
-  split at run <;> try solve | cases run
-  split at run
-  case' h_1 =>
-    obtain ⟨_,_,ensure,run⟩ := bindRun run
-    replace pre := pre.trans (frameAt ((Pass.step d).ensureMonoAt _)
-      (fun _ => (Slots.step d).ensureMonoAt _) ensure)
-    replace good := ((Index.step d).ensureMonoAt _ (by checker_index) (Index.Extent.refl _) good ensure).2.1
-  all_goals
-    obtain ⟨_,_,lookup,run⟩ := bindRun run
-    have before := pre.trans (frameAt (Pass.Safe.methodKey _ _ _)
-      (fun _ => Slots.Safe.methodKey _ _ _) lookup)
-    have ok := (Index.Safe.methodKey _ _ _ (Index.Extent.refl _) good lookup).2.1
-    obtain ⟨_,_,read,run⟩ := bindRun run
-    cases read
-    split at run <;> try solve | cases run
-    split at run
-    · obtain ⟨_,_,bad,_⟩ := bindRun run
-      cases bad
-    obtain ⟨_,_,inputs,run⟩ := bindRun run
-    obtain ⟨_,_,note,ret⟩ := bindRun run
-    cases ret
-    exact ⟨_,_,recv,back before (checkedArgs ok (by checker_index) inputs note)⟩
+  obtain ⟨r,a,_,h,recv,defn,⟨_,bad,_⟩ | ⟨owner,j,key,k,rfl,init,lookup,tail⟩⟩ :=
+    methodSchedule run
+  · contradiction
+  rcases tail with ⟨bad,_⟩ | ⟨_,_,_,_,_,found,inputs,note⟩
+  · contradiction
+  obtain ⟨_,ready,typed⟩ := (Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid recv
+  obtain ⟨before,carry⟩ := methodSetup (f := f) defn init lookup
+  have ok := (carry ready typed).2.2
+  exact ⟨_,_,recv,back before (checkedArgs ok (by checker_index) inputs note)⟩
 
 theorem method {call}
     (run : (Check.actionCallAt d (.mk (.method x f args) s)).run b = .ok (some call,z))

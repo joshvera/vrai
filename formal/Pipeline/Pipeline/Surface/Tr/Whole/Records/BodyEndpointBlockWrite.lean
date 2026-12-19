@@ -18,13 +18,6 @@ section
 variable {r : St}
 local notation "Tracks" => Keeps (fun s => entries s = entries r)
 
-theorem Safe.defOf a : Tracks (Check.defOf a) := by unfold Check.defOf; early_type_effect
-
-theorem Safe.showTy (t : Check.Ty) : Tracks (Check.showTy t) := by
-  induction t using Check.showTy.induct <;> rw [Check.showTy] <;> early_type_effect
-
-theorem Safe.showQ a : Tracks (Check.showQ a) := by unfold Check.showQ; early_type_effect
-
 theorem Safe.bind {name ty plain} : Tracks (Check.bind name ty plain) := by
   unfold Check.bind; early_type_effect
 

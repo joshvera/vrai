@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyArgumentEffects
 import Pipeline.Surface.Tr.Whole.Records.BodyEndpointSkipped
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
 
@@ -78,28 +79,11 @@ open ConstantRows (Visits checkType checkValue)
 table is empty for every key by declarationSlots. -/
 open BodyExpr.Lexical (Keeps)
 
-abbrev entries (s : St) := s.tyAt
-
-open Lean Elab Tactic in
-elab "early_type_effect" : tactic => do
-  let g ← getMainGoal
-  BodyExpr.Lexical.preserveProof ((``entries).getPrefix ++ `Safe) (fun goal => goal.assumption) g
-  replaceMainGoal []
-
 variable {r : St}
 local notation "Tracks" => Keeps (fun s => entries s = entries r)
 
 theorem Safe.inUnit {α : Type} {work : M α} {u} (h : Tracks work) :
     Tracks (Check.inUnit u work) := by unfold Check.inUnit; early_type_effect
-
-theorem Safe.unit : Tracks (Check.unit) := by unfold Check.unit; early_type_effect
-
-theorem Safe.q a : Tracks (Check.q a) := by unfold Check.q; early_type_effect
-
-theorem Safe.scopedPath a : Tracks (Check.scopedPath a) := by
-  unfold Check.scopedPath; early_type_effect
-
-theorem Safe.qualify a : Tracks (Check.qualify a) := by unfold Check.qualify; early_type_effect
 
 theorem Safe.pushType a : Tracks (Check.pushType a) := by unfold Check.pushType; early_type_effect
 

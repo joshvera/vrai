@@ -1456,3 +1456,92 @@ Exercise changed initializer values, stale sites, dropped guards, swapped
 arms and lost predicates against the real statements. Include both sides of
 each budget boundary and the recursive variant in `ci/tr_refused_cases.txt`.
 Run the theorem and axiom audit under `lean-full`.
+
+## First writes in receivers
+
+For an ordinary type slot empty at entry and occupied at exit (`Written u t b z`),
+both a value method body at depth `d+2` and a successful action probe at
+`d+1` need the same split. The receiver writes it (`ChildWrite`), or the
+slot is still empty when argument dispatch begins (`AfterReceiver`).
+The latter retains the inferred value, its index bound, progress and the
+argument interval. Dispatch may check implementation headers before arguments.
+Neither case assumes a translated environment.
+
+The search at `a875f065c` found both schedules in the records proof directory.
+`BodyArgumentOrder.Arguments.methodAt` and `BodyProbeInputs.ActionPredicate.methodTrace`
+give an actual `exprAt d x none` followed by `Arguments.TraceAt f.span args`
+from a valid checker entry. `BodyNameArgument` now exposes that receiver's
+`NameSlice` to name preservation and first-write localization. The
+`BodyNameField` slice likewise serves both clients. The type proof uses only
+the slice's interval. A getter may write a resolution, while its type table
+stays unchanged.
+
+The adjacent results have different conclusions. At expr `fd2011adf`,
+`BodyQuantMethods.methodReceiver` gives the receiver run alone. At stmt
+`61a0f0755`, `BodyStmtSilent.ensure` preserves `monoRes`, which does not
+exclude type writes. At records `f4d45856f`, `BodyRecordNegative.actionReceiverVisit`
+requires an already successful scan. None supplies the first type writer.
+In `BodyEndpointReceiverWrite`, adding the successful action case after the
+value case required one application of the existing action schedule, zero
+edits to the value proof and no second receiver traversal. The layout gate
+exercises both, including a failed probe before a value retry.
+
+At `12045fea2`, the negative probe exposed only a receiver and a frame
+at an existential depth. That frame allows implementation registration.
+`BodyProbeInputs.ActionPredicate.methodSchedule` now gives both probe
+outcomes at the actual depth, including the optional `ensureMonoAt`
+interval. `methodSetup` transports the slot frame and index bounds.
+The existing positive and negative clients share those two proofs.
+Neither needs first-write evidence or translation.
+
+`Written.actionMethod` in `BodyEndpointReceiverWrite` consumes that schedule.
+Given a valid entry, a first ordinary write and a successful checker run,
+it isolates a receiver, an actual implementation registration, or a value
+argument of a selected action. A negative probe excludes the last case.
+The extension left `Written.methodReceiver` and `Written.actionReceiver`
+unchanged. The new proof obligation was distinguishing lazy registration
+from the read-only lookups around it. The layout control erases an endpoint
+slot after registration and checks that a cached probe does not recreate it.
+Ordinary value dispatch still needs the corresponding distinction for
+`pureMethodAt`, which can search implementations on built-in types.
+
+### First writes before and inside call arguments
+
+The two clients need the same ordered argument interval. A method
+can first write an ordinary type during implementation registration.
+A named call can first write one while resolving a qualified constructor
+through an alias. Both need the exact entry and exit of the writing
+visit, including when the source span is shared.
+
+The closest existing results in `Whole/Records` have different conclusions.
+
+* At expr `97073a854`, `BodyExprRecording.Below.pureMethod` and
+  `Below.selfCall` give `Walks pol k` from the smaller-depth induction,
+  `Passive` and `ValueRules`. They do not isolate the writing interval.
+* At stmt `08668cd28`, `BodyStmtRoleMethod.methodSteps` uses `Bounds`,
+  `Tables` and child `SiteWalk` proofs at three depths to preserve
+  pattern observations. It does not distinguish lazy type writes.
+* At records `f4d45856f`, `BodyRecordDispatch.ValueDispatch.selfCall`
+  gives progress and the final `noteRes` under callable uniqueness,
+  a competing action signature and a later checker interval. Neither
+  signature assumption is available during an earlier declaration fill.
+
+At `67e396f55`, `BodyArgumentOrder.Arguments.methodAt` gave a receiver
+and a `TraceAt`. Its frames permit registration. The strengthened
+`methodSchedule` and `namedSchedule` at `d1175f5c9` retain the setup runs,
+the ordered arguments and equality of the ordinary type table after
+the arguments. The input state needs valid indices. Named calls also
+need a valid expected type and exclude the two action predicates.
+References and resolutions can still change. The existing trace
+clients project from this one traversal.
+
+`BodyEndpointReceiverWrite.Written.arguments` cuts that schedule at
+the first occupied slot. `Written.methodInputs` reuses the action
+argument proof and keeps the actual `ensureMonoAt` or `pureMethodAt`
+run for later descent. With that proof fixed, adding
+`BodyEndpointCallWrite.Written.namedInputs` changed zero existing
+proofs. It required one new child-window proof for the path head and
+no new dispatch cases. The layout controls distinguish cold and cached
+extension calls and imported aliases, including the skipped arithmetic
+prefix in each unit. Generic calls still need the earlier type argument
+and instantiation interval that `PreparedAt` hides.
