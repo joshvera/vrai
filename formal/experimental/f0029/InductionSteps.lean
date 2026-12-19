@@ -6,6 +6,8 @@ open Machine TypedTLA
 partial def resultTerm : Cell → String
   | .checked r | .predicate r _ => r
   | .arithmetic z => app "Raw.literal" z
+  | .write m k v _ =>
+    "(updR " ++ resultTerm m ++ " " ++ app "EvalRes.ok" k.raw ++ " " ++ resultTerm v ++ ")"
   | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
   | .pair a b => app "pairR" (resultTerm a) (resultTerm b)
   | .table vs =>
@@ -17,6 +19,7 @@ partial def resultTerm : Cell → String
 /-- Bind each fallible expression only in the proof of its enabled return.
 The step equation still contains the original, possibly failing evaluation. -/
 partial def discharge : Cell → Cell → StateM Code Cell
+  | schema, .write _ _ _ post => discharge schema post
   | .pair l r, .pair a b => return .pair (← discharge l a) (← discharge r b)
   | .table xs, .table vs => return .table (← vs.mapM fun (k,v) => do
       pure (k, ← discharge ((xs.lookup k).getD v) v))
@@ -95,7 +98,7 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
     let post ← symbolic n ρ e
     let (result,checks) := (discharge row post).run []
     let next := tuple result.fields
-    let prep := if checks.isEmpty then [] else checks ++ ["try simp only [pairR_ok, pushOk, finishOk]"]
+    let prep := if checks.isEmpty then [] else checks ++ ["try simp only [pairR_ok, updR_ok, pushOk, finishOk]"]
     return ⟨app "retR" (resultTerm post),prep ++
       (if safety then ["exact AllResults.give trivial"] else
       ["refine giveRow cols " ++ next ++ " ?_ ?_",
@@ -103,6 +106,9 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
        "· change inv " ++ next ++ "; " ++ nameFields row ++
          (if inSubset then "prove_subset p subsetOK" else "prove_invariant")]),[],1⟩
   | .require a b =>
+    -- The full advance_eq still checks the disabled branch against Step.run.
+    if let .ok (.bool false) := fixed n ρ a then
+      return ⟨"([],false)",["exact AllResults.empty"],[],0⟩
     let (r,_) ← (← symbolic n ρ a).test
     let sub ← transition safety n row ρ path b picks inSubset
     return {sub with raw := app "reqR" r sub.raw, proof := ["apply AllResults.guard","intro guardOK"] ++ sub.proof}

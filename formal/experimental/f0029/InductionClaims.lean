@@ -74,6 +74,8 @@ partial def condition (n : Nat) (row : Cell) (i : Nat) (path : List Bool)
     (e : Machine.Term) : Build Condition := do
   let ρ := [("self",row)]
   if let .conj a b := e then
+    if let .ok (.bool false) := fixed n ρ a then
+      return ⟨"(.ok (.bool false))", "False", [], []⟩
     let l ← condition n row i (path ++ [false]) a
     let r ← condition n row i (path ++ [true]) b
     return ⟨app "andR" l.raw r.raw, prop l.claim "∧" r.claim,l.lemmas ++ r.lemmas,l.rules ++ r.rules⟩

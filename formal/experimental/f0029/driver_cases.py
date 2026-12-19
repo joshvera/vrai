@@ -177,6 +177,15 @@ def regressions(cli: Path, out: Path) -> None:
     for model in ("boolean", "direct", "comparison", "explicit"):
         answer = check(cli, indicator, model, 0, strategy="inductive")
         expect(answer["evidence"]["method"], "induction")
+    guarded = indicator.with_name("guarded.spock")
+    checked = check(cli, guarded, "guarded", 0, strategy="inductive")
+    expect(checked["evidence"]["method"], "induction")
+    open_goal = check(cli, guarded, "exposed", 15, strategy="inductive")
+    contains(open_goal["evidence"]["conclusion"]["obligation"], "InductionSafety")
+    fault = check(cli, guarded, "exposed", 1)
+    expect(fault["evidence"]["conclusion"]["status"], "required_violation")
+    expect(fault["evidence"]["conclusion"]["failure"], "stepFault")
+    expect(len(fault["artifact"]["evidence"]["failure"]["trace"]), 1)
     for model, source in [
         ("three_data", SPECS / "channel.spock"),
         ("five", SPECS / "simple.spock"),

@@ -1,0 +1,55 @@
+// The final index has no successor. Only the read limit changes.
+const LIMIT: Int;
+type Slot = 0..2;
+
+struct State {
+    values: Map<Slot, 0..=3>,
+    last: 0..=3,
+}
+
+impl State {
+    action init() -> State {
+        State { values: { i -> 1 for i: Slot }, last: 0 }
+    }
+
+    action next(self) -> State {
+        any i in 0..2 {
+            any {
+                {
+                    require self.values[i] < 3;
+                    Self { ..self, values: self.values.update(i, self.values[i] + 1) }
+                },
+                {
+                    require i + 1 < LIMIT;
+                    Self { ..self, last: self.values[i + 1] }
+                },
+                {
+                    require i + 1 < 2 && self.values[i] < self.values[i + 1];
+                    Self { ..self, values: self.values.update(i + 1, self.values[i]) }
+                },
+            }
+        }
+    }
+
+    fn positive(self) -> Bool {
+        all i in 0..2 {
+            self.values[i] > 0
+                && (i + 1 < 2 ==> self.values[i + 1] > 0)
+                && (i + 1 >= 2 || self.values[i + 1] > 0)
+        }
+    }
+}
+
+model guarded {
+    const LIMIT = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::positive];
+}
+
+model exposed {
+    const LIMIT = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::positive];
+}

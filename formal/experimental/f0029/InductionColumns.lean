@@ -50,6 +50,7 @@ inductive Cell where
   | flag (b : String)
   | number (z : String)
   | arithmetic (z : String)
+  | write (table : Cell) (key : Key) (value post : Cell)
   | predicate (r p : String)
   | range (keys : List Key)
   | choice (p : String) (a b : Cell)
@@ -68,7 +69,7 @@ partial def Cell.raw : Cell → String
   | .card xs => "(Val.int (canonSet " ++ xs ++ ").length)"
   | .choice p a b => "(if " ++ p ++ " then " ++ a.raw ++ " else " ++ b.raw ++ ")"
   -- Only return generation may bind the result after proving success.
-  | .checked _ | .arithmetic _ => "missingColumn"
+  | .checked _ | .arithmetic _ | .write .. => "missingColumn"
   | .predicate _ p => app "Val.bool" (app "decide" p)
 
 partial def Cell.fields : Cell → List String
@@ -270,8 +271,17 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     let key ← keyOf n ρ k
     let i := vs.findIdx (·.1 == key)
     if i >= vs.length then throw "update outside domain"
-    return .table (vs.set i (key,← symbolic n ρ u))
+    let v ← symbolic n ρ u
+    let post := Cell.table (vs.set i (key,v))
+    -- A source update evaluates the value before changing the map. Keep
+    -- this evaluation order when the new value can fail.
+    match v with
+    | .arithmetic _ | .checked _ | .predicate .. | .choice .. =>
+      return .write (.table vs) key v post
+    | _ => return post
   | .select c a b => do
+    if let .ok (.bool takeLeft) := fixed n ρ c then
+      return ← symbolic n ρ (if takeLeft then a else b)
     let (_,p) ← (← symbolic n ρ c).test
     return .choice p (← symbolic n ρ a) (← symbolic n ρ b)
   | .union a b => do
@@ -315,9 +325,23 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .negate a => do
     let (r,p) ← (← symbolic n ρ a).test
     return .predicate (app "notR" r) ("(¬ " ++ p ++ ")")
-  | .conj a b => do binary "andR" (← symbolic n ρ a) (← symbolic n ρ b)
-  | .disj a b => do binary "orR" (← symbolic n ρ a) (← symbolic n ρ b)
-  | .implies a b => do binary "impR" (← symbolic n ρ a) (← symbolic n ρ b)
+  -- Only a successful closed test can suppress an operand. In particular
+  -- an absent row lookup during partial evaluation is not Boolean false.
+  | .conj a b => do
+    if let .ok (.bool v) := fixed n ρ a then
+      if !v then return .flag "false"
+      return ← symbolic n ρ b
+    binary "andR" (← symbolic n ρ a) (← symbolic n ρ b)
+  | .disj a b => do
+    if let .ok (.bool v) := fixed n ρ a then
+      if v then return .flag "true"
+      return ← symbolic n ρ b
+    binary "orR" (← symbolic n ρ a) (← symbolic n ρ b)
+  | .implies a b => do
+    if let .ok (.bool v) := fixed n ρ a then
+      if !v then return .flag "true"
+      return ← symbolic n ρ b
+    binary "impR" (← symbolic n ρ a) (← symbolic n ρ b)
   | .emptySet _ => return .set "[]" 0
   | .singleton a => return .set (list [(← symbolic n ρ a).raw]) 0
   | .insert a b => return .set (app "canonSet" (prop (← symbolic n ρ a).raw "::" (← (← symbolic n ρ b).items))) 0
