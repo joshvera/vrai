@@ -42,9 +42,10 @@ def census (file : String) (expected : List (String × String))
     throw (IO.userError "unexpected coverage")
 
 def scan (study suffix : String) : IO Unit := do
-  let refusals := [("specs/btree.spock","mc")]
+  let refusals : List (String × String) := []
   -- die_harder and boulanger are collateral hits. Neither counts toward the 26.
-  let expected := [("specs/fifo.spock","three_messages"),
+  let expected := [("specs/btree.spock","mc"),
+    ("specs/fifo.spock","three_messages"),
     ("specs/hanoi.spock","three_disks"),
     ("specs/hanoi.spock","five_disks"),
     ("specs/missionaries_and_cannibals.spock","three_each"),

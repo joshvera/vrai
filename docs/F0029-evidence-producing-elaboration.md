@@ -2470,6 +2470,61 @@ proof body unchanged. The printed axiom sets for safety, preservation,
 completeness and the mutant use only `propext`, `Classical.choice` and
 `Quot.sound`. No Rust execution or reviewed claim changed.
 
+### M4 follow-up. B-tree frontend
+
+**Scope.** All 26 selections now have frontend evidence. **25/26** have
+full kernel verdicts (20 safe, five violations). B-tree remains partial
+and required hand-written Lean (0/1 automatic for this batch, 0/25 for the
+full verdicts). [Preparation and initial safety](../formal/experimental/f0029/BtreeInput.lean)
+for the original `btree.mc` derive the actual constants, three assumptions,
+one generated check and five declared predicates in order, deadlock
+policy, typing and source/core safety equivalence. The kernel proves
+`Global` and `Local` at every initial state. Closure over reachable
+states remains open. The mutant below contributes no verdict to the count.
+
+**Coverage.** On the previous frontend the first refusal was the action
+`get_value`. [Resolution](../formal/experimental/f0029/ModelResolve.lean)
+now accepts ordered two-binder tuple map keys, singleton sequences with
+a computed element and calls to static functions under the selected owner.
+[Action blocks](../formal/experimental/f0029/ModelBlocks.lean) handle
+conditional state values, projections and spreads from local states,
+including shadowing. Positional `require let` patterns for declared
+variants and `Some` check owner, arity and binding positions. They draw
+one payload on a match and no payload on a mismatch. Their evidence uses
+the existing sum, set, projection and action rules. The first prototype
+forced all static functions into the executable fragment and refused
+Consensus at the temporal property `success`. Only resolved functions
+are now available for calls. The prior Consensus preparation test passed
+again. This remains a safety fragment with no temporal verdict.
+
+**Discrimination.** [Controls](../formal/experimental/f0029/BtreeControls.lean)
+reject a wrong slot count, a tag from another type and removal of
+`pivot_of`. A well-typed change from `KeyVal` to `KeyOnly` in
+`find_leaf_to_add` blocks the first insert. The kernel proves the
+two-state trace genuine, all observations true, fault freedom and
+deadlock for this mutant, refuting safety in both semantics. The same
+trace is valid without deadlock on the original. Production also
+replays this distinction. [Executable probes](../formal/experimental/f0029/BtreeCompare.lean)
+exercise missing reads and updates, all four insertions, root leaf,
+nonroot leaf and inner root splits, duplicate rejection, then an update
+and a read of the new value. They check phases, return values, predicates,
+step faults and ordered successors against production.
+
+**Checks.** The replacement agrees on 28 of 294 current and 28 of 264
+pinned selections it supports, including the two collateral hits above.
+The remaining 266 and 236 contribute no agreement evidence. The 200
+seeded and 64 focused programs have no hits. Production plain and
+recorded acceptance totals were unchanged from FIFO. For B-tree the
+census checks the initial result and one search level with the outgoing
+edges and observations at every visited state. These finite comparisons
+do not establish the production compatibility theorem. The census took
+183.08 s and 610.5 MiB. The three new `experimental-btree` modules used
+28.64 s summed wall excluding dependencies, peak 5,380.1 MiB, under the
+same guarded runner. Five new named theorems, zero existing proof-body
+edits. The `first_refusals` statement now retains only the truncated EWD
+graph. All five axiom reports use only `propext`, `Classical.choice`
+and `Quot.sound`.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

@@ -6,18 +6,32 @@ open Surface
 def stateValue (l : Layout) (receiver : Bool) (xs : List String) : Expr → Option Term
   | .mk .selfValue _ => do guard receiver; return .name "self"
   | .mk (.struct ⟨[id],_⟩ [] fields base) _ => do
-    let inheritFields ← match base with
-      | none => do guard (id.text == l.owner); some false
-      | some (.mk .selfValue _) => do guard (receiver && id.text == "Self"); some true
+    let root ← match base with
+      | none => do guard (id.text == l.owner && fields.length == l.fields.length); some "self"
+      | some (.mk .selfValue _) => do guard (receiver && id.text == "Self"); some "self"
+      | some (.mk (.path ⟨[x],_⟩) _) => do
+        guard (receiver && id.text == "Self" && l.stateLocals.contains x.text)
+        some x.text
       | _ => none
-    guard (inheritFields || fields.length == l.fields.length)
-    let .give v ← assignments l receiver xs fields | none
+    let .give v ← assignments l receiver xs fields root | none
     return v
   | .mk (.path ⟨[x],_⟩) _ => do guard (xs.contains x.text); return .name x.text
   | _ => none
 
+def localRecord (l : Layout) : Expr → Bool
+  | .mk (.struct ⟨[id],_⟩ [] _ _) _ => id.text == "Self" || id.text == l.owner
+  | .mk (.if_ _ (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
+    localRecord l a && localRecord l b
+  | _ => false
+
 def actionValue (l : Layout) (receiver : Bool) (xs : List String) : Expr → Option Term
-  | e@(.mk (.struct ..) _) => stateValue l receiver xs e
+  | e@(.mk (.struct ..) _) => if localRecord l e then stateValue l receiver xs e
+      else expression l receiver xs none e
+  | e@(.mk (.if_ c (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _) => do
+    if localRecord l e then
+      return .select (← expression l receiver xs (some .bool) c)
+        (← stateValue l receiver xs a) (← stateValue l receiver xs b)
+    expression l receiver xs none e
   | e@(.mk (.method (.mk (.path ⟨[x],_⟩) _) m []) _) => do
     if let some f := l.methods.find? (·.key == m.text) then
       guard (xs.contains x.text && f.params.isEmpty)
@@ -39,17 +53,66 @@ def receiverCall (l : Layout) (hs : List Helper) (xs : List String) (name key : 
   return .letVal "#receiver" (.name name)
     (values.foldr (fun (x,t,a) b => Step.call key ("#arg." ++ x) t a b) enter)
 
+/-- A refutable positional binder either draws one payload or makes
+the action unavailable. Inspect the scrutinee once. Never project a sum
+until the corresponding tag is selected. -/
+def matching (tag : Tag) (v : Term) : List Tag → Option Term
+  | [] => none
+  | [a] => some (if a.name == tag.name then .singleton v else .emptySet tag.arg)
+  | a :: b :: rest => do
+    let left := if a.name == tag.name then Term.singleton (.name "#found") else .emptySet tag.arg
+    let right ← matching tag (.name "#rest") (b :: rest)
+    return .casesOnSum v "#found" left "#rest" right
+
+structure MatchRequest where
+  values : Term
+  names : List (String × Shape × Term)
+
+def requestMatch (l : Layout) (xs : List String) (receiver : Bool) (p : Pattern) (e : Expr) :
+    Option MatchRequest := do
+  let .mk (.positional ⟨[id],_⟩ ps) _ := p | none
+  let v ← expression l receiver xs none e
+  let (types,values) ← if id.text == "Some" then do
+      let some (.sum .bool t) := hint l e | none
+      some ([t], Term.casesOnSum v "#absent" (.emptySet t) "#present" (.singleton (.name "#present")))
+    else do
+      let tag ← l.tags.lookup id.text
+      guard (!tag.positional.isEmpty)
+      let family := (l.tags.filter (·.2.owner == tag.owner)).map Prod.snd
+      let values ← matching tag (.unbrand tag.owner v) family
+      some (tag.positional,values)
+  guard (types.length == ps.length)
+  let slots := (List.range types.length).map fun i => "#slot." ++ toString i
+  let mut names := []
+  for ((pat,t),key) in (ps.zip types).zip slots do
+    match pat with
+    | .mk .wild _ => pure ()
+    | .mk (.path ⟨[x],_⟩) _ =>
+      guard (variableName l x.text)
+      names := names ++ [(x.text,t,← project key (.name "#payload") slots)]
+    | _ => none
+  guard (distinct (names.map Prod.fst))
+  return ⟨values,names⟩
+
 abbrev Continue := Layout → List String → Option Step
 
 def statements (receiver : Bool) (tail : Continue) :
     List Stmt → Layout → List String → Option Step
   | [], l, xs => tail l xs
+  | .requireLet pat rhs _ :: rest, l, xs => do
+    let req ← requestMatch l xs receiver pat rhs
+    let keys := req.names.map Prod.fst
+    let ctx := l.shadow keys
+    let hints := req.names.map (fun (x,t,_) => (x,t)) ++ ctx.hints
+    let body ← statements receiver tail rest {ctx with hints := hints} (keys ++ xs)
+    return .over "#payload" req.values (req.names.foldr (fun (x,_,e) b => Step.letVal x e b) body)
   | .require e _ :: rest, l, xs => do
     return .require (← actionValue l receiver xs e) (← statements receiver tail rest l xs)
   | .let_ (.mk (.path ⟨[x],_⟩) _) none e _ :: rest, l, xs => do
     guard (variableName l x.text)
     let ctx := l.shadow [x.text]
     let next ← statements receiver tail rest {ctx with
+      stateLocals := if localRecord l e then x.text :: ctx.stateLocals else ctx.stateLocals
       hints := (hint l e).toList.map (x.text,·) ++ ctx.hints.filter (·.1 != x.text)} (x.text :: xs)
     if let .mk (.call (.mk (.path ⟨[f],_⟩) _) [.mk none d]) _ := e then
       if f.text == "one_of" then return .over x.text (← expression l receiver xs none d) next
@@ -152,6 +215,10 @@ def resolveInline (items : List Item) (h : Frame.Input) : Except Stop Program :=
     let decl ← need (.function f.name.text) (resolveValue l false f)
     l := {l with functions := l.functions ++ [decl]}
   for f in fs do
+    if f.kind == .fn && f.selfParam.isNone then
+      if let some decl := scopedValue l false f then
+        let key := l.owner ++ "::" ++ decl.key
+        l := {l with functions := l.functions ++ [{decl with key := key}]}
     if f.kind == .fn && f.selfParam.isSome then
       if let some decl := resolveValue l true f then
         l := {l with methods := l.methods ++ [decl]}

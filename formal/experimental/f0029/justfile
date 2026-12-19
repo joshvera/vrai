@@ -750,6 +750,22 @@ experimental-fifo runner modules:
         build "$module"
     done
 
+# After experimental-cohort. Preparation, initial safety and a blocked-pattern mutant.
+experimental-btree runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    for module in BtreeInput BtreeControls BtreeCompare; do
+        build "$module"
+    done
+
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
     #!/usr/bin/env bash

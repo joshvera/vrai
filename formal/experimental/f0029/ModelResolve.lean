@@ -72,6 +72,7 @@ structure Layout where
   ranges : List (String × Term) := []
   labels : List (String × Term) := []
   hints : List (String × Shape) := []
+  stateLocals : List String := []
   records : List (String × List (String × Shape)) := []
   payloadChecks : List (String × Term) := []
   tests : List (String × Term) := []
@@ -84,7 +85,8 @@ def Layout.inCallable (l : Layout) (ps : List Param) : Layout :=
   {l with scalarParams := ps.filter fun | .mk _ t _ => (Raw.Provider.scalar t).isSome}
 
 def Layout.shadow (l : Layout) (xs : List String) : Layout :=
-  {l with hints := l.hints.filter (fun (x,_) => !xs.contains x),
+  {l with stateLocals := l.stateLocals.filter (!xs.contains ·),
+          hints := l.hints.filter (fun (x,_) => !xs.contains x),
           scalarParams := l.scalarParams.filter fun | .mk x _ _ => !xs.contains x.text}
 
 def Layout.scalarNames (l : Layout) : List String :=
@@ -166,6 +168,8 @@ def element : Option Shape → Option Shape
 
 def hint (l : Layout) : Expr → Option Shape
   | .mk (.field (.mk .selfValue _) f) _ => l.columns.lookup f.text
+  | .mk (.field (.mk (.path ⟨[x],_⟩) _) f) _ =>
+    if l.stateLocals.contains x.text then l.columns.lookup f.text else none
   | .mk (.range ..) _ => some (.set .int)
   | .mk (.binary .union a _) _ | .mk (.binary .intersect a _) _
   | .mk (.binary .sub a _) _ => hint l a
@@ -397,6 +401,9 @@ def visit : Nat → Reader
       let some (.seq t) := want | none
       if t == .int then return .piece (.emptyInts sp)
       return .emptySeq t
+    | e@(.mk (.seq [x]) _) => do
+      if shared l locals e then return .piece (.inline e)
+      return .seqOne (← expression l receiver locals (element want) x)
     | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _)
     | e@(.mk (.seq _) _) => do
       guard (shared l locals e)
@@ -437,6 +444,7 @@ def visit : Nat → Reader
         (← project parent.text (.name "self") l.fields) f.text
     | .mk (.field (.mk (.path ⟨[x],_⟩) _) f) _ => do
       guard (locals.contains x.text)
+      if l.stateLocals.contains x.text then return ← project f.text (.name x.text) l.fields
       recordField l (← l.hints.lookup x.text) (.name x.text) f.text
     | .mk (.field (.mk .selfValue _) f) _ => do
       guard (receiver && l.outer.isNone)
@@ -537,6 +545,13 @@ def visit : Nat → Reader
         guard i.projections.isEmpty
         return .pick i.key i.values v
       | _ => none
+    | .mk (.mapOf (.mk (.tuple [.mk (.path ⟨[x],_⟩) _,.mk (.path ⟨[y],_⟩) _]) _) e [a,b]) _ => do
+      let (ctx,ys,[i,j]) ← iterations expression l receiver locals [a,b] | none
+      guard (i.projections.isEmpty && j.projections.isEmpty && i.key == x.text && j.key == y.text)
+      let pairs ← setBody [i,j] (.flag true) (.join (.name i.key) (.name j.key))
+      let body ← expression ctx receiver ys (element want) e
+      return .tabulate "#keys" pairs (.bind i.key (.left (.name "#keys"))
+        (.bind j.key (.right (.name "#keys")) body))
     | .mk (.mapOf (.mk (.path ⟨[k],_⟩) _) e [b]) _ => do
       let (ctx,ys,[i]) ← iterations expression l receiver locals [b] | none
       guard (k.text == i.key)
@@ -553,6 +568,10 @@ def visit : Nat → Reader
     | .mk (.call (.mk (.genericPath ⟨[owner],_⟩ [ty] (some member)) _) args) _ => do
       let t ← target l owner member ty
       bindInstance l t (← actuals expression l receiver locals args t.context.body.params) want
+    | .mk (.call (.mk (.path ⟨[owner,id],_⟩) _) args) _ => do
+      guard (owner.text == l.owner)
+      let f ← l.functions.find? (·.key == (owner.text ++ "::" ++ id.text))
+      applyFn expression l receiver locals f args
     | .mk (.call (.mk (.path ⟨[id],_⟩) _) args) _ => do
       if id.text == "maps" then
         let [.mk none d,.mk none r] := args | none
@@ -584,7 +603,7 @@ def visit : Nat → Reader
 def expression : Reader := visit 256
 
 def assignments (l : Layout) (receiver : Bool) (locals : List String)
-    (fields : List (Ident × Option Expr)) : Option Step := do
+    (fields : List (Ident × Option Expr)) (base : String := "self") : Option Step := do
   let names := fields.map (·.1.text)
   guard (distinct names && names.all l.fields.contains)
   let values ← l.fields.mapM fun name => do
@@ -595,7 +614,7 @@ def assignments (l : Layout) (receiver : Bool) (locals : List String)
       return .piece (.inline (Raw.path id id.span id.span))
     | none =>
       guard receiver
-      project name (.name "self") l.fields
+      project name (.name base) l.fields
   return .give (← pack Term.join values)
 
 def record (l : Layout) (receiver : Bool) (locals : List String) : Expr → Option Step

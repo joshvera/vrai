@@ -65,7 +65,7 @@ def compareSelection (g : _root_.Surface.Graph) (n : String) (a b : Model) : Boo
       !r.2 && !r.1.isEmpty && (observations a v).all isTrue &&
         stepAt a b v && r.1.all (stepAt a b)) && reducedAgree g n
   if ["specs/bosco.spock","specs/nbacc_ray97.spock","specs/simple_regular.spock",
-      "specs/queens.spock"].contains g.entry then
+      "specs/queens.spock","specs/btree.spock"].contains g.entry then
     let r := a.evA (fun _ => none) a.init
     let xs := (SearchK.search a 1).toList
     return !r.2 && !r.1.isEmpty && decide (r = b.evA (fun _ => none) b.init) &&

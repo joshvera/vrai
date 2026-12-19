@@ -23,8 +23,7 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 32000000
 
 theorem first_refusals :
-    refused {ewd840 with files := ewd840.files.take 1} "json" .declarations = true ∧
-    refused btree "mc" (.action "get_value") = true := by
+    refused {ewd840 with files := ewd840.files.take 1} "json" .declarations = true := by
   decide +kernel
 
 #print axioms first_refusals
