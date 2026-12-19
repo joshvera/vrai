@@ -357,6 +357,11 @@ impl CheckArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    #[cfg(feature = "experimental-compat-profile")]
+    eprintln!(
+        "warning: experimental upstream-compatible profile; struct patterns in `let` are admitted \
+         and execution under it is unverified"
+    );
     match cli.command {
         Some(Command::Init(args)) => init_cmd::run(args),
         Some(Command::Check(args)) => check(args),
@@ -560,11 +565,6 @@ fn certified_run() -> ExitCode {
 }
 
 fn check(args: CheckArgs) -> ExitCode {
-    #[cfg(feature = "experimental-compat-profile")]
-    eprintln!(
-        "warning: experimental upstream-compatible profile; struct patterns in `let` are admitted \
-         and execution under it is unverified"
-    );
     #[cfg(feature = "experimental-certified-run")]
     if args.experimental_certified_run {
         return certified_run();
