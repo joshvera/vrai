@@ -397,7 +397,7 @@ fn a_saved_recording_reproduces_passes_on_the_fix_and_never_counts_a_broken_adap
         }
     }
     let broken = recording.replay(|| Ok(BreaksOnFlush(Hook(OnRequest(Cache::on_flush())))));
-    let Verdict::Differs { got } = broken else { panic!("{broken:?}") };
+    let Verdict::Differs { got, .. } = broken else { panic!("{broken:?}") };
     assert!(matches!(got.failure, Failure::Runtime(DriverError::Broken(_))), "{got:?}");
     assert_eq!(got.step, original.step);
 }

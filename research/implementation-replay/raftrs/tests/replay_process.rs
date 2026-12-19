@@ -38,7 +38,7 @@ fn the_recorded_failure_reproduces_in_two_fresh_processes() {
 fn a_driver_fault_in_the_environment_is_not_a_reproduction() {
     let (code, verdict) = replay(RECORDING, Some("restart_fresh"));
     assert_eq!(code, Some(2));
-    let Verdict::Differs { got } = verdict else { panic!("{verdict:?}") };
+    let Verdict::Differs { got, .. } = verdict else { panic!("{verdict:?}") };
     assert_eq!(got.step, 0);
 }
 
@@ -50,13 +50,20 @@ fn a_recorded_message_never_sent_stops_the_replay_at_its_step() {
         serde_json::from_str(&std::fs::read_to_string(RECORDING).unwrap()).unwrap();
     assert_eq!(value["inputs"][2]["action"], "State::deliver");
     value["inputs"][2]["args"][0]["term"] = serde_json::json!(3);
+    // The trace names the same input, as a recording of such a run would.
+    let trace = value["failed"]["trace"].as_str().unwrap().to_string();
+    let mut lines: Vec<String> = trace.lines().map(str::to_string).collect();
+    let mut line: serde_json::Value = serde_json::from_str(&lines[3]).unwrap();
+    line["args"] = value["inputs"][2]["args"].clone();
+    lines[3] = line.to_string();
+    value["failed"]["trace"] = serde_json::json!(lines.join("\n"));
     let dir = tempfile_dir();
     let file = dir.join("never_sent.json");
     std::fs::write(&file, value.to_string()).unwrap();
     let (code, verdict) = replay(file.to_str().unwrap(), None);
     std::fs::remove_file(&file).unwrap();
     assert_eq!(code, Some(2));
-    let Verdict::Differs { got } = verdict else { panic!("{verdict:?}") };
+    let Verdict::Differs { got, .. } = verdict else { panic!("{verdict:?}") };
     assert_eq!(got.step, 3);
     assert!(format!("{:?}", got.failure).contains("is disabled"), "{got:?}");
 }

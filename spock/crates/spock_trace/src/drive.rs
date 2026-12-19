@@ -383,7 +383,8 @@ pub struct DriveReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Failure {
-    /// The spec doesn't load, or its model can't be driven.
+    /// The spec doesn't load, its model can't be driven, or the check could not finish: a
+    /// part of the model failed to evaluate on the run (`spock trace`'s `error` outcome).
     Spec,
     /// The adapter failed, or the system did what the model's types exclude.
     Runtime(DriverError),
@@ -467,13 +468,13 @@ impl Run<'_, '_> {
             let enabled = self.session.enabled_many(&probes).map_err(|outcome| {
                 self.diverged(
                     step,
-                    Some(Report {
+                    Report {
                         matched: 0,
                         most: 0,
                         generated: 0,
                         elapsed: Default::default(),
                         outcome,
-                    }),
+                    },
                 )
             })?;
             let i = if let Some(schedule) = recorded {
@@ -555,7 +556,7 @@ impl Run<'_, '_> {
         let report = self.session.finish();
         self.dump();
         if !matches!(report.outcome, Outcome::Matches { .. }) {
-            return Err(self.diverged(self.drive.steps, Some(report)));
+            return Err(self.diverged(self.drive.steps, report));
         }
         Ok(())
     }
@@ -583,12 +584,12 @@ impl Run<'_, '_> {
             let number = (self.lines.len() + lines.len()) as u32 + 1;
             let event = self.event(line.clone(), number, Some(step))?;
             lines.push(line.to_string());
-            if self.session.push(&event).is_err() {
+            if let Err(report) = self.session.push(&event) {
                 self.session.rewind(mark);
                 // The failing trace ends with those states, unnamed: `spock trace` rejects
                 // it too.
                 self.lines.extend(lines);
-                let mut failed = self.diverged(step, None);
+                let mut failed = self.diverged(step, report);
                 let what = if k < last {
                     format!("a state seen during {input}")
                 } else {
@@ -656,22 +657,27 @@ impl Run<'_, '_> {
         self.lines.push(line.to_string());
         match self.session.push(&event) {
             Ok(_) => Ok(()),
-            Err(report) => Err(self.diverged(step, Some(report))),
+            Err(report) => Err(self.diverged(step, report)),
         }
     }
 
     /// The failure at `step` that the session's `report` gives: `spock trace`'s own verdict
-    /// on the run's trace.
-    fn diverged(&self, step: u32, report: Option<Report>) -> Box<Failed> {
+    /// on the run's trace. A check that could not finish (a part of the model that fails to
+    /// evaluate) is [`Failure::Spec`]: it says nothing about the system.
+    fn diverged(&self, step: u32, report: Report) -> Box<Failed> {
+        let failure = match report.outcome {
+            Outcome::Error { .. } => Failure::Spec,
+            _ => Failure::Conformance,
+        };
         let text = self.lines.join("\n");
         let (rejected, message) = match check_str(self.drive.spec, self.drive.model, &text) {
             Err(rejected) => {
                 let message = rejected.to_string();
                 (Some(rejected), message)
             }
-            Ok(_) => (None, format!("{:?}", report.map(|r| r.outcome))),
+            Ok(_) => (None, format!("{:?}", report.outcome)),
         };
-        let mut failed = self.fail(step, Failure::Conformance, message);
+        let mut failed = self.fail(step, failure, message);
         failed.rejected = rejected;
         failed
     }

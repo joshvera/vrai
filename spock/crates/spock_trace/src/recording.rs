@@ -153,6 +153,25 @@ impl Recording {
                 failed.trace.lines().count()
             ));
         }
+        // Each line after the first names the input it took, the failing one last: a schedule
+        // changed after the recording was made must not replay against the old failure.
+        for (number, line) in failed.trace.lines().enumerate() {
+            let line: serde_json::Value = serde_json::from_str(line)
+                .map_err(|e| RecordingError::Invalid(format!("trace line {}: {e}", number + 1)))?;
+            let named = (line.get("action"), line.get("args"));
+            let expected = number.checked_sub(1).and_then(|k| inputs.get(k));
+            let agrees = match (expected, named) {
+                (None, (None, None)) => true,
+                (Some(input), (Some(serde_json::Value::String(action)), Some(args))) => {
+                    *action == input.action && *args == input.args
+                }
+                _ => false,
+            };
+            if !agrees {
+                let wanted = expected.map_or("no input".to_string(), |input| input.to_string());
+                return invalid(format!("trace line {} does not name {wanted}", number + 1));
+            }
+        }
         Ok(Recording { format: Format::V1, spec, model, origin, inputs, failed })
     }
 
@@ -225,12 +244,14 @@ impl Recording {
             Origin::Directed { .. } => 0,
         };
         let Ok(steps) = u32::try_from(self.inputs.len()) else {
+            let why = "too many inputs".to_string();
             return Verdict::Differs {
                 got: Outcome {
-                    failure: Failure::Runtime(DriverError::Broken("too many inputs".into())),
+                    failure: Failure::Runtime(DriverError::Broken(why.clone())),
                     step: 0,
                     trace: String::new(),
                 },
+                why,
             };
         };
         let result = Drive::new(&self.spec, self.model.as_deref())
@@ -240,23 +261,27 @@ impl Recording {
             Ok(report) if report.steps == self.inputs.len() as u64 => {
                 Verdict::Passed { steps: report.steps }
             }
-            Ok(report) => Verdict::Differs {
-                got: Outcome {
-                    failure: Failure::Runtime(DriverError::Broken(format!(
-                        "the run took {} of {} recorded inputs",
-                        report.steps,
-                        self.inputs.len()
-                    ))),
-                    step: u32::try_from(report.steps).unwrap_or(u32::MAX),
-                    trace: String::new(),
-                },
-            },
+            Ok(report) => {
+                let why = format!(
+                    "the run took {} of {} recorded inputs",
+                    report.steps,
+                    self.inputs.len()
+                );
+                Verdict::Differs {
+                    got: Outcome {
+                        failure: Failure::Runtime(DriverError::Broken(why.clone())),
+                        step: u32::try_from(report.steps).unwrap_or(u32::MAX),
+                        trace: String::new(),
+                    },
+                    why,
+                }
+            }
             Err(failed) => {
                 let got = Outcome::of(&failed);
                 if got == self.failed && failed.inputs == self.inputs {
                     Verdict::Reproduced
                 } else {
-                    Verdict::Differs { got }
+                    Verdict::Differs { got, why: failed.message }
                 }
             }
         }
@@ -295,7 +320,8 @@ pub enum Verdict {
     /// The system took every recorded input, and each step conforms.
     Passed { steps: u64 },
     /// The run failed some other way: another class, step or trace, or the adapter broke.
-    Differs { got: Outcome },
+    /// `why` is the drive's own message.
+    Differs { got: Outcome, why: String },
 }
 
 impl Verdict {
@@ -309,15 +335,19 @@ impl Verdict {
     }
 }
 
-/// The exit code for a command line, file or recording that can't be read.
+/// The exit code for a command line, file or recording that can't be read, or a recording of a
+/// spec or model the adapter does not drive.
 pub const UNREADABLE: u8 = 3;
 
 /// An adapter binary's replay command: `replay FILE` reads the recording in FILE, replays it
 /// against a fresh system from `start` (given the recorded inputs, for an adapter whose input
 /// alphabet depends on them), prints the [`Verdict`] as JSON and exits with its
-/// [`Verdict::exit_code`], or [`UNREADABLE`].
+/// [`Verdict::exit_code`], or [`UNREADABLE`]. The adapter drives `spec`'s `model` only: a
+/// recording of anything else is not one it can replay.
 pub fn replay_command<A: Adapter>(
     args: &[String],
+    spec: &str,
+    model: Option<&str>,
     mut start: impl FnMut(&[Input]) -> Result<A, DriverError>,
 ) -> ExitCode {
     let [command, path] = args else {
@@ -338,6 +368,15 @@ pub fn replay_command<A: Adapter>(
             return ExitCode::from(UNREADABLE);
         }
     };
+    if recording.spec() != spec || recording.model() != model {
+        eprintln!(
+            "{path}: a recording of {} model {}; this adapter drives {spec} model {}",
+            recording.spec(),
+            recording.model().unwrap_or("(default)"),
+            model.unwrap_or("(default)")
+        );
+        return ExitCode::from(UNREADABLE);
+    }
     let verdict = recording.replay(|| start(recording.inputs()));
     match serde_json::to_string(&verdict) {
         Ok(json) => println!("{json}"),
@@ -365,8 +404,13 @@ mod tests {
             step: 2,
             failure: Failure::Conformance,
             inputs: vec![input("State::put", json!(["b", "x"])), input("State::flush", json!([]))],
-            trace: "{\"state\":{}}\n{\"action\":\"State::put\"}\n{\"action\":\"State::flush\"}\n"
-                .into(),
+            trace: [
+                json!({ "state": {} }),
+                json!({ "action": "State::put", "args": ["b", "x"], "state": {} }),
+                json!({ "action": "State::flush", "args": [], "state": {} }),
+            ]
+            .map(|line| line.to_string())
+            .join("\n"),
             rejected: None,
             message: "line 3".into(),
         }
@@ -406,8 +450,8 @@ mod tests {
             step: 4,
             trace: String::new(),
         };
-        for verdict in [Verdict::Reproduced, Verdict::Passed { steps: 2 }, Verdict::Differs { got }]
-        {
+        let differs = Verdict::Differs { got, why: "line 5".into() };
+        for verdict in [Verdict::Reproduced, Verdict::Passed { steps: 2 }, differs] {
             let text = serde_json::to_string(&verdict).unwrap();
             assert_eq!(serde_json::from_str::<Verdict>(&text).unwrap(), verdict);
         }
@@ -429,6 +473,32 @@ mod tests {
         let mut lines = failed();
         lines.trace = "{\"state\":{}}\n".into();
         assert!(Recording::of("s.spock", None, Origin::Sampled { seed: 3 }, &lines).is_err());
+    }
+
+    /// #562 R1 review: an input changed after the recording was made, the trace left as it
+    /// was, must not replay the changed schedule against the old failure.
+    #[test]
+    fn inputs_that_disagree_with_the_trace_are_rejected() {
+        for (k, changed) in [
+            (1, json!({ "action": "State::put", "args": ["a", "y"] })),
+            (0, json!({ "action": "State::put", "args": ["b", "z"] })),
+            (0, json!({ "action": "State::flush", "args": [] })),
+        ] {
+            let mut value = serde_json::to_value(recording()).unwrap();
+            value["inputs"][k] = changed.clone();
+            let err = Recording::from_json(&value.to_string()).unwrap_err();
+            assert!(matches!(err, RecordingError::Invalid(_)), "input {k} as {changed}: {err}");
+        }
+        // The initial state names no action.
+        let mut value = serde_json::to_value(recording()).unwrap();
+        let trace = value["failed"]["trace"].as_str().unwrap().replacen(
+            "{\"state\"",
+            "{\"action\":\"State::put\",\"args\":[\"b\",\"x\"],\"state\"",
+            1,
+        );
+        value["failed"]["trace"] = json!(trace);
+        let err = Recording::from_json(&value.to_string()).unwrap_err();
+        assert!(matches!(err, RecordingError::Invalid(_)), "{err}");
     }
 
     #[test]

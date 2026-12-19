@@ -40,5 +40,12 @@ record out schedule="fixtures/removed_campaign.schedule.json":
     env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
 
 # Replay a recording in a fresh process: exit 0 reproduced, 1 passed, 2 differs, 3 unreadable.
+# RAFTRS_REPLAY_BIN names a built binary to replay with instead of `cargo run`. RAFTRS_FAULT
+# passes through, so the binary refuses a seeded driver fault.
 replay file="recordings/removed_campaign.json":
-    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- replay {{quote(file)}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -n "${RAFTRS_REPLAY_BIN:-}" ]]; then
+        exec env -u SPOCK_DRIVE_SEED "$RAFTRS_REPLAY_BIN" replay {{quote(file)}}
+    fi
+    exec env -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- replay {{quote(file)}}

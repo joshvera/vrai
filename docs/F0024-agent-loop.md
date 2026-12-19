@@ -231,13 +231,16 @@ complete observations and reset evidence.
 file. `spock_trace::recording::Recording` (format `spock-recording/1`) holds
 the spec path, the model, where the inputs came from (a sampled seed or a
 directed schedule), the inputs, and the failure: class, step and the checked
-trace. Only conformance failures are recorded. Reading refuses another
-version, unknown fields, and a step or trace length that disagrees with the
-inputs. `Recording::replay` reports `reproduced` only for the same class,
-step and byte-identical trace. Every input conforming is `passed`, and
-anything else, an adapter error included, is `differs`. `replay_command` is
-the same as a command for an adapter's own binary, so each replay runs in a
-fresh process.
+trace. Only conformance failures are recorded: a check that could not finish
+(a part of the model that fails to evaluate) is a `spec` failure, not a
+conformance one. Reading refuses another version, unknown fields, a step or
+trace length that disagrees with the inputs, and a trace line that does not
+name its input. `Recording::replay` reports `reproduced` only for the same
+class, step and byte-identical trace. Every input conforming is `passed`,
+and anything else, an adapter error included, is `differs`, with the drive's
+message. `replay_command` is the same as a command for an adapter's own
+binary, so each replay runs in a fresh process. It refuses a recording of a
+spec path or model other than the one the adapter drives.
 
 The first adapter drives tikv/raft-rs (the conformance testbed's vendor at
 `b33e1041`) in [research/implementation-replay/raftrs](../research/implementation-replay/raftrs),
@@ -245,7 +248,8 @@ outside the spock workspace. Its recording of raft-rs #35 (a removed node
 campaigns) reproduces in fresh processes.
 
 A recording does not yet bind the spec's bytes, the build, or an input
-count or order digest kept apart from the caller. Reset stays the adapter's
+count or order digest kept apart from the caller: a recording forged whole,
+inputs and trace consistent with each other, still reads. Reset stays the adapter's
 responsibility. Those controls, the repair, and a second adapter are the
 rest of #562.
 

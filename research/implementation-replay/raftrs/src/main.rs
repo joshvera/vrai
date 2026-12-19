@@ -45,6 +45,6 @@ fn main() -> ExitCode {
                 }
             }
         }
-        _ => replay_command(&args, RaftRsAdapter::start),
+        _ => replay_command(&args, SPEC, Some(MODEL), RaftRsAdapter::start),
     }
 }
