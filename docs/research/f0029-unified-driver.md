@@ -1,0 +1,184 @@
+# G1 unified certification driver
+
+**Design draft for [#569](https://github.com/vrai-lang/vrai/issues/569).**
+A user selects a Spock model and supplies ordinary surface invariants.
+One opt-in request asks for a kernel-checked answer. The user needs
+neither a strategy choice nor a Lean file. The names and schemas below
+are proposals. This draft leaves the [G0 inventory](f0029-migration-inventory.md#the-first-g1-change),
+the frozen finite pilot and the [graduation gates](../F0029-evidence-producing-elaboration.md#implementation-plan)
+unchanged.
+
+**Decision for review before implementation.** [#566's strict rule](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock_report/src/evidence.rs#L1758-L1799)
+requires a complete Rust engine run with exit 0 for success. Its
+[raw exit check](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock_report/src/evidence.rs#L1620-L1647)
+also rejects a certificate with no engine exit. Induction needs no
+reachable-state search and one finite engine run cannot cover every N.
+Keep that rule for every existing invocation. Propose a separate
+`proof_only` execution policy for G1, selected up front, bound into the
+request and printed in the result. Report the engine as `not_run` with
+no exit. Never manufacture a pass or switch policies after a budget stop.
+The new policy needs approval before it can award an engine-free pass.
+
+## One request
+
+Under the `experimental-certified-run` feature, extend `spock check`
+with `--experimental-certify[=STRATEGY]`. The bare option selects `auto`.
+It requires proof-only certification using `spock_report/experimental-evidence`.
+Reject combinations with the old certified-run switches. With the option
+absent, ordinary checking keeps its existing path, with no graph hashing,
+proof data allocation, extra search or Lean process.
+
+| Input | Meaning |
+|---|---|
+| Entry file and `--model` | Exactly one selection and its transitive imports. Read the effective settings, constants, bindings, domains and request order. Initially refuse external bindings until independently checked. |
+| Model declarations | Keep `invariants` and other requested properties as goals. Read optional [`inductive`](../../spock/specs/ewd998.spock) declarations as a proposed strengthening J. Without them, induction tries the conjunction of state invariants. A predicate in both lists has both roles. |
+| Strategy | `auto`, `replay`, `finite`, `inductive` or `parametric`. Record both requested and selected values and the selection reason. |
+| Optional `--family` | A data description naming the selected carrier, symbolic parameter, admissible domain and label rule. First support one atom carrier over positive N with a checked original instance. Omission requests exactly the file's instance. |
+| Optional `--witness` | Trace data with origin, selection, bindings, diagnosis and occurrence. A family witness also supplies N. The verifier derives the actual diagnosis. |
+| Limits | Bind the effective search cap, proof budget and verifier limits. Start finite proposal at the pilot's 1,024-state cap. Retain the 16 GiB guard. |
+
+These are frontend requirements. For example, [the current frame reader](../../formal/experimental/f0029/Frame.lean)
+needs extension to retain `inductive` and resolve each function in the
+selected environment. An unrecognized setting cannot be ignored.
+
+The first proof scope is **the quoted Surface graph and its F0029 core**
+for the declared semantics and domain. Label it explicitly. Keep the
+instance/family distinction separate from semantic scope. Equality of
+exported bytes or matching observations gives no theorem about the
+parser, production checker or Rust execution. Refuse requests for an
+unavailable scope. [G4](../F0029-evidence-producing-elaboration.md#technical-gates-and-measurements)
+still owes production compatibility, independent source semantics,
+F0028 completeness and preservation, SI-05 and human review.
+
+## Deterministic selection
+
+Resolve the request before choosing. For `auto`, use the first matching
+row. A pinned strategy must fit its inputs. Replay requires a witness.
+Parametric induction requires a family. Fixed induction and finite search
+require an instance. Only replay accepts a supplied trace. Report an
+incompatible choice as unsupported.
+Do not silently change strategy, drop a property or shrink the domain.
+
+| Condition | Route | Required evidence |
+|---|---|---|
+| Witness supplied | Replay | Check the initial state, every edge, earlier clean observations and final diagnosis in both semantics. For a family, prove membership and the exact instantiated graph. Apply the [finite diagnosis](../../formal/experimental/f0029/FiniteVerdict.lean) order for its fragment (step fault, predicate fault, first false slot, enabled deadlock). Replay can refute safety only. |
+| Family requested | Parametric | One proof for arbitrary admissible N, including nonempty domain, carrier size and freshness, unchanged declarations, requests and original instance, production of evidence at every N and symbolic induction. |
+| Fixed instance with explicit strengthening | Inductive | Prove every admitted start satisfies J, every enabled return preserves J, evaluation is fault-free, J entails requested safety and required progress holds when enabled. Check all draws, disabled branches and step obligations. |
+| Remaining fixed instance | Finite | Propose a closed tree or a trace. Check every start and successor using `checkTree_sound` or P5 chunks with global membership, cross-chunk edges and no remaining suffix. Send a trace through the same replay check. |
+
+An inductive failure may supply a substitution. Preserve its obligation
+and branch. Only a separate checked path from a real start to a requested
+failure can turn it into a counterexample. An auxiliary predicate can
+fail even on reachable states without refuting the requested property.
+Neither induction route enumerates reachable states. No route dispatches
+by model name, imports a fixture proof or calls recovery.
+
+## Four results
+
+Return one typed result per invocation plus the per-request and mandatory
+entries, scope, domain, strategy, limits, resource use and trust assumptions.
+Keep the [#566 outer verdicts](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock/src/certified_strict.rs#L89-L92)
+`certified`, `certified_violation`, `incomplete` and `evidence_failure`.
+The nested kind distinguishes the two incomplete outcomes.
+
+| Kind | Exit | Evidence or diagnostic |
+|---|---:|---|
+| Certified safe | 0 | Whole requested scope, accepted kernel receipt, nonempty initialization and complete, positive obligation coverage. Show the quantifier and domain for a family. |
+| Certified counterexample | 1 | Checked reachable violation of a specific request or required check. Return the replayable trace, origin, failing site or slot, failure kind and any witnessing N. |
+| Unsupported | 15 | First unsupported construct, setting, scope or strategy in source or request order, with location and affected keys. Keep all other requests visible. |
+| Inconclusive | 15 | Supported goal still open. Identify phase, key, start or action, branch and substitution when known, or the exhausted proposal budget with limit and consumption. |
+
+A checked counterexample settles failure even when other goals remain
+open. Leave those entries unresolved. Otherwise report the first unsupported
+dependency, then the first open obligation if everything is supported.
+A refused trace or
+certificate **claiming success**, malformed or stale evidence, missing
+output, checker timeout, crash, failed audit or contradiction takes
+#566's **evidence failure** path (150) ahead of all four results. A
+controlled proposal stop may return a typed open obligation. A failed
+verification process can never be interpreted as that stop or rescued
+by a success line in its log.
+
+## Reuse #566 at the trust boundary
+
+Start from the [strict CLI](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock/src/certified_strict.rs)
+and [typed contract](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/docs/evidence-contract.md)
+on main at `cd6d7eb87`. They are absent from the pilot branch at
+`cf51ec4b9`. Keep the current v1 readers and strict tests intact.
+
+1. **Freeze the expected request in the CLI.** Reuse `RunIdentity`,
+   `RequestInventory` and `RequestKey`. Bind a fresh invocation, entry,
+   selection, files and import resolution edges, independently lowered
+   program, effective settings, ordered goals, J, family specification,
+   witness digest if supplied, policy, strategy, limits, pinned tools,
+   templates and assumptions. Retain unresolved keys. Include owner,
+   specialization, origin and effective occurrence in the mapping from
+   each request to its checked slot. Two sites with the same name need
+   distinct entries. Reject duplicate transport of one site.
+2. **Check the frontend once per proof subject.** Recompute `ModelCheck`
+   on the independently supplied graph. Consume its typed derivation
+   in `ModelLower`. Require typing, matching successful loads and
+   preservation against `ModelSource` before applying any verdict.
+   Check the mapping to the expected inventory, including generated
+   checks, assumptions, constraints and deadlock policy. Require
+   nonempty fault-free starts even with no named goals. Refuse
+   unsupported shapes, including any unhandled strengthening or
+   constraint. The pilot accepts only a fragment.
+3. **Propose data, then check it independently.** Adapt `FiniteGenerate`,
+   `FiniteVerify`, `Induction` and `ParametricGenerator` from the
+   [pilot](../../formal/experimental/f0029). Let untrusted tools propose
+   trees, traces and proof choices. In a fresh directory the pinned
+   verifier constructs the exact theorem from the expected request and
+   typed data using audited templates. Accept no user Lean, summary,
+   imported model proof or compiled verdict as proof. Require stock
+   kernel checking, successful process exit and a transitive axiom audit
+   allowing only `propext`, `Classical.choice` and `Quot.sound`. No SMT,
+   Mathlib, admits or native decisions. Report the trusted exporter,
+   quotation, CLI binding and verifier assumptions explicitly.
+4. **Bind the result to the bytes checked.** Send one immutable artifact
+   containing the request, exact conclusion and evidence. Compare the
+   candidate's receipt with the digest of those bytes. Check that its
+   outcome, coverage and any trace match the verified conclusion.
+   Only the CLI creates `CheckerVerdict` from its own process. Check
+   complete input delivery, tool pins, program equality and the graph
+   again after verification. An untrusted record cannot supply this
+   verdict. A nondecision cannot carry an accepted receipt.
+5. **Extend typed acceptance and aggregation.** Propose v2 of
+   `vrai.certification` and `vrai.evidence-report`. Add policy, exact
+   scope and domain, typed obligation identifiers, and replay targets
+   for generated checks, deadlock and action or predicate faults. V1
+   replay requires a resolved named safety key. Never invent a name or
+   infer the slot from a count. Decode only a candidate, then reuse
+   `evidence::accept` checks and extend them for the new subjects.
+   For safety require an exact bijection with all resolved safety keys,
+   no unresolved requests and explicit mandatory coverage. For replay
+   require the target, origin, bindings and trace digest to match the
+   witnessed failure. Extend `VerificationReport::assemble` to require
+   one entry per expected item. Keep engine and executable Lean
+   observations separate from accepted evidence. Only the new policy
+   permits a proof verdict with an intentionally absent engine.
+
+For example, `three_rms` with the bare certification option asks about
+three managers. A family request over `RM` asks about every positive N.
+Both requests share an entry graph and property name. Switching
+those receipts must fail even when both proofs succeed.
+
+## Tests and exit criteria
+
+| Test | Required observation |
+|---|---|
+| Policy compatibility | Replay the #566 strict gate, including the refused packet. A budget-stopped engine with a complete certificate still exits 15. V1 rejects an engine-free success. V2 proof-only reports no engine. Reject mixed policy, schema, cache, receipt or contradictory evidence. |
+| Request identity | Mutate an import edge, shadow a file, swap model, binding, specialization, J, size, strategy or tool after capture. Reject crossed artifacts. Exercise repeated names, missing, duplicate and unresolved keys, generated versus declared slots, mandatory-only safety and an unsupported temporal sibling. |
+| Kernel and transport | Corrupt a tree edge across chunks, drop a start, truncate a trace, substitute a proof of a different goal, forge a receipt or append a failure after success output. Reject each at the intended boundary. Test timeout and short write separately from normal cap exhaustion. |
+| Finite and replay | Rerun the [M4b suite](../F0029-evidence-producing-elaboration.md#m4b-finite-certification-pilot-for-558), changed inputs and `head_on`. Check false predicates separately from step faults, predicate faults, generated checks and deadlocks. Exercise overlapping error and invariant replay. Test cap 1 on a supported multi-state input. Once admitted, the 2,641-state request store must stop at the default cap. |
+| Induction | Recheck M6 multiple starts, checked integer overflow, table bounds and message sets. A noninductive substitution alone leaves preservation open. Check a reachable failure separately. Include a strengthening distinct from the goal and an omitted start. |
+| Parametric | Recheck [transaction commit](../F0029-evidence-producing-elaboration.md#m7-safety-pilot-result-and-handoff-517) over all positive N, with N = 1 and the N = 3 anchor. Reject zero and a sampled proof. On the mutant distinguish the open abort obligation from its N = 2 replay. Reject the same last edge on the original. |
+| Product and cost | An independent author supplies an unseen distributed protocol and invariants. Require an automatic kernel answer with zero repository edits and zero user Lean. Compare auto with each applicable pinned route. Record wall time, peak RSS, counts, refusals and proof dependencies. Compare ordinary Rust time and memory with certification disabled against the unmodified baseline. |
+
+Commit the [blind protocol](../F0029-evidence-producing-elaboration.md#technical-gates-and-measurements)
+before shared driver implementation. Keep this development suite separate
+from G2's 42 driver-first attempts and G3's frozen blind ten and fresh
+inductive and parametric tests. Count hand-written fallbacks separately.
+Use the guarded Lean and single-crate Rust lanes for implementation
+checks. Record the reproducer and escalate repeated stalls under the
+F0029 stopping rule. No public graduation follows from G1.
