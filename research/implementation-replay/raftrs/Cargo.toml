@@ -19,6 +19,10 @@ control-double-tick = []
 name = "raftrs-replay"
 path = "src/main.rs"
 
+[[bin]]
+name = "raftrs-verdict"
+path = "src/bin/raftrs-verdict.rs"
+
 [dependencies]
 raftrs-driver = { path = "testbed/crates/drivers/raftrs" }
 serde = { version = "1", features = ["derive"] }

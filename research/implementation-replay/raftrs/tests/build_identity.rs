@@ -8,13 +8,14 @@ use raftrs_replay::variant::{self, Variant};
 const RAFT: &str = "testbed/vendor/raft-rs/src/raft.rs";
 const PATCH: &str = "patches/0001-ignore-hup-from-a-non-member.patch";
 
-/// The exported source with the repair taken out, whichever state the export is in.
-fn unpatched() -> String {
+/// The exported source with the repair taken out, whichever state the export is in, worked
+/// out in a folder of `test`'s own.
+fn unpatched(test: &str) -> String {
     let source = std::fs::read_to_string(RAFT).unwrap();
     if variant::of(&source) != Some(Variant::Fixed) {
         return source;
     }
-    let dir = scratch("unpatched");
+    let dir = scratch(&format!("unpatched-{test}"));
     std::fs::create_dir_all(dir.join("vendor/raft-rs/src")).unwrap();
     std::fs::write(dir.join("vendor/raft-rs/src/raft.rs"), &source).unwrap();
     let patch = std::fs::File::open(PATCH).unwrap();
@@ -36,19 +37,19 @@ fn scratch(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn the_export_as_pinned_is_the_unpatched_variant() {
-    assert_eq!(variant::of(&unpatched()), Some(Variant::Unpatched));
+    assert_eq!(variant::of(&unpatched("pinned")), Some(Variant::Unpatched));
 }
 
 #[test]
 fn the_repair_named_only_in_a_comment_is_no_supported_source() {
-    let source =
-        unpatched() + "\n// ignoring MsgHup because it is no member of the configuration\n";
+    let source = unpatched("comment")
+        + "\n// ignoring MsgHup because it is no member of the configuration\n";
     assert_eq!(variant::of(&source), None);
 }
 
 #[test]
 fn any_other_change_to_the_source_is_no_supported_source() {
-    let source = unpatched().replacen("fn hup(", "fn hup (", 1);
+    let source = unpatched("other").replacen("fn hup(", "fn hup (", 1);
     assert_eq!(variant::of(&source), None);
 }
 

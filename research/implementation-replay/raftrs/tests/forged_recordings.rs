@@ -70,6 +70,7 @@ fn the_replay_recipe_passes_a_driver_fault_to_the_binary() {
     let Output { status, stdout, stderr } = Command::new("just")
         .args(["replay", "differs", RECORDING])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("RAFTRS_VERDICT_BIN", env!("CARGO_BIN_EXE_raftrs-verdict"))
         .env("RAFTRS_REPLAY_BIN", env!("CARGO_BIN_EXE_raftrs-replay"))
         .env(raftrs_replay::FAULT_ENV, "restart_fresh")
         .env_remove("SPOCK_DRIVE_SEED")

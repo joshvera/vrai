@@ -9,6 +9,7 @@ fn just_replay(binary: &str, expected: &str) -> Output {
     Command::new("just")
         .args(["replay", expected, RECORDING])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("RAFTRS_VERDICT_BIN", env!("CARGO_BIN_EXE_raftrs-verdict"))
         .env("RAFTRS_REPLAY_BIN", binary)
         .env_remove(raftrs_replay::FAULT_ENV)
         .env_remove("SPOCK_DRIVE_SEED")
@@ -59,4 +60,18 @@ fn a_pass_short_of_the_recorded_inputs_is_no_success() {
     let whole = fake("whole", r#"{"passed":{"steps":57}}"#, 1);
     let output = just_replay(&whole, "passed");
     assert!(output.status.success(), "{output:?}");
+}
+
+/// A verdict is read as spock_trace's own type: a duplicate field or a missing payload is no
+/// verdict at all.
+#[test]
+fn a_malformed_verdict_is_no_success() {
+    let cases = [
+        ("duplicate_steps", r#"{"passed":{"steps":56,"steps":57}}"#, 1, "passed"),
+        ("null_differs", r#"{"differs":null}"#, 2, "differs"),
+    ];
+    for (name, stdout, code, expected) in cases {
+        let output = just_replay(&fake(name, stdout, code), expected);
+        assert!(!output.status.success(), "{name}: {output:?}");
+    }
 }

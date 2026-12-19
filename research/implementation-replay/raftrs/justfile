@@ -67,48 +67,31 @@ build name *features:
 # Drive raft-rs with a schedule and save the failure in OUT, which must be a new file.
 record out schedule="fixtures/removed_campaign.schedule.json":
     cargo +1.97 build --locked --offline -p raftrs-replay
-    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
+    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay --bin raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
 
 # Replay a recording in a fresh process and require EXPECTED: reproduced, passed or differs.
-# Success needs the binary's JSON verdict of that kind, its exit code, and for `passed` every
-# recorded input taken. RAFTRS_REPLAY_BIN names the binary (`just build NAME` makes bin/NAME);
-# unset, `cargo run`. RAFTRS_FAULT passes through, so the binary refuses a seeded driver fault.
+# raftrs-verdict judges the output apart from the binary that replayed: it must decode as
+# spock_trace's Verdict of that kind, with its exit code, and a pass must take every recorded
+# input. RAFTRS_REPLAY_BIN names the replaying binary (`just build NAME` makes bin/NAME) and
+# RAFTRS_VERDICT_BIN the judge; unset, each is `cargo run`. RAFTRS_FAULT passes through, so the
+# binary refuses a seeded driver fault.
 replay expected file="recordings/removed_campaign.json":
     #!/usr/bin/env bash
     set -uo pipefail
+    cargo_run=(cargo +1.97 run --locked --offline -q -p raftrs-replay --bin)
     if [[ -n "${RAFTRS_REPLAY_BIN:-}" ]]; then
         run=("$RAFTRS_REPLAY_BIN")
     else
-        run=(cargo +1.97 run --locked --offline -q -p raftrs-replay --)
+        run=("${cargo_run[@]}" raftrs-replay --)
+    fi
+    if [[ -n "${RAFTRS_VERDICT_BIN:-}" ]]; then
+        judge=("$RAFTRS_VERDICT_BIN")
+    else
+        judge=("${cargo_run[@]}" raftrs-verdict --)
     fi
     out=$(mktemp)
     trap 'rm -f "$out"' EXIT
     env -u SPOCK_DRIVE_SEED "${run[@]}" replay {{quote(file)}} > "$out"
     code=$?
-    python3 -I - "$out" "$code" {{quote(expected)}} {{quote(file)}} <<'EOF'
-    import json, sys
-    out, code, expected, file = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-    codes = {"reproduced": 0, "passed": 1, "differs": 2}
-    if expected not in codes:
-        sys.exit("expected is reproduced, passed or differs")
-    text = open(out).read()
-    print(text[:300].rstrip())
-    try:
-        verdict = json.loads(text)
-    except ValueError as e:
-        sys.exit(f"no JSON verdict: {e}")
-    if verdict == "reproduced":
-        kind = "reproduced"
-    elif isinstance(verdict, dict) and len(verdict) == 1 and next(iter(verdict)) in ("passed", "differs"):
-        kind = next(iter(verdict))
-    else:
-        sys.exit("not a verdict")
-    if kind != expected or code != codes[kind]:
-        sys.exit(f"{kind} with exit {code}, expected {expected} with exit {codes[expected]}")
-    if kind == "passed":
-        steps = verdict["passed"].get("steps")
-        inputs = len(json.load(open(file))["inputs"])
-        if steps != inputs:
-            sys.exit(f"passed {steps} of {inputs} recorded inputs")
-    print(expected)
-    EOF
+    head -c 300 "$out"; echo
+    "${judge[@]}" "$out" "$code" {{quote(expected)}} {{quote(file)}}
