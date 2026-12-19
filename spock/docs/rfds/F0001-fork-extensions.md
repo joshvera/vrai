@@ -358,6 +358,14 @@ report the goal as unsupported. On replay, require a nonempty set of states cons
 with the observed prefix and refusal in all of them. Record acceptance versus refusal
 separately from oracle hits.
 
+For `negated_guard` cases (#541), replay keeps concrete initial states even
+under a view or symmetry. It follows only real transitions through the
+constrained prefix, then runs the caller's refusal probes separately in
+each surviving state. An empty frontier conflicts at the input that lost
+the last state. A missing probe in any survivor conflicts at the final
+attempt. Ordinary replay still accepts any matching behavior.
+`just negated-guards-cli-test` exercises these cases through the CLI.
+
 The experimental `cover-guard.yml` workflow runs the `replay` recipe in
 `ci/experimental/cover-guard/justfile` against a pinned testbed. It compares
 `--cover guards` with `--experimental-negated-guards --cover negated-guards`

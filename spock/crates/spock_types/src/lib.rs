@@ -35,8 +35,7 @@ pub use tests_check::{
     CoverageMode, DriveStrategy, FaultProfile, ResolvedTest, TestExpect, TestMode, resolve_tests,
 };
 pub use trace::{
-    Probe, check_no_duplicate_json_keys, experimental_abstract_sends, strict_trace, trace,
-    trace_json_event, trace_line,
+    Probe, check_no_duplicate_json_keys, strict_trace, trace, trace_json_event, trace_line,
 };
 
 #[inline(always)]
@@ -213,6 +212,18 @@ pub fn load_entry(
 ) -> Result<Loaded, Vec<Diagnostic>> {
     let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
     load_parsed(&file, entry, model, constants)
+}
+
+/// How each `use` of `entry`'s source graph resolves, sorted, as a certified run captures
+/// it: the file the `use` is in, its span, the file it resolved to, and the item it names when
+/// it resolved to an item rather than a module. Two reads of unchanged files give equal edges;
+/// a file that starts or stops shadowing an item changes them even when no content does.
+#[cfg(feature = "experimental-certified-run")]
+pub fn resolution_edges(
+    entry: Entry<'_>,
+) -> Result<Vec<(String, u32, u32, String, Option<String>)>, Diagnostic> {
+    let file = spock_syntax::parse(entry.source)?;
+    files::read_graph(&file, entry.path, entry.root, entry.files).map(|graph| graph.edges())
 }
 
 /// Lowers `model` from an already-parsed `file` and its `entry` metadata, avoiding repeated

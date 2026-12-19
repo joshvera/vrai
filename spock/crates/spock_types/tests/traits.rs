@@ -654,7 +654,7 @@ model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     assert!(!prog.is_total_action(spock_ir::ActionId(take_id)));
 }
 
-#[cfg(feature = "experimental-upstream")]
+#[cfg(feature = "experimental-ghost-carriers")]
 #[test]
 fn history_goal_uses_the_bound_imported_implementation() {
     let files = MemFiles(HashMap::from([(

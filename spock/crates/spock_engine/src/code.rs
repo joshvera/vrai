@@ -760,9 +760,8 @@ pub(crate) struct Compiled {
     pub vars: usize,
     pub init: Entry,
     pub next: Entry,
-    /// F0027 observation stutter, separate from the real transition.
-    #[cfg(feature = "experimental-history-goals")]
-    pub history: Option<Entry>,
+    /// Refusal or history observation, separate from the real transition.
+    pub observation: Option<Entry>,
     /// The model's `log` action, from a state with the line as its one argument (RFD0008).
     pub log: Option<Param>,
     /// Checked in this order before the initial states: TLA+'s `ASSUME`s, which read no state.

@@ -81,7 +81,10 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
-      - name: Compare experimental multi-log search with the interleaving oracle
+          cargo +1.97 test -q --locked -p spock_report --features experimental-evidence
+          cargo +1.97 test -q --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
+          cargo +1.97 test -q --locked -p spock-cli --features experimental-certified-run --test certified_strict
+      - name: Compare multi-log search with the interleaving oracle
         working-directory: spock
         run: |
           cargo +1.97 test --locked -p spock_engine --test trace_logs -- --nocapture
@@ -161,9 +164,6 @@ jobs:
       - name: Check proof verdicts and timing boundaries
         if: github.event_name == 'workflow_dispatch'
         run: just proof-timing-test
-      - name: Compare experimental abstract sends with the acknowledgement oracle
-        if: github.event_name == 'workflow_dispatch'
-        run: just spock-abstract-sends
       - name: Strict CLI lint
         if: github.event_name == 'workflow_dispatch'
         run: |

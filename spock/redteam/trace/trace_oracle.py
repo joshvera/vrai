@@ -903,7 +903,7 @@ def one(spock, root, seed, checks):
                 lp = os.path.join(d, f"l{t}-{j}.jsonl")
                 open(lp, "w").write("".join(json.dumps(x) + "\n" for x in l))
                 args += ["--log", f"n{j}={lp}"]
-            for extra in ([], ["--depth-first"], ["--experimental-movers"]):
+            for extra in ([], ["--depth-first"]):
                 cmd = [spock, "trace", spec, *args, "--json", *extra]
                 try:
                     p = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)

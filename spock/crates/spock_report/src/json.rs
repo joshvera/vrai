@@ -1312,14 +1312,6 @@ fn each<'a>(program: &'a Program, values: &'a [Value]) -> impl Iterator<Item = J
 /// invariant or step-property violation.
 pub const TRACE_VERSION: u32 = 3;
 
-/// A single order cannot establish how many states were possible across all orders.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum TraceWidth {
-    Standard { most: usize },
-    Reduced { retained_width: usize },
-}
-
 /// The report of `spock trace`: whether a behavior of the model matches the trace, or the
 /// logs. One schema for every mode (RFD0008, the report).
 #[derive(Serialize)]
@@ -1327,10 +1319,8 @@ struct TraceJson<'a> {
     version: u32,
     /// `trace` for one trace, `logs` for `--log`s.
     mode: &'static str,
-    /// The search that supplied the result, including `experimental_movers` on reduced success.
+    /// `breadth_first` or `depth_first`.
     search: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    movers: Option<trace::MoverSearch>,
     spec: &'a str,
     model: Option<&'a str>,
     /// The trace's path, in `trace` mode.
@@ -1362,8 +1352,8 @@ struct TraceJson<'a> {
     states: usize,
     /// How many of them, from the first, a behavior matches.
     matched: usize,
-    #[serde(flatten)]
-    width: TraceWidth,
+    /// The most states the run could have been in at one of them.
+    most: usize,
     generated: u64,
     seconds: f64,
     /// A behavior that matches the trace, or the states `matched` of it.
@@ -1529,7 +1519,6 @@ pub enum Checked<'a> {
         of: &'a [u32],
         edges: &'a serde_json::Value,
         frontier: &'a [spock_engine::trace::Cut],
-        movers: Option<trace::MoverSearch>,
         /// `once` or `at_least_once`: how often the run may send one id.
         sends: &'static str,
         /// The receives of ids that no log sends.
@@ -1605,18 +1594,9 @@ pub fn trace_report(
             (TraceKind::Error { message, location, line, log }, behavior)
         }
     };
-    let (sends, unmatched_receives, movers) = match checked {
-        Checked::Trace { .. } => (None, None, None),
-        Checked::Logs { sends, unmatched, movers, .. } => (Some(*sends), Some(*unmatched), *movers),
-    };
-    let (search, width) = match movers {
-        Some(trace::MoverSearch::Reduced) => {
-            ("experimental_movers", TraceWidth::Reduced { retained_width: report.most })
-        }
-        _ => {
-            let search = if depth_first { "depth_first" } else { "breadth_first" };
-            (search, TraceWidth::Standard { most: report.most })
-        }
+    let (sends, unmatched_receives) = match checked {
+        Checked::Trace { .. } => (None, None),
+        Checked::Logs { sends, unmatched, .. } => (Some(*sends), Some(*unmatched)),
     };
     let (trace, logs, edges, frontier) = match checked {
         Checked::Trace { path } => (Some(*path), None, None, None),
@@ -1644,8 +1624,7 @@ pub fn trace_report(
             Checked::Trace { .. } => "trace",
             Checked::Logs { .. } => "logs",
         },
-        search,
-        movers,
+        search: if depth_first { "depth_first" } else { "breadth_first" },
         spec,
         model: Some(&program.model.name),
         trace,
@@ -1658,7 +1637,7 @@ pub fn trace_report(
         unchecked,
         states: lines.len(),
         matched: report.matched,
-        width,
+        most: report.most,
         generated: report.generated,
         seconds: report.elapsed.as_secs_f64(),
         behavior: behavior
@@ -1703,7 +1682,6 @@ pub fn trace_error(
         version: TRACE_VERSION,
         mode: if trace.is_some() { "trace" } else { "logs" },
         search: if depth_first { "depth_first" } else { "breadth_first" },
-        movers: None,
         spec,
         model,
         trace,
@@ -1716,7 +1694,7 @@ pub fn trace_error(
         unchecked: &[],
         states: 0,
         matched: 0,
-        width: TraceWidth::Standard { most: 0 },
+        most: 0,
         generated: 0,
         seconds: 0.0,
         behavior: Vec::new(),

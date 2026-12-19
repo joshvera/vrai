@@ -24,7 +24,7 @@ fn type_error(source: &str) -> String {
 
 fn assert_ghost_error(source: &str, expected: &str) {
     let err = type_error(source);
-    if cfg!(feature = "experimental-upstream") {
+    if cfg!(feature = "experimental-ghost-carriers") {
         // The default refusal also contains "ghost". It cannot witness noninterference.
         assert_ne!(err, GHOST_REFUSAL);
         assert!(err.contains(expected), "expected {expected}, got {err}");
@@ -33,6 +33,8 @@ fn assert_ghost_error(source: &str, expected: &str) {
     }
 }
 
+// These cases destructure a struct in `let`, which only the compatibility flag admits.
+#[cfg(any(not(feature = "experimental-ghost-carriers"), feature = "experimental-upstream"))]
 #[test]
 fn ghost_fields_history_invariants_shorthand_and_destructuring() {
     let src = r#"
@@ -93,12 +95,31 @@ model M {
     invariants = [Bank::conservation];
 }
 "#;
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-ghost-carriers") {
         assert_eq!(type_error(src), GHOST_REFUSAL);
         return;
     }
     let report = check_ok(src, "M");
     assert!(report.distinct > 1);
+}
+
+// Destructures a struct in `let`, which only the compatibility flags admit.
+#[cfg(any(not(feature = "experimental-ghost-carriers"), feature = "experimental-upstream"))]
+#[test]
+fn ghost_noninterference_rejects_indirect_writes_through_destructuring() {
+    // 3. Indirect write via `let` and destructuring.
+    let let_leak = r#"
+struct S { x: Int, #g: Int }
+impl S {
+    action init() -> S { S { x: 0, #g: 0 } }
+    action step(self) -> S {
+        let S { #g, .. } = self;
+        S { ..self, x: g }
+    }
+}
+model M { init = S::init; next = S::step; }
+"#;
+    assert_ghost_error(let_leak, "ghost `#field`");
 }
 
 #[test]
@@ -129,20 +150,6 @@ impl S {
 model M { init = S::init; next = S::step; }
 "#;
     assert_ghost_error(field_leak, "non-ghost field `x`");
-
-    // 3. Indirect write via `let` and destructuring.
-    let let_leak = r#"
-struct S { x: Int, #g: Int }
-impl S {
-    action init() -> S { S { x: 0, #g: 0 } }
-    action step(self) -> S {
-        let S { #g, .. } = self;
-        S { ..self, x: g }
-    }
-}
-model M { init = S::init; next = S::step; }
-"#;
-    assert_ghost_error(let_leak, "ghost `#field`");
 
     // 4. Indirect flow via pure helper fn.
     let fn_leak = r#"
@@ -251,7 +258,7 @@ model M {
     invariants = [Bank::conservation];
 }
 "#;
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-ghost-carriers") {
         assert_eq!(type_error(src), GHOST_REFUSAL);
         return;
     }
@@ -406,7 +413,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; invariants = [S::ok]; deadlock = false; }
 "#;
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-ghost-carriers") {
         assert_eq!(type_error(src), GHOST_REFUSAL);
         return;
     }
@@ -434,7 +441,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; invariants = [S::ok]; }
 "#;
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-ghost-carriers") {
         assert_eq!(type_error(src), GHOST_REFUSAL);
         return;
     }

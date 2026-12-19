@@ -92,20 +92,31 @@ pub(crate) fn read_graph<'a>(
     reader.read_uses(file, path)?;
     #[cfg(feature = "experimental-certified-run")]
     if std::env::var_os("VRAI_CAPTURE").is_some() {
-        let mut edges = Vec::new();
-        for ((parent, span), target) in &reader.graph.by_use {
-            let item = match target {
-                ResolvedUse::Item { item, .. } => Some(item),
-                ResolvedUse::Module { .. } => None,
-            };
-            if let Some(source) = reader.graph.sources.get(target.source()) {
-                edges.push((parent, span.lo, span.hi, &source.path, item));
-            }
-        }
-        edges.sort();
-        eprintln!("#273 edges {}", serde_json::json!(edges));
+        eprintln!("#273 edges {}", serde_json::json!(reader.graph.edges()));
     }
     Ok(reader.graph)
+}
+
+impl Graph<'_> {
+    /// How each `use` resolved, sorted: the file it is in, its span, the file it resolved to,
+    /// and the item it names when it resolved to an item of that file rather than a module.
+    #[cfg(feature = "experimental-certified-run")]
+    pub(crate) fn edges(&self) -> Vec<(String, u32, u32, String, Option<String>)> {
+        let mut edges: Vec<_> = self
+            .by_use
+            .iter()
+            .filter_map(|((parent, span), target)| {
+                let item = match target {
+                    ResolvedUse::Item { item, .. } => Some(item.clone()),
+                    ResolvedUse::Module { .. } => None,
+                };
+                let source = self.sources.get(target.source())?;
+                Some((parent.clone(), span.lo, span.hi, source.path.clone(), item))
+            })
+            .collect();
+        edges.sort();
+        edges
+    }
 }
 
 /// A module being read, with the modules that led to it.
