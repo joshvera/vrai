@@ -1775,6 +1775,40 @@ The extension added no row traversal, schedule inversion, fuel
 induction or outstanding premise. The statement proof still requires
 child translations outside the supported constant forms.
 
+**Scoped guards and final alternatives**
+
+The next case after `8abf55e1e` is a guard that reads a Boolean local
+and a final alternative that reads an integer local of the same name.
+The alternative can itself sit inside a peeled block. Both expressions
+have a checker visit, but the peeled child uses a value scan and the
+other two positions use expected-type scans.
+
+At expression `aba407d7e`, `ElsePosition.exitInterval` in
+`BodyExprResolution` derives `ExitInterval` from a terminal
+`ElsePosition`, `IfFirst` and `ExitHistory`. It needs an immediate final
+alternative. `IfChain.joinInterval` in `BodyExprVisitEdges` carries
+a conversion policy across the entire chain. Neither gives the
+assignment's unit and interval after a particular nested operand.
+At whole-bodies `3804edd67`, `BodyIfPath.peeled` is a private scanner
+path decomposition. The statement schedule already has the exact
+facts in `Seen.frame` in `BodyStmtDefinitionIf`. At the visited
+expression it gives `a.cur = parent.cur` and `Pass.During u finish`,
+including siblings checked after an early visit.
+
+`Checked`, `Children` and `Joined` now retain both facts for guards
+and the terminal. `ScopedDefinition` admits scoped children at both
+positions. The new `RowTerms` callback uses the same checked occurrence
+for either translator entry. The two new proofs are
+`LeafReady.rowTerms` and `ScopedDefinition.rowTerms`. The latter
+composes the retained interval with `ConstantExit.before` and applies
+the child proof in its own scope. The eight edited proofs were
+`children`, `checkedTail`, `checkedRow`, `lastAlternative`,
+`assignmentArms`, `conditionalValue`, `ProductDefinition.ready`
+and `ScopedDefinition.ready`. No new traversal or residual premise
+was needed. The control checks both local resolutions and their
+different types. It evaluates the nested branches to 3 and 7 and
+checks that only the extra empty wrapper lacks a type slot.
+
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the

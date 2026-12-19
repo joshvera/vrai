@@ -1961,6 +1961,69 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       none (.bool closed) (start := boolField)
   IO.println "Checked all six binary field paths including inferred widths and range membership"
 
+private def checkScopedRows (table : Check.St) (subject : SExpr) : IO Unit := do
+  -- Both blocks bind x. The guard reads a Bool, the final alternative an Int.
+  for (choose,wrap) in [(false,false),(false,true),(true,false)] do
+    let localBlock := fun (rhs : SExpr) (p r b : Span) =>
+      let binding : SStmt := .let_ (.mk (.path ⟨[⟨"x",p⟩],p⟩) p) none rhs ⟨p.lo,rhs.sp.hi⟩
+      let read := _root_.Surface.Expr.mk (.path ⟨[⟨"x",r⟩],r⟩) r
+      _root_.Surface.Expr.mk (.block (.mk [binding] read b)) b
+    have localForm {rhs p r b} (h : BodyStmt.Paths.ProductDefinition rhs) :
+        BodyStmt.Paths.ScopedDefinition (localBlock rhs p r b) := by
+      refine .block (.cons .nil) ?_
+      intro ns x loc
+      cases loc with
+      | first => exact .inl h
+      | later rest =>
+        cases rest
+        exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+    let guard := localBlock (.mk (.bool choose) ⟨21020,21025⟩) ⟨21016,21017⟩ ⟨21027,21028⟩ ⟨21010,21029⟩
+    let result := localBlock (.mk (.int 7) ⟨21052,21053⟩) ⟨21048,21049⟩ ⟨21055,21056⟩ ⟨21042,21058⟩
+    let last : SExpr := if wrap then .mk (.block (.mk [] result ⟨21041,21059⟩)) ⟨21041,21059⟩ else result
+    let yes := _root_.Surface.Block.mk [] (.mk (.int 3) ⟨21032,21033⟩) ⟨21030,21034⟩
+    let nested : SExpr := .mk (.if_ guard yes (some last)) ⟨21007,21059⟩
+    let value : SExpr := .mk (.if_ (.mk (.bool false) ⟨20991,20996⟩)
+      (.mk [] (.mk (.int 1) ⟨20999,21000⟩) ⟨20997,21001⟩) (some nested)) ⟨20988,21059⟩
+    have _form : BodyStmt.Paths.ScopedDefinition value := by
+      have chain : BodyExpr.IfChain nested (#[(guard,yes)] ++ #[]) (#[⟨21007,21059⟩] ++ #[]) last :=
+        .more (.last (by cases wrap <;> simp [last,result,localBlock,Expr.k]))
+      refine .conditional chain .nil ?_ (.closed (.scalar .literal)) ?_ ?_ ?_ ?_
+      · intro row mem
+        simp at mem
+        subst row
+        exact .nil
+      · intro ns x loc
+        cases loc
+        exact .inl (.scalar .integer)
+      · intro row mem
+        simp at mem
+        subst row
+        exact localForm (.scalar .literal)
+      · intro row mem
+        simp at mem
+        subst row
+        intro ns x loc
+        cases loc
+        exact .inl (.scalar .integer)
+      · have eq : BodyExpr.ifElse last = result := by cases wrap <;> rfl
+        rw [eq]
+        exact localForm (.scalar .integer)
+    let seed := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .int
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 48 value (some .int)).run seed
+      | throw <| IO.userError "scoped guard and alternative failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for (site,ty) in [(Span.mk 21027 21028,Check.Ty.bool),(⟨21055,21056⟩,.int)] do
+      unless cx.resAtRec 0 site == some (.local_ "x") && cx.tyAtRec 0 site == some ty do
+        throw <| IO.userError s!"wrong local in conditional at {site.lo}"
+    unless cx.tyAtRec 0 result.sp == some .int && (!wrap || (cx.tyAtRec 0 last.sp).isNone) do
+      throw <| IO.userError "only the empty alternative wrapper should be peeled"
+    checkTyped subject none (.int (if choose then 3 else 7)) (start := back)
+  IO.println "Checked separate local scopes for a nested constant guard and its final alternative"
+
 private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.TypeItem)
     (member val keyExpr tag : SExpr) : IO Unit := do
   let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
@@ -2865,7 +2928,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         have chain : BodyExpr.IfChain arm
             (#[(second,.mk [seedBinding] localPath ⟨1899,1912⟩)] ++ #[])
             (#[⟨1891,1920⟩] ++ #[]) peeled := .more (.last (by simp [peeled,Expr.k]))
-        refine .conditional chain .nil ?_ (.scalar .literal) ?_ ?_ ?_ ?_
+        refine .conditional chain .nil ?_ (.closed (.scalar .literal)) ?_ ?_ ?_ ?_
         · intro r mem
           simp at mem
           subst r
@@ -2876,12 +2939,13 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         · intro r mem
           simp at mem
           subst r
-          exact .scalar .literal
+          exact .closed (.scalar .literal)
         · intro r mem
           simp at mem
           subst r
           exact _operands
-        · change BodyStmt.Paths.ProductDefinition last
+        · apply BodyStmt.Paths.ScopedDefinition.closed
+          change BodyStmt.Paths.ProductDefinition last
           refine .values (seq := false) (x := .mk (.int 7) ⟨1916,1917⟩) (xs := []) ?_
           intro x mem
           obtain rfl := List.mem_singleton.mp mem
@@ -2920,6 +2984,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   IO.println "Checked constant conditional recordings for direct, early block and early final visits"
   IO.println "Checked a named initializer in the inferred seed of a flattened constant conditional"
   IO.println "Checked a local read in a later constant inference seed with a peeled final block"
+  checkScopedRows table (matched nameN)
   for choose in [true,false] do
     let test : SExpr := .mk (.bool choose) ⟨1936,1941⟩
     let yes : SExpr := .mk (.int 3) ⟨1944,1945⟩
@@ -6392,6 +6457,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ScopedDefinition.ready,
   ``BodyStmt.Paths.projectReady,
   ``BodyStmt.Paths.tupleReady,
+  ``BodyStmt.Paths.LeafReady.rowTerms,
+  ``BodyStmt.Paths.ScopedDefinition.rowTerms,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

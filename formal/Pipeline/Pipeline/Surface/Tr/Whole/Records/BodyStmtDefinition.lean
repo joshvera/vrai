@@ -1799,9 +1799,26 @@ theorem inferredSequence {ss tail w v z outer pre}
       (fun sub loc => children (.later head sub) (.later loc))
     exact ⟨_,valueName path pat pos term done⟩
 
+open BodyLimits.Failure Conditional.Recording in
+/-- A guard and an ordinary alternative use the expected-type entry.
+A peeled alternative enters the value translator inside an empty block.
+Both requests use the same checked occurrence. -/
+def RowTerms (q : ScanCx) (c : Cx) (Γ : TyEnv) (d : Nat) (parent finish : St)
+    (x : SExpr) (σ : Ty) : Prop :=
+  Checked q d c.st x σ parent finish →
+    (∀ {i k}, expected i q k x = .ok () → ∃ a, trAt k .empty Γ c σ x = .ok a) ∧
+    (∀ {i k}, visit i q k (.value x) = .ok () → ∃ a, tr k .empty Γ c x = .ok ⟨σ,a⟩)
+
+theorem LeafReady.rowTerms {outer parent finish}
+    (ready : LeafReady q c Γ d e) (same : q.toCx = scanCx { c with met := outer }) :
+    RowTerms q c Γ d parent finish e σ := by
+  rintro ⟨_,_,_,_,run,active,sites,_,_,layout⟩
+  exact ⟨fun pass => ready.term run active sites same pass layout,
+    fun pass => (ready.2 run active sites pass layout).1⟩
+
 open BodyLayout BodyLimits.Failure Conditional.Recording in
-private theorem checkedTail {x pos j}
-    (h : Checked q d c.st x σ) (ready : LeafReady q c Γ d x)
+private theorem checkedTail {x pos j parent finish}
+    (h : Checked q d c.st x σ parent finish) (ready : RowTerms q c Γ d parent finish x σ)
     (scan : visit depth q n (.block false (.mk [] x pos)) = .ok ()) (bound : n ≤ j) :
     ∃ t, trBlock j .empty Γ c [] x = .ok ⟨σ,t⟩ := by
   cases depth with
@@ -1811,8 +1828,7 @@ private theorem checkedTail {x pos j}
     | zero => contradiction
     | succ n =>
       rw [blockSucc,BodyLimits.Failure.empty] at scan
-      obtain ⟨_,_,_,_,run,active,sites,layout⟩ := h
-      obtain ⟨_,term⟩ := (ready.2 run active sites scan layout).1
+      obtain ⟨_,term⟩ := (ready h).2 scan
       exact ⟨_,trBlock_mono bound (valueNil term)⟩
 
 open BodyLimits.Failure in
@@ -1979,8 +1995,8 @@ private theorem checkedRow {outer test yes no pos j ss parent finish}
     (read : c.tyAt s = .ok σ)
     (skip : c.wantAtRec c.unit s = none ∨ c.met = some (c.unit,s.lo,s.hi))
     (bound : valueBudget q n s ≤ j)
-    (cond : Checked q d c.st test .bool) (body : CheckedBlock q (d-1) c.st ss yes σ parent finish)
-    (testIH : LeafReady q c Γ d test)
+    (cond : Checked q d c.st test .bool parent finish) (body : CheckedBlock q (d-1) c.st ss yes σ parent finish)
+    (testIH : RowTerms q c Γ d parent finish test .bool)
     (yesIH : ArmTerms q (d-1) parent finish (.mk ss yes pos) outer)
     (alt : expected depth q (valueBudget q n s) no = .ok () →
       ∃ a, trAt (valueBudget q n s) .empty Γ c σ no = .ok a) :
@@ -1989,8 +2005,7 @@ private theorem checkedRow {outer test yes no pos j ss parent finish}
     BranchChild.passes (d := depth) .test pass
   have block : visit depth q (valueBudget q n s-1) (.block false (.mk ss yes pos)) = .ok () :=
     BranchChild.passes (d := depth) .yes pass
-  obtain ⟨_,_,_,_,run,flag,sites,layout⟩ := cond
-  obtain ⟨_,term⟩ := testIH.term run flag sites same scan layout
+  obtain ⟨_,term⟩ := (testIH cond).1 scan
   have a := Fuel.atType bound term
   obtain ⟨_,b⟩ := checkedThen (Γ := Γ) names body same yesIH block (Binary.expectedRoom scan) bound
   obtain ⟨_,other⟩ := alt (BranchChild.passes (d := depth) .no pass)
@@ -2007,20 +2022,19 @@ private theorem checkedRow {outer test yes no pos j ss parent finish}
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- The scanner and translator see the original alternative. Only the
 checker peels a single empty block, leaving that span without a conversion. -/
-theorem lastAlternative {outer}
+theorem lastAlternative {outer parent finish}
     (same : q.toCx = scanCx { c with met := outer })
     (absent : ∀ {sp}, Peeled e sp → q.toCx.wantAtRec q.toCx.unit sp = none)
-    (h : Checked q d c.st (BodyExpr.ifElse e) σ)
-    (ready : LeafReady q c Γ d (BodyExpr.ifElse e))
+    (h : Checked q d c.st (BodyExpr.ifElse e) σ parent finish)
+    (ready : RowTerms q c Γ d parent finish (BodyExpr.ifElse e) σ)
     (scan : expected depth q n e = .ok ()) :
     ∃ a, trAt n .empty Γ c σ e = .ok a := by
   by_cases plainElse : BodyExpr.ifElse e = e
   · rw [plainElse] at h ready
-    obtain ⟨_,_,_,_,hit,flag,sub,ly⟩ := h
-    exact ready.term hit flag sub same scan ly
+    exact (ready h).1 scan
   · obtain ⟨x,pos,s,rfl⟩ := BodyExpr.strippedElse plainElse
-    change Checked q d c.st x σ at h
-    change LeafReady q c Γ d x at ready
+    change Checked q d c.st x σ parent finish at h
+    change RowTerms q c Γ d parent finish x σ at ready
     have free := absent .last
     have plain : c.wantAtRec c.unit s = none := by rw [same] at free; exact free
     have zero : charge q s = 0 := by simp [charge,free]
@@ -2054,10 +2068,10 @@ theorem assignmentArms {outer rows sites last parent finish}
     (checks : Joined q d rows.toList sites.toList last σ parent finish)
     (absent : ∀ {sp}, Peeled e sp → q.toCx.wantAtRec q.toCx.unit sp = none)
     (tests : ∀ r ∈ rows.toList, ∀ {a}, q.toCx = scanCx { a with met := outer } →
-      LeafReady q a Γ d r.1)
+      RowTerms q a Γ d parent finish r.1 .bool)
     (blocks : ∀ r ∈ rows.toList, ArmTerms q (d-1) parent finish r.2 outer)
     (alt : ∀ {a}, q.toCx = scanCx { a with met := outer } →
-      LeafReady q a Γ d (BodyExpr.ifElse last))
+      RowTerms q a Γ d parent finish (BodyExpr.ifElse last) σ)
     (scan : expected depth q n e = .ok ()) :
     ∃ a, trAt n .empty Γ c σ e = .ok a := by
   let P : BodyExpr.IfRows.Evidence := fun a _ _ expr rs ps =>
@@ -2065,7 +2079,7 @@ theorem assignmentArms {outer rows sites last parent finish}
     Joined q d rs ps last σ parent finish ∧
     (∀ {sp}, Peeled expr sp → q.toCx.wantAtRec q.unit sp = none) ∧
     (∀ r ∈ rs, InferredNames (rowStatements r.2)) ∧
-    (∀ r ∈ rs, ∀ {u}, q.toCx = scanCx { u with met := outer } → LeafReady q u Γ d r.1) ∧
+    (∀ r ∈ rs, ∀ {u}, q.toCx = scanCx { u with met := outer } → RowTerms q u Γ d parent finish r.1 .bool) ∧
     (∀ r ∈ rs, ArmTerms q (d-1) parent finish r.2 outer)
   refine BodyExpr.IfRows.translate (P := P) chain (by rw [same]; exact ⟨rfl,rfl,rfl⟩) scan
     ⟨same,checks,absent,names,tests,blocks⟩ ?_ ?_
@@ -2078,8 +2092,7 @@ theorem assignmentArms {outer rows sites last parent finish}
     obtain ⟨cond,body⟩ := joined.row List.mem_cons_self
     obtain ⟨read,target⟩ := joined.stamp List.mem_cons_self site
     rw [next] at cond body
-    obtain ⟨_,_,_,_,run,flag,sites,layout⟩ := cond
-    refine ⟨read,target,(guards _ List.mem_cons_self next).term run flag sites next guard layout,
+    refine ⟨read,target,(guards _ List.mem_cons_self next cond).1 guard,
       checkedThen (c := u) (ns _ List.mem_cons_self) body next (bodies _ List.mem_cons_self)
         arm (Binary.expectedRoom guard) (Nat.le_refl k),next,?_,?_,?_,?_,?_⟩
     · exact ⟨fun hit => joined.row (.tail _ hit),joined.alt,fun hit => joined.stamp (.tail _ hit)⟩
@@ -2104,12 +2117,14 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
     (same : q.toCx = scanCx { c with met := outer })
     (pass : visit depth q n (.value (.mk (.if_ test (.mk ss yes pos) (some no)) s)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (cond : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i test)
+    (cond : ∀ {a i mid}, Pass.During mid z → q.toCx = scanCx { a with met := outer } →
+      RowTerms q a Γ i b mid test .bool)
     (body : ∀ {i mid}, Pass.During mid z → ArmTerms q i b mid (.mk ss yes pos) outer)
-    (tests : ∀ r ∈ rows.toList, ∀ {a i}, q.toCx = scanCx { a with met := outer } →
-      LeafReady q a Γ i r.1)
+    (tests : ∀ r ∈ rows.toList, ∀ {a i mid}, Pass.During mid z →
+      q.toCx = scanCx { a with met := outer } → RowTerms q a Γ i b mid r.1 .bool)
     (blocks : ∀ r ∈ rows.toList, ∀ {i mid}, Pass.During mid z → ArmTerms q i b mid r.2 outer)
-    (alt : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i (BodyExpr.ifElse last)) :
+    (alt : ∀ {a i mid}, Pass.During mid z → q.toCx = scanCx { a with met := outer } →
+      RowTerms q a Γ i b mid (BodyExpr.ifElse last) σ) :
     ∃ t, tr n .empty Γ c (.mk (.if_ test (.mk ss yes pos) (some no)) s) = .ok ⟨σ,t⟩ := by
   cases depth with
   | zero => contradiction
@@ -2146,10 +2161,10 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
         have typed : cx.tyAt s = .ok σ := markedRead numeric
         have bound := operandBudget (c := c) same enough
         rw [show j = j-1+1 by omega]
-        refine checkedRow (c := cx) here same pass typed skip bound l t (cond same)
+        refine checkedRow (c := cx) here same pass typed skip bound l t (cond post same)
           (body post) ?_
-        refine assignmentArms (c := cx) rest laterNames same later ?_ (fun r h => tests r h)
-          (fun r h => blocks r h post) alt
+        refine assignmentArms (c := cx) rest laterNames same later ?_ (fun r h => tests r h post)
+          (fun r h => blocks r h post) (alt post)
         exact fun peeled => (peeledAbsent check sites (.full ⟨_,.inl run⟩ check) peeled).2
 
 theorem projectReady {z v w outer x j js pos}
@@ -2273,13 +2288,16 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | conditional rest here later test yes tests blocks no it iy its ibs ino =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     exact conditionalValue rest here later run active sites same pass layout
-      (fun eq => ⟨test,fun check flag sub seen ty => it check flag sub eq seen ty⟩)
+      (fun _ eq => LeafReady.rowTerms ⟨test,fun check flag sub seen ty =>
+        it check flag sub eq seen ty⟩ eq)
       (fun _ => closedArm fun arg h {_ _} eq => ⟨yes arg h,fun check flag sub seen ty =>
         iy arg h check flag sub eq seen ty⟩)
-      (fun r h {_ _} eq => ⟨tests r h,fun check flag sub seen ty => its r h check flag sub eq seen ty⟩)
+      (fun r h {_ _ _} _ eq => LeafReady.rowTerms ⟨tests r h,fun check flag sub seen ty =>
+        its r h check flag sub eq seen ty⟩ eq)
       (fun r h {_ _} _ => closedArm fun arg hit {_ _} eq => ⟨blocks r h arg hit,fun check flag sub seen ty =>
         ibs r h arg hit check flag sub eq seen ty⟩)
-      (fun eq => ⟨no,fun check flag sub seen ty => ino check flag sub eq seen ty⟩)
+      (fun _ eq => LeafReady.rowTerms ⟨no,fun check flag sub seen ty =>
+        ino check flag sub eq seen ty⟩ eq)
   | @block ss x pos _ names inputs form init ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     refine inferredBlockValue names run active sites same pass layout ?_
@@ -2776,10 +2794,10 @@ inductive ScopedDefinition : SExpr → Prop where
       BodyExpr.IfChain no rows spans last →
       InferredNames ss →
       (∀ r ∈ rows.toList, InferredNames (rowStatements r.2)) →
-      ProductDefinition test → ScopedInputs ss yes →
-      (∀ r ∈ rows.toList, ProductDefinition r.1) →
+      ScopedDefinition test → ScopedInputs ss yes →
+      (∀ r ∈ rows.toList, ScopedDefinition r.1) →
       (∀ r ∈ rows.toList, ScopedInputs (rowStatements r.2) (Conditions.tail r.2)) →
-      ProductDefinition (BodyExpr.ifElse last) →
+      ScopedDefinition (BodyExpr.ifElse last) →
       ScopedDefinition (.mk (.if_ test (.mk ss yes pos) (some no)) s)
   | closed {x} : ProductDefinition x → ScopedDefinition x
   | tuple {xs pos} : (∀ x ∈ xs, ScopedDefinition x) → ScopedDefinition (.mk (.tuple xs) pos)
@@ -2807,6 +2825,25 @@ private theorem ScopedDefinition.atExpected {z v w outer} (form : ScopedDefiniti
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
   exact (ready pass).2
 
+theorem ScopedDefinition.rowTerms {parent finish : St} {outer} (form : ScopedDefinition e)
+    (unit : parent.cur = q.unit) (endAt : ConstantExit q finish)
+    (same : q.toCx = scanCx { c with met := outer })
+    (child : ∀ {b z v w i k}, (Check.exprAt d e w).run b = .ok (v,z) →
+      b.record = true → DefinitionSites q b z e → b.cur = q.unit → ConstantExit q z →
+      BodyLimits.Failure.visit i q k (.value e) = .ok () →
+      lay c.st layDepth v.ty = some σ → BodyExpr.Ready k .empty Γ c e σ) :
+    RowTerms q c Γ d parent finish e σ := by
+  rintro ⟨_,_,_,_,run,active,sites,cur,post,layout⟩
+  constructor
+  · intro i k pass
+    cases k with
+    | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom pass)).elim
+    | succ k =>
+      exact form.atExpected run active sites same pass layout
+        (fun seen => child run active sites (cur.trans unit) (endAt.before post) seen layout)
+  · intro i k pass
+    exact (child run active sites (cur.trans unit) (endAt.before post) pass layout).1
+
 theorem ScopedDefinition.ready {z v w outer} (form : ScopedDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
@@ -2833,15 +2870,17 @@ theorem ScopedDefinition.ready {z v w outer} (form : ScopedDefinition e)
     subst d
     exact scopedNames forms loop (by cases enter; exact active) (by cases enter; exact unit)
       (endAt.block run body leave)
-  | @conditional _ x _ ss pos _ _ _ _ rest here later test yes tests blocks no =>
+  | @conditional _ x _ ss pos _ _ _ _ rest here later test yes tests blocks no it its ino =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     exact conditionalValue rest here later run active sites same pass layout
-      (fun eq => ⟨test,fun check flag sub seen ty => test.ready check flag sub eq seen ty⟩)
+      (fun post eq => test.rowTerms unit (endAt.before post) eq
+        (fun hit flag sub cur exit seen ty => it hit flag sub cur exit eq seen ty))
       (fun post => scopedArm (arm := .mk ss x pos) yes unit (endAt.before post))
-      (fun r h {_ _} eq => ⟨tests r h,fun check flag sub seen ty =>
-        (tests r h).ready check flag sub eq seen ty⟩)
+      (fun r h {_ _ _} post eq => (tests r h).rowTerms unit (endAt.before post) eq
+        (fun hit flag sub cur exit seen ty => its r h hit flag sub cur exit eq seen ty))
       (fun r h {_ _} post => scopedArm (blocks r h) unit (endAt.before post))
-      (fun eq => ⟨no,fun check flag sub seen ty => no.ready check flag sub eq seen ty⟩)
+      (fun post eq => no.rowTerms unit (endAt.before post) eq
+        (fun hit flag sub cur exit seen ty => ino hit flag sub cur exit eq seen ty))
 
 theorem ScopedDefinition.term {z v w outer} (form : ScopedDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))

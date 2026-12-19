@@ -333,9 +333,11 @@ variable {q : ScanCx} {st : St} {σ : TypedTLA.Ty}
 
 /-- The child has its original input state and hint. Its protected
 interval is ready for recursive translation at the inferred layout. -/
-def Checked (q : ScanCx) (d : Nat) (st : St) (x : SExpr) (σ : TypedTLA.Ty) : Prop :=
+def Checked (q : ScanCx) (d : Nat) (st : St) (x : SExpr) (σ : TypedTLA.Ty)
+    (parent finish : St) : Prop :=
   ∃ a u w v, (Check.exprAt d x w).run a = .ok (v,u) ∧ a.record = true ∧
-    DefinitionSites q a u x ∧ lay st layDepth v.ty = some σ
+    DefinitionSites q a u x ∧ a.cur = parent.cur ∧ Pass.During u finish ∧
+    lay st layDepth v.ty = some σ
 
 /-- The branch's own value loop fixes the result type. A name position
 can then recover its recording without assuming a callable frame. -/
@@ -349,9 +351,9 @@ def CheckedBlock (q : ScanCx) (d : Nat) (st : St) (ss : List SStmt) (x : SExpr)
 
 structure Children (q : ScanCx) (d : Nat) (st : St) (rows : Array Row) (last : SExpr)
     (σ : TypedTLA.Ty) (parent finish : St) : Prop where
-  test : ∀ i, i < rows.size → Checked q d st rows[i]!.1 .bool
+  test : ∀ i, i < rows.size → Checked q d st rows[i]!.1 .bool parent finish
   block : ∀ i, i < rows.size → ∀ ss x pos, rows[i]!.2 = .mk ss x pos → CheckedBlock q (d-1) st ss x σ parent finish
-  alt : Checked q d st last σ
+  alt : Checked q d st last σ parent finish
 
 private theorem present (chain : Chain root rows.toList (root.sp :: sites.toList) last) :
     0 < rows.size := by
@@ -370,10 +372,10 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
   obtain ⟨final,blocks⟩ := h.layouts nonempty
   constructor
   · intro i lt
-    obtain ⟨x,a,u,test,flag,frame,_⟩ := frames.test i lt
+    obtain ⟨x,a,u,test,flag,frame,unit,post⟩ := frames.test i lt
     change (Check.exprAt d rows[i]!.1 (some .bool)).run a = .ok (x,u) at test
     obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr test
-    exact ⟨_,_,_,_,test,flag.trans active,input.branch exit flag frame,trace.boolLayout⟩
+    exact ⟨_,_,_,_,test,flag.trans active,input.branch exit flag frame,unit,post,trace.boolLayout⟩
   · intro i lt ss x pos shape
     obtain ⟨y,slot,_⟩ := h.atRow lt
     obtain ⟨hint,a,u,run,flag,frame,unit,post⟩ := frames.block i lt y slot
@@ -393,9 +395,9 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
       intro base n cx state e t k atArg
       obtain ⟨_,_,child,whereAt⟩ := Paths.namePosition atArg tailRun
       exact ⟨_,_,child,input.scopedInput exit flag frame enter leave whereAt atArg.progress.record⟩
-  · obtain ⟨hint,a,u,run,flag,frame,_⟩ := frames.alt
+  · obtain ⟨hint,a,u,run,flag,frame,unit,post⟩ := frames.alt
     exact ⟨a,u,hint,h.final,run,flag.trans active,input.branch exit flag frame,
-      (final st layDepth).trans layout⟩
+      unit,post,(final st layDepth).trans layout⟩
 
 private theorem fixedHint {t} (pre : Prefix d b rows last (some t) prior is acc u) :
     acc.1 = some t := by
@@ -644,8 +646,8 @@ rows. The final expression retains the original wrapper until ifElse. -/
 structure Joined (q : ScanCx) (d : Nat) (rs : List Row) (spans : List Span)
     (last : SExpr) (σ : TypedTLA.Ty) (parent finish : St) : Prop where
   row : ∀ {test ss x pos}, (test,_root_.Surface.Block.mk ss x pos) ∈ rs →
-    Checked q d q.toCx.st test .bool ∧ CheckedBlock q (d-1) q.toCx.st ss x σ parent finish
-  alt : Checked q d q.toCx.st (BodyExpr.ifElse last) σ
+    Checked q d q.toCx.st test .bool parent finish ∧ CheckedBlock q (d-1) q.toCx.st ss x σ parent finish
+  alt : Checked q d q.toCx.st (BodyExpr.ifElse last) σ parent finish
   stamp : ∀ {sp}, sp ∈ spans → BodyLimits.site q sp = .ok () →
     BodyExpr.NumericRead q.toCx sp σ ∧
       ∀ dst, q.toCx.wantAtRec q.toCx.unit sp = some dst → lay q.toCx.st layDepth dst = some σ
