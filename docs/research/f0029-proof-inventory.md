@@ -46,9 +46,11 @@ or assumed callback is proof of production.
    sequence seed, mix inferred and expected leaves, and mutate the root
    type, an absent fallback conversion and a specialized write. Change
    a method owner or leak a failed probe. Use both M2 callers.
-3. At `B = 2^63` contrast the folded exclusive map draw
-   `(B-1000)..<B` with `(B-1)..<B`. Charge 1,000 keys plus the empty
-   tail in the first, keep the one-key success in the second.
+3. At `B = 2^63`, [validate the exclusive upper bound before folding](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L278-L284).
+   Both `(B-1000)..<B` and `(B-1)..<B` overflow. Fallback must retain the
+   failing initializer. In the [parked map-draw controls](https://github.com/vrai-lang/vrai/blob/af584076f/formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L105-L136),
+   `(B-1001)..<(B-1)` gives 1,000 keys then exhausts fuel, including the
+   empty-tail charge. `(B-2)..<(B-1)` gives one key and succeeds.
 4. Enumerate an optional set of Boolean and atom pairs with zero and
    three labels (2 and 65 values). Shadow the binder. Check the empty
    record at one and two steps. Reject a duplicate quotation.
