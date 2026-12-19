@@ -217,6 +217,37 @@ fn unsupported_alternative_has_a_reason_and_no_case() {
 }
 
 #[test]
+fn replay_requires_refusal_in_every_compatible_initial_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("ambiguous.spock");
+    let cases = dir.path().join("cases");
+    let c = cases.to_str().unwrap();
+    fs::write(
+        &spec,
+        "
+        struct S { n: Int }
+        impl S {
+            action init() -> S { any n in 0..=1 { S { n } } }
+            action attempt(self) -> S { require self.n == 1; self }
+            action next(self) -> S { self.attempt() }
+        }
+        model m { init = S::init; next = S::next; deadlock = false; }
+        ",
+    )
+    .unwrap();
+    let run =
+        spock(&["check", spec.to_str().unwrap(), FLAG, "--cover", "negated-guards", "--cases", c]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let inputs = case_inputs(&cases, "negated_guard", "S::attempt", None).unwrap();
+    assert_eq!(inputs, json!([{"action":"S::attempt", "args":[], "expect":"refused"}]));
+
+    // F0001: the empty prefix also admits n = 1, where the action is taken.
+    let (code, report) = json(&["cases", "check", c]);
+    assert_eq!(code, 21, "{report}");
+    assert_eq!(report["conflicts"][0]["input"], 0, "{report}");
+}
+
+#[test]
 fn replay_requires_the_recorded_refusal_in_the_callers_domain() {
     let dir = tempfile::tempdir().unwrap();
     let cases = dir.path().join("cases");
