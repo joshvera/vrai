@@ -12,6 +12,8 @@ categories = ["development-tools"]
 [features]
 experimental-history-goals = ["spock_engine/experimental-history-goals"]
 experimental-diagnostics = []
+# The shared evidence contract (roadmap §5). Experimental until the CLI consumes it.
+experimental-evidence = []
 
 [dependencies]
 anstyle = "1.0.14"

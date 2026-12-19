@@ -109,6 +109,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE"
           rustup toolchain install 1.97 --profile minimal --no-self-update
           just gate "$RUNNER_TEMP/certified-run"
+      - name: Check strict certification exits with the real checker
+        working-directory: formal/experimental/certified
+        run: just strict-gate "$RUNNER_TEMP/certified-strict"
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/invocation-cover.yml@')

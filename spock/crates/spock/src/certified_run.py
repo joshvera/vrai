@@ -103,9 +103,10 @@ def identity(entry: str, model: str, bindings: list, files: dict, edges: list,
                 tools=digest(pins), run=run)
 
 
-def freeze(directory: Path, source: Path, snapshot: Path, entry: str, model: str) -> Frozen:
+def freeze(directory: Path, source: Path, snapshot: Path, entry: str, model: str,
+           run: str | None = None) -> Frozen:
     pins = tools(directory)
-    run = secrets.token_hex(32)
+    run = run or secrets.token_hex(32)
     env = dict(ENV, VRAI_CAPTURE=run)
     argv = ["check", entry, "--root", ".", "--model", model, "--workers", "1",
             "--local", "--no-config", "--no-cache", "--no-gpu", "--ignore-expect", "--json"]
@@ -159,7 +160,8 @@ def render(program: dict, value: dict) -> object:
         fields = ctor["fields"]
         if all(f["name"].isascii() and f["name"].isdigit() for f in fields):
             return {ctor["name"]: vs[0] if len(vs) == 1 else vs}
-    obj = unique([(f["name"], v) for f, v in zip(fields, vs, strict=True)])
+    require(len(fields) == len(vs), "field count mismatch")
+    obj = unique([(f["name"], v) for f, v in zip(fields, vs)])
     return obj if tag == "Struct" else {ctor["name"]: obj}
 
 
@@ -237,26 +239,64 @@ class Arguments(argparse.ArgumentParser):
         raise ValueError(f"unsupported invocation: {message}")
 
 
+def selection(args: list[str]) -> tuple[Path, str, str]:
+    parser = Arguments(allow_abbrev=False, add_help=False)
+    parser.add_argument("command", choices=["check"])
+    parser.add_argument("--experimental-certified-run", action="store_true", required=True)
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--root", type=Path)
+    opts = parser.parse_args(args)
+    path = opts.file.absolute()
+    require(path.is_file(), "expected one source file")
+    default = next((p for p in path.parents if p.name == "spec"), path.parent)
+    root = (opts.root or default).resolve(strict=True)
+    entry = str(path.relative_to(root))
+    require(not entry.startswith("-") and path.resolve(strict=True) == path, "invalid entry")
+    return root, entry, opts.model
+
+
+def emit(directory: Path, run: str, args: list[str]) -> int:
+    """The strict CLI's collector: search and package, but leave checking to the caller.
+
+    The Rust caller supplies the fresh run identifier, runs the checker itself on the exact
+    `artifact` bytes printed here, and binds them to the identity it computed on its own."""
+    try:
+        require(len(run) == 64 and all(c in "0123456789abcdef" for c in run), "invalid run")
+        root, entry, model = selection(args)
+        with TemporaryDirectory() as temp:
+            snapshot = Path(temp).resolve()
+            q = freeze(directory, root, snapshot, entry, model, run)
+            child = subprocess.run([directory / "spock", *q.argv], cwd=snapshot, env=q.env,
+                                   capture_output=True)
+            require(child.returncode >= 0, f"abnormal search exit {child.returncode}")
+            require(bool(child.stdout), f"missing report (exit {child.returncode})")
+            public = parse(child.stdout)
+            require(isinstance(public, dict), "expected one report")
+            require(sources(snapshot, q.graph) == q.files, "snapshot changed")
+            evidence = observe(q, child, public)
+            require(tools(directory) == q.pins, "tool identity changed")
+        packet = dict(evidence.packet, receipt=digest(evidence.packet),
+                      expectedReceipt=evidence.receipt)
+        print(encode(dict(artifact=encode(packet).decode(), exit=child.returncode,
+                          report=public)).decode())
+        return 0
+    except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError, RecursionError,
+            subprocess.SubprocessError) as exc:
+        print(encode(dict(error=str(exc))).decode())
+        return 3
+
+
 def main(directory: Path, args: list[str]) -> int:
+    if args[:1] == ["--emit-artifact"] and len(args) > 1:
+        return emit(directory, args[1], args[2:])
     output = {}
     status = 1
     try:
-        parser = Arguments(allow_abbrev=False, add_help=False)
-        parser.add_argument("command", choices=["check"])
-        parser.add_argument("--experimental-certified-run", action="store_true", required=True)
-        parser.add_argument("file", type=Path)
-        parser.add_argument("--model", required=True)
-        parser.add_argument("--root", type=Path)
-        opts = parser.parse_args(args)
-        path = opts.file.absolute()
-        require(path.is_file(), "expected one source file")
-        default = next((p for p in path.parents if p.name == "spec"), path.parent)
-        root = (opts.root or default).resolve(strict=True)
-        entry = str(path.relative_to(root))
-        require(not entry.startswith("-") and path.resolve(strict=True) == path, "invalid entry")
+        root, entry, model = selection(args)
         with TemporaryDirectory() as temp:
             snapshot = Path(temp).resolve()
-            q = freeze(directory, root, snapshot, entry, opts.model)
+            q = freeze(directory, root, snapshot, entry, model)
             child = subprocess.run([directory / "spock", *q.argv], cwd=snapshot, env=q.env,
                                    capture_output=True)
             require(child.returncode >= 0, f"abnormal search exit {child.returncode}")

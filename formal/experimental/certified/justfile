@@ -34,6 +34,11 @@ build out:
 gate out: (build out)
     python3 -I -B -u controls.py {{quote(out)}}
 
+# Strict certified-run consumption (docs/evidence-contract.md) with the real checker: an
+# accepted pass exits 0, an accepted violation 1, a checker refusal 150.
+strict-gate out: (build out)
+    python3 -I -B -u strict_controls.py {{quote(out)}}
+
 # Experimental Linux bundle. Use a clean clone and a fresh external output path.
 # The optional "control" also builds an exporter without the collector feature.
 [positional-arguments]

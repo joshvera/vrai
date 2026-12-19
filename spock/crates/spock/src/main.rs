@@ -7,6 +7,8 @@
 mod arms;
 mod cases;
 mod certificate;
+#[cfg(feature = "experimental-certified-run")]
+mod certified_strict;
 mod cloud_cmd;
 mod config;
 mod contracts;
@@ -189,6 +191,11 @@ struct CheckArgs {
     #[cfg(feature = "experimental-certified-run")]
     #[arg(long)]
     experimental_certified_run: bool,
+    /// Experimental: with --experimental-certified-run, exit 0 only for a complete, accepted
+    /// certificate (1 certified violation, 15 incomplete, 150 any evidence failure).
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long, requires = "experimental_certified_run")]
+    experimental_require_certification: bool,
     /// Enumerate admitted byte inputs for one model instead of searching states.
     #[arg(long, alias = "experimental-contract-feasibility",
         conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
@@ -567,6 +574,13 @@ fn certified_run() -> ExitCode {
 fn check(args: CheckArgs) -> ExitCode {
     #[cfg(feature = "experimental-certified-run")]
     if args.experimental_certified_run {
+        if args.experimental_require_certification {
+            return certified_strict::run(
+                &args.suite.paths,
+                args.suite.model.as_deref(),
+                args.suite.root.as_deref(),
+            );
+        }
         return certified_run();
     }
     #[cfg(feature = "experimental-history-goals")]
