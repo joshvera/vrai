@@ -1,13 +1,110 @@
 # F0029. Evidence-producing elaboration and compositional verification
 
-Experimental investigation for [#543](https://github.com/vrai-lang/vrai/issues/543).
-Base `fe7348d00`. **Test a Lean elaborator before changing the production
-frontend.** Keep the Rust fast path, the independent source semantics,
-the frozen #440 interface (including `Reached`) and the existing F0020
-validator. [The migration assessment](#deliverable-4-migration-assessment)
-recommends resuming the parked proofs. A production checker experiment
-showed feasibility. Its remaining premises still prevent a like-for-like
-cost saving.
+Architecture decision and experiments for [#543](https://github.com/vrai-lang/vrai/issues/543).
+Investigation base `fe7348d00`.
+
+## Decision
+
+**Adopt B as the frontend architecture.** Josh decided on 19 December
+2026 to concentrate implementation on the replacement checker. The
+whole-body, expression, statement, quantified and record recovery
+lanes stay parked. The hard cutover governs where work goes now.
+The currently reviewed entry point remains authoritative until M5.
+Do not run a second campaign to finish recovery, or use it as a
+fallback inside B.
+
+Lean takes the raw Surface AST and checks it into structurally indexed
+representations. Indices tie a result to the original occurrence,
+lexical and declaration environment, expectation and result. Keep
+resolved identities, specializations, ordered children, inference
+schedule and conversions, including absence, where lowering can use
+them directly. Carry proofs of correspondence and scope with those
+decisions. Do not reconstruct them by looking backwards through the
+final state. Plan for parameterized declarations and substitutions
+from the start ([#517](https://github.com/vrai-lang/vrai/issues/517)).
+Defer the separate certificate implementation
+([#540](https://github.com/vrai-lang/vrai/issues/540)).
+
+The production Rust checker and ordinary execution stay unchanged.
+Certification is opt-in. Use pinned Lean core, no Mathlib or SMT.
+Source semantics must be defined independently of evidence and
+lowering. Keep the [F0028 obligations and controls](#obligations-that-cannot-move-into-hypotheses)
+in full. In particular, derive a successful result for every in-scope
+plain input, give the independent first reason for refusing any other
+plain success, retain indexed requests and prove agreement in both
+directions including faults and order. Failure to produce evidence is
+never a new source limit. Keep unsupported verdicts visible and withhold
+dependent claims. [F0020](F0020-lowering-validation.md) remains a
+separate downstream obligation.
+
+Use the frozen #440 and [#538](https://github.com/vrai-lang/vrai/issues/538)
+work as semantic requirements, reusable results, regressions and a
+reference implementation. Preserve `Reached` and its interface in that
+reference. Retire recovery-specific proofs only when their last consumer
+and the read or replay that necessitated them have gone, with evidence
+that their observable guarantee survives. No change to a reviewed
+claim or sign-off is made by this decision.
+
+### Review and compatibility register
+
+The [manifest](review/items.toml) and [reading packet](review/headline-claims.md)
+govern. [REVIEW.md](../REVIEW.md) has human signatures for C1 and C4 at
+this revision. This register names every signed item. Replace means
+supply the new statement or definition and a crosswalk to the old
+behavior. Compatibility means retain the statement and exhibit its
+premises at the new boundary, or review its replacement if it changes.
+
+| Claim and manifest items | Required evidence at cutover |
+|---|---|
+| C4 · `Frontend.tr`, `accept`, `accept_iff`, `accept_typed`, `tr_meaning_of_accept` | Replace the frontend link. Account for model enumeration, bindings and effect meaning. Require successful checking, lowering and applicable handle discipline. Prove accepted typing and connect the very same model to the verdict frontend. |
+| C4 · `trFull`, `trModel`, `trModel_typed`, `trRefine` | Replace the lowering roots and typing bridge. Relate full results, ordered requests, refinement entries, failures and limits to the reference. |
+| C4 · `entriesOf`, `ignoredKeys`, `ignoredOf`, `propsOf`, `fairOf`, `trFair` | Prove compatibility of extraction, order, unsupported entries, errors and fairness including fallback. An empty expansion cannot silently erase a request. |
+| C4 · `ElabProps`, `checkElabProps_sound`, `propsBlocker`, `propsOn`, `checkElabProps` | Reconnect coverage, machine closure, constraints, safety and per-property verdicts, including unsupported siblings and refusals. |
+| C1 · `OfElab`, `ElabSafe`, `ElabUnsafe`, `ElabSafeC` | Re-establish the application to B's meaning. Prove transfer for the same selected inputs, including constrained admission and negative outcomes. |
+| C1 · `model`, `model.Init`, `model.Next`, `model.Holds`, `model.NotDead`, `model.Global`, `model.Local`, `model.Safe`, `safe_default`, `tt.reachable`, `tt.evalAction` | Retain the core definitions and results. Show that the new model supplies the same initial states, transitions, deadlock policy, predicates and default interpretation. |
+| C1 · `InitC`, `InitOk`, `GlobalC`, `SafeC`, `LocalC`, `Quiet`, `Rep`, `rep_sound`, `refuteB_sound` | Retain the constrained, representation and refutation results. Recheck initial admission, constrained states and replay against B's output. |
+
+**C4 changes require human review before adoption.** A previous signature
+does not transfer to a redefined meaning under the same name. Recheck the
+packet, declarations, transitive meaning and manifest hashes. Only a
+human can renew an affected signature, including C1 if changed. Audit
+unsigned C2, C3, C5 and C6 for frontend applications, fairness, refinement,
+validation and effect transfer. Keep C7 and the external pinned C8–C10
+separate unless a dependency changes.
+
+### Implementation plan
+
+| Milestone | Acceptance criterion | Measurement specific to this milestone |
+|---|---|---|
+| M0 · Inventory | Classify the five parked families as retain, generalize, extract or retire. Identify external contracts, decisive counterexamples and the first producer target. | Pinned heads, mapped families, unclassified dependencies and regression cases. |
+| M1 · Foundational elaborator | From arbitrary raw inputs in the covered grammar, derive structural evidence, correspondence to the original source and lexical scope agreement. Prove production from independent source premises and inversion of successful checks. No supplied matching source tree, checker-success premise for completeness, or client-provided scope proof. Reject bad dead arms and wrong bindings. | Covered rules, producer premises discharged, erased and retained decisions, actual successes and discriminating refusals. Review the missing producer theorem at 30–40 proof checkpoints. If inadequate, revise B before widening. |
+| M2 · Compositional lowering | Use one provider for a callable body and a constant assignment. Derive child order, conversion presence and absence, scope, layout and fuel. Prove typed output and preservation. Hold out one specialization or probe and add it without weakening earlier results. | New obligations for the held-out case, existing proofs disturbed, remaining legacy reads and exact boundary failures. |
+| M3 · First complete model | Derive both `lost_update` outcomes from general frontend proofs, including the one-process safety case and two-process violation with replay. Keep model-specific facts separate from reusable proofs. | Origins and order of retained requests, reachable behavior, failing trace and mutants killed, including swapped actions and dropped duplicate. |
+| M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Preserve previous outputs. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
+| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register, complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, compatibility differences, end-to-end costs and disabled-path Rust comparison. |
+
+At **every** milestone report the semantic guarantees and residual
+premises, formerly necessary obligations eliminated, new obligations
+per added construct, existing proof declarations modified, corpus
+coverage and negative controls, compilation time, peak memory and
+remaining trusted assumptions. Give the exact revision, checks and
+skips. Separate theorem evidence, observed executions and estimates.
+An unmeasured cost stays unmeasured. Review proof milestones independently.
+
+### Historical findings and review
+
+The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
+and its original recommendations follow. The decision above supersedes
+the recommendation to resume recovery. It does not change the results.
+Independent challenges were READY for the bounded experiments at
+`2dda29f09`, `732819eb7` and the final assessment at `6edf251b7`.
+The final review confirmed the checker copy, discriminating controls,
+all 1,116 comparison headers and byte equality. The 64 focused seeds
+gave 58 distinct texts. One test helper changed alongside seven new
+proofs and no proof edits. The reviewer did not reproduce timings or
+rerun Lean audits. The unresolved source-match and scope premises and
+the uncertainty about migration cost remain. M1 and M2 address them.
+The comparison below records the earlier choices, not concurrent work.
 
 ## Where the work goes
 
@@ -635,7 +732,7 @@ byte for byte. No full Pipeline build or hosted differential was run.
 
 ## Deliverable 4. Migration assessment
 
-**Recommendation for #543. Resume the existing #440, expression and
+**Historical recommendation for #543, superseded by the decision above. Resume the existing #440, expression and
 statement lanes at their recorded heads.** Leave the checker and public
 contracts in place. If another pilot is funded, choose route A for one
 pair of real consumers before committing to replacement. Do not count
