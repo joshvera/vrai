@@ -1480,6 +1480,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``keepTypeConflict,
     ``SavedAddress.joinRetained,
     ``captureJoin,
+    ``IfChain.stampCost,
+    ``IfChain.stampChildren,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

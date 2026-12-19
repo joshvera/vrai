@@ -1433,6 +1433,24 @@ private theorem zeroPart {p : Part} (zero : count k.key.span p = 0) :
     exact ⟨m,fun _ => paid.none ByRole.growsVisit⟩
   split at zero <;> contradiction
 
+private theorem unvisitedParts
+    (zero : ((parts rows.toList).map (count k.key.span)).sum = 0)
+    (final : count k.key.span (.expr (ifElse last)) = 0) :
+    Good k rows ∧ Good k (ifElse last) := by
+  constructor
+  · change Good k rows.toList
+    generalize rows.toList = rs at zero ⊢
+    induction rs with
+    | nil => intro _ mem; contradiction
+    | cons pair tail ih =>
+      simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append,List.map_cons,
+        List.sum_cons,Nat.add_eq_zero_iff] at zero
+      obtain ⟨_,test⟩ := zeroPart zero.1
+      obtain ⟨_,block⟩ := zeroPart zero.2.1
+      exact Good.cons ⟨child.expr test,child.block block⟩ (ih zero.2.2)
+  · obtain ⟨_,out⟩ := zeroPart final
+    exact child.expr out
+
 /-- Use the shared chain budget to exclude every flattened alternative
 and the nested type stamps. This includes a stripped final block. -/
 theorem IfChain.away (chain : IfChain other rows sites last)
@@ -1449,19 +1467,27 @@ theorem IfChain.away (chain : IfChain other rows sites last)
     omega
   have zero : ((parts rows.toList).map (count k.key.span)).sum = 0 := by omega
   have final : count k.key.span (.expr (ifElse last)) = 0 := by omega
-  refine ⟨?_,fun _ mem _ eq => none (eq ▸ mem),?_⟩
-  · change Good k rows.toList
-    generalize rows.toList = rs at zero ⊢
-    induction rs with
-    | nil => intro _ mem; contradiction
-    | cons pair tail ih =>
-      simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append,List.map_cons,
-        List.sum_cons,Nat.add_eq_zero_iff] at zero
-      obtain ⟨_,test⟩ := zeroPart zero.1
-      obtain ⟨_,block⟩ := zeroPart zero.2.1
-      exact Good.cons ⟨child.expr test,child.block block⟩ (ih zero.2.2)
-  · obtain ⟨_,out⟩ := zeroPart final
-    exact child.expr out
+  obtain ⟨guards,out⟩ := unvisitedParts zero final
+  exact ⟨guards,fun _ mem _ eq => none (eq ▸ mem),out⟩
+
+theorem IfChain.stampCost (chain : IfChain other rows sites last) (mem : sp ∈ sites.toList) :
+    Cost sp (walk n (.expr other)) 1 := by
+  intro x y run
+  have paid := chain.shared.cost sp n x y run
+  unfold stamp at paid
+  rw [ite_eq_left mem] at paid
+  omega
+
+/-- A nested join stamp uses the one available occurrence. All
+remaining guards, blocks and the final expression are disjoint. -/
+theorem IfChain.stampChildren (chain : IfChain other rows sites last)
+    (mem : k.key.span ∈ sites.toList) (room : Room k.key.span (walk n (.expr other)) 1) :
+    Good k rows ∧ Good k (ifElse last) := by
+  have bound := room.bound (chain.shared.cost k.key.span n)
+  unfold stamp at bound
+  rw [ite_eq_left mem,List.map_append,List.sum_append,List.map_cons,List.sum_cons,
+    List.map_nil,List.sum_nil] at bound
+  exact unvisitedParts (by omega) (by omega)
 
 private theorem laterRow {i : Nat} (ok : Good k rows) :
     Good k (#[(e,yes)] ++ rows)[i+1]! := by

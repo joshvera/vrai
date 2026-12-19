@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 579
+# F0019 expression induction, #440 checkpoint 580
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 580, branchJoin, isolate nested spans from the checked children
+
+`IfChain.stampCost` charges the nested span to the source occurrence.
+`IfChain.stampChildren` uses the remaining budget to exclude that span
+from every guard, then block and checked terminal expression. Both this
+case and the disjoint-chain proof reuse the same zero-cost argument.
+The gate verifies 1,601 expression axiom reports. Ten named obligations remain.
 
 ### Checkpoint 579, branchJoin, capture the nested address at join exit
 
