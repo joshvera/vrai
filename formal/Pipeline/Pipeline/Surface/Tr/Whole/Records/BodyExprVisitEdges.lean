@@ -1897,4 +1897,36 @@ theorem BodyUse.checkedBlock {Φ Γ τ p ss tail raw mid result}
     have budget : PathBudget rs cx := (VisitScan.scans here.selected here.scan cx).budgetAt
     exact ⟨TypeHistory.layouts history here.selected budget,step rfl enter pos path⟩
 
+/-- The first branch runs after the inference seed and guard. Its
+annotation lookups survive the rest of the chain and the enclosing
+expression, including when the seed was a later arm. -/
+theorem BodyUse.thenLets {Φ Γ τ test p ss tail other raw mid result u hint y a walk}
+    (here : BodyUse rs (d+3) b (.mk (.if_ test (.mk ss tail p) (some other)) s)
+      w raw mid result z (n+1) Φ Γ c τ)
+    (first : IfFirst (d+1) b w test (.mk ss tail p) other u hint y)
+    (scan : IfScan walk c n test (.mk ss tail p) other)
+    (enter : Check.enter.run u = .ok ((),a)) :
+    LetContext rs c d a ss tail hint := by
+  have path := here.path
+  have steps := CallableScope.steps st c.key
+  have scope := steps.enter (steps.ifFirst first (path.callableScope here.selected)) enter
+  have reads : NameReads c ss := by
+    have branch := scan.branch
+    cases walk with
+    | zero => contradiction
+    | succ =>
+      intro _ _ _ _ mem
+      exact VisitScan.initializerReads branch mem
+  refine ⟨fun pos => path.anchored.thenPosition first enter pos,?_,scope,reads,?_,path.unmet⟩
+  · intro a' e t pos
+    obtain ⟨_,_,_,start,guard,_⟩ := first
+    obtain ⟨_,_,block,later⟩ := start.blockAfter guard here.finish.body
+    have post := later.trans (path.exitHistory here.selected here.finish.body)
+    exact (pos.blockCaches enter block).trans ⟨post.toTables,post.instances⟩
+  obtain ⟨_,_,_,start,guard,_⟩ := first
+  have pre := (path.facts here.selected).advance start.progress
+  have afterGuard := pre.advance (((BodyHistory.Pass.step (d+1)).exprAt _ _).progress guard)
+  exact congrArg (fun f => f.2.2)
+    (afterGuard.advance (BodyHistory.Pass.Safe.enter.progress enter)).modes
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
