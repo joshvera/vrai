@@ -2765,6 +2765,22 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let peeled : SExpr := .mk (.block (.mk [] last ⟨1913,1920⟩)) ⟨1913,1920⟩
     let nested : SExpr := .mk (.if_ second (.mk [] middle ⟨1900,1907⟩) (some peeled)) ⟨1891,1920⟩
     let choice : SExpr := .mk (.if_ first (.mk [] blank ⟨1881,1887⟩) (some nested)) ⟨1872,1920⟩
+    have _covered : BodyStmt.Paths.ProductDefinition choice := by
+      have endSet : BodyStmt.Paths.ProductDefinition last := by
+        refine .values (seq := false) (x := .mk (.int 7) ⟨1916,1917⟩) (xs := []) ?_
+        intro x mem
+        obtain rfl := List.mem_singleton.mp mem
+        exact .scalar .integer
+      have branchSet : BodyStmt.Paths.ProductDefinition middle := by
+        unfold middle
+        split
+        · refine .values (seq := false) (x := .mk (.int 3) ⟨1903,1904⟩) (xs := []) ?_
+          intro x mem
+          obtain rfl := List.mem_singleton.mp mem
+          exact .scalar .integer
+        · exact .empty .set
+      exact .branch (.scalar .literal) (.empty .set)
+        (.branch (.scalar .literal) branchSet (.tailBlock endSet))
     let tuple : SExpr := .mk (.tuple [choice,.mk (.bool false) ⟨1922,1927⟩]) ⟨1871,1928⟩
     let value : SExpr := if direct then choice else .mk (.component tuple 0 ⟨1929,1930⟩) ⟨1871,1930⟩
     let setup := { table with
@@ -2792,8 +2808,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let no : SExpr := .mk (.int 7) ⟨1953,1954⟩
     let value : SExpr := .mk (.if_ test (.mk [] yes ⟨1942,1947⟩) (some no)) ⟨1933,1954⟩
     have _covered : BodyStmt.Paths.ProductDefinition value :=
-      .conditional (by intros; intro h; cases h)
-        (.scalar .literal) (.scalar .integer) (.scalar .integer)
+      .branch (.scalar .literal) (.scalar .integer) (.scalar .integer)
     let setup := { table with
       consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
       constTys := table.constTys.insert "N" .int
@@ -2810,8 +2825,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let choice : SExpr := .mk (.if_ (.mk (.bool false) ⟨1960,1965⟩)
     (.mk [] (.mk (.int 5) ⟨1968,1969⟩) ⟨1966,1971⟩) (some outer)) ⟨1957,1986⟩
   have _covered : BodyStmt.Paths.ProductDefinition choice :=
-    .conditional (by intros; intro h; cases h)
-      (.scalar .literal) (.scalar .integer) (.tailBlock (.scalar .integer))
+    .branch (.scalar .literal) (.scalar .integer) (.tailBlock (.tailBlock (.scalar .integer)))
   let setup := { table with
     consts := table.consts.insert "N" ⟨default,0,some choice,0,false⟩
     constTys := table.constTys.insert "N" .int
@@ -6120,13 +6134,15 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.Recording.scheduled,
   ``BodyStmt.Conditional.Recording.children,
   ``BodyStmt.Conditional.Recording.hintedLayout,
-  ``BodyStmt.Conditional.Recording.single,
-  ``BodyStmt.Paths.singleValue,
+  ``BodyStmt.Conditional.Recording.joined,
+  ``BodyStmt.Paths.conditionalValue,
   ``BodyStmt.Conditional.Recording.Peeled.cost,
   ``BodyStmt.Conditional.Recording.peeledAbsent,
   ``BodyStmt.Paths.lastAlternative,
   ``BodyStmt.Conditional.Recording.stamped,
   ``BodyStmt.Conditional.Recording.stampRead,
+  ``BodyStmt.Paths.ProductDefinition.branch,
+  ``BodyStmt.Paths.remainingRows,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

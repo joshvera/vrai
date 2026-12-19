@@ -415,32 +415,6 @@ theorem hintedLayout {t test yes no s}
     cases hint.symm.trans (fixedHint h.pre)
     exact fun st n => (eq st n).symm.trans (ly st n)
 
-private theorem singleRow {test yes no s rs spans}
-    (chain : Chain (.mk (.if_ test yes (some no)) s) rs (s :: spans) last)
-    (final : ∀ c t o, no.k ≠ .if_ c t o) :
-    rs = [(test,yes)] ∧ last = finish no := by
-  cases chain with
-  | more tail =>
-    cases tail with
-    | last => exact ⟨rfl,rfl⟩
-    | more => exact (final _ _ _ rfl).elim
-
-theorem single {test yes no s pos mid}
-    (run : (Check.exprBodyAt (d+2) (.mk (.if_ test (.mk [] yes pos) (some no)) s) w).run b =
-      .ok (v,mid))
-    (final : ∀ c t o, no.k ≠ .if_ c t o)
-    (active : b.record = true)
-    (input : DefinitionSites q b z (.mk (.if_ test (.mk [] yes pos) (some no)) s))
-    (exit : Finish (.mk (.if_ test (.mk [] yes pos) (some no)) s) mid z)
-    (layout : lay st layDepth v.ty = some σ) :
-    Checked q d st test .bool ∧ Checked q (d-1) st yes σ ∧ Checked q d st (finish no) σ := by
-  obtain ⟨rows,sites,last,chain,⟨h⟩⟩ := fromBody run
-  have parts := children h chain active input exit layout
-  obtain ⟨eq,rfl⟩ := singleRow chain final
-  have singleton : rows = #[(test,_root_.Surface.Block.mk [] yes pos)] := by
-    simpa using congrArg List.toArray eq
-  subst rows
-  exact ⟨parts.test 0 (by simp),parts.block 0 (by simp) yes pos rfl,parts.alt⟩
 /-- The last alternative can lose one empty wrapper. The span of
 that wrapper is still a distinct source occurrence. -/
 inductive Peeled : SExpr → Span → Prop where
@@ -649,5 +623,42 @@ theorem stampRead {mid sp} (h : Schedule d b rows sites last w v mid)
   have read : q.toCx.tyAtRec q.toCx.unit sp = some v.ty :=
     survives.2.trans (closeWrites h.join record hit _ (by intro on; rw [ordinary] at on; contradiction))
   exact ⟨read,target site (Option.bind_eq_some_iff.mpr ⟨_,read,layout⟩)⟩
+
+/-- Align the statement schedule with the expression lane's source
+rows. The final expression retains the original wrapper until ifElse. -/
+structure Joined (q : ScanCx) (d : Nat) (rs : List Row) (spans : List Span)
+    (last : SExpr) (σ : TypedTLA.Ty) : Prop where
+  row : ∀ {test x pos}, (test,_root_.Surface.Block.mk [] x pos) ∈ rs →
+    Checked q d q.toCx.st test .bool ∧ Checked q (d-1) q.toCx.st x σ
+  alt : Checked q d q.toCx.st (BodyExpr.ifElse last) σ
+  stamp : ∀ {sp}, sp ∈ spans → BodyLimits.site q sp = .ok () →
+    BodyExpr.NumericRead q.toCx sp σ ∧
+      ∀ dst, q.toCx.wantAtRec q.toCx.unit sp = some dst → lay q.toCx.st layDepth dst = some σ
+
+theorem joined {test yes no s mid}
+    (rest : BodyExpr.IfChain no rows sites last)
+    (run : (Check.exprBodyAt (d+2) (.mk (.if_ test yes (some no)) s) w).run b = .ok (v,mid))
+    (active : b.record = true) (input : DefinitionSites q b z (.mk (.if_ test yes (some no)) s))
+    (exit : Finish (.mk (.if_ test yes (some no)) s) mid z)
+    (layout : lay q.toCx.st layDepth v.ty = some σ) :
+    Joined q d ((test,yes)::rows.toList) sites.toList last σ := by
+  obtain ⟨all,spans,_,chain,⟨h⟩⟩ := fromBody run
+  obtain ⟨eq,ss,rfl⟩ := chain.unique (.more rest.shared)
+  have parts := children h chain active input exit layout
+  refine ⟨?_,parts.alt,?_⟩
+  · intro t x pos mem
+    rw [← eq] at mem
+    obtain ⟨i,lt,hit⟩ := List.getElem_of_mem mem
+    have bound : i < all.size := by simpa using lt
+    have row : all[i]! = (t,_root_.Surface.Block.mk [] x pos) := by
+      rw [getElem!_pos all i bound]
+      simpa using hit
+    have cond := parts.test i bound
+    rw [row] at cond
+    exact ⟨cond,parts.block i bound x pos (by rw [row])⟩
+  · intro sp hit site
+    rw [← (List.cons.inj ss).2] at hit
+    obtain ⟨read,target⟩ := stampRead h chain hit exit active input site layout
+    exact ⟨Option.bind_eq_some_iff.mpr ⟨_,read,layout⟩,target⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional.Recording

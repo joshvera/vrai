@@ -1571,10 +1571,10 @@ still runs. `Recording.scheduled` uses the original source counts to
 protect each visit through its neighbors and the closing writes.
 `Recording.children` supplies both the recording and the checked
 layout for each test, each then-block with no bindings, and the
-final expression. For a single row,
-`Recording.single` recovers all three checks. `Paths.singleValue`
-uses the recursive constant proofs at the test and alternative
-budgets and charges the extra block step on the true branch.
+final expression. `Recording.joined` matches the expression lane's
+`IfChain.shared` against the actual checker cursor by `Chain.unique`.
+The same `Schedule.layouts` proof supplies the joined layout for every
+row, including an early seed at its original index.
 `Recording.hintedLayout` rules out a bit-vector result in a probe
 with an integer hint. The gate evaluates both outcomes with distinct
 branches. For chained rows, `AssignmentWrite` now tracks the slot by
@@ -1584,7 +1584,16 @@ scheduled visits, using the source budget to separate the root from
 each nested stamp. `Recording.stampRead` applies `closeWrites` in the
 ordinary assignment and recovers the final read and conversion layout.
 The gate rejects stamps colliding with the root, an operand or the
-peeled wrapper. Recursive translation of the stamped rows remains open.
+peeled wrapper.
+
+`ProductDefinition.branch` composes the three source operands. When
+the alternative is another conditional, it prepends a row to the
+existing `BodyExpr.IfChain`. `Paths.remainingRows` follows that chain
+with the recorded type at each nested span. The checker depth stays
+fixed while translation spends fuel on each expected-type wrapper,
+conversion and block. `Paths.conditionalValue` handles any number of
+rows with no statements in the then-blocks and a supported final
+alternative. Blocks with local bindings remain outside this proof.
 
 `Peeled.cost` counts the omitted wrapper separately from the visited
 parts and the join stamps, including through nested rows. The selected

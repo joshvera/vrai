@@ -712,8 +712,13 @@ inductive ProductDefinition : SExpr → Prop where
   | scalar {x} : ScalarDefinition x → ProductDefinition x
   | computed {x : SExpr} {pos} : (∀ i, x.k ≠ .int i) → (∀ text, x.k ≠ .bitVec text) →
       ProductDefinition x → ProductDefinition (.mk (.unary .neg x) pos)
-  | conditional {test yes no : SExpr} {pos s} : (∀ c t o, no.k ≠ .if_ c t o) →
-      ProductDefinition test → ProductDefinition yes → ProductDefinition (BodyLayout.Conditions.finish no) →
+  | conditional {test yes no : SExpr} {pos s rows spans last} :
+      BodyExpr.IfChain no rows spans last →
+      (∀ r ∈ rows.toList, ∃ x pos, r.2 = _root_.Surface.Block.mk [] x pos) →
+      ProductDefinition test → ProductDefinition yes →
+      (∀ r ∈ rows.toList, ProductDefinition r.1) →
+      (∀ r ∈ rows.toList, ProductDefinition (BodyLayout.Conditions.tail r.2)) →
+      ProductDefinition (BodyExpr.ifElse last) →
       ProductDefinition (.mk (.if_ test (.mk [] yes pos) (some no)) s)
   | tailBlock {x pos outer} : ProductDefinition x →
       ProductDefinition (.mk (.block (.mk [] x pos)) outer)
@@ -748,6 +753,38 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.map xs) pos)
   | values {seq x xs pos} : (∀ y ∈ x::xs, ProductDefinition y) →
       ProductDefinition (.mk (listShape seq (x::xs)) pos)
+
+/-- Compose supported operands in source order. A conditional in
+the alternative extends the expression lane's chain. A terminal
+block contributes only the child that the checker actually visits. -/
+theorem ProductDefinition.branch {test yes no pos}
+    (guard : ProductDefinition test) (body : ProductDefinition yes) (alt : ProductDefinition no) :
+    ProductDefinition (.mk (.if_ test (.mk [] yes pos) (some no)) s) := by
+  have full := alt
+  cases alt
+  case conditional chain bare test yes tests blocks last =>
+    refine .conditional (.more chain) ?_ guard body ?_ ?_ last
+    all_goals
+      intro r mem
+      simp only [Array.toList_append,List.mem_append] at mem
+      change r ∈ [_] ∨ _ at mem
+      rw [List.mem_singleton] at mem
+      rcases mem with rfl | hit
+    · exact ⟨_,_,rfl⟩
+    · exact bare _ hit
+    · exact test
+    · exact tests _ hit
+    · exact yes
+    · exact blocks _ hit
+  case tailBlock child =>
+    exact .conditional (.last (by intro t b o h; cases h)) (by simp) guard body
+      (by simp) (by simp) child
+  case' scalar leaf => cases leaf
+  case' empty shape => cases shape
+  case' values seq x xs pos items => cases seq
+  all_goals
+    exact .conditional (.last (by intro t b o h; cases h)) (by simp) guard body
+      (by simp) (by simp) full
 
 /-- Numeric negation takes literal shortcuts only at the immediate operand. -/
 theorem ProductDefinition.minus {x : SExpr} (operand : ProductDefinition x) :
@@ -1682,16 +1719,16 @@ checker peels a single empty block, leaving that span without a conversion. -/
 theorem lastAlternative {outer}
     (same : q.toCx = scanCx { c with met := outer })
     (absent : ∀ {sp}, Peeled e sp → q.toCx.wantAtRec q.toCx.unit sp = none)
-    (h : Checked q d c.st (Conditions.finish e) σ)
-    (ready : LeafReady q c Γ d (Conditions.finish e))
+    (h : Checked q d c.st (BodyExpr.ifElse e) σ)
+    (ready : LeafReady q c Γ d (BodyExpr.ifElse e))
     (scan : expected depth q n e = .ok ()) :
     ∃ a, trAt n .empty Γ c σ e = .ok a := by
-  unfold Conditions.finish at h ready
-  split at h
-  · rename_i x pos eq
-    obtain ⟨k,s⟩ := e
-    change k = _ at eq
-    subst k
+  by_cases plainElse : BodyExpr.ifElse e = e
+  · rw [plainElse] at h ready
+    obtain ⟨_,_,_,_,hit,flag,sub,ly⟩ := h
+    exact ready.term hit flag sub same scan ly
+  · obtain ⟨x,pos,s,rfl⟩ := BodyExpr.strippedElse plainElse
+    change Checked q d c.st x σ at h
     change LeafReady q c Γ d x at ready
     have free := absent .last
     have plain : c.wantAtRec c.unit s = none := by rw [same] at free; exact free
@@ -1714,15 +1751,69 @@ theorem lastAlternative {outer}
           obtain ⟨_,term⟩ := checkedTail h ready block (Nat.le_refl n)
           have value := valueBlock pos s plain term
           simp [trAt.eq_def,value,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
-  · rename_i ordinary
-    split at ready
-    · exact (ordinary _ _ (by assumption)).elim
-    obtain ⟨_,_,_,_,hit,flag,sub,ly⟩ := h
-    exact ready.term hit flag sub same scan ly
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
-theorem singleValue {z v w outer test yes pos} {no : SExpr}
-    (final : ∀ c t o, no.k ≠ .if_ c t o)
+/-- The original schedule supplies each checked call and joined layout.
+Only translation recurses into the remaining rows, decreasing the scan
+budget and inheriting the marker after each stamped conversion. -/
+theorem remainingRows {outer rows sites last}
+    (chain : BodyExpr.IfChain e rows sites last)
+    (bare : ∀ r ∈ rows.toList, ∃ x pos, r.2 = _root_.Surface.Block.mk [] x pos)
+    (same : q.toCx = scanCx { c with met := outer })
+    (checks : Joined q d rows.toList sites.toList last σ)
+    (absent : ∀ {sp}, Peeled e sp → q.toCx.wantAtRec q.toCx.unit sp = none)
+    (tests : ∀ r ∈ rows.toList, ∀ {a}, q.toCx = scanCx { a with met := outer } →
+      LeafReady q a Γ d r.1)
+    (blocks : ∀ r ∈ rows.toList, ∀ {a}, q.toCx = scanCx { a with met := outer } →
+      LeafReady q a Γ (d-1) (Conditions.tail r.2))
+    (alt : ∀ {a}, q.toCx = scanCx { a with met := outer } →
+      LeafReady q a Γ d (BodyExpr.ifElse last))
+    (scan : expected depth q n e = .ok ()) :
+    ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  induction chain generalizing c depth n with
+  | last =>
+    have endCheck := checks.alt
+    rw [same] at endCheck
+    exact lastAlternative same absent endCheck (alt same) scan
+  | @more test yes no s rows sites last rest ih =>
+    simp only [Array.toList_append] at bare checks tests blocks
+    obtain ⟨yesTail,pos,shape⟩ := bare (test,yes) List.mem_cons_self
+    change yes = _ at shape
+    subst yes
+    obtain ⟨cond,body⟩ := checks.row List.mem_cons_self
+    have paid := Binary.expectedRoom scan
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      rw [expectedSucc,Conditional.indirect .branch] at scan
+      apply (BodyExpr.readyOfValue (by simp [Expr.k]) _).2
+      cases depth with
+      | zero => contradiction
+      | succ depth =>
+        obtain ⟨site,room⟩ := valueSite scan
+        obtain ⟨numeric,target⟩ := checks.stamp List.mem_cons_self site
+        rw [same] at numeric target room cond body
+        change charge c s < n at room
+        obtain ⟨src,slot,_⟩ := Option.bind_eq_some_iff.mp numeric
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same scan slot target ?_
+        intro j m enough _ skip
+        change n - charge c s ≤ j at enough
+        let cx := { c with met := m }
+        have typed : cx.tyAt s = .ok σ := markedRead numeric
+        have bound := operandBudget (c := c) same enough
+        rw [show j = j-1+1 by omega]
+        refine checkedRow (c := cx) same scan typed skip bound cond body
+          (tests _ List.mem_cons_self same) (blocks _ List.mem_cons_self same) ?_
+        have next : Joined q d rows.toList sites.toList last σ :=
+          ⟨fun hit => checks.row (.tail _ hit),checks.alt,fun hit => checks.stamp (.tail _ hit)⟩
+        exact ih (c := cx) (fun r hit => bare r (.tail _ hit)) same next
+          (fun h => absent (.more h)) (fun r hit => tests r (.tail _ hit))
+          (fun r hit => blocks r (.tail _ hit)) alt
+
+open BodyLayout BodyLimits.Failure Conditional.Recording in
+theorem conditionalValue {z v w outer test yes pos no rows spans last}
+    (rest : BodyExpr.IfChain no rows spans last)
+    (bare : ∀ r ∈ rows.toList, ∃ x pos, r.2 = _root_.Surface.Block.mk [] x pos)
     (run : (Check.exprAt d (.mk (.if_ test (.mk [] yes pos) (some no)) s) w).run b = .ok (v,z))
     (active : b.record = true)
     (sites : DefinitionSites q b z (.mk (.if_ test (.mk [] yes pos) (some no)) s))
@@ -1731,7 +1822,11 @@ theorem singleValue {z v w outer test yes pos} {no : SExpr}
     (layout : lay c.st layDepth v.ty = some σ)
     (cond : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i test)
     (body : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i yes)
-    (alt : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i (Conditions.finish no)) :
+    (tests : ∀ r ∈ rows.toList, ∀ {a i}, q.toCx = scanCx { a with met := outer } →
+      LeafReady q a Γ i r.1)
+    (blocks : ∀ r ∈ rows.toList, ∀ {a i}, q.toCx = scanCx { a with met := outer } →
+      LeafReady q a Γ i (Conditions.tail r.2))
+    (alt : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i (BodyExpr.ifElse last)) :
     ∃ t, tr n .empty Γ c (.mk (.if_ test (.mk [] yes pos) (some no)) s) = .ok ⟨σ,t⟩ := by
   cases depth with
   | zero => contradiction
@@ -1752,8 +1847,12 @@ theorem singleValue {z v w outer test yes pos} {no : SExpr}
         rw [Check.ifExprAt] at check
         contradiction
       | succ i =>
-        obtain ⟨l,t,r⟩ := single check final active sites (.full ⟨_,.inl run⟩ check)
-          (trace.intrinsicLayout.trans layout)
+        have parts := joined rest check active sites (.full ⟨_,.inl run⟩ check)
+          (σ := σ) (by rw [same]; exact trace.intrinsicLayout.trans layout)
+        obtain ⟨l,t⟩ := parts.row List.mem_cons_self
+        rw [same] at l t
+        have later : Joined q i rows.toList spans.toList last σ :=
+          ⟨fun hit => parts.row (.tail _ hit),parts.alt,parts.stamp⟩
         refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
         intro j m enough _ skip
         change n - charge c s ≤ j at enough
@@ -1762,7 +1861,8 @@ theorem singleValue {z v w outer test yes pos} {no : SExpr}
         have bound := operandBudget (c := c) same enough
         rw [show j = j-1+1 by omega]
         refine checkedRow (c := cx) same pass typed skip bound l t (cond same) (body same) ?_
-        refine lastAlternative (c := cx) same ?_ r (alt same)
+        refine remainingRows (c := cx) rest bare same later ?_ (fun r h => tests r h)
+          (fun r h => blocks r h) alt
         exact fun peeled => (peeledAbsent check sites (.full ⟨_,.inl run⟩ check) peeled).2
 
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
@@ -1776,11 +1876,13 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | scalar leaf =>
     exact BodyExpr.readyOfValue (by cases leaf <;> simp [Expr.k])
       (leaf.value run active sites same pass layout)
-  | conditional final test yes no it iy ino =>
+  | conditional rest bare test yes tests blocks no it iy its ibs ino =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
-    exact singleValue final run active sites same pass layout
+    exact conditionalValue rest bare run active sites same pass layout
       (fun eq => ⟨test,fun check flag sub seen ty => it check flag sub eq seen ty⟩)
       (fun eq => ⟨yes,fun check flag sub seen ty => iy check flag sub eq seen ty⟩)
+      (fun r h {_ _} eq => ⟨tests r h,fun check flag sub seen ty => its r h check flag sub eq seen ty⟩)
+      (fun r h {_ _} eq => ⟨blocks r h,fun check flag sub seen ty => ibs r h check flag sub eq seen ty⟩)
       (fun eq => ⟨no,fun check flag sub seen ty => ino check flag sub eq seen ty⟩)
   | tailBlock form ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
