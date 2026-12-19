@@ -1671,3 +1671,44 @@ a value stamp, filter order, block lets, type and value domains,
 and refusal of a sequence domain by a universal quantifier.
 
 Next, locate first writes in tuple, set, sequence and map literals.
+
+### First writes in collection literals
+
+At whole-bodies `65d4b553f`, the existing endpoint proof starts with
+an element in the source list. First-write localization instead starts
+with an empty slot before the parent check and an occupied slot after
+it. Both need the actual checker order, including a set or sequence
+whose first item needs context.
+
+* On induct-expr `aba407d7e`, `BodyExprCoverage.Anchored.elements`
+  yields `Enclosed rs c d a xs[j]! t` from a position, child run and
+  schedule. On induct-records `f4d45856f`,
+  `BodyRecordValueSlot.ValueSlot.element` lifts a given tuple child
+  slot through its checked prefix. Both already know the child.
+* On induct-stmt `1aab549bc`,
+  `BodyStmtOrdinaryNodes.advance_sameTypeAt` gives
+  `Safe k (Check.sameTypeAt (n+1) a b)` from `Step n` and `Good k a`.
+  A protected address does not identify the writing interval.
+* On induct-quant `4d5a8f26c`, `BodyQuantCases.LiteralTree.collection`
+  yields `Ready (n+1) Φ Γ c e τ` for reached, scanned literal trees.
+  A checker-only first write can precede both judgments.
+
+`BodyCollectionSlots.Operand.Elements.order` takes the literal shape,
+valid entry indices, a valid expectation and a successful body check.
+It gives `∃ ys, xs.Perm ys ∧ Order b ys z`. Context search preserves
+the entire state by `BodyExpr.contextState`. The seed itself runs
+once and can write. Tuple and map checks reuse `Tuple.order` and
+`Map.order`. Empty inputs admit no writing visit.
+
+`EndpointValue.element` now uses that order for all four forms.
+`BodyEndpointCollectionWrite.Written.literalInputs` uses the same
+order with `Written.ordered` and `StatementSlot.Slice.item` to find
+a child with a first write. Adding the map pair conclusion needed
+only membership in the flattened row list, with zero changes to the
+shared proof. A repeated expression may belong to more than one row.
+The layout gate compares inferred and supplied expectations, checks
+key and value alternation with a repeated span, and rejects a wrong
+second value at its own span.
+
+Next, locate first writes in tuple projections, unary operands,
+indices and expression ranges.

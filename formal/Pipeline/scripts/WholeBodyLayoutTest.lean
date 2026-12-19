@@ -2839,6 +2839,46 @@ open _root_.Surface in
   unless bad.span == (⟨823,830⟩ : Span) && bad.msg.contains "takes a set" do
     throw <| IO.userError s!"wrong failing binder in quantifier: {bad.msg}"
   IO.println "Checked ordered binder writes in set, sequence, both map forms and all four quantifiers"
+  let literal (kind : ExprKind) (want : Option Check.Ty) (chains : List Nat) : IO Check.St := do
+    let root := _root_.Surface.Expr.mk kind ⟨910,990⟩
+    let (_,st) ← IO.ofExcept ((Check.exprBodyAt 70 root want).run start |>.mapError (·.msg))
+    let actual := st.typed.toList.filterMap fun (_,sp,_) =>
+      if sp.hi == sp.lo + 5 then some sp.lo else none
+    unless actual == chains && (slot st root).isNone && chains.all (fun i =>
+        slot st (sum i) == some .int && (st.tyAt.get? (0,i,i+3)).isNone) do
+      throw <| IO.userError s!"literal chain visits {actual} differ from {chains} or stamped a prefix"
+    return st
+  let _ ← literal (.tuple [sum 912,sum 922]) (some (.tuple [.int,.int])) [912,922]
+  -- The empty first item needs context. Only inference moves the
+  -- second item ahead of it, and the seed is checked exactly once.
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨912,914⟩
+  let seed := _root_.Surface.Expr.mk (.seq [sum 922]) ⟨921,928⟩
+  let last := _root_.Surface.Expr.mk (.seq [sum 932]) ⟨931,938⟩
+  let items := [empty,seed,last]
+  for (kind,ty) in [(ExprKind.set items,Check.Ty.set (.seq .int)),(.seq items,.seq (.seq .int))] do
+    for want in [none,some ty] do
+      let st ← literal kind want [922,932]
+      let visits := st.typed.toList.filterMap fun (_,sp,_) =>
+        if items.any (·.sp == sp) then some sp.lo else none
+      let expected := if want.isSome then [912,921,931] else [921,912,931]
+      unless visits == expected && slot st empty == some (.seq .int) do
+        throw <| IO.userError s!"context-dependent literal visits {visits} differ from {expected}"
+  let rows := [(sum 942,sum 952),(sum 962,sum 972)]
+  let _ ← literal (.map rows) none [942,952,962,972]
+  let _ ← literal (.map [(sum 942,sum 952),(sum 962,sum 942)]) (some (.map .int .int))
+    [942,952,962,942]
+  for (kind,ty) in [(ExprKind.tuple [],Check.Ty.tuple []),(.set [],.set .int),(.seq [],.seq .int),
+      (.map [],.map .int .int),(.set [],.map .int .int)] do
+    let st ← literal kind (some ty) []
+    unless st.typed.isEmpty && st.tyAt.isEmpty do
+      throw <| IO.userError "empty literal body wrote an element type"
+  let badMap := _root_.Surface.Expr.mk
+    (.map [(sum 942,sum 952),(sum 962,.mk (.bool true) ⟨972,976⟩)]) ⟨910,990⟩
+  let .error bad := (Check.exprBodyAt 70 badMap none).run start
+    | throw <| IO.userError "second map value ignored the first value's Int type"
+  unless bad.span == (⟨972,976⟩ : Span) && bad.msg.contains "Int" && bad.msg.contains "Bool" do
+    throw <| IO.userError s!"map rejected the wrong entry: {bad.msg}"
+  IO.println "Checked tuple, set, sequence and map writes in inferred and supplied literal order"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4132,6 +4172,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Safe.go, ``Early.Safe.finite, ``Early.Written.typeDomain, ``Early.Written.binderVisits,
     ``Early.Written.binderSchedule, ``Early.Written.collectionInputs, ``Early.Written.quantifiedInputs,
     ``Early.Written.mapInputs,
+    ``Operand.Same.Search.unchanged, ``Operand.Same.order, ``Operand.Elements.order,
+    ``Early.Written.literalInputs, ``Early.Written.mapLiteralInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

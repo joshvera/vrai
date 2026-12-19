@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointBinderWrite
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointCollectionWrite
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
 /-! F0019, #440. The scan chooses the state layout. The expression

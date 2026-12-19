@@ -516,6 +516,43 @@ theorem mapItem {ps} (ok : ValueRecording c (.mk (.map ps) s)) (hit : e ∈ entr
   obtain ⟨_,_,_,_,_,body,good,reg⟩ := Region.body ok
   exact Elements.recorded .map reg (.refl _) (Map.order reg.valid good body) hit
 
+/-- Context search can change which element runs first, but it cannot
+supply a type write before that element. -/
+theorem Same.Search.unchanged (path : Same.Search b a) : a = b := by
+  induction path with
+  | nil => rfl
+  | cons read _ ih => exact ih.trans (BodyExpr.contextState read)
+
+theorem Same.order {d want result} (valid : Index.State (Index.extent b) b)
+    (dest : Index.Good (Index.extent b) want)
+    (run : (Check.sameTypeAt d xs want).run b = .ok (result,z)) :
+    ∃ ys, xs.Perm ys ∧ Order b ys z := by
+  obtain ⟨_,ys,pre,perm,order⟩ := Same.ordered valid dest run
+  cases pre.unchanged
+  exact ⟨ys,perm,order⟩
+
+/-- All literal forms share a visit order, including an empty literal
+accepted at a supplied type. A map alternates keys and values. -/
+theorem Elements.order {d w v} (form : Elements kind xs)
+    (valid : Index.State (Index.extent b) b) (good : Index.Good (Index.extent b) w)
+    (body : (Check.exprBodyAt (d+1) (.mk kind s) w).run b = .ok (v,z)) :
+    ∃ ys, xs.Perm ys ∧ Order b ys z := by
+  cases form with
+  | tuple => exact ⟨_,.refl _,Tuple.order valid good body⟩
+  | map => exact ⟨_,.refl _,Map.order valid good body⟩
+  | set | seq =>
+    cases xs with
+    | nil =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [Expr.k,List.isEmpty_nil,↓reduceIte] at body
+      split at body <;> first | contradiction | cases body; exact ⟨[],.refl _,.nil⟩
+    | cons x xs =>
+      obtain ⟨_,_,dest,run⟩ := by
+        first
+        | exact Same.setRun List.mem_cons_self good body
+        | exact Same.seqRun List.mem_cons_self good body
+      exact Same.order valid dest run
+
 end Operand
 
 namespace CollectionLiteral
