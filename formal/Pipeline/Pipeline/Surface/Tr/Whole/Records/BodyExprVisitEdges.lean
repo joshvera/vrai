@@ -1708,4 +1708,35 @@ theorem LetContext.initializer {Γ Φ p ann e ss tail depth hint a i} {v : V} {q
   exact LetSites.initializer ctx.sites children smaller start annotation run checked selected ctx.reads
     ctx.scope (ctx.caches (.rhs annotation)) ctx.fresh same walk
 
+/-- The statement children quantify over a fresh decomposition of
+the initializer. It must end at the same suffix with the same hint
+and result type as the binding used for the committed visit. -/
+theorem initializerUnique {p ann e hint t hint' t' m}
+    (first : Rhs d b z p ann e hint t)
+    (again : Rhs d b m p ann e hint' t') :
+    m = z ∧ hint' = hint ∧ t' = t := by
+  obtain ⟨a,v,u,read,run,rfl,pat⟩ := first.checked
+  obtain ⟨a',v',u',read',run',rfl,pat'⟩ := again.checked
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (read'.symm.trans read))
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (run'.symm.trans run))
+  exact ⟨(Prod.mk.inj (Except.ok.inj (pat'.symm.trans pat))).2,rfl,rfl⟩
+
+/-- The scanner saw the initializer slot in the caller. Match it
+against the recorded type and charge the two pattern steps before
+descending into the rest of the checked block. -/
+theorem VisitScan.patternSuffix {i q p ann e ss tail raw}
+    (same : ScanCx.toCx q = scanCx { c with met := none })
+    (walk : Failure.suffix (i+1) q n false (.let_ p ann e s :: ss) tail = .ok ())
+    (complex : ¬ Simple p) (read : c.checkTy e.sp = .ok raw) :
+    3 ≤ n ∧ pattern q true (n-1) raw p = .ok () ∧
+      Failure.suffix (i+1) q (n-2) false ss tail = .ok () := by
+  obtain ⟨⟨_,_,_,bind⟩,rest⟩ := VisitScan.bindingHead walk
+  obtain ⟨t,slot,seen⟩ := bind complex
+  rw [same] at slot
+  change typed c e.sp = some t at slot
+  cases Option.some.inj (slot.symm.trans (initializerSlot read))
+  rw [patternCost complex] at rest
+  have room := (Failure.valueSite (BodyLayout.suffixTail rest)).2
+  exact ⟨by omega,seen,rest⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
