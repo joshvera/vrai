@@ -34,13 +34,14 @@ private structure Room (c : Cx) : Prop where
   active : c.active = [c.key]
   separate : BodyStmt.Separate c
   spare : BodyStmt.Spare c
+  slots : BodyStmt.TupleTargets c
   free : ∀ v, Scratch v → v ∉ c.live
 
 private theorem Room.deeper (h : Room c) : Room c.deeper :=
-  ⟨h.unmet,h.active,h.separate,h.spare.deeper,h.free⟩
+  ⟨h.unmet,h.active,h.separate,h.spare.deeper,h.slots,h.free⟩
 
 private theorem Room.bind (h : Room c) (x : String) : Room (c.bind x) := by
-  refine ⟨h.unmet,h.active,h.separate.bind x,h.spare.bind x,?_⟩
+  refine ⟨h.unmet,h.active,h.separate.bind x,h.spare.bind x,h.slots.bind x,?_⟩
   intro v scratch
   change v ∉ c.name x :: c.live
   exact fun mem => (List.mem_cons.mp mem).elim (scratch.name x) (h.free v scratch)
@@ -116,7 +117,7 @@ private theorem bindingFree {root : Option Var} {p t σ f ws} {v : Var}
 private theorem Room.binding {p t σ bound} {r : PRes Φ} (h : Room c)
     (hit : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Room r.cx := by
   obtain ⟨_,_,eq,_⟩ := BodyBindings.planRun hit
-  refine ⟨?_,?_,h.separate.binding hit,h.spare.binding hit,?_⟩
+  refine ⟨?_,?_,h.separate.binding hit,h.spare.binding hit,h.slots.binding hit,?_⟩
   · rw [eq]; exact h.unmet
   · rw [eq]; exact h.active
   intro v scratch
@@ -196,16 +197,22 @@ private theorem Room.state {u k fn f} : Room ((Cx.forCall st u k fn).bindState f
     exact (by decide : '.' ∉ "self".toList) dot
   unfold Cx.bindState
   split
-  · refine ⟨rfl,rfl,⟨by simp [Cx.bindVar],?_⟩,?_,?_⟩
+  · refine ⟨rfl,rfl,⟨by simp [Cx.bindVar],?_⟩,?_,?_,?_⟩
     · intro y x mem
       exact False.elim (state _ _ (congrArg Prod.snd (List.mem_singleton.mp mem)).symm)
     · intro role _ j _
       refine ⟨by simp [Cx.bindVar],?_⟩
       intro y mem
       exact (generated_ne_state _ _).1 (congrArg Prod.snd (List.mem_singleton.mp mem))
+    · intro j
+      refine ⟨by simp [Cx.bindVar],?_⟩
+      intro x hit
+      exact False.elim ((generated_ne_state _ _).1 (congrArg Prod.snd (List.mem_singleton.mp hit)))
     · intro v h; exact fun mem => h.state (List.mem_singleton.mp mem)
-  · refine ⟨rfl,rfl,⟨fun x eq => state _ x (Option.some.inj eq),by simp⟩,?_,?_⟩
+  · refine ⟨rfl,rfl,⟨fun x eq => state _ x (Option.some.inj eq),by simp⟩,?_,?_,?_⟩
     · intro role _ j _
+      exact ⟨fun eq => (generated_ne_state _ _).1 (Option.some.inj eq.symm),by simp⟩
+    · intro j
       exact ⟨fun eq => (generated_ne_state _ _).1 (Option.some.inj eq.symm),by simp⟩
     · intro v h; exact fun mem => h.state (List.mem_singleton.mp mem)
 
@@ -213,7 +220,8 @@ private theorem Room.root {step r} (req : BodyEntry.Requested rs step r c) : Roo
   unfold BodyEntry.Requested at req
   split at req
   · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
-    · exact ⟨rfl,rfl,⟨by simp,by simp⟩,fun _ _ _ _ => ⟨by simp,by simp⟩,fun _ _ => by simp [Cx.live]⟩
+    · exact ⟨rfl,rfl,⟨by simp,by simp⟩,fun _ _ _ _ => ⟨by simp,by simp⟩,
+        fun _ => ⟨by simp,by simp⟩,fun _ _ => by simp [Cx.live]⟩
     · exact .state
   · rw [req.2]; exact .state
 
@@ -350,6 +358,11 @@ theorem VisitPath.seqSpace {actual i b e w} (path : VisitPath rs c actual i b e 
 theorem VisitPath.subsetSpace {actual i b e w} (path : VisitPath rs c actual i b e w n) :
     c.temp "subsetS" ∉ c.live :=
   (roomAt path).free _ ⟨"subsetS",_,by simp,rfl⟩
+
+/-- A tuple temporary reached inside a value expression can only be
+targeted by the checker-internal tuple alias, even after a pattern move. -/
+theorem VisitPath.tupleTargets {actual i b e w} (path : VisitPath rs c actual i b e w n) :
+    BodyStmt.TupleTargets c := (roomAt path).slots
 
 theorem VisitPath.matchScope {actual i b e w} (path : VisitPath rs c actual i b e w n) :
     MatchScope c := by

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 547
+# F0019 expression induction, #440 checkpoint 548
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 548, nestedBlock, recover tuple targets at every visit
+
+`VisitPath.tupleTargets` carries the statement lane’s tuple-slot
+invariant through the expression scope proof. Match arms, temporary
+allocations and earlier destructuring lets all preserve the provenance
+required by `Frame.nestedPattern`. The expression gate verifies 1,534
+reports. Eleven named obligations remain.
 
 ### Checkpoint 547, nestedBlock, follow checked pattern moves in later visits
 
