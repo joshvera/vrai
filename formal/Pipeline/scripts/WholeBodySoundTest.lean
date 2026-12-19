@@ -1961,6 +1961,53 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       none (.bool closed) (start := boolField)
   IO.println "Checked all six binary field paths including inferred widths and range membership"
 
+private def checkLocalUnary (table : Check.St) (subject : SExpr) : IO Unit := do
+  -- Negate the first name in the second initializer, then read the
+  -- second name under two more operators. Each read has its own prefix.
+  for op in [_root_.Surface.UnaryOp.not,.neg] do
+    let rhs : SExpr := match op with
+      | .not => .mk (.bool false) ⟨21108,21113⟩
+      | .neg => .mk (.int 6) ⟨21108,21109⟩
+    let first : SStmt := .let_ (.mk (.path ⟨[⟨"x",21104,21105⟩],⟨21104,21105⟩⟩)
+      ⟨21104,21105⟩) none rhs ⟨21100,21114⟩
+    let x : SExpr := .mk (.path ⟨[⟨"x",21124,21125⟩],⟨21124,21125⟩⟩) ⟨21124,21125⟩
+    let arg : SExpr := .mk (.unary op x) ⟨21123,21125⟩
+    let second : SStmt := .let_ (.mk (.path ⟨[⟨"y",21119,21120⟩],⟨21119,21120⟩⟩)
+      ⟨21119,21120⟩) none arg ⟨21115,21126⟩
+    let y : SExpr := .mk (.path ⟨[⟨"y",21130,21131⟩],⟨21130,21131⟩⟩) ⟨21130,21131⟩
+    let inner : SExpr := .mk (.unary op y) ⟨21129,21131⟩
+    let tail : SExpr := .mk (.unary op inner) ⟨21127,21132⟩
+    let value : SExpr := .mk (.block (.mk [first,second] tail ⟨21099,21133⟩)) ⟨21099,21133⟩
+    have _form : BodyStmt.Paths.ScopedDefinition value := by
+      refine .block (.cons (.cons .nil)) ?_
+      intro ns expr loc
+      dsimp only [first,second] at loc
+      cases loc with
+      | first =>
+        cases op
+        · exact .inl (.scalar .literal)
+        · exact .inl (.scalar .integer)
+      | later loc =>
+        cases loc with
+        | first => exact .inr (.unary (.read List.mem_cons_self))
+        | later loc =>
+          cases loc
+          exact .inr (.unary (.unary (.read List.mem_cons_self)))
+    let ty : Check.Ty := if op == .not then .bool else .int
+    let seed := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" ty
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 48 value (some ty)).run seed
+      | throw <| IO.userError "unary local reads did not check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.resAtRec 0 x.sp == some (.local_ "x") && cx.resAtRec 0 y.sp == some (.local_ "y") &&
+        [arg,inner,tail].all (fun e => cx.tyAtRec 0 e.sp == some ty) do
+      throw <| IO.userError "a unary local operand lost its resolution or layout"
+    checkTyped subject none (if op == .not then .bool true else .int (-6)) (start := back)
+  IO.println "Checked unary local reads in both an inferred initializer and a nested block tail"
+
 private def checkScopedRows (table : Check.St) (subject : SExpr) : IO Unit := do
   -- Both blocks bind x. The guard reads a Bool, the final alternative an Int.
   for (choose,wrap) in [(false,false),(false,true),(true,false)] do
@@ -1976,7 +2023,7 @@ private def checkScopedRows (table : Check.St) (subject : SExpr) : IO Unit := do
       | first => exact .inl h
       | later rest =>
         cases rest
-        exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+        exact .inr (.read List.mem_cons_self)
     let guard := localBlock (.mk (.bool choose) ⟨21020,21025⟩) ⟨21016,21017⟩ ⟨21027,21028⟩ ⟨21010,21029⟩
     let result := localBlock (.mk (.int 7) ⟨21052,21053⟩) ⟨21048,21049⟩ ⟨21055,21056⟩ ⟨21042,21058⟩
     let last : SExpr := if wrap then .mk (.block (.mk [] result ⟨21041,21059⟩)) ⟨21041,21059⟩ else result
@@ -2919,7 +2966,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
           · exact .empty .set
         | later loc =>
           cases loc
-          exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+          exact .inr (.read List.mem_cons_self)
       let arm : SExpr := .mk (.if_ second (.mk [seedBinding] localPath ⟨1899,1912⟩) (some peeled))
         ⟨1891,1920⟩
       let branch : SExpr := .mk (.if_ first (.mk [] blank ⟨1881,1887⟩) (some arm)) ⟨1872,1920⟩
@@ -2985,6 +3032,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   IO.println "Checked a named initializer in the inferred seed of a flattened constant conditional"
   IO.println "Checked a local read in a later constant inference seed with a peeled final block"
   checkScopedRows table (matched nameN)
+  checkLocalUnary table (matched nameN)
   for choose in [true,false] do
     let test : SExpr := .mk (.bool choose) ⟨1936,1941⟩
     let yes : SExpr := .mk (.int 3) ⟨1944,1945⟩
@@ -3085,7 +3133,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       | first => exact .inl (.scalar .literal)
       | later loc =>
         cases loc
-        exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+        exact .inr (.read List.mem_cons_self)
   let .ok (_,assigned) := (Check.exprAt 32 replaced (some .bool)).run setup
     | throw <| IO.userError "the shadowing constant block failed to check"
   let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
@@ -3107,10 +3155,10 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     | first => exact .inl (.binary (.binary (.scalar .integer) (.scalar .integer)) (.scalar .integer))
     | later loc =>
       cases loc with
-      | first => exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+      | first => exact .inr (.read List.mem_cons_self)
       | later loc =>
         cases loc
-        exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+        exact .inr (.read List.mem_cons_self)
   have _copy : BodyStmt.Paths.ScopedDefinition copy := .block (.cons (.cons .nil)) _reads
   let setup := { setup with
     consts := table.consts.insert "N" ⟨default,0,some copy,0,false⟩
@@ -6459,6 +6507,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.tupleReady,
   ``BodyStmt.Paths.LeafReady.rowTerms,
   ``BodyStmt.Paths.ScopedDefinition.rowTerms,
+  ``BodyStmt.Paths.LocalUse.value,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

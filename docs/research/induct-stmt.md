@@ -1809,6 +1809,34 @@ was needed. The control checks both local resolutions and their
 different types. It evaluates the nested branches to 3 and 7 and
 checks that only the extra empty wrapper lacks a type slot.
 
+**Unary operators on local reads**
+
+At statement `4c86c0085`, `inferredLocalRead` required a
+`NameVisit` for the path itself. In `let y = -x` the visit belongs
+to the sign. At expression `aba407d7e`, `NameVisit.exitInterval` in
+`BodyExprResolution` gives `ExitInterval` for the visited expression
+with an `ExitHistory` suffix. The imported version takes
+`Pass.During`. Both support transport by `ExitInterval.ofFull`.
+`BodyExpr.localRead` in `BodyExpr` at whole-bodies `3804edd67`
+needs a surviving resolution and an empty conversion slot.
+`BodyUse.markedLocal` in expression `BodyExprConversion` needs
+callable evidence. The assignment already has its own resolution
+proof and conversion accounting.
+
+`UnaryChild` keeps the local context fixed except for the conversion
+marker. Both `invertValue` and `computedValue` transport the interval
+to the operand using the equality of the parent body exit and the
+child check exit. `LocalUse` follows zero or more unary operators
+down to a prefix name. The two new proofs, `LocalUse.regular` and
+`LocalUse.value`, exclude the immediate literal cases and translate
+these reads. The nine existing proofs edited were the two operator
+proofs above, `ScalarDefinition.term`, `ProductDefinition.ready`,
+`inferredLocalRead`, `inferredLocalTerm`, `scopedNames`, `scopedArm`
+and `ScopedDefinition.ready`. The latter two drop a redundant recording
+argument. The controls check both prefix resolutions and evaluate
+`let x = false; let y = !x; !!y` to true and
+`let x = 6; let y = -x; -(-y)` to −6.
+
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the
