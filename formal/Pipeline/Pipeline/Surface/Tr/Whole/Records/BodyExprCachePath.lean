@@ -466,4 +466,39 @@ theorem steps (st : St) (key : String) : VisitPrefix.Step (CallableScope st key)
   letPatternAt := fun n a b c => advance ((BodyStmt.Log.step n).letPatternAt a b c)
 
 end CallableScope
+variable {st b : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {d n : Nat}
+  {x : SExpr} {w : Option Check.Ty}
+
+/-- A committed statement path supplies the initial type context.
+The caller's state stays fixed across statement moves. -/
+theorem CallableScope.statement {g model tail step xs Γ}
+    (h : History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) :
+    CallableScope st c.key b := by
+  have state : c.st = st := by
+    induction path with
+    | root entry _ => exact (requestedCaller entry.requested).1
+    | suffix _ _ move ih => exact (congrArg Cx.st (BodyStmt.moveCaller move)).trans ih
+  obtain ⟨entry,atEntry,sub,self⟩ := path.typeScope
+  rw [state] at atEntry
+  exact ⟨entry,atEntry,sub,self,(path.indexes h selected).1⟩
+
+/-- Ordinary returns are checked after a negative action probe.
+The induction follows all subsequent expression visits at the same key. -/
+theorem VisitPath.callableScope {actual}
+    (path : VisitPath rs c actual d b x w n) (selected : BodyLimits.roots st = .ok rs) :
+    CallableScope st c.key b := by
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := checkedHistory checked
+  refine VisitPrefix.through (CallableScope.steps st) ?_ path
+  intro cx i a e t root
+  cases root with
+  | predicate pos | binding pos | matching pos => exact CallableScope.statement h selected pos
+  | action site =>
+    cases site with
+    | guard pos => exact CallableScope.statement h selected pos
+    | returned pos _ miss =>
+      exact CallableScope.advance ((BodyStmt.Log.step _).actionCallAt _)
+        (CallableScope.statement h selected pos) miss
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
