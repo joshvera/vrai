@@ -10,7 +10,6 @@ expression names types. Each definition carries the name of the `Lowerer` method
 namespace Surface.Check
 open Surface
 
-def _root_.Surface.Expr.sp : Expr → Span | .mk _ s => s
 def _root_.Surface.Expr.k : Expr → ExprKind | .mk k _ => k
 def _root_.Surface.Pattern.sp : Pattern → Span | .mk _ s => s
 def _root_.Surface.TypeExpr.sp : TypeExpr → Span | .mk _ s => s
@@ -227,15 +226,21 @@ def expectedV (e : Expr) (v : V) (want : Option Ty) : M V := do
   if s.inMono || s.synthetic then
     if let some k := s.within then
       let key := (k, s.cur, e.sp.lo, e.sp.hi)
-      if lit then set { s with monoTy := s.monoTy.insert key .nat }
-      else if needsCoerce v.ty w then set { s with monoWant := s.monoWant.insertIfNew key w }
+      if lit then
+        set { s with monoTy := s.monoTy.insert key .nat,
+                     typeClash := s.afterType .expression (some k) e.sp v.ty }
+      else if needsCoerce v.ty w then
+        set { s with monoWant := s.monoWant.insertIfNew key w,
+                     typeClash := s.afterType .coercion (some k) e.sp w }
   else if lit then
     let path := (← unit).path
     modify fun s =>
       let t := if (s.typed.back?.map (·.2.1 == e.sp)).getD false then s.typed.pop else s.typed
-      { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat }
+      { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat,
+               typeClash := s.afterType .expression none e.sp v.ty }
   else if needsCoerce v.ty w then
-    modify fun s => { s with wantAt := s.wantAt.insert (s.cur, e.sp.lo, e.sp.hi) w }
+    set { s with wantAt := s.wantAt.insert (s.cur, e.sp.lo, e.sp.hi) w,
+                 typeClash := s.afterType .coercion none e.sp w }
   return coerce v w
 
 /-- `pair_checked`: a lowered pair's right operand against its left's type, both coerced. -/
@@ -539,9 +544,9 @@ def typeNamedAt (depth : Nat) (key : String) (name : Ident) : M Ty :=
             err curName.span s!"type {curName.text} is defined in terms of itself"
           modify fun s => { s with aliasStack := curKey :: s.aliasStack }
           visited := curKey :: visited
-          match ← inUnit u (bareAliasStep target) with
+          match ← inDeclaration u [] (bareAliasStep target) with
           | some (k, n) => curKey := k; curName := n
-          | none => result := some (← inUnit u (ty target)); loopDone := true; break
+          | none => result := some (← inDeclaration u [] (ty target)); loopDone := true; break
         | none =>
           -- Scalar spellings are a fallback only for unqualified names in
           -- this unit. Built-ins, declarations and aliases keep their lookup.
@@ -556,7 +561,7 @@ def typeNamedAt (depth : Nat) (key : String) (name : Ident) : M Ty :=
         aliasTys := visited.foldl (fun m k => m.insert k t) s.aliasTys }
       return t
 
-/-- `bound_const`: a range bound, checked as an `Int` constant, as its canonical text. -/
+/-- `bound_const`: check an Int endpoint and intern its effective bound. -/
 def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
   match depth with
   | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
@@ -600,19 +605,12 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
     let step := stepAt depth
     do
       let v ← withBody (freshBody (.const false)) (expr e (some .int))
-      let text ← canon e
-      -- The first expression recorded for a key wins. A failing endpoint
-      -- must never reuse the key of a valid literal.
-      let pred := if minusOne then v.lit.bind boundPred? else none
-      let (key, name) ← match pred with
-        | some n => pure (toString n, toString n)
-        | none => do
-          let key := if minusOne then s!"({text} - 1)" else text
-          pure (key, ← boundText e minusOne)
-      modify fun s => { s with boundNames := if s.boundNames.contains key then s.boundNames
-                                              else s.boundNames.insert key name,
-                               boundExprs := if s.boundExprs.contains key then s.boundExprs
-                                              else s.boundExprs.insert key (e, s.cur, minusOne) }
+      let name ← match v.lit.bind boundPred?, minusOne with
+        | some pred, true => pure (toString pred)
+        | _, _ => boundText e minusOne
+      let s ← get
+      let (key, after) ← liftM <| recordBound s (boundPayload e s.cur minusOne) name
+      set after
       return key
 
 /-- `const_ty`: a constant's type, checked when first asked for. -/
@@ -662,7 +660,7 @@ def constTyAt (depth : Nat) (key : String) (span : Span) : M Ty :=
       if (← get).constStack.contains key then err span s!"constant {key}'s type depends on itself"
       let some d := (← get).consts.get? key | err span s!"internal: no constant {key}"
       modify fun s => { s with constStack := key :: s.constStack }
-      let t ← inUnit d.unit (ty d.item.ty)
+      let t ← inDeclaration d.unit [] (ty d.item.ty)
       modify fun s => { s with constStack := s.constStack.tail, constTys := s.constTys.insert key t }
       return t
 
@@ -1341,6 +1339,8 @@ def structExprAt (depth : Nat) (p : Path) (targs : List TypeExpr) (fields : List
         given := f.text :: given
       if let some d := c.fields.find? (!given.contains ·.name) then
         err span s!"{c.name} needs field {d.name}"
+      -- Reusing the inferred type as an expectation can resolve a different name.
+      noteRes p.span (.ctor vt i)
       return { ty := vt }
 
 /-- `call_args`. -/
@@ -2139,7 +2139,14 @@ def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
         if b.ty != outTy && isInt outTy && isInt b.ty then outTy := .int
       if (← get).record then
         for sp in nested do
-          modify fun s => { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy }
+          let s ← get
+          if s.inMono || s.synthetic then
+            if let some k := s.within then
+              set { s with monoTy := s.monoTy.insertIfNew (k, s.cur, sp.lo, sp.hi) outTy,
+                           typeClash := s.afterType .expression (some k) sp outTy }
+          else
+            set { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy,
+                         typeClash := s.afterType .expression none sp outTy }
       return { ty := outTy, plain := vs.head!.plain }
 
 /-- `block`: a block as an expression, in its own scope. -/
@@ -2624,10 +2631,12 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
           if cs[i]?.isNone || vt != t then err span s!"{pathText path} isn't a {← showQ t}"
           unless cs[i]!.fields.isEmpty do
             bad span s!"{pathText path} has fields: `{pathText path}(..)` or `{pathText path} \{ .. }`"
+          modify fun s => { s with patternRoles := s.observePattern span t (.ctor vt i) }
           return .ctor i []
-        let firstUpper := ((path.segments.getLast!.text.toList.head?).map isUpper).getD false
+        let firstUpper := path.segments.getLast?.any fun x => x.text.toList.head?.any isUpper
         if path.segments.length > 1 || (firstUpper && (← get).ctors.contains (pathText path)) then
           err span s!"{pathText path} isn't a constructor of {← showQ t}"
+        modify fun s => { s with patternRoles := s.observePattern span t .binding }
         bindName (pathText path)
       | .mk (.positional path items) _ =>
         let some (vt, i) ← resolveCtor path (some t) | err span s!"there's no constructor {pathText path}"
@@ -2635,6 +2644,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         let c := ((← variantCtors t).getD [])[i]!
         if c.fields.length != items.length then err span s!"{c.name} has {c.fields.length} fields"
         let subs ← (items.zip c.fields).mapM fun (it, f) => pattern it f.ty bound
+        modify fun s => { s with patternRoles := s.observePattern span t (.ctor vt i) }
         return .ctor i subs
       | .mk (.named path fields rest) _ =>
         if let some (id, fs) ← structFields t then
@@ -2657,6 +2667,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         if !rest then
           if let some j := (List.range subs.size).find? (subs[·]!.isNone) then
             err span s!"this pattern doesn't say field {c.fields[j]!.name}; add it or `..`"
+        modify fun s => { s with patternRoles := s.observePattern span t (.ctor vt i) }
         return .ctor i (subs.toList.map (·.getD .wild))
       | .mk (.tuple items) _ =>
         let some ts := tupleTys? t | err span s!"expected a {← showQ t} pattern, found a tuple"
@@ -2756,6 +2767,7 @@ def actionCallAt (depth : Nat) (e : Expr) : M (Option ActionCall) :=
         let key := s!"{(← defOf id).name}::{mem.text}"
         let some (.action params ret) := (← get).callables.get? key | return none
         let _ ← callArgs args params s!"{pathText p}::<..>::{mem.text}" e.sp
+        noteRes p.span (.fn key)
         return some ⟨key, params, ret⟩
       | _ => return none
 
@@ -3059,7 +3071,7 @@ def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty 
     if let some (item, u) := (← get).genericStructs.get? key then
       let sub := (item.typeParams.map (·.text)).zip tys
       let id ← newDef u (.struct [])
-      let fs ← inUnit u (withSubst sub (fieldsOf item.fields))
+      let fs ← inDeclaration u sub (fieldsOf item.fields)
       setKind id (.struct fs)
       return .def_ id
     let some (item, u) := (← get).genericTypes.get? key | err span s!"there's no type {key}"
@@ -3069,14 +3081,14 @@ def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty 
       if (← get).monoStack.contains (key, tys) then
         err span s!"type {item.name.text} is defined in terms of itself"
       modify fun s => { s with monoStack := (key, tys) :: s.monoStack }
-      let t ← inUnit u (withSubst sub (tyAt depth target))
+      let t ← inDeclaration u sub (tyAt depth target)
       modify fun s => { s with
         monoStack := s.monoStack.erase (key, tys)
         monoTypes := ((key, tys), t) :: s.monoTypes }
       return t
     | .variant decls =>
       let id ← newDef u (.variant [])
-      let ctors ← inUnit u <| withSubst sub do
+      let ctors ← inDeclaration u sub do
         let mut ctors : List Ctor := []
         for d in decls do
           if ctors.any (·.name == d.name.text) then
@@ -3125,7 +3137,9 @@ def matchPatAt (depth : Nat) (u : Nat) (params : List String) (pat : TypeExpr) (
             | some s' => s := s'
             | none => return none
           return some s
-    let lowered ← inUnit u (tyAt depth pat)
+    -- Only earlier bindings of this impl are in scope. A caller may bind
+    -- the name of an alias used here, and the first match is cached.
+    let lowered ← inDeclaration u sub (tyAt depth pat)
     return if lowered == t then some sub else none
 
 /-- `declare_mono_callable`: an instance method's signature, under the current substitution. -/
@@ -3143,7 +3157,8 @@ def declareMonoAt (depth : Nat) (key : String) (owner : Ty) (f : FnItem) : M Uni
       | .fn => .fn params ret
       | .action => .action params ret
     let cur := (← get).cur
-    modify fun s => { s with callables := s.callables.insert key c, fnDefs := s.fnDefs.insert key (f, cur) }
+    modify fun s => { s with callables := s.callables.insert key c, fnDefs := s.fnDefs.insert key (f, cur),
+                             callableOrder := key :: s.callableOrder }
 
 /-- Declares `imp`'s methods for `owner` under `sub` and queues their bodies (`stamp_impl`). -/
 def stampImplAt (depth : Nat) (u : Nat) (imp : ImplItem) (owner : Ty) (sub : List (String × Ty)) : M Unit :=
@@ -3151,7 +3166,7 @@ def stampImplAt (depth : Nat) (u : Nat) (imp : ImplItem) (owner : Ty) (sub : Lis
   | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
   | depth + 1 => do
     let ownerName ← showTy owner
-    inUnit u <| withSubst sub <| withSelfTy (some owner) do
+    inDeclaration u sub <| withSelfTy (some owner) do
       for f in imp.items do
         let key := s!"{ownerName}::{f.name.text}"
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"

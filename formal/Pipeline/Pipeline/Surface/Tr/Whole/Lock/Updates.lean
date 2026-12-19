@@ -11,11 +11,12 @@ write it explicitly before pc. Both use the same record update rule. -/
 def caller (st : Check.St) := (nextRef.caller st).bind "p"
 def own (st : Check.St) : Cx :=
   { st, unit := 0, key := "State::step", fn := "State::step", self := some "self",
-    locals := [("p","State::step.p")], stack := ["State::step","step","next"], reserved := (caller st).live }
+    locals := [("p","State::step.p")], stack := ["State::step","State::next"], reserved := (caller st).live }
 
 abbrev Choice := Env.extend "next.p" .int
 abbrev Step := Choice.extend "State::step.p" .int
-abbrev Branch := Step.extend "State::step.$s" Pc
+abbrev scrutinee := Pipeline.Surface.Tr.generated "s"
+abbrev Branch := Step.extend scrutinee Pc
 def base : Tm .empty Branch State := ⟨.var "self",.var rfl⟩
 def pid : Tm .empty Branch .int := ⟨.var "State::step.p",.var rfl⟩
 def updated (i : Nat) := Tm.mapUpdate (Tm.fst base) pid (phase i)

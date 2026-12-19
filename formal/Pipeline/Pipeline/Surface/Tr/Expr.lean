@@ -1,4 +1,6 @@
-import Pipeline.Surface.Tr.Pattern
+import Pipeline.Surface.Tr.Expr.Actions
+import Pipeline.Surface.Tr.Expr.Scalar
+import Pipeline.Surface.Tr.Expr.Bindings
 
 /-!
 # The translator's expressions and steps (F0019 S4e)
@@ -31,197 +33,6 @@ namespace Pipeline.Surface.Tr
 
 open TypedTLA
 open Pipeline.Surface.Front (CTy)
-
-/-- Where a step's value goes (`Elab.Out`): what it becomes. -/
-structure Out (Φ : FnTyEnv) (F : TyEnv → Type) where
-  k : (Γ : TyEnv) → STm Φ Γ → E (F Γ)
-
-/-- The next state itself, of type `τ`. -/
-def Out.top {Φ} (τ : Ty) : Out Φ (fun Γ => Ta Φ Γ τ) := ⟨fun _ v => do return Ta.ret (← v.at τ "a step's value")⟩
-
-/-- Whether there is a step: its value is evaluated (`Elab.enabledOf`'s `ret`). -/
-def Out.enabled {Φ} : Out Φ (fun Γ => Tm Φ Γ .bool) :=
-  ⟨fun _ v => pure (Tm.letIn "_" v.tm (Tm.boolLit true))⟩
-
-/-- `Elab.letsF`: a pattern's bindings around an action built under them. -/
-def wrapLetsA {Φ} {F : TyEnv → Type} (alg : Alg Φ F) : List (PLet Φ) → (Γ : TyEnv) →
-    ((Γ' : TyEnv) → E (F Γ')) → E (F Γ)
-  | [], Γ, body => body Γ
-  | l :: ls, Γ, body => do
-    return alg.letAct l.x (← l.v Γ) (← wrapLetsA alg ls (Γ.extend l.x l.ty) body)
-
-/-- In the effect form a handle is not the handler's state: a field or a function of a handler
-read outside its own actions is refused (`Elab.readsHandler`). -/
-def readsHandler (cx : Cx) : CTy → E Unit
-  | .def_ id => if cx.st.opaqueTys.contains id then
-      throw s!"translator: {cx.fn} reads the handler's state" else pure ()
-  | _ => pure ()
-
-/-- The action that `key` names, with its parameter and result types in `check`'s terms. -/
-def actionOf (cx : Cx) (key : String) :
-    E (_root_.Surface.FnItem × Nat × List CTy × CTy) := do
-  let some (f, u) := cx.st.fnDefs.get? key | throw s!"translator: no action {key}"
-  let some (.action params ret) := cx.st.callables.get? key
-    | throw s!"translator: {key} is not an action"
-  return (f, u, params, ret)
-
-/-- The action a call in a `let` names, if the value is one (`Elab.elabLetCall`). -/
-def calledAction (cx : Cx) (v : SExpr) : Option (String × Option SExpr × List SArg) :=
-  let action (key : String) : Bool := match cx.st.fnDefs.get? key with
-    | some (f, _) => f.kind == .action
-    | none => false
-  match v with
-  | .mk (.method recv m args) _ => match cx.resAtRec cx.unit m.span with
-    | some (.fn key) => if action key then some (key, some recv, args) else none
-    | _ => none
-  | .mk (.call (.mk (.path p) _) args) _ | .mk (.call (.mk (.genericPath p _ (some _)) _) args) _ =>
-    match cx.resAtRec cx.unit p.span with
-    | some (.fn key) => if action key then some (key, none, args) else none
-    | _ => none
-  | _ => none
-
-/-- `x in maps(d, r)`, a binder that `any` reads as `let x = one_of(maps(d, r))`. -/
-def mapsBinder : SBinder → Option (String × SExpr × SExpr)
-  | .mk (.mk (.path ⟨[x], _⟩) _)
-      (.in_ (.mk (.call (.mk (.path ⟨[maps], _⟩) _) [.mk _ d, .mk _ r]) _)) _ =>
-    if maps.text == "maps" then some (x.text, d, r) else none
-  | _ => none
-
-/-- Whether a receiver is the state: `self` or a local (`Elab.elabA`'s `state`). -/
-def stateRecv (cx : Cx) : SExpr → Bool
-  | .mk .selfValue _ => cx.self.isSome
-  | .mk (.path ⟨[x], _⟩) _ => (cx.locals.lookup x.text).isSome
-  | _ => false
-
-/-- The fixed-width integer type (`u8..u64`, `i8..i64`) `check` gives the node at `sp`, if it
-gives one. -/
-def bvAt (cx : Cx) (sp : SSpan) : Option (Signedness × IntWidth) :=
-  match cx.tyAtRec cx.unit sp >>= Front.lay cx.st Front.layDepth with
-  | some (.bv s w) => some (s, w)
-  | _ => none
-
-/-- The fixed-width type a cast names (`u8` of `to_u8`). -/
-def castTy (name : String) : Option (Signedness × IntWidth) := do
-  let s ← match name.front with
-    | 'u' => some Signedness.unsigned | 'i' => some .signed | _ => none
-  let w ← match (name.drop 1).toString with
-    | "8" => some IntWidth.w8 | "16" => some .w16 | "32" => some .w32 | "64" => some .w64
-    | _ => none
-  return (s, w)
-
-/-- spock's checked casts (`to_u8` of an integer or a fixed-width integer, `to_int` of a
-fixed-width integer), if `name` is one that applies to `r`. -/
-def castMethod {Φ : FnTyEnv} {Γ : TyEnv} (r : STm Φ Γ) (name : String) : Option (STm Φ Γ) :=
-  match r with
-  | ⟨.int, t⟩ => (castTy (name.drop 3).toString).bind fun (s, w) =>
-    if name.startsWith "to_" then some ⟨.bv s w, Tm.bvCastInt s w t⟩ else none
-  | ⟨.bv s' w', t⟩ =>
-    if name == "to_int" then some ⟨.int, Tm.bvToInt t⟩
-    else (castTy (name.drop 3).toString).bind fun (s, w) =>
-      if name.startsWith "to_" then some ⟨.bv s w, Tm.bvCastBv s w t⟩ else none
-  | _ => none
-
-/-- A leading sign on a suffixed literal belongs to the literal. Check the
-signed value at its own width before any enclosing unary operation. -/
-def bvLitValue (s : Signedness) (w : IntWidth) (raw : String) : E Int := do
-  let (neg, body) := if raw.startsWith "-" then (true, raw.drop 1) else (false, raw)
-  let digits := (body.takeWhile fun c => c.isDigit || c == '_').toString
-  if digits.startsWith "_" || digits.endsWith "_" || digits.contains "__" then
-    throw s!"translator: invalid digit separator in {raw}"
-  let some n := (digits.replace "_" "").toNat? | throw s!"translator: the literal {raw}"
-  unless castTy (body.dropWhile (fun c => c.isDigit || c == '_')).toString = some (s, w) do
-    throw s!"translator: fixed-width literal type mismatch: {raw}"
-  let value := if neg then -Int.ofNat n else Int.ofNat n
-  unless inBvBounds s w value do throw s!"translator: fixed-width literal out of range: {raw}"
-  return value
-
-/-- An unsuffixed magnitude is an Int. Its sign is applied before checking the
-destination width, so `-128` is a valid i8 even though `128` is not. -/
-def bvLitAt {Φ Γ} (s : Signedness) (w : IntWidth) (n : Int) (neg := false) : E (STm Φ Γ) := do
-  unless inI64b n do throw s!"translator: Int literal out of range: {n}"
-  return ⟨.bv s w, ← checkedBvLit s w (if neg then -n else n)⟩
-
-/-- Count a range without building it. Compare before the checked subtraction: even
-`MAX..MIN` is empty. Never form the predecessor of an exclusive upper bound. -/
-def rangeLen {Φ Γ} (lo hi : Tm Φ Γ .int) (inclusive : Bool) : E (Tm Φ Γ .int) := do
-  let x := "__bounds"
-  let t := Ty.pair .int .int
-  let v ← varAt (Φ := Φ) (Γ := Γ.extend x t) x t
-  let l := Tm.fst v
-  let h := Tm.snd v
-  let d := Tm.sub h l
-  return Tm.letIn x (Tm.pair lo hi)
-    (Tm.ite (Tm.lt h l) (Tm.intLit 0) (if inclusive then Tm.add d (Tm.intLit 1) else d))
-
-/-- Like spock's membership test, evaluate the element and both bounds once, before
-short-circuiting the comparisons. In particular an erroneous upper bound still errs. -/
-def rangeMem {Φ Γ} (a lo hi : Tm Φ Γ .int) (inclusive : Bool) : E (Tm Φ Γ .bool) := do
-  -- Keep the literal normal form of rangeExcl and the proved IR lift.
-  let (hi, inclusive) := match inclusive, hi.e with
-    | false, .intLit k =>
-      if inI64b k && inI64b (k - 1) then (Tm.intLit (k - 1), true) else (hi, false)
-    | _, _ => (hi, inclusive)
-  let x := "__range"
-  let t := Ty.pair .int (.pair .int .int)
-  let v ← varAt (Φ := Φ) (Γ := Γ.extend x t) x t
-  let n := Tm.fst v
-  let l := Tm.fst (Tm.snd v)
-  let h := Tm.snd (Tm.snd v)
-  return Tm.letIn x (Tm.pair a (Tm.pair lo hi))
-    (Tm.and (Tm.le l n) (if inclusive then Tm.le n h else Tm.lt n h))
-
-/-- The scrutinee scopes over the arms in both action match translations.
-A dollar sign cannot occur in a source identifier, including a let named `__s`. -/
-def Cx.matchVar (cx : Cx) : Var := cx.name "$s"
-
-/-- `check` resolves `Self` under the impl owner, then restores the outer
-context. A checked binding at a named record type already contains that
-owner. Recover it without assuming the impl is the model's state. -/
-def Cx.letAnnotation (cx : Cx) (te : _root_.Surface.TypeExpr) (sp : SSpan) : E CTy := do
-  if let .mk (.path ⟨[x], _⟩ []) _ := te then
-    if x.text == "Self" then
-      if let some (.def_ id) := cx.tyAtRec cx.unit sp then
-        if let some { kind := .struct _, .. } := cx.st.types[id]? then
-          return .def_ id
-  cx.annTy te
-
-/-- Keep the sequence elements separate from their open translations. Each
-read and continuation runs under precisely the variables in scope there. -/
-def seqFold {α Φ t te} (a xv : Var) (xs : List α) (acc : Open Φ (.seq te))
-    (read : α → Open Φ t)
-    (next : (Γ : TyEnv) → E (Tm Φ ((Γ.extend a (.seq te)).extend xv t) (.seq te))) :
-    Open Φ (.seq te) :=
-  xs.foldl (fun prior x Γ => do
-    let r ← next Γ
-    return Tm.letIn a (← prior Γ) (Tm.letIn xv (← read x (Γ.extend a (.seq te))) r)) acc
-
-/-- Flat patterns already give field indices and names. Build their projections
-like sequential patterns, leaving the entire arm budget for the body. -/
-def fieldLets {Φ} (cx : Cx) (ts : List Ty) (pv : Var) (binds : List (Nat × String)) :
-    List (PLet Φ) × Cx :=
-  let v : Open Φ (Front.tupTy ts) := fun _ => varAt pv (Front.tupTy ts)
-  let lets := binds.map fun (i, name) =>
-    let t := ts.getD i .bool
-    (⟨cx.name name, t, fieldO ts i v t⟩ : PLet Φ)
-  (lets, binds.foldl (fun scope b => scope.bind b.2) cx)
-
-/-- Build the sum eliminator structurally. Sibling constructors share the same
-translation budget, even when a single wildcard covers the entire sum. -/
-def matchChain {Φ τ} (tmp : Var)
-    (branch : (Γ : TyEnv) → String × List _root_.Surface.Check.Field → (p : Ty) →
-      E ((x : Var) × Tm Φ (Γ.extend x p) τ)) :
-    (Γ : TyEnv) → (ctors : List ((String × List _root_.Surface.Check.Field) × Ty)) →
-    Tm Φ Γ (Front.sumTy (ctors.map (·.2))) → E (Tm Φ Γ τ)
-  | _, [], _ => throw "translator: a match on a type without constructors"
-  | Γ, [(k, p)], s => do
-    let ⟨x, b⟩ ← branch Γ k p
-    return Tm.letIn x s b
-  | Γ, (k, p) :: (k', p') :: rest, s => do
-    let ⟨x, b⟩ ← branch Γ k p
-    let rTy := Front.sumTy ((k', p') :: rest |>.map (·.2))
-    let tv ← varAt (Φ := Φ) (Γ := Γ.extend tmp rTy) tmp rTy
-    let r ← matchChain tmp branch (Γ.extend tmp rTy) ((k', p') :: rest) tv
-    return Tm.matchSum s x b tmp r
 
 /-- The tag of a successful injection, looking through payload bindings. -/
 private def isLeftTag : TypedTLA.Expr → Option Bool
@@ -278,7 +89,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
     | .selfValue => match cx.self with
       | some v => Tm.var v
       | none => throw "translator: self outside a method"
-    | .path p | .genericPath p _ (some _) => trPath fuel Φ Γ cx p.span
+    | .path p | .genericPath p _ (some _) => trPath fuel Φ Γ cx p.span sp
     | .tuple es =>
       let xs ← trList fuel Φ Γ cx es
       return ⟨Front.tupTy (xs.map (·.ty)), Tm.tup _ xs rfl⟩
@@ -385,7 +196,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         let body ← trBlockAt fuel Φ' Γv (scope.deeper.bind x.text) .int stmts tail
         let rest := Tm.setDiff (Tm.snd av') (Tm.setInsert xv (Tm.setEmpty τ))
         let again ← Tm.call f (Tm.pair (Tm.add (Tm.fst av') body) rest) .int
-        let pick := Tm.choose (cx.name "__c") (Tm.snd av) (Tm.boolLit true)
+        let pick := Tm.choose (cx.temp "sumChoice") (Tm.snd av) (Tm.boolLit true)
         let step := Tm.ite (Tm.eq (Tm.snd av) (Tm.setEmpty τ)) (Tm.fst av) (Tm.letIn v pick again)
         let (d', _, _) ← binderDom fuel Φ' Γ cx.deeper psp dom
         let start ← Tm.call f (Tm.pair (Tm.intLit 0) (← d'.at (.set τ) "a sum's domain")) .int
@@ -408,7 +219,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         if ctors.length != pts.length then throw "translator: a variant's constructors"
         let cs := ctors.zip pts
         let s ← s.at (Front.sumTy (cs.map (·.2))) "a match's scrutinee"
-        trArms fuel Φ Γ cx τ (cx.name "$m") (cx.name "$p") arms cs s
+        trArms fuel Φ Γ cx c τ (generated "m") (generated "p") arms cs s
       tryTranslation flat (fun r => pure ⟨τ, r⟩) fun _ => do
         let sv := cx.temp "ms"
         let b ← trArmsSeq fuel Φ (Γ.extend sv s.ty) cx.deeper τ c s.ty (fun _ => varAt sv s.ty) arms
@@ -426,19 +237,18 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
             let b ← trAt fuel Φ Γ cx (Front.tupTy ts) b
             if let .var _ := b.e then
               return ⟨τ, ← (← tupOf ts (← trFields fuel Φ Γ cx fs ts fields (some b))).at? τ "a struct"⟩
-            let tmp := cx.name "__base"
+            let tmp := cx.temp "base"
             let Γ' := Γ.extend tmp (Front.tupTy ts)
             let bv ← varAt (Φ := Φ) (Γ := Γ') tmp (Front.tupTy ts)
-            let r ← tupOf ts (← trFields fuel Φ Γ' cx fs ts fields (some bv))
+            let r ← tupOf ts (← trFields fuel Φ Γ' cx.deeper fs ts fields (some bv))
             return ⟨τ, ← (Tm.letIn tmp b r).at? τ "a struct"⟩
-        | some { kind := .variant cs, .. } =>
+        | some { kind := .variant _, .. } =>
           if base.isSome then throw "translator: a variant with a base"
-          let name := (p.segments.getLast?.map (·.text)).getD ""
-          let some (k, i) := cs.zipIdx.find? (·.1.name == name)
-            | throw s!"translator: no constructor {name}"
-          let ts ← k.fields.mapM (cx.lay ·.ty)
+          let some (i,fs) := cx.literalCtor c (cx.resAtRec cx.unit p.span)
+            | throw s!"translator: no recorded constructor for {_root_.Surface.Check.pathText p}"
+          let ts ← fs.mapM (cx.lay ·.ty)
           let pts ← cx.payloadTys c
-          let vs ← trFields fuel Φ Γ cx k.fields ts fields none
+          let vs ← trFields fuel Φ Γ cx fs ts fields none
           return ⟨τ, ← (← Tm.inject pts i (← payloadOf ts vs)).at? τ "a variant"⟩
         | _ => throw "translator: a struct literal of this type"
       | _ => throw "translator: a struct literal of this type"
@@ -466,9 +276,10 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
           | _ => throw "translator: a map comprehension's key"
         let dom ← trUnion fuel Φ Γ cx (Front.tupTy ts) binders key none
         let dom ← dom.at? (.set kt) "a map comprehension's keys"
-        let pk := cx.name "__k"
-        let body ← trBinds fuel Φ (Γ.extend pk kt) cx vt ts pk (names.zipIdx.map fun (x, i) => (i, x))
-          value
+        let pk := cx.temp "mapKey"
+        let keyCx := cx.deeper.bindVar BindingOrigin.key.name pk
+        let body ← trBinds fuel Φ (Γ.extend pk kt) keyCx vt ts pk
+          (names.zipIdx.map fun (x, i) => (i, x)) value
         return ⟨.map kt vt, Tm.mapOf pk dom body⟩
       | _, _ => throw "translator: a map comprehension whose key is not its binder"
     | .seqOf value binders filter =>
@@ -542,24 +353,28 @@ def trEntries : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (kt vt : Ty) 
           (Tm.mapUpdate acc idx value)))
     trEntries fuel Φ Γ cx kt vt rest next
 
-/-- A name in an expression, as `check` resolved it. -/
-def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → E (STm Φ Γ)
-  | 0, _, _, _, _ => fuelErr
-  | fuel + 1, Φ, Γ, cx, sp => do
+/-- Resolution belongs to the path. Its type belongs to the enclosing expression.
+A shorthand has only the name site. -/
+def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (sp : SSpan) →
+    optParam SSpan sp → E (STm Φ Γ)
+  | 0, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, sp, exprSp => do
     match ← cx.res sp with
     | .local_ x => match cx.locals.lookup x with
       | some v => Tm.var v
-      | none => throw s!"translator: no local {x}"
+      | none =>
+        let some v := cx.receiverFor x | throw s!"translator: no local {x}"
+        Tm.var v
     | .const key =>
       let some d := cx.st.consts.get? key | throw s!"translator: no constant {key}"
       let some v := d.value | throw s!"translator: the constant {key} has no value"
       -- spock refuses a constant whose value reads it, through a function or not (S4d).
       if cx.consts.contains key then throw s!"translator: the constant {key} needs itself"
       -- A constant's value, where it is used, with its own unit's names and no locals.
-      let τ ← cx.tyAt sp
+      let τ ← cx.tyAt exprSp
       let own : Cx := { cx with unit := d.valueUnit, locals := [], self := none
                                 consts := key :: cx.consts }
-      return ⟨τ, ← trDest fuel Φ Γ own (← cx.checkTy sp) τ v⟩
+      return ⟨τ, ← trDest fuel Φ Γ own (← cx.checkTy exprSp) τ v⟩
     | .atom tid i => return ⟨.atom, Tm.atomLit (cx.atomBase tid + i)⟩
     | .ctor vt i =>
       let ts ← cx.payloadTys vt
@@ -621,10 +436,10 @@ def trBinary : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → _root_.Surface
       match ← cx.tyAt l.sp with
       | .set t =>
         -- Subset, as `elab` writes it: `let s = r; ∀ x ∈ l. x ∈ s`.
-        let (x, s) := (cx.name "__x", cx.name "__s")
+        let (x, s) := (cx.temp "subsetX", cx.temp "subsetS")
         let b ← trAt fuel Φ Γ cx (.set t) r
         let Γs := Γ.extend s (.set t)
-        let a ← trAt fuel Φ Γs cx (.set t) l
+        let a ← trAt fuel Φ Γs cx.deeper (.set t) l
         let body := Tm.mem (← varAt x t) (← varAt s (.set t))
         return ⟨.bool, Tm.letIn s b (Tm.forallIn x a body)⟩
       | _ => let (a, b) ← ints; return ⟨.bool, Tm.le a b⟩
@@ -684,7 +499,7 @@ def trResultBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStm
       let tmp := cx.temp "l"
       let c ← cx.checkTy v.sp
       let v ← trLetValue fuel Φ Γ cx ann v
-      let r ← matchPat .binding fuel cx.deeper pat c v.ty (fun _ => varAt tmp v.ty)
+      let r ← matchBinding (Φ := Φ) fuel cx.deeper false tmp pat c v.ty
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let τ ← cx.tyAt tail.sp
       let b ← wrapLets r.lets (Γ.extend tmp v.ty) fun Γ' => do
@@ -707,7 +522,7 @@ def trBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStmt → 
       let tmp := cx.temp "l"
       let c ← cx.checkTy v.sp
       let v ← trLetValue fuel Φ Γ cx ann v
-      let r ← matchPat .binding fuel cx.deeper pat c v.ty (fun _ => varAt tmp v.ty)
+      let r ← matchBinding (Φ := Φ) fuel cx.deeper false tmp pat c v.ty
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let τ ← cx.tyAt tail.sp
       let b ← wrapLets r.lets (Γ.extend tmp v.ty) fun Γ' => trBlockAt fuel Φ Γ' r.cx τ rest tail
@@ -738,7 +553,8 @@ def trBound : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → E (T
   | fuel + 1, Φ, Γ, cx, key => do
     let some (e, u, minusOne) := cx.st.boundExprs.get? key
       | throw s!"translator: no bound {key}"
-    return (← trAt fuel Φ Γ { cx with unit := u, locals := [], self := none } .int e, minusOne)
+    return (← trAt fuel Φ Γ { cx with
+      unit := u, key := cx.st.boundOwner key, locals := [], self := none } .int e, minusOne)
 
 /-- The values of a type a binder ranges over (`Elab.tyDom`). -/
 def tyDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm Φ Γ)
@@ -844,19 +660,23 @@ def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Su
     (fs.zip ts).zipIdx.mapM fun ((f, t), j) => do
       match given.find? (·.1.text == f.name) with
       | some (_, some v) => return ⟨t, ← trDest fuel Φ Γ cx f.ty t v⟩
-      | some (id, none) => match cx.locals.lookup f.name with
-        | some v =>
+      | some (id, none) =>
+        let read (v : Var) : E (STm Φ Γ) := do
           if natNested f.ty then
             let some src := cx.tyAtRec cx.unit id.span | natNestedErr
             return ⟨t, ← (← natMeet cx src f.ty ⟨t, ← varAt v t⟩).tm.at? t "a field with Nat inside"⟩
           if ← natDest f.ty then
             return ⟨t, ← (← toNat (cx.temp "n") (← varAt v .int)).at? t "a Nat"⟩
           return ⟨t, ← varAt v t⟩
+        match cx.locals.lookup f.name with
+        | some v => read v
         | none =>
-          -- The checker also resolves a shorthand as a nullary constructor
-          -- using the declared field type as its expected type.
-          if let some (.ctor ..) := cx.resAtRec cx.unit id.span then
+          let res := cx.resAtRec cx.unit id.span
+          -- The declared field type can resolve a nullary constructor.
+          if let some (.ctor ..) := res then
             return ⟨t, ← (← trPath fuel Φ Γ cx id.span).tm.at? t "a field"⟩
+          if res == some (.local_ f.name) then
+            if let some v := cx.receiverFor f.name then return ← read v
           throw s!"translator: no local {f.name} for the field"
       | none => match base with
         | some b => Tm.field ts j b
@@ -864,19 +684,19 @@ def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Su
 
 /-- A match on a variant (`Elab.elabCtorMatch`): for each constructor, in order, its first
 arm, as `matchChain`: the constructors after the first are matched on `tmp`. -/
-def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (tmp pv : Var) →
+def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → (τ : Ty) → (tmp pv : Var) →
     List _root_.Surface.Arm → (ctors : List ((String × List _root_.Surface.Check.Field) × Ty)) →
     Tm Φ Γ (Front.sumTy (ctors.map (·.2))) → E (Tm Φ Γ τ)
-  | 0, _, _, _, _, _, _, _, _, _ => fuelErr
-  | fuel + 1, Φ, Γ, cx, τ, tmp, pv, arms, ctors, s => do
-    if !flatNames (ctors.map (·.1.1)) arms then throw "translator: whole-value pattern"
+  | 0, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, c, τ, tmp, pv, arms, ctors, s => do
+    if !flatNames cx c arms then throw "translator: pattern requires ordered matching"
     -- The arm of constructor `k` with payload type `p`, under `Γ'` with its variable bound.
     let branch (Γ' : TyEnv) (k : String × List _root_.Surface.Check.Field) (p : Ty) :
         E ((x : Var) × Tm Φ (Γ'.extend x p) τ) := do
       let names := k.2.map cx.patternField
       let (binds, body) ← ctorArm k.1 names fuel arms
       let ts ← k.2.mapM (cx.lay ·.ty)
-      let x := if binds.isEmpty then "_" else pv
+      let x := if binds.isEmpty then generated "ignore" else pv
       let (ls, scope) := fieldLets (Φ := Φ) cx ts x binds
       let b ← wrapLets ls (Γ'.extend x p) fun Δ => trAt fuel Φ Δ scope τ body
       return ⟨x, b⟩
@@ -1034,7 +854,7 @@ def trUnion : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (te : Ty) → L
           let inner ← inner Γ
           return elems.foldr (fun e acc => Tm.setUnion (Tm.letIn v e inner) acc) (Tm.setEmpty te)) (fun _ => general)
       else
-        let dn := cx.name s!"__d"
+        let dn := cx.temp "mapDomain"
         let Γd := Γ.extend dn (.set τ)
         let elems? : E (List (Tm Φ Γd τ)) := do
           closedElems "a comprehension's outer binder" τ (← tyDom fuel Φ Γ cx c).tm.e
@@ -1119,9 +939,9 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
     | .set .int, "min" => return ⟨.int, ← minMax Φ Γ cx true (← r.at (.set .int) "a set")⟩
     | .set .int, "max" => return ⟨.int, ← minMax Φ Γ cx false (← r.at (.set .int) "a set")⟩
     | .seq t, "elements" =>
-      return ⟨.set t, ← seqElems (cx.name "__a") (cx.name "__i") (← r.at (.seq t) "a sequence")⟩
+      return ⟨.set t, ← seqElems (cx.temp "seq") (cx.temp "seqIndex") (← r.at (.seq t) "a sequence")⟩
     | .map kt vt, "remove" =>
-      let (x, mv) := (cx.name "__x", cx.name "__m")
+      let (x, mv) := (cx.temp "removeKey", cx.temp "removeMap")
       let Γm := Γ.extend mv (.map kt vt)
       let k ← match args with
         | [.mk _ a] => trAt fuel Φ Γm cx kt a
@@ -1132,7 +952,7 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
       return ⟨.map kt vt, Tm.letIn mv (← r.at (.map kt vt) "a map")
         (Tm.mapOf x (Tm.setDiff (Tm.mapDom m1) (setLit kt [k])) (Tm.mapIdx m2 xv))⟩
     | .seq t, "update" =>
-      let (q, i) := (cx.name "__q", cx.name "__i")
+      let (q, i) := (cx.temp "updateSeq", cx.temp "updateIndex")
       let Γq := Γ.extend q (.seq t)
       let Γi := Γq.extend i .int
       let (a0, a1) ← match args with
@@ -1251,14 +1071,14 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
     let foreign := f.selfParam.isSome && u != cx.unit
     if foreign && (!args.isEmpty || !(ret == .bool || ret == .int)) then
       throw s!"translator: {fname}: a method of a used file with arguments or a compound result"
-    let (stack, recs) := if foreign then ([], []) else (cx.stack, cx.recs)
+    let (stack, recs) := if foreign then ([], []) else (cx.active, cx.recs)
     if let some (a, r) := recs.lookup rid then
       let ⟨a', arg⟩ ← packed Φ self
       if a' != a then throw s!"translator: the call of {fname} at another type"
       return ⟨r, ← Tm.call rid arg r⟩
-    let callee : Cx := { st := cx.st, unit := u, key, fn := cx.freshScope rid, stack := rid :: stack, recs,
-                         tempDepth := cx.tempDepth, consts := cx.consts }
-    -- Inlined, unless `fname` is being inlined around this call (`Elab.calleeCx`); then a
+    let callee := { Cx.forCall cx.st u key (cx.freshScope rid) stack with
+      recs, tempDepth := cx.tempDepth, consts := cx.consts }
+    -- Inlined, unless `rid` is being inlined around this call (`Elab.calleeCx`); then a
     -- `letRec` here, which the outer inlining holds once.
     let once : E (STm Φ Γ) := do
       if stack.contains rid then throw (recErr rid)
@@ -1268,7 +1088,7 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
         | .var v =>
           bindParams fuel Φ Γ cx { callee with self := some v } f.params argCs pts args f.body
         | _ =>
-          let sv := callee.name "self"
+          let sv := callee.temp "receiver"
           let b ← bindParams fuel Φ (Γ.extend sv r.ty) cx { callee with self := some sv } f.params
             argCs pts args f.body
           return ⟨b.ty, Tm.letIn sv r.tm b.tm⟩
@@ -1290,10 +1110,10 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
         -- The tuple remains live while its components become source formals.
         let xa := callee.temp "args"
         let names : List (Var × Option String) :=
-          (match f.selfParam with | some _ => [(callee.name "self", none)] | none => []) ++
+          (match f.selfParam with | some _ => [(callee.temp "receiver", none)] | none => []) ++
           f.params.map fun (.mk p _ _) => (callee.name p.text, some p.text)
         let own : Cx := { callee with recs := (rid, a, ret) :: recs,
-                                      self := f.selfParam.map fun _ => callee.name "self" }
+                                      self := f.selfParam.map fun _ => callee.temp "receiver" }
         let body ← unpack fuel Φ' (Γ.extend xa a) own ptys xa names 0 ret f.body
         return ⟨ret, Tm.letRec rid xa body (← Tm.call rid (h ▸ arg) ret)⟩
       else throw s!"translator: {fname}'s arguments"
@@ -1376,9 +1196,9 @@ def trBlockA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
     match stmts with
     | [] => trA fuel Φ Γ cx F alg out tail
     | .let_ (.mk (.path ⟨[x], _⟩) _) ann
-        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ (.mk (.call (.mk (.path ⟨[maps], _⟩) _)
+        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ (.mk (.call (.mk (.path ⟨[⟨"maps", _⟩], _⟩) _)
           [.mk _ d, .mk _ r]) _)]) _) _ :: rest =>
-      if oneOf.text == "one_of" && maps.text == "maps" then
+      if oneOf.text == "one_of" then
         cx.annNoNat ann
         trOneOfMaps fuel Φ Γ cx F alg x.text d r fun Γ' cx' => trBlockA fuel Φ Γ' cx' F alg out rest tail
       else trLet fuel Φ Γ cx F alg out stmts tail
@@ -1418,7 +1238,7 @@ def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Ty
       -- Each step of the action, its value bound to the pattern, then the rest of the block.
       let (_, _, _, retC) ← actionOf cx key
       let ret ← cx.lay retC
-      let r ← matchPat .binding fuel cx.deeper pat retC ret (fun _ => varAt tmp ret)
+      let r ← matchBinding (Φ := Φ) fuel cx.deeper true tmp pat retC ret
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let k : (Γ' : TyEnv) → STm Φ Γ' → E (F Γ') := fun Γ' w => do
         return alg.letAct tmp (← w.at ret "an action's value") (← wrapLetsA alg r.lets (Γ'.extend tmp ret) fun Γ'' =>
@@ -1453,7 +1273,7 @@ def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Ty
         return alg.letAct xv e.tm (← trBlockA fuel Φ (Γ.extend xv e.ty) (cx.bind x.text) F alg out rest tail)
       | pat =>
         let c ← cx.checkTy v.sp
-        let r ← matchPat .binding fuel cx.deeper pat c e.ty (fun _ => varAt tmp e.ty)
+        let r ← matchBinding (Φ := Φ) fuel cx.deeper false tmp pat c e.ty
         if !r.isTrue then throw "translator: a let with a pattern that may not match"
         return alg.letAct tmp e.tm (← wrapLetsA alg r.lets (Γ.extend tmp e.ty) fun Γ' =>
           trBlockA fuel Φ Γ' r.cx F alg out rest tail)
@@ -1483,7 +1303,7 @@ def trPicks : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     TypedTLA.Expr → (kt vt : Ty) → SExpr → List Nat → ((Γ' : TyEnv) → Cx → E (F Γ')) → E (F Γ)
   | 0, _, _, _, _, _, _, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, F, alg, x, d, kt, vt, r, is, rest => do
-    let pick (i : Nat) : Var := cx.name s!"{x}#{i}"
+    let pick (i : Nat) : Var := cx.temp s!"pick{i}"
     match is with
     | [] =>
       let ks : List (Tm Φ Γ kt) ← closedElems "maps" kt d
@@ -1519,12 +1339,12 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
   | fuel + 1, Φ, Γ, cx, F, alg, out, scrut, arms => do
     let c ← cx.checkTy scrut.sp
     let s ← tr fuel Φ Γ cx scrut
-    let (sv, pv, tmp) := (cx.matchVar, cx.name "$p", cx.name "$m")
+    let (sv, pv, tmp) := (cx.matchVar, generated "p", generated "m")
     let Γs := Γ.extend sv s.ty
     -- A match whose arms are constructors with variables; otherwise arm by arm.
     let flat : E (F Γ) := do
       let ctors ← cx.ctorInfo c
-      if !flatNames (ctors.map Prod.fst) arms then throw "translator: whole-value pattern"
+      if !flatNames cx c arms then throw "translator: pattern requires ordered matching"
       let pts ← cx.payloadTys c
       let sty := Front.sumTy pts
       let svO : Open Φ sty := fun Γ' => varAt sv sty
@@ -1574,19 +1394,16 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     let rid := key
     if (cx.st.fxOps.lookup key).isSome then
       throw s!"translator: the operation {key} where its result is not bound by a let"
-    -- Actions, like functions, are told apart by key: `Net::init` inside `State::init` is not
-    -- a recursion. The name goes on the stack too, for a function of that name the action
-    -- calls (`Elab.inlineA`).
-    if cx.stack.contains rid then throw (recErr rid)
+    -- State::init, Net::init and a free init are three distinct declarations.
+    if cx.active.contains rid then throw (recErr rid)
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC
     if ← natDest retC then throw s!"translator: not yet the action {fname} to Nat"
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
     -- Nested actions wrap the caller's continuation in their own lets.
     -- Reserve the whole chain even when this callee has no parameters.
-    let callee : Cx := { st := cx.st, unit := u, key, fn := cx.freshScope rid, stack := rid :: fname :: cx.stack,
-                         recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts,
-                         reserved := cx.live }
+    let callee := { Cx.forCall cx.st u key (cx.freshScope rid) cx.active with
+      recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts, reserved := cx.live }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with
     | some _, some recv, _ :: pts =>
@@ -1596,7 +1413,7 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
         bindParamsA fuel Φ Γ cx { callee with self := some v } F alg f.params argCs pts args out
           stmts tail
       | _ =>
-        let sv := callee.name "self"
+        let sv := callee.temp "receiver"
         return alg.letAct sv r.tm (← bindParamsA fuel Φ (Γ.extend sv r.ty) cx
           { callee with self := some sv } F alg f.params argCs pts args out stmts tail)
     | none, none, pts =>

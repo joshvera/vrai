@@ -7,14 +7,14 @@ namespace Capture
 open _root_.Surface _root_.Surface.Check Witness TypedTLA
 
 def stepCx (st : St) : Cx :=
-  { st, unit := 0, key := "S::step", fn := "step", stack := ["step"], self := some "self" }
+  Cx.forCall st 0 "S::step" "step" (self := some "self")
 
 def localCx (x : String) (st : St) : Cx := (stepCx st).bind x
 
 def localEnv (x : String) : TyEnv :=
   (Pipeline.Model.selfTy .int).extend ("step." ++ x) .int
 
-def armEnv (x : String) : TyEnv := (localEnv x).extend "step.$s" (.sum .bool .bool)
+def armEnv (x : String) : TyEnv := (localEnv x).extend "$s" (.sum .bool .bool)
 
 variable {x : String} {id eid : Nat} {st : St}
 
@@ -25,9 +25,15 @@ theorem apart_match {src} (v : Valid (graph x) "demo" src) : x ≠ "$s" := by
   exact (by decide +kernel : ¬ wellFormed (graph "$s")) v.2.1
 
 theorem arm_lookup (apart : x ≠ "$s") : armEnv x ("step." ++ x) = some .int := by
-  have ne : "step." ++ x ≠ "step.$s" := by
-    change "step." ++ x ≠ "step." ++ "$s"
-    exact fun eq => apart ((String.append_right_inj "step.").mp eq)
+  -- Keep this concrete witness free of Classical.choice. The general
+  -- separation lemma uses String.toList_append, which depends on it.
+  have ne : "step." ++ x ≠ "$s" := by
+    intro h
+    have size := congrArg String.utf8ByteSize h
+    rw [String.utf8ByteSize_append] at size
+    change 5 + x.utf8ByteSize = 2 at size
+    rw [Nat.add_comm] at size
+    cases size
   simp [armEnv, localEnv, TyEnv.extend, ne]
 
 def localTerm (x : String) (apart : x ≠ "$s") : Tm .empty (armEnv x) .int :=
@@ -124,12 +130,14 @@ theorem match_action (n : Nat) (h : ActionInputs x id eid st) (apart : x ≠ "$s
     rw [Cx.checkTy, recorded]
     rfl
   obtain ⟨pts, cs⟩ := tag_payloads h
+  have known : flatNames (localCx x st) (.def_ eid) (arms x) = true := by
+    simp only [flatNames,arms,List.all_cons,flatPattern,Cx.flatCtor,Cx.lookupCtor,cs] <;> rfl
   rw [trMatchA, check]
-  simp only [Bind.bind, Except.bind, tr_tag (n+5) h, cs, pts, List.zipIdx_cons, List.zipIdx_nil,
+  simp only [Bind.bind, Except.bind, tr_tag (n+5) h, cs, known, pts, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte]
+  simp only [Bind.bind, Except.bind, List.zipIdx_cons, List.zipIdx_nil,
     List.mapM_cons, List.mapM_nil, arms, ctorArm, List.findSome?_cons, patBinds, path, ident,
-    List.map_cons, List.map_nil, flatNames, List.all_cons, List.all_nil, flatPattern,
-    List.contains_cons, beq_self_eq_true, Bool.true_or, Bool.true_and, Bool.not_true,
-    List.getLast?_singleton, Option.map_some, List.isEmpty_nil,
+    beq_self_eq_true, List.getLast?_singleton, Option.map_some, List.isEmpty_nil,
     show (some "A" == some "B") = false by decide, Bool.false_eq_true, Option.map_none,
     ↓reduceIte, pure, Except.pure]
   erw [tr_copy n h apart, tr_fallback (n+1) h]
@@ -209,7 +217,7 @@ theorem step_act (h : ActionInputs x id eid st) (apart : x ≠ "$s") :
   have fname : (Witness.step x).name.text = "step" := rfl
   have fb : (Witness.step x).body = .mk [binding x] (choice x) ⟨112,233⟩ := rfl
   have receiver : Cx.checkedState
-      {st, unit := 0, key := "S::step", fn := "step", stack := ["step"]} (Witness.step x) =
+      (Cx.forCall st 0 "S::step" "step") (Witness.step x) =
       .ok (stepCx st) := by
     simp only [Cx.checkedState, h.effects]
     rfl

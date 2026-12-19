@@ -1,4 +1,7 @@
 import Pipeline.Surface.Tr.Cx
+import Pipeline.Surface.Tr.Whole.Records.BodyKeys
+import Pipeline.Surface.Tr.Whole.Records.CacheCoherence
+import Pipeline.Surface.Tr.Whole.Records.BodySpans
 
 /-! F0019, #440. Source observations for the experimental body scan.
 Only the recording checker supplies types, resolutions and definitions.
@@ -8,7 +11,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
 open _root_.Surface
 
 inductive Tag where
-  | siteConflict | recursiveLayout | staticScalar | opaqueLayout | bitWidth
+  | siteConflict | occurrenceDepth | recursiveLayout | staticScalar | opaqueLayout | bitWidth
   | layoutDepth | typeCheckDepth | natDepth | bodyFuel
   | unenumerableType | openEnumeration | productSize
   | mapKey | sequenceBinder | sequenceDomain | quantifierBinder | sequenceSum
@@ -16,9 +19,11 @@ inductive Tag where
   | constantShorthand | atomShorthand | nestedNatShorthand
   | bitPattern | nestedAlternative | refutableBinding
   | bitDigits | bitNot | inferredQualifiedSome
+  | guardedMatch | resultTry | structPattern
   | receiverForm | foreignMethod | unclassifiedIntrinsic | choiceName | annotationScope
   | constantCycle | actionCycle | recursiveSignature
   | natChoice | natActionResult | natRecursion
+  | callArity | patternReplay | literalFields
   deriving Repr, BEq
 
 inductive Kind where
@@ -92,7 +97,7 @@ private def predicate (st : Check.St) (state : Check.Ty) (e : Expr) :
 
 /-- The spec supplies behavior in its own unit. Model predicates always
 resolve in unit zero. Preserve duplicates and each occurrence's path span. -/
-def roots (st : Check.St) : Except Problem (RequestRoots st) := do
+private def recordedRoots (st : Check.St) : Except Problem (RequestRoots st) := do
   let bad := Problem.mk .missingRoot 0 st.model.name.text st.model.span "expected checked behavior"
   let some state := st.stateTy | throw bad
   let mut acts := st.model.entries
@@ -116,6 +121,166 @@ def roots (st : Check.St) : Except Problem (RequestRoots st) := do
         for e in Check.listOf v do tests := (← predicate st state e) :: tests
   return ⟨state, initial, next, tests.reverse⟩
 
+/-- Establish that lookup keys identify occurrences before following any
+of the recorded roots. No side table can attest to an absent write. -/
+def roots (st : Check.St) : Except Problem (RequestRoots st) :=
+  match checkSpans st with
+  | .ok () =>
+    if Declaration.check st then
+      if Cache.check st then recordedRoots st
+      else .error ⟨.limit .siteConflict, 0, "", default, "incoherent semantic cache"⟩
+    else .error ⟨.limit .siteConflict, 0, "", default, "ambiguous declaration key"⟩
+  | .error (.alias u (role,lo,hi)) =>
+    .error ⟨.limit .siteConflict, u, "", ⟨lo,hi⟩, s!"repeated {repr role} span"⟩
+  | .error (.depth u) =>
+    .error ⟨.limit .occurrenceDepth, u, "", default, "occurrence walk exceeded checkDepth"⟩
+
+theorem roots_spanInjective {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : SpanInjective st := by
+  apply (checkSpans_iff st).mp
+  unfold roots at selected
+  split at selected <;> simp_all
+
+theorem roots_distinctDeclarations {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : Declaration.Distinct st := by
+  apply (Declaration.check_iff st).mp
+  unfold roots at selected
+  split at selected
+  · split at selected <;> simp_all
+  all_goals contradiction
+
+theorem roots_state {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : st.stateTy = some rs.state := by
+  unfold roots at selected
+  split at selected <;> try contradiction
+  split at selected <;> try contradiction
+  split at selected <;> try contradiction
+  unfold recordedRoots at selected
+  split at selected <;> try contradiction
+  rename_i t state
+  simp only [Bind.bind,Except.bind,pure,Except.pure] at selected
+  repeat split at selected <;> try contradiction
+  cases selected
+  exact state
+
+theorem roots_cache_check {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : Cache.check st = true := by
+  unfold roots at selected
+  split at selected
+  · split at selected
+    · split at selected <;> simp_all
+    · contradiction
+  all_goals contradiction
+
+/-- A single lookup guarantee for all semantic fields, including misses. -/
+theorem roots_coherence {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) :
+    ∃ ref, Cache.fresh (Cache.source st) = some ref ∧ Cache.Agrees st ref :=
+  Cache.coherence (roots_cache_check selected)
+
+/-- An active key selects exactly the declaration and signature returned
+by fresh resolution. No name-based fallback is needed. -/
+theorem roots_callable {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) :
+    ∃ ref, Cache.fresh (Cache.source st) = some ref ∧ ∀ k : String,
+      st.fnDefs.get? k = ref.fnDefs.get? k ∧ st.callables.get? k = ref.callables.get? k := by
+  obtain ⟨ref, fresh, agree⟩ := roots_coherence selected
+  refine ⟨ref, fresh, fun k => ⟨?_, ?_⟩⟩
+  · exact agree (Cache.table "fnDefs" Check.St.fnDefs)
+      (by repeat first | apply List.Mem.head | apply List.Mem.tail) k
+  · exact agree (Cache.table "callables" Check.St.callables)
+      (by repeat first | apply List.Mem.head | apply List.Mem.tail) k
+
+section Installed
+
+variable {st : Check.St} {state : Check.Ty}
+
+private theorem selectedBind {α β : Type} {x : Except Problem α} {k : α → Except Problem β}
+    {v : β} (h : (x >>= k) = .ok v) : ∃ a, x = .ok a ∧ k a = .ok v := by
+  cases x with
+  | error _ => contradiction
+  | ok a => exact ⟨a,rfl,h⟩
+
+private theorem rootInstalled {e u r} (h : root st u e = .ok r) :
+    st.fnDefs.get? r.key = some (r.fn,r.unit) := by
+  unfold root at h
+  split at h <;> try contradiction
+  all_goals
+    simp only [pure_bind] at h
+    split at h
+    · contradiction
+    split at h
+    · split at h
+      · cases h; assumption
+      · contradiction
+    · contradiction
+
+private theorem predicateInstalled {e p} (h : predicate st state e = .ok p) :
+    st.fnDefs.get? p.val.key = some (p.val.fn,p.val.unit) := by
+  unfold predicate at h
+  obtain ⟨r,read,rest⟩ := selectedBind h
+  split at rest
+  · split at rest
+    · cases rest; exact rootInstalled read
+    · contradiction
+  · contradiction
+
+/-- Both loops accumulate tests in reverse order. A successful iteration
+retains the property of every element already collected. -/
+private theorem collectInstalled {α β : Type} {xs : List α}
+    {f : α → List β → Except Problem (ForInStep (List β))} {acc out : List β}
+    (P : β → Prop) (ok : forIn xs acc f = .ok out) (start : ∀ p ∈ acc, P p)
+    (step : ∀ x ys z, (∀ p ∈ ys, P p) → f x ys = .ok z → ∀ p ∈ z.value, P p) :
+    ∀ p ∈ out, P p := by
+  induction xs generalizing acc with
+  | nil => rw [List.forIn_nil] at ok; cases ok; exact start
+  | cons x xs ih =>
+    rw [List.forIn_cons] at ok
+    obtain ⟨z,h,rest⟩ := selectedBind ok
+    have better := step x acc z start h
+    cases z with
+    | done b => cases rest; exact better
+    | yield b => exact ih rest better
+
+/-- Each selected occurrence carries the actual declaration and home.
+The spec can change the action unit. Tests still come from the model. -/
+theorem roots_installed {rs : RequestRoots st} (selected : roots st = .ok rs) :
+    st.fnDefs.get? rs.initial.key = some (rs.initial.fn,rs.initial.unit) ∧
+    st.fnDefs.get? rs.next.key = some (rs.next.fn,rs.next.unit) ∧
+    ∀ p ∈ rs.tests, st.fnDefs.get? p.val.key = some (p.val.fn,p.val.unit) := by
+  have ok : recordedRoots st = .ok rs := by
+    unfold roots at selected
+    repeat' first | assumption | contradiction | split at selected
+  unfold recordedRoots at ok
+  split at ok <;> try contradiction
+  obtain ⟨acts,_,a⟩ := selectedBind ok
+  obtain ⟨init,first,b⟩ := selectedBind a
+  obtain ⟨next,second,c⟩ := selectedBind b
+  obtain ⟨tests,loop,last⟩ := selectedBind c
+  cases last
+  dsimp only at first second
+  refine ⟨?_,?_,?_⟩
+  · split at first <;> first | exact rootInstalled first | contradiction
+  · split at second <;> first | exact rootInstalled second | contradiction
+  · intro p mem
+    have good := List.mem_reverse.mp mem
+    refine collectInstalled (fun q => st.fnDefs.get? q.val.key = some (q.val.fn,q.val.unit))
+      loop (by simp) ?_ p good
+    intro entry acc out old run
+    split at run
+    · split at run
+      · obtain ⟨ys,inner,done⟩ := selectedBind run
+        cases done
+        refine collectInstalled _ inner old ?_
+        intro e prev z known h
+        obtain ⟨q,read,last⟩ := selectedBind h
+        cases last
+        exact List.forall_mem_cons.mpr ⟨predicateInstalled read,known⟩
+      · cases run; exact old
+    · cases run; exact old
+
+end Installed
+
 def ctors (c : Cx) : Check.Ty → List Check.Ctor
   | .option t => [⟨"None", []⟩, ⟨"Some", [⟨"0", t⟩]⟩]
   | .def_ i => match c.st.types[i]? with
@@ -123,15 +288,20 @@ def ctors (c : Cx) : Check.Ty → List Check.Ctor
     | _ => []
   | _ => []
 
-def fields (c : Cx) (t : Check.Ty) (p : Path) : List Check.Field := Id.run do
+/-- A missing declaration is distinct from a nullary constructor. -/
+def constructorFields (c : Cx) (t : Check.Ty) (p : Path) : Option (List Check.Field) :=
+  (c.lookupCtor t p).map (·.2.2)
+
+def fields (c : Cx) (t : Check.Ty) (p : Path) : Except Problem (List Check.Field) := do
   if let .def_ i := t then
     if let some { kind := .struct fs, .. } := c.st.types[i]? then return fs
-  let name := (p.segments.getLast?.map (·.text)).getD ""
-  return ((ctors c t).find? (·.name == name) |>.map (·.fields)).getD []
+  let some (_,fs) := c.literalCtor t (← resolution c p.span)
+    | missing c p.span "variant constructor"
+  return fs
 
 /-- Diagnose a failed source layout separately from the 400-level
 generated range check. Include the type declaration path in cycles. -/
-private def explainLayout (c : Cx) (s : Span) : Nat → List Nat → Check.Ty → Result
+def explainLayout (c : Cx) (s : Span) : Nat → List Nat → Check.Ty → Result
   | 0, _, _ => stop c s .layoutDepth "layout depth 1000"
   | n+1, seen, t => do
     let go := explainLayout c s n seen
@@ -167,12 +337,27 @@ def conversion (c : Cx) (s : Span) : Nat → Check.Ty → Check.Ty → Result
     | .tuple xs, .tuple ys => for (x,y) in xs.zip ys do conversion c s n x y
     | _, _ => pure ()
 
+/-- Each lookup falls back independently. A specialized resolution at
+this span does not imply a specialized type, coercion or pattern. -/
+def typeSite (c : Cx) (s : Span) (table : Check.TypeSite) : Result := do
+  let k := (c.key, c.unit, s.lo, s.hi)
+  let specific := match table with
+    | .expression => c.st.monoTy.contains k
+    | .pattern => c.st.monoPat.contains k
+    | .coercion => c.st.monoWant.contains k
+  let owner := if specific then some c.key else none
+  if c.st.typeClash.contains (table, owner, c.unit, s.lo, s.hi) then
+    stop c s .siteConflict "conflicting checker types"
+
 def site (c : Cx) (s : Span) : Result := do
+  typeSite c s .expression
+  typeSite c s .coercion
   if c.st.monoClash.contains (c.key, c.unit, s.lo, s.hi) then
     stop c s .siteConflict "conflicting instance writes"
   if let some t := typed c s then
     layout c s t
     if let some w := c.wantAtRec c.unit s then
-      if natNested w then conversion c s 64 t w
+      -- Recorded conversions use natMeet even when the destination contains no Nat.
+      if w != .nat then conversion c s 64 t w
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits

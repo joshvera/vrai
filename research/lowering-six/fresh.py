@@ -144,24 +144,52 @@ def regenerate(out: Path, current: bool) -> None:
 
 def current_pairs() -> bytes:
     """Apply the known translator name changes to the baseline only, never to observations."""
-    # Cx.temp uses lexical depth since #361. Inline calls use the resolved trait key.
+    # Cx.temp encodes role, lexical depth (#361) and scope in the hygienic name (#440).
     names = {
-        "init.__l998": "init.$l0", "init.__l996": "init.$l1",
-        "init.__l994": "init.$l2", "init.__l992": "init.$l3",
-        "init_no_bcast.__l998": "init_no_bcast.$l0",
-        "State::write.__l989": "State::write.$l0",
-        "State::read.__l990": "State::read.$l0",
-        "State::bump.__l989": "State::bump.$l0",
-        "State::bump.__l987": "State::bump.$l1",
-        "State::step.__l989": "State::step.$l0",
+        "init.__l998": "$l:0:init", "init.__l996": "$l:1:init",
+        "init.__l994": "$l:2:init", "init.__l992": "$l:3:init",
+        "init_no_bcast.__l998": "$l:0:init_no_bcast",
+        "State::write.__l989": "$l:0:State::write",
+        "State::read.__l990": "$l:0:State::read",
+        "State::bump.__l989": "$l:0:State::bump",
+        "State::bump.__l987": "$l:1:State::bump",
+        "State::step.__l989": "$l:0:State::step",
+        "State::receive.__s": "$subsetS:0:State::receive",
+        "State::receive.__x": "$subsetX:0:State::receive",
         "Cell::add.": "<Cell as Counter>::add.",
         "Mem::": "<Mem as Log>::", "Tail::": "<Tail as Log>::",
     }
+    for owner in ("Mem", "Tail"):
+        for method in ("append", "last"):
+            key = f"<{owner} as Log>::{method}"
+            names[f"{key}.self"] = f"$receiver:0:{key}"
+    for index in range(10):
+        names[f"State::init.pc#{index}"] = f"$pick{index}:0:State::init"
     rows = r.decode((r.HERE / "pairs.jsonl").read_bytes(), "pairs.jsonl")
     for row in rows:
         for old, new in names.items():
             row["right"] = row["right"].replace(old, new)
     return r.serialize_rows(rows)
+
+
+def current_expected() -> r.Expected:
+    """Pin the current nested-let diagnostic without modifying a measured difference."""
+    expected = r.load_expected(current_pairs())
+    # bindingWrites emits a slot for each subtuple. The first differing
+    # projection is now in v5, so both 120-character windows move.
+    diagnostic = (
+        "lifted: …v3 = <v1, v2>; let v4 = v3.1; let v5 = v4.1; let v6 = v4.2; "
+        "let v7 = v3.2; let v8 = v7.1; let v9 = v7.2; let v10 = <(v5 …\n"
+        "      elab: …v3 = <v1, v2>; let v4 = v3.1; let v5 = v3.1.1; let v6 = v3.1.2; "
+        "let v7 = v3.2; let v8 = v3.2.1; let v9 = v3.2.2; let v10…"
+    )
+    [verdict] = [row["verdict"] for row in expected.comparisons
+                 if (row["entry"], row["model"]) == ("specs/sliding_puzzles.spock", "klotski")]
+    for route in (verdict, verdict["proved"]):
+        [diff] = route["diffs"]
+        r.expect(diff["part"], "next", "klotski nested tuple")
+        diff["diff"] = diagnostic
+    return expected
 
 
 def main(current: bool, out: Path) -> None:
@@ -179,7 +207,7 @@ def main(current: bool, out: Path) -> None:
     r.record_tool(pipeline)
     data = (r.HERE.parent / "translation-gaps/inventory.jsonl").read_bytes()
     models = r.cases(data)
-    expected = r.load_expected(current_pairs() if current else None)
+    expected = current_expected() if current else r.load_expected()
     improved = set()
     # 23ea2065 changed only the whole-model comparison on these six entries.
     # Fixtures.lean still probes raw aeqA on the same eight action pairs.

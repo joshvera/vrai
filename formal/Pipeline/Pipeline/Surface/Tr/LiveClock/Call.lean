@@ -20,7 +20,7 @@ def stepCx (st : Check.St) :=
 
 def helperCx (st : Check.St) : Cx :=
   { st, unit := 0, key := "State::hc_nxt", fn := "State::hc_nxt",
-    stack := ["State::hc_nxt","always_tick"], self := some "self" }
+    stack := ["State::hc_nxt",RangeState.key bounds alwaysTick], self := some "self" }
 
 variable {st : Check.St}
 
@@ -74,7 +74,7 @@ private theorem inlineAt (h : Reads st) (k : Nat)
   have recur : cx.recs.lookup "State::hc_nxt" = none := rfl
   simp only [pureFn,Bool.false_eq_true,↓reduceIte,natDest,pure,Except.pure,home,
     Bool.and_false,Bool.false_and,recur]
-  have fresh : cx.stack.contains "State::hc_nxt" = false := rfl
+  have fresh : cx.active.contains "State::hc_nxt" = false := rfl
   have has : helper.selfParam = some ⟨.move,⟨682,686⟩⟩ := rfl
   simp only [fresh,has,present,Bool.false_eq_true,↓reduceIte,List.drop_succ_cons,List.drop_zero]
   erw [hit]

@@ -146,7 +146,7 @@ theorem guarded {c : SExpr} {t : Term .bool} (sp : Span)
               · exact same n
 
 def caller (st : Check.St) (f : SFn) (u : Nat) (key : String) : Cx :=
-  { st, unit := u, key, fn := f.name.text, stack := [f.name.text], self := some "self" }
+  Cx.forCall st u key f.name.text (self := some "self")
 
 theorem selected {st : Check.St} {f : SFn} {u : Nat} {key : String} {p : Span}
     (recv : f.selfParam = some ⟨.move,p⟩) (params : f.params = [])

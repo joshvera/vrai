@@ -53,7 +53,7 @@ private theorem selected {tail : SExpr}
 private theorem blockMatch {d : Nat} (outer : Span)
     (source : ∀ n, lookup src.layout (receiver key n) p none = some (.scalar (.tag owner tag)))
     (rec : Recorded (stepCx st) owner tags id j p sp) (idx : tags[j]? = some tag)
-    (known : flatNames tags arms = true)
+    (known : flatNames (stepCx st) (.def_ id) arms = true)
     (hs : Arms src.layout owner
       (Preserves src.layout (d+1) (k+3) (inner Γ (stepCx st) (payloads tags)) (stepCx st) key [])
       tags arms) :
@@ -108,7 +108,7 @@ private theorem ran {e : SExpr}
 /-- A match spends one source level. The enclosing block, action and
 match each descend once before an arm action. Preserves budgets include
 the body's empty statement list, which costs one extra translation step.
-`known` checks bare names against the recorded constructors. Source resolution
+`known` checks paths against the recorded declaration and source unit. Source resolution
 alone does not connect the source schema to this recording. -/
 theorem preserves
     (path : src.next.path = ["S","step"]) (name : src.next.decl.name.text = "step")
@@ -117,7 +117,7 @@ theorem preserves
     (source : ∀ n, lookup src.layout (receiver key n) p none = some (.scalar (.tag owner tag)))
     (rec : Recorded (stepCx st) owner tags id j p sp) (idx : tags[j]? = some tag)
     (fuel : k+5 ≤ 1000)
-    (known : flatNames tags arms = true)
+    (known : flatNames (stepCx st) (.def_ id) arms = true)
     (hs : Arms src.layout owner
       (Preserves src.layout 15 (k+3) (inner Γ (stepCx st) (payloads tags)) (stepCx st) key [])
       tags arms) :

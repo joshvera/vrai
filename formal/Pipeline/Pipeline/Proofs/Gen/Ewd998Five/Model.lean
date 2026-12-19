@@ -309,34 +309,34 @@ set_option maxRecDepth 100000 in
 def mInv0 : Expr :=
   TypedTLA.Expr.and
     (TypedTLA.Expr.forallIn
-      "type_ok.398"
+      "$type398"
       (TypedTLA.Expr.mapDom (TypedTLA.Expr.fst (TypedTLA.Expr.var "self")))
       (TypedTLA.Expr.mem
-        (TypedTLA.Expr.var "type_ok.398")
+        (TypedTLA.Expr.var "$type398")
         (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 4))))
     (TypedTLA.Expr.and
       (TypedTLA.Expr.forallIn
-        "type_ok.398"
+        "$type398"
         (TypedTLA.Expr.mapDom (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
         (TypedTLA.Expr.mem
-          (TypedTLA.Expr.var "type_ok.398")
+          (TypedTLA.Expr.var "$type398")
           (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 4))))
       (TypedTLA.Expr.and
         (TypedTLA.Expr.forallIn
-          "type_ok.398"
+          "$type398"
           (TypedTLA.Expr.mapDom
             (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))
           (TypedTLA.Expr.mem
-            (TypedTLA.Expr.var "type_ok.398")
+            (TypedTLA.Expr.var "$type398")
             (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 4))))
         (TypedTLA.Expr.and
           (TypedTLA.Expr.forallIn
-            "type_ok.398"
+            "$type398"
             (TypedTLA.Expr.mapDom
               (TypedTLA.Expr.fst
                 (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))))
             (TypedTLA.Expr.mem
-              (TypedTLA.Expr.var "type_ok.398")
+              (TypedTLA.Expr.var "$type398")
               (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 4))))
           (TypedTLA.Expr.mem
             (TypedTLA.Expr.fst

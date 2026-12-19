@@ -20,6 +20,35 @@ namespace Pipeline.Surface.Tr
 
 open TypedTLA
 
+/-- All compiler binders are dollar-prefixed and dot-free. Escape scope
+separators even in identifiers supplied directly in a graph. -/
+private def fragment (s : String) : String :=
+  let escape (c : Char) := if c == '.' then ['%', 'd'] else if c == '%' then ['%', '%'] else [c]
+  String.ofList (s.toList.flatMap escape)
+
+def generated (role : String) (suffix : String := "") : Var :=
+  "$" ++ fragment role ++ fragment suffix
+
+theorem generated_ne_source (role suffix scope x : String) :
+    generated role suffix ≠ scope ++ "." ++ x := by
+  intro h
+  have dot : '.' ∈ (generated role suffix).toList := by
+    rw [h]
+    simp [show ".".toList = ['.'] from rfl]
+  have clean (s : String) : '.' ∉ (fragment s).toList := by
+    simp only [fragment, String.toList_ofList, List.mem_flatMap]
+    rintro ⟨c, _, h⟩
+    split at h
+    · simp at h
+    · split at h <;> simp_all <;> subst c <;> contradiction
+  simp [generated, clean, show "$".toList = ['$'] from rfl] at dot
+
+theorem generated_ne_state (role suffix : String) :
+    generated role suffix ≠ "self" ∧ generated role suffix ≠ "next" := by
+  have head : (generated role suffix).toList.head? = some '$' := by
+    simp [generated, show "$".toList = ['$'] from rfl]
+  constructor <;> intro eq <;> rw [eq] at head <;> revert head <;> decide
+
 /-- A term with its typing. -/
 structure Tm (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) where
   e : Expr
@@ -151,7 +180,7 @@ def letRec {a r τ} (f x : Var) (body : Tm (Φ.extend f a r) (Γ.extend x a) r)
 
 /-- `CHOOSE x ∈ {} : TRUE`, of every type: errs where evaluated (`Elab.unreachable`). -/
 def unreachable (τ : Ty) : Tm Φ Γ τ :=
-  ⟨.choose "_" .setEmpty (.boolLit true), .choose .setEmpty .boolLit⟩
+  ⟨.choose (generated "ignore") .setEmpty (.boolLit true), .choose .setEmpty .boolLit⟩
 
 /-! ## Records and variants in `elab`'s layout (`Front.tupTy`, `Front.sumTy`) -/
 

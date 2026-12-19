@@ -13,8 +13,7 @@ open _root_.Surface _root_.Surface.Check TypedTLA Inventory
 variable {g : Graph} {m : String} {src : Source} {b : Binding} {n : Nat} {st : St}
 
 def context (st : St) (b : Binding) : Cx :=
-  ({ st, unit := 0, key := "::".intercalate b.path, fn := b.decl.name.text,
-     stack := [b.decl.name.text] } : Cx).bindState b.decl
+  (Cx.forCall st 0 ("::".intercalate b.path) b.decl.name.text).bindState b.decl
 
 theorem context_plain (b : Binding) (plain : NamedLt.Plain st) : NamedLt.Plain (context st b).st := by
   unfold context Cx.bindState

@@ -67,21 +67,23 @@ theorem local_bytes (cx : Cx) (x : String) (hf : short cx.fn) (hx : short x) :
   simp only [Cx.name, String.utf8ByteSize_append, dot]
   omega
 
+/-- The source lexer excludes every compiler role, independently of the
+stronger separation of target variables in `generated_ne_source`. -/
+theorem generated_not_identifier (role suffix : String) :
+    identifier (generated role suffix) = false := by
+  unfold identifier
+  simp only [generated, String.toList_append, show "$".toList = ['$'] from rfl,
+    List.cons_append, List.nil_append]
+  rfl
+
 theorem match_bytes (cx : Cx) (hf : short cx.fn) :
     cx.matchVar.utf8ByteSize ≤ 35 := by
-  simp only [short, Bool.and_eq_true, decide_eq_true_eq] at hf
-  have dot : ".".utf8ByteSize = 1 := by decide
-  have tmp : "$s".utf8ByteSize = 2 := by decide
-  simp only [Cx.matchVar, Cx.name, String.utf8ByteSize_append, dot, tmp]
-  omega
+  change "$s".utf8ByteSize ≤ 35
+  decide
 
 theorem match_fresh (cx : Cx) (x : String) (hx : identifier x) :
     cx.name x ≠ cx.matchVar := by
-  intro h
-  have e := (String.append_right_inj (cx.fn ++ ".")).mp h
-  subst x
-  revert hx
-  decide
+  exact (generated_ne_source "s" "" cx.fn x).symm
 
 private theorem lookup_var (Γ : TyEnv) (x : Var) (t : Ty) (h : Γ x = some t) :
     Tm.var (Φ := .empty) (Γ := Γ) x = .ok ⟨t, .mk (.var x) (.var h)⟩ := by

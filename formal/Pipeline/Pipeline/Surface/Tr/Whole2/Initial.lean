@@ -8,7 +8,7 @@ open _root_.Surface TypedTLA
 open Preservation MixedLayout Std.Do
 
 def Ref.cx (r : Ref) (st : Check.St) : Cx :=
-  { st, unit := r.unit, key := r.key, fn := r.decl.name.text, stack := [r.decl.name.text] }
+  Cx.forCall st r.unit r.key r.decl.name.text
 
 def Ref.caller (r : Ref) (st : Check.St) : Cx := { r.cx st with self := some "self" }
 

@@ -147,6 +147,118 @@ without a spec reference reach record checks, raising the combined count
 from 47 to 53 of 264. None of the six has the checked Nat/Bool layout required
 by the fixture grammar. This adds no whole-model admissions to that grammar.
 
+The experimental [checked-body scan](research/whole-bodies.md#executable-scan-and-controls)
+for #440 requires a checked Boolean result for every selected invariant and
+constraint. It reports Option constructors written as struct literals under
+`OptionStruct`. For recorded conversions, the scan follows `natMeet` at
+every destination except scalar `Nat`, even if the destination contains
+no `Nat`. Each `Option` layer and the leaf consume one unit of the
+64-unit allowance. The [boundary controls](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L103)
+accept 63 layers and report `NatDepth` at the local read for 64 layers.
+Unrecorded destinations retain the separate `trDest` rule.
+
+The checker records specialized action keys at the base path
+and tracks conflicting ordinary and instance writes. Before root selection,
+the [occurrence check](research/whole-bodies.md#occurrence-identity) requires
+distinct spans per checker unit and role, including sites with no write.
+`roots_spanInjective` proves that selection entails this premise.
+`roots_distinctDeclarations` also requires distinct declaration keys
+within each namespace, including specialized methods.
+`roots_coherence` gives [fresh lookup agreement](research/whole-cache-coherence.md)
+for every semantic index. Ordinary aliases and constants resolve in their
+own unit with an empty substitution. Generic declarations bind their own
+parameters. Concrete impl patterns resolve in the declaring unit with
+only the bindings already matched for that impl. Replaying calls in the
+same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1209)
+checks both the selected declaration and the evaluated initial state.
+
+At `8f9978f3`, Rust [lowering](../spock/crates/spock_types/src/lower/generics.rs#L443)
+still reads the caller's type parameters here. With aliases `X = Bool`
+and `Y = Int`, `H<Int>::pick` should choose `impl H<Y>` and return 1.
+Called first in `G<Int, Bool>::make`, Rust chose `impl H<X>` and returned
+0, so the invariant `x == 0` incorrectly passed. Adding an unused ordinary
+caller made Rust report the initial violation at `x = 1`. Lean selects
+`impl H<Y>` in both orders.
+
+A disagreement with fresh resolution prevents selection.
+`roots_callable` specializes this guarantee to each callable's definition
+and signature. The translator and body scan track active calls by that
+resolved key. A call from `State::init` to a free function `init` enters
+the helper even when it returns `Nat`. On the first recursive call the
+scanner charges for translating the receiver again, unpacking the formals
+and rebuilding the body under `letRec`. Only an installed signature lets
+a recursive call skip the body. Exhaustion reports `BodyFuel`.
+
+The [pattern controls](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L69)
+check both sides of the fuel boundary. In `require let Some(None) = x`,
+even the nullary `None` visits its payload and the empty list of
+subpatterns. Six units suffice for the pattern. At five,
+the scan reports `BodyFuel` at `None`. A flat value match spends one unit
+entering `trArms` before probing alternatives. An action match has already
+paid that cost in `trMatchA`. Exhausting a probe stops the match even when
+sequential matching could succeed.
+
+Pattern paths in the input graph can have zero segments. After constructor
+lookup, the checker and translator bind both `[]` and `[""]` to the empty
+name. Both select ordered matching on a variant and stop at that arm.
+A qualified path must resolve to a constructor.
+
+For both values and actions the body scan uses the checked payload type
+to distinguish a constructor test from a binding. In `Some(None)` against
+`Option<Option<Bool>>`, the inner `None` tests the payload. The scan visits
+a later `Some(_)` arm and reports `EmptyLiteralType` there for `{}` at
+`Bool`. Against `Option<Bool>`, the same name binds the Boolean and covers
+every `Some`. The [controls](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1592)
+also exercise named fields and shorthand.
+
+Equality and inequality use the recorded operands' layouts to select the
+bitvector path. For `State { x: u8 }`, that path checks both operands at
+the expected width. The scan therefore charges an extra unit on the left
+of `(self, true).0 == self`. Nine units suffice and eight exhaust the
+tuple traversal. The same comparison on `State { x: Int }` fits in eight.
+For the bitvector layout, `self in {self}` enters the element list
+directly and needs six units. An empty set still goes through expression
+translation to recover its type. `self in {}` needs five units.
+
+An alias or a conflict at a request path prevents selection. Each body
+lookup uses the relevant unit, instance and span. Resolution uses a
+path's span and typing uses the
+expression's span. The scanner checks intrinsic dispatch independently
+and applies Nat conversions before counting elements. It reports
+`SiteConflict` at a reached conflicting key, `OpenEnumeration` for
+an unknown required cardinality and `UnclassifiedIntrinsic` for an
+unclassified call. A wildcard in a let binds `_`, including inside a tuple.
+Match wildcards leave scope unchanged. Under [ICR #7](research/whole-bodies.md#ordered-bindings-and-tests-icr-7-509),
+a nested let can shadow a constructor name. Guards and arms still test the
+constructor. The `experimental-whole-batch` recipe
+[checks every map and set key](research/whole-bodies.md#checker-write-coverage)
+and requires clean and conflicting fixtures for span and bound writes.
+`whole-model-refusals` checks occurrences on parser exports and checker
+units, then declaration keys and cache coherence on the recording result.
+
+The scan resolves each reached let annotation with the checker's type
+arguments and `Self` binding. It compares the full annotation type with
+the translator's replay because the recorded right-hand side may precede
+coercion. A plain value let can recover bare `Self` from a recorded struct.
+If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1424),
+the scan reports `AnnotationScope` at the annotation before applying Nat
+rules, including for choices and bound actions.
+
+The [shared reachability interface](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+for #440 is frozen at round 9. `checkedReached` derives the visits and
+statement suffixes from a successful recording check. The
+[Result trace](research/whole-bodies.md#companion-amendment-for-result-and-guarded-matches)
+records the operand check, identical error type and success binding in a
+propagating let. Guarded matches, struct patterns and propagation have
+explicit scan limits. The
+[checker lemmas](research/checker-lemmas.md) connect selected declarations
+to completed visits. [BodySound.familySound](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyFamilySound.lean)
+uses the expression and statement inductions to prove `Records.Sound`
+conditionally. They now share the proofs for predicate results, guards
+and ordinary action returns. The [remaining obligations](research/whole-bodies.md#from-reached-visits-to-the-model-translators)
+include the remaining binding and expression cases and a general layout
+rule. The checker mode facts now follow from the recording history. This step admits no additional models.
+
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The
 other 217 models lacked an explicit spec reference. No model qualified.
@@ -585,6 +697,17 @@ evaluates every constant once at load (`compile.rs:709-731`; `Ctx.load`, `SpockI
 ConstId }`, `spock_ir/src/lib.rs:157-163`; 113 models), while Typed TLA's `range (lo hi : Int)`
 takes integers. So the pipeline is `check` with a constant evaluator interleaved, not a straight
 `check → elab → eval`.
+
+Range endpoints have a [typed identity](research/whole-bodies.md#range-bound-identity).
+The checker folds an exclusive integer literal when its predecessor fits,
+retains the declaring unit for constant paths and keys other computations
+by span-free syntax, scoped names, type arguments and the pending adjustment.
+Two uses of `Cell<0..=1 + 1>` therefore select the same nominal instance.
+The retained expression keeps its original recording owner and unit for
+translation and the body scan. In particular,
+the upper bound of `0..2` and lower bound of `1..=1` can share the stored
+value `1`. Retaining `2` and a pending subtraction there would change the
+second range to `2..=1` because lower bounds take no adjustment.
 
 ### Inlined functions, an action table
 
@@ -1343,15 +1466,33 @@ its two tags). An explicit `update` still replaces
 an existing entry. `just map-literal-test` compares both cases with Spock and its IR.
 
 **Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
-use lexical depth and a role prefixed by `$`, outside the source identifier alphabet.
+use lexical depth and a role prefixed by `$`. All generated variables use
+[one encoding](../formal/Pipeline/Pipeline/Surface/Tr/Base.lean#L29).
+`generated_ne_source` proves that their dot-free names cannot equal a
+scoped local, even for identifiers supplied directly in a graph.
+`generated_ne_state` covers the reserved names `self` and `next`.
 Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
 named `__m` or `__p` remain visible in arm bodies.
 
-A bare name outside the scrutinee's constructors binds the whole value.
-In both expressions and steps, such a pattern (including an or-pattern
-alternative) requires ordered matching. Flat dispatch would skip that arm
-and could select a later constructor instead. The flat dispatch proofs
-check bare names against the recorded constructor list.
+For patterns in expressions and steps the translator and the body scanner
+use `Cx.lookupCtor` at the checked type and the source unit. An exact name on
+that type takes precedence. Otherwise the checker resolves the original path,
+including imported, aliased and generic constructors. An identifier containing
+`::` is a single name. A unique global hit must belong to the checked type,
+and its declaration index determines the fields. A failed lookup for a
+positional or named pattern cannot stand for an empty payload.
+
+For a variant literal the checker records the constructor owner and index
+at the path span. Both consumers use `Cx.literalCtor` to check the owner
+against the literal type and retrieve the indexed payload. Inferring a
+literal can select the global constructor `leaf::A` even when its type
+declares a different constructor whose single identifier is `"leaf::A"`.
+An explicit type can select that second constructor.
+
+Flat dispatch checks that each constructor path ends in the resolved
+declaration's name. Other spellings and whole-value bindings, including
+those inside or-patterns, use ordered matching. This keeps a later wildcard
+from taking the place of the selected arm.
 
 Inside a positional or named payload, the field type determines whether a
 bare name tests a constructor. For example, `Failure(Off)` must skip
@@ -1368,6 +1509,27 @@ projections without spending the arm body's fuel. At the 1,000 units used by `st
 a wildcard match still fits after 496 ordinary lets and a `Some(y) => 1 + 1` arm fits
 after 495. The `experimental-preservation` recipe also checks generated matches against
 the budgets accepted at `1943249e` before the fuel changes.
+
+An empty `any` action spends one unit entering `trA` and one entering
+`trAny`, even with no binders or arms. At the production budget it fits
+after 997 guards. After 998 the scanner reports `BodyFuel` at the action.
+
+In a set comprehension or a tuple-keyed map, `trUnion` can enumerate an
+outer expression binder's type in addition to translating its domain.
+The scanner checks this separate path for closed types. It charges one
+unit for Bool or atoms and two per enclosing set. The final binder,
+Boolean quantifiers and `any` skip this enumeration.
+
+For a type binder, the scanner follows the calls that build the domain.
+`typeDom` dispatches to `tyDom` for sets and maps. Each element, key or
+value starts again at `typeDom` with the same remaining budget as its
+siblings. A `Set<Set<Bool>>` therefore needs six units at `typeDom`.
+In the two-binder `experimental-whole-batch` fixture it fits after 986
+guards. At 987 the scanner reports `BodyFuel` on the first binder.
+Tuples and records visit fields through `tyVals`. Options and variants
+also enter `variantVals` before visiting payloads. Range bounds inherit
+the binder budget through `trBound` and `trAt`. The generated state check
+still starts each `trBound` with 1,000 units.
 
 `Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
 for every success and every refusal except exhaustion. This includes the `blockTr` action

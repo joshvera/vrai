@@ -66,14 +66,14 @@ def chain {Φ} {τ : Ty} (tmp : Var) (branch : Nat → (x : Var) × ((p : Ty) �
 /-- `Elab.isCtor`: whether `v` is constructor `i`. -/
 def isCtor {Φ} (tmp : Var) (pts : List Ty) (i : Nat) (v : Open Φ (Front.sumTy pts)) :
     Open Φ .bool := fun Γ => do
-  chain tmp (fun k => ⟨"_", fun _ _ => pure (Tm.boolLit (decide (k = i)))⟩) pts 0 Γ (← v Γ)
+  chain tmp (fun k => ⟨generated "ignore", fun _ _ => pure (Tm.boolLit (decide (k = i)))⟩) pts 0 Γ (← v Γ)
 
 /-- `Elab.payloadAt`: the payload of `v`, constructor `i`; `unreachable` in the others. -/
 def payloadAt {Φ} (tmp pv : Var) (pts : List Ty) (i : Nat) (v : Open Φ (Front.sumTy pts))
     (P : Ty) : Open Φ P := fun Γ => do
   chain tmp (fun k => if k = i then
       ⟨pv, fun p Γ' => do varAt (Φ := Φ) (Γ := Γ'.extend pv p) pv P⟩
-    else ⟨"_", fun _ _ => pure (Tm.unreachable P)⟩) pts 0 Γ (← v Γ)
+    else ⟨generated "ignore", fun _ _ => pure (Tm.unreachable P)⟩) pts 0 Γ (← v Γ)
 
 /-- Field `j` of a record whose fields have types `ts`. -/
 def fieldO {Φ} (ts : List Ty) (j : Nat) (v : Open Φ (Front.tupTy ts)) (t : Ty) : Open Φ t :=
@@ -83,17 +83,8 @@ def fieldO {Φ} (ts : List Ty) (j : Nat) (v : Open Φ (Front.tupTy ts)) (t : Ty)
 fields, and the payload types of all constructors. -/
 def ctorOf (cx : Cx) (c : CTy) (p : _root_.Surface.Path) :
     E (Option (Nat × List _root_.Surface.Check.Field × List Ty)) := do
-  match c with
-  | .option _ => pure ()
-  | .def_ id => match cx.st.types[id]? with
-    | some { kind := .variant _, .. } => pure ()
-    | _ => return none
-  | _ => return none
-  let ctors ← cx.ctorInfo c
-  let last := p.segments.getLast?.map (·.text)
-  match ctors.zipIdx.find? fun ((n, _), _) => last == some n with
-  | some ((_, fs), i) => return some (i, fs, ← cx.payloadTys c)
-  | none => return none
+  let some (i,_,fs) := cx.lookupCtor c p | return none
+  return some (i, fs, ← cx.payloadTys c)
 
 /-- A bare name in an irrefutable let or binder always introduces a local.
 Only a match arm or `require let` tests whether the name is a constructor. -/
@@ -108,7 +99,7 @@ def matchPat {Φ} (use : PatternUse) : Nat → Cx → _root_.Surface.Pattern →
     E (PRes Φ)
   | 0, _, _, _, _, _ => fuelErr
   | fuel + 1, cx, .mk k _, c, τ, v => do
-    let tmp := cx.name "$m"
+    let tmp := generated "m"
     match k with
     | .wild => return { cond := trueO, isTrue := true, lets := [], cx }
     | .int n =>
@@ -127,9 +118,9 @@ def matchPat {Φ} (use : PatternUse) : Nat → Cx → _root_.Surface.Pattern →
         | .testing => ctorOf cx c p
       match ctor, p.segments with
       | some (i, fs, pts), _ => payload fuel cx tmp pts i fs [] τ v
-      | none, [x] =>
-        return { cond := trueO, isTrue := true, lets := [⟨cx.name x.text, τ, v⟩],
-                 cx := cx.bind x.text }
+      | none, [] | none, [_] =>
+        let x := _root_.Surface.Check.pathText p
+        return { cond := trueO, isTrue := true, lets := [⟨cx.name x, τ, v⟩], cx := cx.bind x }
       | none, _ => throw "translator: pattern: unknown constructor"
     | .positional p pats =>
       let some (i, fs, pts) ← ctorOf cx c p | throw "translator: pattern: unknown constructor"
@@ -193,16 +184,95 @@ def payload {Φ} : Nat → Cx → Var → (pts : List Ty) → Nat → List _root
 
 end
 
+/-- A graph may use the spelling of a checker slot as a source identifier.
+Keep the introducing operation until we install the ordered local writes. -/
+inductive BindingOrigin where
+  | source (name : String)
+  | tuple
+  | step
+  | key
+
+def BindingOrigin.name : BindingOrigin → String
+  | .source x => x
+  | .tuple => "(tuple)"
+  | .step => "(step)"
+  | .key => "(key)"
+
+/-- A slot may alias an existing scrutinee. A projected subtuple and a
+source component need a let at the point the checker introduces them. -/
+inductive BindingWrite (Φ : FnTyEnv) where
+  | alias (origin : BindingOrigin) (target : Var)
+  | define (origin : BindingOrigin) (value : PLet Φ)
+
+def BindingWrite.localEntry {Φ} : BindingWrite Φ → String × Var
+  | .alias origin x => (origin.name, x)
+  | .define origin l => (origin.name, l.x)
+
+def BindingWrite.toLet {Φ} : BindingWrite Φ → Option (PLet Φ)
+  | .alias .. => none
+  | .define _ l => some l
+
+/-- Follow letPatternAt, including its preorder tuple writes. All projections
+read the original scrutinee, so later subtuples can shadow the previous
+tuple slot without changing the value used by their siblings. -/
+def bindingWrites {Φ} : Nat → Cx → Option Var → _root_.Surface.Pattern → CTy →
+    (τ : Ty) → Open Φ τ → E (List (BindingWrite Φ))
+  | 0, _, _, _, _, _, _ => fuelErr
+  | fuel+1, cx, root, .mk k _, c, τ, v => do
+    match k with
+    | .path p =>
+      let x := _root_.Surface.Check.pathText p
+      return [.define (.source x) ⟨cx.name x, τ, v⟩]
+    | .wild => return [.define (.source "_") ⟨cx.name "_", τ, v⟩]
+    | .tuple pats =>
+      let .tuple cs := c | throw "translator: a tuple pattern on another type"
+      if pats.length != cs.length then throw "translator: a tuple pattern of the wrong length"
+      let ts ← cs.mapM cx.lay
+      let whole : Open Φ (Front.tupTy ts) := fun Γ => do (← v Γ).at? (Front.tupTy ts) "a tuple"
+      let slot : BindingWrite Φ := match root with
+        | some x => .alias .tuple x
+        | none => .define .tuple ⟨cx.temp "tuple", τ, v⟩
+      let parts ← (pats.zip cs).zipIdx.mapM fun ((q, t), i) =>
+        let ty := ts.getD i .bool
+        bindingWrites fuel cx none q t ty (fieldO ts i whole ty)
+      return slot :: parts.flatten
+    | .named _ fields _ =>
+      let .def_ id := c | throw "translator: a struct pattern on another type"
+      let some { kind := .struct fs, .. } := cx.st.types[id]?
+        | throw "translator: a struct pattern on another type"
+      let ts ← fs.mapM (cx.lay ·.ty)
+      let whole : Open Φ (Front.tupTy ts) := fun Γ => do (← v Γ).at? (Front.tupTy ts) "a struct"
+      let parts ← fields.mapM fun (x,q) => do
+        let some (f,j) := fs.zipIdx.find? (·.1.name == x.text)
+          | throw s!"translator: pattern: no field {x.text}"
+        let t := ts.getD j .bool
+        let sub := q.getD (.mk (.path ⟨[x], x.span⟩) x.span)
+        bindingWrites fuel cx none sub f.ty t (fieldO ts j whole t)
+      return parts.flatten
+    | _ => throw "translator: a binding needs a name, tuple or struct"
+
+/-- Only a non-path action result adds the checker's step slot. The
+component writes come last and hence shadow any earlier slot or local. -/
+def matchBinding {Φ} (fuel : Nat) (cx : Cx) (bound : Bool) (x : Var)
+    (p : _root_.Surface.Pattern) (c : CTy) (τ : Ty) : E (PRes Φ) := do
+  let writes ← bindingWrites (Φ := Φ) fuel cx (some x) p c τ (fun _ => varAt x τ)
+  let writes := match bound, p with
+    | true, .mk (.path _) _ => writes
+    | true, _ => .alias .step x :: writes
+    | false, _ => writes
+  let locals := writes.foldl (fun ls w => w.localEntry :: ls) cx.locals
+  return ⟨trueO, true, writes.filterMap BindingWrite.toLet, { cx with locals }⟩
+
 /-- A binder's pattern (`Elab.bindOne`): the binder's variable, the bindings of the pattern's
 names from it, and the context with them bound. A pattern that may not match is refused. -/
 def bindPat {Φ} (fuel : Nat) (cx : Cx) (pat : _root_.Surface.Pattern) (c : CTy) (τ : Ty) :
     E (Var × List (PLet Φ) × Cx) := do
   match pat with
   | .mk (.path ⟨[x], _⟩) _ => return (cx.name x.text, [], cx.bind x.text)
-  | .mk .wild _ => return ("_", [], cx)
+  | .mk .wild _ => return (cx.name "_", [], cx.bind "_")
   | pat =>
     let x := cx.temp "b"
-    let r ← matchPat (Φ := Φ) .binding fuel cx.deeper pat c τ (fun _ => varAt x τ)
+    let r ← matchBinding (Φ := Φ) fuel cx.deeper false x pat c τ
     if !r.isTrue then throw "translator: a binder with a pattern that may not match"
     return (x, r.lets, r.cx)
 

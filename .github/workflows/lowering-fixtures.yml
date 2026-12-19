@@ -15,6 +15,7 @@ on:
       - formal/Pipeline/Pipeline/Lowering/**
       - formal/Pipeline/Pipeline/Surface/Tr/Cx.lean
       - formal/Pipeline/Pipeline/Surface/Tr/Expr.lean
+      - formal/Pipeline/Pipeline/Surface/Tr/Expr/**
 
 concurrency:
   group: >-

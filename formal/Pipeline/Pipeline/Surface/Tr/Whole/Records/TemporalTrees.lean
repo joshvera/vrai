@@ -12,7 +12,7 @@ abbrev Goal (S : Ty) := String × TT S Closed
 abbrev Fair (S : Ty) (Γ : TyEnv) := TFair .empty Γ S
 
 def context (st : Check.St) (r : Ref) : Cx :=
-  { st, unit := r.unit, key := r.key, fn := r.decl.name.text, stack := [r.decl.name.text] }
+  Cx.forCall st r.unit r.key r.decl.name.text
 
 def fairCx (p : Input) : Cx :=
   { st := p.st, unit := p.unit, fn := "fair", self := some "self" }

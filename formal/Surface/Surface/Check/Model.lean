@@ -523,25 +523,28 @@ def resultParts (t : Ty) : M (Option (Ty × Ty)) := do
   let some ("$Result", [a, b]) := (← get).monoOrigin.get? id | return none
   return some (a, b)
 
+/-- One statement in the scoped loop of a Result function with a propagating let. -/
+def resultStmt (failure : Ty) (s : Stmt) : M Unit := do
+  match s with
+  | .let_ (.mk (.path ⟨[x], _⟩) _) none (.mk (.try_ inner) atTry) _ =>
+    let v ← expr inner none
+    let some (ok, got) ← resultParts v.ty
+      | err atTry s!"`?` expected a `Result<_, {← showTy failure}>`, found {← showTy v.ty}"
+    if got != failure then err atTry s!"`?` cannot convert error type {← showQ got} to {← showQ failure}"
+    bind x.text ok
+  | .let_ pat ann e _ =>
+    let v ← expr e (← ann.mapM ty)
+    letPatternAt checkDepth pat v.ty v.plain
+  | .require _ loc | .requireLet _ _ loc => err loc "a function has no guards"
+
 /-- A function-body `let x = e?` exits the enclosing Result function on Err.
 Ordinary blocks still reject `?` in other positions. -/
-private def resultBlock (body : Block) (ret : Ty) : M V := do
+def resultBlock (body : Block) (ret : Ty) : M V := do
   let .mk ss tail sp := body
   unless hasTryLet ss do return ← block body (some ret)
   let some (_, failure) ← resultParts ret | err sp "unsupported `?` outside a Result function"
   scope do
-    for s in ss do
-      match s with
-      | .let_ (.mk (.path ⟨[x], _⟩) _) none (.mk (.try_ inner) atTry) _ =>
-        let v ← expr inner none
-        let some (ok, got) ← resultParts v.ty
-          | err atTry s!"`?` expected a `Result<_, {← showTy failure}>`, found {← showTy v.ty}"
-        if got != failure then err atTry s!"`?` cannot convert error type {← showQ got} to {← showQ failure}"
-        bind x.text ok
-      | .let_ pat ann e _ =>
-        let v ← expr e (← ann.mapM ty)
-        letPatternAt checkDepth pat v.ty v.plain
-      | .require _ loc | .requireLet _ _ loc => err loc "a function has no guards"
+    for s in ss do resultStmt failure s
     expr tail (some ret)
 
 def fnBlock (body : Block) (ret : Ty) : M V :=

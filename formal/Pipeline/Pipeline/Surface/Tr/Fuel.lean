@@ -82,7 +82,7 @@ private theorem retry {α β : Type} (a : Side → E α) (b : Side → α → E 
       · exact FlatOrder.rel.refl
       · exact hc i j le s
 
-private theorem pat_step (name : String) (fields : List (String × List String)) (n : Nat) (p : _root_.Surface.Pattern) :
+private theorem pat_step (name : String) (fields : List PatternField) (n : Nat) (p : _root_.Surface.Pattern) :
     patBinds name fields n p = some fuelErr ∨
     patBinds name fields n p = patBinds name fields (n+1) p := by
   induction n generalizing p with
@@ -104,7 +104,7 @@ private theorem pat_step (name : String) (fields : List (String × List String))
           · exact .inr rfl
 
 @[local partial_fixpoint_monotone]
-private theorem ctor_step (name : String) (fields : List (String × List String)) (n : Nat)
+private theorem ctor_step (name : String) (fields : List PatternField) (n : Nat)
     (arms : List _root_.Surface.Arm) :
     monotone (fun i => ctorArm name fields (level n i) arms) := by
   intro i j h
@@ -189,13 +189,15 @@ private class Step (f : Side → Nat) : Prop where
   subPats : ∀ (Φ : FnTyEnv) use cx ts v ps acc, monotone (fun j => Tr.subPats (Φ := Φ) use (f j) cx ts v ps acc)
   payload : ∀ (Φ : FnTyEnv) cx tmp pts i fs subs τ v,
     monotone (fun j => Tr.payload (Φ := Φ) (f j) cx tmp pts i fs subs τ v)
+  bindingWrites : ∀ (Φ : FnTyEnv) cx root p c τ v,
+    monotone (fun j => Tr.bindingWrites (Φ := Φ) (f j) cx root p c τ v)
   tr : ∀ Φ Γ cx e, monotone (fun j => Tr.tr (f j) Φ Γ cx e)
   trAt : ∀ Φ Γ cx τ e, monotone (fun j => Tr.trAt (f j) Φ Γ cx τ e)
   trDest : ∀ Φ Γ cx c τ e, monotone (fun j => Tr.trDest (f j) Φ Γ cx c τ e)
   trList : ∀ Φ Γ cx es, monotone (fun j => Tr.trList (f j) Φ Γ cx es)
   trListAt : ∀ Φ Γ cx τ es, monotone (fun j => Tr.trListAt (f j) Φ Γ cx τ es)
   trEntries : ∀ Φ Γ cx kt vt es m, monotone (fun j => Tr.trEntries (f j) Φ Γ cx kt vt es m)
-  trPath : ∀ Φ Γ cx sp, monotone (fun j => Tr.trPath (f j) Φ Γ cx sp)
+  trPath : ∀ Φ Γ cx sp e, monotone (fun j => Tr.trPath (f j) Φ Γ cx sp e)
   trBinary : ∀ Φ Γ cx op l r, monotone (fun j => Tr.trBinary (f j) Φ Γ cx op l r)
   trResultBlock : ∀ Φ Γ cx stmts tail, monotone (fun j => Tr.trResultBlock (f j) Φ Γ cx stmts tail)
   trBlock : ∀ Φ Γ cx stmts tail, monotone (fun j => Tr.trBlock (f j) Φ Γ cx stmts tail)
@@ -207,8 +209,8 @@ private class Step (f : Side → Nat) : Prop where
   variantVals : ∀ Φ Γ cx c τ, monotone (fun j => Tr.variantVals (f j) Φ Γ cx c τ)
   typeDom : ∀ Φ Γ cx c, monotone (fun j => Tr.typeDom (f j) Φ Γ cx c)
   trFields : ∀ Φ Γ cx fs ts entries base, monotone (fun j => Tr.trFields (f j) Φ Γ cx fs ts entries base)
-  trArms : ∀ Φ Γ cx τ tmp pv arms ctors s,
-    monotone (fun j => Tr.trArms (f j) Φ Γ cx τ tmp pv arms ctors s)
+  trArms : ∀ Φ Γ cx c τ tmp pv arms ctors s,
+    monotone (fun j => Tr.trArms (f j) Φ Γ cx c τ tmp pv arms ctors s)
   trArmsSeq : ∀ Φ Γ cx τ c sty v arms, monotone (fun j => Tr.trArmsSeq (f j) Φ Γ cx τ c sty v arms)
   trGuarded : ∀ Φ Γ cx τ c sty v arms, monotone (fun j => Tr.trGuarded (f j) Φ Γ cx τ c sty v arms)
   trAlternatives : ∀ Φ Γ cx τ c sty v pats test body,
@@ -251,7 +253,8 @@ private class Step (f : Side → Nat) : Prop where
     monotone (fun j => Tr.bindParamsA (f j) Φ Γ cx callee F alg params pcs ptys args (out j) stmts tail)
 
 attribute [local partial_fixpoint_monotone]
-  Step.matchPat Step.subPats Step.payload Step.tr Step.trAt Step.trDest Step.trList Step.trListAt
+  Step.matchPat Step.subPats Step.payload Step.bindingWrites
+  Step.tr Step.trAt Step.trDest Step.trList Step.trListAt
   Step.trEntries Step.trPath Step.trBinary Step.trResultBlock Step.trBlock Step.trLetValue Step.trBlockAt
   Step.trBound Step.tyDom Step.tyVals Step.variantVals Step.typeDom Step.trFields Step.trArms
   Step.trArmsSeq Step.trGuarded Step.trAlternatives
@@ -259,6 +262,13 @@ attribute [local partial_fixpoint_monotone]
   Step.trCall Step.trArgs Step.inlineFn Step.unpack Step.bindParams Step.trA Step.trBlockA
   Step.trLet Step.trOneOfMaps Step.trPicks Step.trAny Step.trMatchA Step.trArmsSeqA
   Step.inlineA Step.bindParamsA
+
+@[local partial_fixpoint_monotone]
+private theorem matchBinding_step {f : Side → Nat} [Step f] {Φ} (cx : Cx) (bound : Bool)
+    (x : Var) (p : _root_.Surface.Pattern) (c : Front.CTy) (τ : Ty) :
+    monotone (fun i => matchBinding (Φ := Φ) (f i) cx bound x p c τ) := by
+  unfold matchBinding
+  repeat' monotonicity
 
 @[local partial_fixpoint_monotone]
 private theorem bind_step {f : Side → Nat} [Step f] {Φ} (cx : Cx) (p : _root_.Surface.Pattern)
@@ -270,7 +280,8 @@ private theorem bind_step {f : Side → Nat} [Step f] {Φ} (cx : Cx) (p : _root_
 private theorem base : Step (level 0) := by
   constructor <;> intros <;> apply zero
   all_goals simp only [show level 0 (FlatOrder.mk false false) = 0 from rfl,
-    matchPat.eq_1, subPats.eq_1, payload.eq_1, tr.eq_1, trAt.eq_1, trDest.eq_1, trList.eq_1,
+    matchPat.eq_1, subPats.eq_1, payload.eq_1, bindingWrites.eq_1,
+    tr.eq_1, trAt.eq_1, trDest.eq_1, trList.eq_1,
     trListAt.eq_1, trEntries.eq_1, trPath.eq_1, trBinary.eq_1, trResultBlock.eq_1, trBlock.eq_1, trLetValue.eq_1,
     trBlockAt.eq_1, trBound.eq_1, tyDom.eq_1, tyVals.eq_1, variantVals.eq_1, typeDom.eq_1,
     trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trGuarded.eq_1, trAlternatives.eq_1,
@@ -296,6 +307,9 @@ private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
     cases ps
     lift_fuel subPats.eq_def
   · intros; lift_fuel payload.eq_def
+  · intro Φ cx root p c τ v
+    cases p
+    lift_fuel bindingWrites.eq_def
   · intro Φ Γ cx e
     cases e
     lift_fuel tr.eq_def

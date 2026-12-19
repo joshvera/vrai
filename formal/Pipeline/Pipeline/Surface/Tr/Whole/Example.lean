@@ -160,7 +160,7 @@ theorem instanceOf {st} (run : Check.checkModel graph "demo" true = .ok st)
   have one : Action (input st) source.next 997 choose :=
     .interval (k := 991) dom ⟨187,201⟩ ⟨172,201⟩ r.choice choice
   have site : Composition.Resolved (caller st) 0 (fun _ => some put) ⟨220,223⟩ target [arg] := by
-    refine ⟨rfl,⟨r.helper,rfl⟩,r.resolution,r.ordinary,by change (["step"].contains "S::put") = false; decide,rfl,?_,?_⟩
+    refine ⟨rfl,⟨r.helper,rfl⟩,r.resolution,r.ordinary,by change (["S::step"].contains "S::put") = false; decide,rfl,?_,?_⟩
     · intro a mem
       obtain rfl := List.mem_singleton.mp mem
       exact r.actual

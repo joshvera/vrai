@@ -194,7 +194,7 @@ theorem return_method (k : Nat) (n : Int) (xs : List MixedActuals.Arg) (name : I
     (sig : cx.st.callables.get? d.key =
       some (.action (.def_ id :: (xs.map fun _ => .int)) (.def_ id)))
     (ordinary : (cx.st.fxOps.lookup d.key).isSome = false)
-    (fresh : cx.stack.contains d.key = false)
+    (fresh : cx.active.contains d.key = false)
     (method : d.decl.selfParam = some param)
     (params : d.decl.params = xs.map MixedActuals.Arg.param)
     (block : d.decl.body = .mk [] (Witness.ret lo hi (Witness.ref x pos)) outer)

@@ -109,7 +109,7 @@ theorem return_record (n lo hi : Nat) {e : SExpr} {t : Tm .empty Γ .int}
   rfl
 
 def startCx (st : St) : Cx :=
-  { st, unit := 0, key := "S::start", fn := "start", stack := ["start"] }
+  Cx.forCall st 0 "S::start" "start"
 
 theorem init_body (n : Nat) {id : Nat} {st : St} {name : String}
     (h : Reads id st) (clear : st.opaqueTys = [])

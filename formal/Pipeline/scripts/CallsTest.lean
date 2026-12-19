@@ -147,10 +147,10 @@ theorem rejectsCapture {k body out} :
   change some (Val.int 1) = some (Val.int 7) at keep
   contradiction
 
-theorem recursive {cx : Cx} {p sp key f u slots a} (active : key ∈ cx.stack) :
+theorem recursive {cx : Cx} {p sp key f u slots a} (active : key ∈ cx.active) :
     ¬ Resolved cx p sp key f u slots a := by
   intro h
-  have hit : cx.stack.contains key = true := by simpa using active
+  have hit : cx.active.contains key = true := by simpa using active
   rw [h.fresh] at hit
   contradiction
 
@@ -158,7 +158,7 @@ theorem recursive {cx : Cx} {p sp key f u slots a} (active : key ∈ cx.stack) :
 /-- No branch of the fragment may bind an active key a second time. -/
 theorem nested {cx : Cx} {p sp key f u slots a} :
     ¬ Resolved (enter cx key u) p sp key f u slots a :=
-  recursive (by simp [enter])
+  recursive (by simp [enter, Cx.forCall, Cx.active])
 
 theorem badType :
     tr 4 .empty outer ctx (.mk (.method (.mk (.bool true) (s 28)) (ident "tail" 25) []) (s 27))

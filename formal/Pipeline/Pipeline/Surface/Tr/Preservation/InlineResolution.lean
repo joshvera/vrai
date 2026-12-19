@@ -60,9 +60,8 @@ structure Target where
   unit : Nat
 
 def Target.context (d : Target) (cx : Cx) : Cx :=
-  { st := cx.st, unit := d.unit, key := d.key, fn := cx.freshScope d.key,
-    stack := d.key :: d.decl.name.text :: cx.stack, recs := cx.recs, consts := cx.consts,
-    tempDepth := cx.tempDepth, reserved := cx.live }
+  { Cx.forCall cx.st d.unit d.key (cx.freshScope d.key) cx.active with
+    recs := cx.recs, consts := cx.consts, tempDepth := cx.tempDepth, reserved := cx.live }
 
 structure Definition (cx : Cx) (d : Target) : Prop where
   entry : cx.st.fnDefs.get? d.key = some (d.decl,d.unit)
@@ -103,7 +102,7 @@ structure Ready (cx : Cx) (d : Target) (cs : List CTy) (ts : List TypedTLA.Ty)
     (ret : CTy) (result : TypedTLA.Ty) : Prop extends Definition cx d where
   callable : cx.st.callables.get? d.key = some (.action cs ret)
   ordinary : (cx.st.fxOps.lookup d.key).isSome = false
-  fresh : cx.stack.contains d.key = false
+  fresh : cx.active.contains d.key = false
   layouts : Layouts cx cs ts
   returns : Front.lay cx.st Front.layDepth ret = some result
   notNat : (ret == .nat) = false
@@ -126,7 +125,7 @@ def withReceiver (k : Nat) (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (out : Out Φ
   | .var v =>
     bindParamsA k Φ Γ cx { callee with self := some v } F alg d.decl.params cs ts args out ss tail
   | _ =>
-    let x := callee.name "self"
+    let x := callee.temp "receiver"
     return alg.letAct x r.tm (← bindParamsA k Φ (Γ.extend x r.ty) cx
       { callee with self := some x } F alg d.decl.params cs ts args out ss tail)
 
@@ -220,7 +219,7 @@ theorem shifted_method (k : Nat) (q : Int) (name x : Ident)
     (sig : cx.st.callables.get? d.key =
       some (.action (.def_ id :: .int :: cs) (.def_ id)))
     (ordinary : (cx.st.fxOps.lookup d.key).isSome = false)
-    (fresh : cx.stack.contains d.key = false) (rest : Layouts cx cs ts)
+    (fresh : cx.active.contains d.key = false) (rest : Layouts cx cs ts)
     (method : d.decl.selfParam = some param)
     (params : d.decl.params = .mk x ann paramSpan :: ps)
     (body : d.decl.body = .mk ss tail outer) :

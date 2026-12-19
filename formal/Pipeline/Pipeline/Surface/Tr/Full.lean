@@ -68,8 +68,7 @@ def stateFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (τ : TypedTLA.Ty) 
   let (f, u, key) ← refFn st ref
   if f.selfParam.isNone || !f.params.isEmpty then
     throw s!"translator: {f.name.text} is not a function of the state"
-  let fname := f.name.text
-  let cx : Cx := { st, unit := u, key, fn := fname, self := some "self", stack := [fname] }
+  let cx := Cx.forCall st u key f.name.text (self := some "self")
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty (Pipeline.Model.selfTy S) cx τ stmts tail
 

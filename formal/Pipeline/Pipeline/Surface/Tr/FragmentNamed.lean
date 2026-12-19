@@ -88,7 +88,7 @@ def finish (r : NamedLt) (id : Nat) (h : Header) (st : St) : St :=
   {leaveBody st (r.written id t key) with cur := 0}
 
 def context (h : Header) (st : St) : Cx :=
-  { st, unit := 0, key := headerKey h, fn := h.2.name.text, stack := [h.2.name.text] }
+  Cx.forCall st 0 (headerKey h) h.2.name.text
 
 /-- The installed definition and five reads, including lookup priority of
 the synthetic tables. No coincidence between path and base is needed. -/

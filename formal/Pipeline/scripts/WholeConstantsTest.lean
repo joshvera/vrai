@@ -171,6 +171,18 @@ private def boundReads (st : Check.St) (u : Nat) (e : SExpr) (depth := 1000) :
   if hits.contains none then throw "incomplete bound traversal"
   return (hits.filterMap id).eraseDups.mergeSort
 
+-- Rebuild the nullary call without its source spans. Check the retained
+-- occurrence separately, including the actual declaration it resolves to.
+private def helperBound (st : Check.St) (root : String) : Except String (String × SExpr) := do
+  let p : _root_.Surface.Path := ⟨[⟨root,default⟩],default⟩
+  let call : SExpr := .mk (.call (.mk (.path p) default) []) default
+  let key := (Check.boundId st (call,0,true)).key
+  let some (e,0,true) := st.boundExprs.get? key | throw s!"missing bound {root}"
+  let .mk (.call (.mk (.path path) _) []) _ := e | throw s!"wrong bound syntax {root}"
+  let cx : Cx := { st, unit := 0, key := st.boundOwner key, fn := "valid" }
+  unless cx.resAtRec 0 path.span == some (.fn root) do throw s!"wrong bound helper {root}"
+  return (key,e)
+
 -- Check the fixture's syntax and checker recordings independently of the scan.
 private def fieldBounds (st : Check.St) : Except String Unit := do
   for (owner,root,expected) in [("explicit_end","explicit_end",["END"]),
@@ -187,7 +199,7 @@ private def fieldBounds (st : Check.St) : Except String Unit := do
     match st.resAt.get? (u,sp.lo,sp.hi), expected with
     | some (.const "END"), ["END"] | some (.local_ "END"), [] => pure ()
     | _, _ => throw s!"unexpected checker resolution in {owner}"
-    let some (e,0,true) := st.boundExprs.get? s!"({root}() - 1)" | throw s!"missing bound {root}"
+    let (_,e) ← helperBound st root
     let names ← boundReads st 0 e
     unless names == expected do throw s!"{root} bound reads {names}, expected {expected}"
     if owner == "short_end" then
@@ -205,10 +217,8 @@ private def boundControl (g : Graph) : Except String Unit := do
   let st ← Front.run g "test"
   fieldBounds st
   let some d := st.consts.get? "END" | throw "missing initialized constant"
-  let upper := "(upper() - 1)"
-  let shadow := "(shadow() - 1)"
-  let some (e,0,true) := st.boundExprs.get? upper | throw "missing helper bound"
-  let some (s,0,true) := st.boundExprs.get? shadow | throw "missing shadow bound"
+  let (upper,e) ← helperBound st "upper"
+  let (shadow,s) ← helperBound st "shadow"
   unless !d.fromModel && d.item.value.isSome && (← boundReads st 0 e) == ["END"] &&
       (← boundReads st 0 s).isEmpty do throw "transitive bound or lexical shadow"
   let cx : Cx := { st, unit := 0, key := "Cell::valid", fn := "valid" }

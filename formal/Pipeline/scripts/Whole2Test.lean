@@ -124,7 +124,7 @@ private def mutations (g : Graph) : IO Unit := do
     TypedTLA.Action.letAct "State::move_to.dest" (.intLit n) (.ret (.intLit 0))
   let changed := fun (a b : Int) (x y z tail : TypedTLA.Action) =>
     let choices := phaseCase a (.any [x,y]) (phaseCase b z tail)
-    {target with next := .letAct "next.$s" (.var "self") choices}
+    {target with next := .letAct "$s" (.var "self") choices}
   let stay := TypedTLA.Action.ret (.var "self")
   reject "setter ignores dest" substituted (changed 0 2 (moveZero 1) (moveZero 2) (moveZero 3) stay)
   let beginAtFour := {init with body := .mk [] (setPhase 215 233 (.mk (.int 4) ⟨230,231⟩)) ⟨213,235⟩}

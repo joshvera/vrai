@@ -100,7 +100,7 @@ def trProp (st : _root_.Surface.Check.St) (S : Ty) (ref : SExpr) :
     throw s!"translator: {f.name.text}: a property with parameters"
   let .mk stmts tail _ := f.body
   if !stmts.isEmpty then throw s!"translator: {f.name.text}: a property with statements"
-  let cx : Cx := { st, unit := u, key, fn := f.name.text, stack := [f.name.text] }
+  let cx := Cx.forCall st u key f.name.text
   return (f.name.text, ← trTemp st S 400 (fun _ => none) cx tail)
 
 /-- `alphaEq` on temporal formulas: `env` pairs the binders. -/

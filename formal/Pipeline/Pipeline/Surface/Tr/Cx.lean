@@ -35,6 +35,8 @@ structure Cx where
   locals : List (String × Var) := []
   fn : String
   self : Option Var := none
+  /-- Current frame label followed by enclosing declaration keys. A root
+  can be labelled with a display name. Use `active` for recursion. -/
   stack : List String := []
   /-- The recursive functions being defined around the expression (`letRec`), with their
   argument and result types: a call of one is a `call`. -/
@@ -49,11 +51,35 @@ structure Cx where
   generic item's instance or a pure-trait copy, `check` records types and resolutions by it
   (`monoTy`, `monoRes`, `monoPat`, `monoWant`). -/
   key : String := ""
+  /-- The declaration entered with this frame. Following a retained bound
+  changes the recording key without changing the enclosing declaration. -/
+  decl : String := key
   /-- Lexical depth of generated scopes, independent of the recursion allowance. -/
   tempDepth : Nat := 0
   /-- Variables needed when an enclosing action resumes. They constrain
   allocation without making the caller's locals visible in the callee. -/
   reserved : List Var := []
+
+/-- The resolved declaration identifies the current frame, independently
+of its display label or the recording owner of a subexpression. -/
+def Cx.active (c : Cx) : List String :=
+  match c.stack with
+  | [] => []
+  | _ :: callers => c.decl :: callers
+
+theorem Cx.active_entry (st : _root_.Surface.Check.St) (u : Nat)
+    (key scope label : String) (callers : List String) :
+    ({ st, unit := u, key, fn := scope, stack := label :: callers } : Cx).active =
+      key :: callers := rfl
+
+theorem Cx.active_recording (c : Cx) (u : Nat) (owner : String) :
+    ({ c with unit := u, key := owner } : Cx).active = c.active := rfl
+
+/-- Start a callable in its own recording scope and extend the active
+declarations by the same resolved key. -/
+abbrev Cx.forCall (st : _root_.Surface.Check.St) (unit : Nat) (key scope : String)
+    (callers : List String := []) (self : Option Var := none) : Cx :=
+  { st, unit, key, fn := scope, self, stack := key :: callers }
 
 mutual
 /-- Whether a type mentions `Nat` other than through a named type. -/
@@ -136,10 +162,12 @@ def quantScope (cx : Cx) : _root_.Surface.Pattern → Cx
   | .mk (.path ⟨[x], _⟩) _ => cx.quantVar x.text
   | _ => { cx with fn := cx.freshScope cx.fn }
 
-/-- The dollar is outside the source identifier alphabet. Roles distinguish
-multiple temporaries introduced together. Siblings may reuse a slot. -/
+/-- Roles distinguish binders introduced together. Siblings reuse slots. -/
 def temp (cx : Cx) (role : String) : Var :=
-  cx.name ("$" ++ role ++ toString cx.tempDepth)
+  generated role (":" ++ toString cx.tempDepth ++ ":" ++ cx.fn)
+
+theorem temp_ne_name (cx other : Cx) (role x : String) :
+    cx.temp role ≠ other.name x := generated_ne_source role _ other.fn x
 
 def deeper (cx : Cx) : Cx := { cx with tempDepth := cx.tempDepth + 1 }
 
@@ -355,45 +383,76 @@ def kindName : _root_.Surface.ExprKind → String
   | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
   | .quant .. => "this quantifier" | _ => "this expression"
 
-/-- A path in a payload slot may test a constructor of that slot's type.
-Keep those names with each field so the flat matcher can defer to matchPat. -/
-def Cx.patternField (cx : Cx) (f : _root_.Surface.Check.Field) : String × List String :=
-  (f.name, match cx.ctorInfo f.ty with
-    | .ok cs => cs.map Prod.fst
-    | .error _ => [])
+/-- A variant literal may have been inferred without an expected type.
+Use its recorded constructor, checking both ownership and the payload index. -/
+def Cx.literalCtor (cx : Cx) (t : CTy) (recorded : Option _root_.Surface.Check.Res) :
+    Option (Nat × List _root_.Surface.Check.Field) := do
+  let some (.ctor owner i) := recorded | none
+  guard (owner == t)
+  let .ok cs := cx.ctorInfo t | none
+  let (_,fs) ← cs[i]?
+  return (i,fs)
+
+/-- Resolve a pattern path at the checked type in the caller's source unit.
+A singleton declared on this type wins immediately, as in Check.resolveCtor.
+For every other spelling let the checker scope the path and resolve aliases,
+generic owners and unique global names. An identifier can contain literal
+`::` characters. Only the declaration index selects the payload. -/
+def Cx.lookupCtor (cx : Cx) (t : CTy) (p : _root_.Surface.Path) :
+    Option (Nat × String × List _root_.Surface.Check.Field) := do
+  let .ok (first :: rest) := cx.ctorInfo t | none
+  let cs := first :: rest
+  if let [x] := p.segments then
+    if let some i := cs.findIdx? (·.1 == x.text) then return (i, ← cs[i]?)
+  guard (cx.unit < cx.st.units.size)
+  let .ok (some (owner,i),_) :=
+    (_root_.Surface.Check.resolveCtor p (some t)).run { cx.st with cur := cx.unit } | none
+  guard (owner == t)
+  return (i, ← cs[i]?)
+
+/-- A payload path is a binding only if constructor resolution at this
+field's checked type misses. Shorthand uses the same path as the checker. -/
+abbrev PatternField := String × (_root_.Surface.Path → Bool)
+
+def Cx.patternField (cx : Cx) (f : _root_.Surface.Check.Field) : PatternField :=
+  (f.name, fun p => (cx.lookupCtor f.ty p).isSome)
+
+/-- The flat loop dispatches by declared name. Only use it when that name
+is the final identifier of the resolved path. Whole-value bindings and
+noncanonical spellings go through the ordered matcher with the full path. -/
+def Cx.flatCtor (cx : Cx) (t : CTy) (p : _root_.Surface.Path) : Bool :=
+  match cx.lookupCtor t p with
+  | some (_,name,_) => p.segments.getLast?.any (·.text == name)
+  | none => false
 
 mutual
-
-/-- A bare name outside the scrutinee's constructors binds the entire value.
-Constructor-by-constructor dispatch would skip it. Use the ordered matcher
-instead, including when the binding occurs inside an alternative. -/
-def flatPattern (tags : List String) : _root_.Surface.Pattern → Bool
-  | .mk (.path ⟨[x], _⟩) _ => tags.contains x.text
-  | .mk (.or alts) _ => flatAlts tags alts
+def flatPattern (cx : Cx) (t : CTy) : _root_.Surface.Pattern → Bool
+  | .mk (.path p) _ | .mk (.positional p _) _ | .mk (.named p _ _) _ => cx.flatCtor t p
+  | .mk (.or alts) _ => flatAlts cx t alts
   | _ => true
 termination_by structural p => p
 
--- Structural recursion keeps closed matches reducible in the replay proofs.
-def flatAlts (tags : List String) : List _root_.Surface.Pattern → Bool
+def flatAlts (cx : Cx) (t : CTy) : List _root_.Surface.Pattern → Bool
   | [] => true
-  | p :: ps => flatPattern tags p && flatAlts tags ps
+  | p :: ps => flatPattern cx t p && flatAlts cx t ps
 termination_by structural ps => ps
 
 end
 
-def flatNames (tags : List String) (arms : List _root_.Surface.Arm) : Bool :=
-  arms.all fun (.mk pat _ _) => flatPattern tags pat
+def flatNames (cx : Cx) (t : CTy) (arms : List _root_.Surface.Arm) : Bool :=
+  arms.all fun (.mk pat _ _) => flatPattern cx t pat
 
 /-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
 and the fields it binds, by index, to variables. -/
-def patBinds (name : String) (fields : List (String × List String)) : Nat → _root_.Surface.Pattern →
+def patBinds (name : String) (fields : List PatternField) : Nat → _root_.Surface.Pattern →
     Option (E (List (Nat × String)))
   | 0, _ => some fuelErr
   | fuel + 1, .mk k _ =>
     let isC (p : _root_.Surface.Path) := p.segments.getLast?.map (·.text) == some name
-    let bindField (i : Nat) (tags : List String) (x : String) : E (Option (Nat × String)) := do
-      if tags.contains x then throw "translator: nested constructor pattern"
-      pure (some (i, x))
+    let bindField (i : Nat) (test : _root_.Surface.Path → Bool) (x : _root_.Surface.Ident) :
+        E (Option (Nat × String)) := do
+      if test ⟨[x],x.span⟩ then throw "translator: nested constructor pattern"
+      pure (some (i, x.text))
     match k with
     | .wild => some (pure [])
     | .path p => if isC p then some (pure []) else none
@@ -402,25 +461,25 @@ def patBinds (name : String) (fields : List (String × List String)) : Nat → _
         if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
         let bs ← (pats.zip fields).zipIdx.mapM fun
           | ((.mk .wild _, _), _) => pure none
-          | ((.mk (.path ⟨[v], _⟩) _, (_, tags)), i) => bindField i tags v.text
+          | ((.mk (.path ⟨[v], _⟩) _, (_, test)), i) => bindField i test v
           | _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .named p fs _ =>
       if !isC p then none else some do
         let bs ← fs.mapM fun (f, pat) => do
-          let some ((_, tags), i) := fields.zipIdx.find? (·.1.1 == f.text)
+          let some ((_, test), i) := fields.zipIdx.find? (·.1.1 == f.text)
             | throw s!"translator: pattern {name}: no field {f.text}"
           match pat with
-          | none => bindField i tags f.text
+          | none => bindField i test f
           | some (.mk .wild _) => pure none
-          | some (.mk (.path ⟨[v], _⟩) _) => bindField i tags v.text
+          | some (.mk (.path ⟨[v], _⟩) _) => bindField i test v
           | some _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .or alts => alts.findSome? (patBinds name fields fuel)
     | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
 
 /-- The first matching arm, keeping exhaustion distinct from no match. -/
-def ctorArm (name : String) (fields : List (String × List String)) (fuel : Nat)
+def ctorArm (name : String) (fields : List PatternField) (fuel : Nat)
     (arms : List _root_.Surface.Arm) : E (List (Nat × String) × SExpr) := do
   let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
       (patBinds name fields fuel pat).map (·, body)
@@ -453,7 +512,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
   | 0, _, _, _, _ => fuelErr
   | n + 1, Γ, src, dst, v => do
     if src == dst then return none
-    let x := cx.name s!"__c{n}"
+    let x := cx.temp s!"natElement{n}"
     match src, dst with
     | .int, .nat | .range .., .nat =>
       return some (Tm.le (Tm.intLit 0) (← v.tm.at? .int "an Int meeting a Nat"))
@@ -461,7 +520,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
       let .sum l r := v.ty | throw "translator: an Option that is not a sum"
       let Γy := Γ.extend x r
       let some p ← natParts cx n Γy a b ⟨r, ← varAt (Φ := Φ) (Γ := Γy) x r⟩ | return none
-      return some (Tm.matchSum (← v.tm.at? (.sum l r) "an Option") (cx.name s!"__d{n}")
+      return some (Tm.matchSum (← v.tm.at? (.sum l r) "an Option") (cx.temp s!"natOption{n}")
         (Tm.boolLit true) x p)
     | .set a, .set b =>
       let .set t := v.ty | throw "translator: a set that is not a set"
@@ -470,7 +529,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
       return some (Tm.forallIn x (← v.tm.at? (.set t) "a set") p)
     | .map _ a, .map _ b =>
       let .map k t := v.ty | throw "translator: a map that is not a map"
-      let m := cx.name s!"__m{n}"
+      let m := cx.temp s!"natValue{n}"
       let Γm := Γ.extend m (.map k t)
       let Γy := Γm.extend x k
       let mv ← varAt (Φ := Φ) (Γ := Γy) m (.map k t)
@@ -480,7 +539,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
     | .tuple as, .tuple bs =>
       if as.length != bs.length then return none
       let ts ← bs.mapM cx.lay
-      let tv := cx.name s!"__t{n}"
+      let tv := cx.temp s!"natTuple{n}"
       let Γt := Γ.extend tv v.ty
       let whole ← varAt (Φ := Φ) (Γ := Γt) tv (Front.tupTy ts)
       let mut ps : List (Tm Φ Γt .bool) := []
@@ -494,7 +553,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
 /-- `v`, of `check`'s type `src`, where it meets the declared type `dst`: unchanged, or erring
 where a part it carries into a `Nat` is negative (`natParts`). -/
 def natMeet {Φ Γ} (cx : Cx) (src dst : CTy) (v : STm Φ Γ) : E (STm Φ Γ) := do
-  let x := cx.name "__nm"
+  let x := cx.temp "natMap"
   let Γx := Γ.extend x v.ty
   let some p ← natParts cx 64 Γx src dst ⟨v.ty, ← varAt (Φ := Φ) (Γ := Γx) x v.ty⟩
     | return v
@@ -513,7 +572,7 @@ def seqElems {Φ Γ} {t : Ty} (a i : Var) (s : Tm Φ Γ (.seq t)) : E (Tm Φ Γ 
 /-- `s.min()` or `s.max()` (`Elab`'s, with `once`): `CHOOSE x ∈ s : ∀ y ∈ s : x ≤ y`. -/
 def minMax (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (isMin : Bool) (r : Tm Φ Γ (.set .int)) :
     E (Tm Φ Γ .int) := do
-  let (x, y) := (cx.name "__x", cx.name "__y")
+  let (x, y) := (cx.temp "minX", cx.temp "minY")
   let mk (Γ0 : TyEnv) (sv : Var) : E (Tm Φ Γ0 .int) := do
     let s1 ← varAt (Φ := Φ) (Γ := Γ0) sv (.set .int)
     let s2 ← varAt (Φ := Φ) (Γ := Γ0.extend x .int) sv (.set .int)
@@ -524,7 +583,7 @@ def minMax (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (isMin : Bool) (r : Tm Φ Γ (.
   match r.e with
   | .var z => mk Γ z
   | _ =>
-    let sn := cx.name "__s"
+    let sn := cx.temp "minSet"
     return Tm.letIn sn r (← mk (Γ.extend sn (.set .int)) sn)
 
 

@@ -37,7 +37,7 @@ def key (b : Bounds) (f : SFn) := b.owner ++ "::" ++ f.name.text
 def resolved (b : Bounds) (f : SFn) : ResolvedFn := (f,0,key b f)
 
 def context (st : Check.St) (b : Bounds) (f : SFn) : Cx :=
-  { st, unit := 0, fn := f.name.text, key := key b f, stack := [f.name.text] }
+  Cx.forCall st 0 (key b f) f.name.text
 
 structure Found (st : Check.St) (b : Bounds) (r : Ref) (f : SFn) : Prop where
   lookup : st.resAt.get? (0,r.ref.lo,r.ref.hi) = some (.fn (key b f))

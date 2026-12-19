@@ -46,18 +46,22 @@ theorem specTypes (h : Lookup rows st) :
     (typeOkOf st (.def_ 3) T 1).map (·.map (·.e)) = .ok (some lockTypes) := by
   replay_recording h
 
-def casesOf (m : String) (e : X) : List X → X
+def casesOf (e : X) : List X → X
   | [] => .boolLit false
-  | [x] => .letIn "_" e x
-  | x :: y :: rest => .matchSum e "_" x m (casesOf m (.var m) (y :: rest))
+  | [x] => .letIn (Pipeline.Surface.Tr.generated "ignore") e x
+  | x :: y :: rest =>
+    let m := Pipeline.Surface.Tr.generated "m"
+    .matchSum e (Pipeline.Surface.Tr.generated "ignore") x m (casesOf (.var m) (y :: rest))
 
-def select (key : String) (count i : Nat) (action : A) : A :=
-  .req (casesOf (key ++ ".$m") (.var (key ++ ".$s"))
+private abbrev scrutinee := Pipeline.Surface.Tr.generated "s"
+
+def select (count i : Nat) (action : A) : A :=
+  .req (casesOf (.var scrutinee)
     ((List.range count).map fun j => .boolLit (j == i))) action
 
 def step (key : String) (actions : List A) : A :=
   .oneOf "next.p" domain (.letAct (key ++ ".p") (.var "next.p")
-    (.letAct (key ++ ".$s") (.mapIdx pcs (.var (key ++ ".p"))) (.any actions)))
+    (.letAct scrutinee (.mapIdx pcs (.var (key ++ ".p"))) (.any actions)))
 
 def other (p : X) : X :=
   .letIn "other.p" p (.ite (.eq (.var "other.p") (.intLit 1)) (.intLit 2) (.intLit 1))
@@ -67,7 +71,7 @@ def next : A :=
   let p := TypedTLA.Expr.var (key ++ ".p")
   let ret := fun i flags owner =>
     TypedTLA.Action.ret (.pair (.mapUpdate pcs p (tag 5 i)) (.pair flags owner))
-  let arm := select key 6
+  let arm := select 6
   step key [arm 0 (ret 1 c turn),
     arm 1 (ret 2 (.mapUpdate c p (.boolLit true)) turn),
     arm 2 (ret 3 c (other p)),
@@ -79,7 +83,7 @@ def abstractNext : A :=
   let key := "lock::State::step"
   let p := TypedTLA.Expr.var (key ++ ".p")
   let ret := fun i lock => TypedTLA.Action.ret (.pair (.mapUpdate pcs p (tag 3 i)) lock)
-  let arm := select key 4
+  let arm := select 4
   step key [arm 0 (ret 1 (.snd self)),
     arm 1 (.req (.eq (.snd self) (.intLit 1)) (ret 2 (.intLit 0))),
     arm 2 (ret 3 (.snd self)), arm 3 (ret 0 (.intLit 1))]
@@ -114,7 +118,7 @@ def lockMap : X :=
   let p := TypedTLA.Expr.var "as_lock.p"
   .letIn "as_lock.taken" (.existsIn "as_lock.p" domain (lockCs p))
     (.pair (.mapOf "as_lock.p" domain (.letIn pc (.mapIdx pcs p)
-        (casesOf "as_lock_pc.$m" (.var pc) ([0,1,1,1,2,3].map (tag 3)))))
+        (casesOf (.var pc) ([0,1,1,1,2,3].map (tag 3)))))
       (.ite (.var "as_lock.taken") (.intLit 0) (.intLit 1)))
 
 theorem image (h : Lookup rows st) :

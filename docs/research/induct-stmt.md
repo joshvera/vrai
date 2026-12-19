@@ -1,0 +1,803 @@
+# F0019, #440. Statement induction
+
+[BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
+uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
+The `experimental-whole-batch` recipe builds it and checks all 361 named
+theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
+Theorems `valueInduction` and `actionInduction` prove
+statement composition conditional on the indicated child hypotheses and
+lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 6, expression slots at committed visits (ICR #6)
+
+**Why a separate proof is needed.** At `56d809b3` the shared
+[checker effects](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
+preserve the mode bits and declaration tables. Even with a successful
+site check they cannot transport the raw type of an earlier expression.
+The counterexample below concerns that projection. The selected graph
+itself checks and keeps its original type.
+
+**Reproducer.** [`slotReplay`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+proves in Lean that checking `7` at unit 0, span `[608,609)`, with
+no expected type records `Int`. Checking the same literal again with
+expected type `Nat` satisfies `Pass.Progress true` and leaves
+`BodyLimits.site` successful, yet the effective read is now `Nat`.
+[`expectedV`](../../formal/Surface/Surface/Check/Expr.lean#L210)
+compares the old value with the intrinsic `Int` before narrowing the
+literal in place. The predecessor matches, so no conflict is recorded.
+
+The [graph control](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L60)
+in `experimental-whole-batch` separates the two ways to repeat that check.
+
+* In `State::next`, the scrutinee of `require let 7 = 7` keeps `Int`
+  through the return of `self`, including with a later `let x: Nat = 7`
+  at a different span.
+* Reusing the scrutinee span for the let RHS changes the guard read to
+  `Nat`. The checker and site check succeed. Selection rejects the
+  duplicate expression key with `SiteConflict`.
+* With just the guard in the source, appending the extra check **after**
+  the run changes the read to `Nat` while `roots` and `scan` both succeed.
+  Running the checker from `recordingStart` recovers `Int`, excluding
+  this altered final state by `CommittedEntry.recorded`.
+
+[BodyHistory.committedExpressionSlot](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotCommitted.lean)
+uses the completed history, selection and actual `At` visit of a requested
+block. Its signature keeps the scan premise. Selection already gives the
+source separation needed here. The ordered `Suffixes` lead to
+the `exprAt` equation in `Head.value`, `Head.step` with
+`Introduced.value`, `Head.matching` or the predicate's `Suffixes.value`.
+The post-state `u` has the visit's unit. At the expression span the proof
+distinguishes two cases.
+
+* For an instance or synthetic write, `u.within` is the visit key,
+  its `monoClash` bit is clear and the final effective read equals
+  the post-check `monoTy` slot.
+* For an ordinary write, the final effective read equals the
+  post-check `tyAt` slot, including the precedence of instance reads.
+
+The [slot proof](whole-bodies.md#expression-slots-at-committed-statements-icr-6)
+uses the state **after** `expectedV` so the literal can narrow during
+its own check. The committed graph controls exercise ordinary and
+specialized writes, a negative action probe, separate units, distinct
+end offsets and a later instance visit.
+
+**Impact.** `StmtReached.survives` supplies [`TypeWrite.Survives`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
+at all three reads. `StmtReached.rhsSlot`, `guardStorage` and `resultStorage`
+replace the three family assumptions. Uncoerced guards get exact type
+equality. Selection, limits, judgments and checker behavior are unchanged.
+
+## Checkpoint 5, tuple children and lookup agreement
+
+[TupleLet.binding](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTuple.lean)
+derives the two tuple children from `Check.letPatternAt`. The bound
+case keeps the step alias across an arbitrary extension preserving
+live names. For ordinary lets the recorded type must be compatible
+with the coerced result. Layout equality alone loses tuple structure,
+since `Front.tupTy [t] = t`.
+
+[Guard.lookupAgreement](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTable.lean)
+equates `Cx.lookupCtor` with the checker query in the caller's unit
+for every path, including misses and ambiguous names. The direct
+singleton lookup agrees with the checker's expected-type precedence.
+`Guard.tableOfResolution` then recovers the scanner fields and the
+translator's payload at the checked index for options and variants.
+
+[Guard.Prefix.resolve](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPrefix.lean)
+transports a successful resolution from an earlier state using the
+committed constructor tables. It follows imports, expected-type precedence,
+global keys, generic owners, ordinary type names and aliases.
+[Guard.Prefixes.lookups](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAgreement.lean)
+follows the checked siblings in order. The scan and
+`StmtPath.guardDepth` rule out a resolution failure caused by zero
+checker fuel at a nested binding. Both statement compositions now use
+`constructorReads` to derive `ConstructorsAt`.
+
+[Calls.probeWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProbe.lean)
+inverts a successful action probe for methods, direct calls and generic
+members. `Calls.written` proves the immediate resolution write, including
+the conflict bit when an earlier instance write wins. `Calls.keyRead`
+extracts the scanner's actual lookup and clearance of that bit.
+`Calls.declarationAt` uses a committed visit to recover the declaration
+and its kind from the final signature. The two branches in
+[BodyStmtReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+now derive the scanner key and `calledAction`, including the receiver
+and arguments. `dispatchSites` and `dispatchConflict` check ordinary
+fallback, instance precedence and rejection after a conflicting write.
+
+[Calls.blockSignature](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSignatures.lean)
+preserves the signature read inside the committed action. At setup,
+every signature has a paired declaration, including pending instances.
+Checker growth retains these pairs and supplies each new one. Queue
+pops keep them intact. Selection gives uniqueness of the final log,
+hence of every earlier log. `StmtReached.boundSignature` applies this at
+the probe between receiver setup and argument checks. It follows the
+step edge, ordered binding writes and the remaining statements. The
+bound call no longer assumes a final signature. `changedResult` accepts
+a resolution write and excludes replacing only the tuple result by Bool.
+
+[TypeWrite.agreement](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
+follows the intrinsic check and the expected-type check. The first
+writes the intrinsic type. The second can replace it for a nonnegative
+literal narrowing to Nat. For a tuple variable the destination goes
+into the coercion table and the projections retain their original
+types. Both paths give compatibility, and a check without an expected
+type gives equality. `StmtReached.rawCompatible`, `GuardStorage.read`
+and `ResultStorage.read` apply this to the RHS, scrutinee and predicate
+tail. `tailRecording` follows each preceding binding.
+
+The recording property `TypeWrite.Survives` concerns the
+actual slot after the check. In instance and synthetic bodies it requires
+the caller's key and no conflict there. The final lookup must still
+return the value of this slot. The gate checks both coercions in ordinary
+and instance recordings, and rejects a conflicting instance type.
+
+### Interface change request #5, constructor tables at committed prefixes
+
+Round 20 (`8b070ee1`, reviewed) implements the requested lemma.
+[BodyHistory.committedConstructorTables](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCommitted.lean)
+uses the actual action occurrence, earlier statements, scrutinee check
+and checked siblings. Both statement compositions derive `ConstructorFacts`
+from selection and the committed visit. `changedGlobal` proves that the
+two states below violate the required table preservation.
+
+**Reproducer.** [`effectAlone`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+exhibits two states that satisfy `BodyHistory.Pass.Effect true`.
+They have identical units, type declarations, names, callables, pending
+jobs, mode and resolved input. Both contain variant 1 with tags A and B.
+Only the second registers the global key `"leaf::A" ↦ [(1,0)]`.
+
+At depth 10, `Check.patternAt` checks `Some(leaf::A)` on
+`Option<leaf::V>` in the first state. The child is a single lower-case
+identifier containing `::`. It misses and binds the full name. In the
+second state the same child selects tag zero. Lean proves that
+`Guard.Lookups` fails for this pair. This refutes transport from the
+[effect projection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
+alone. Whether the two states occur in one successful model check is
+a separate proposition. No failing graph is claimed.
+
+**Preserved observations.** `Guard.ShortTables` and `Guard.Prefix`
+relate a probe at checked type `t` to the final state.
+
+* The caller's unit is in range. Units, names, generic declarations and
+  the global constructor registry agree. The final opaque type list is empty.
+* The variant rows and generic owner at `t` survive. A singleton global
+  hit for this type names an existing row. Later allocations are allowed.
+* A successful alias lookup returning `t` preserves lexical scope. Replaying
+  that lookup in the final caller unit returns `t` with the same rows.
+
+The proof needs the actual declaration pass and the intervening checker
+calls. [`declarationPreservation`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerLemmas.lean)
+covers callable signatures and items. `resolvedInputStability` covers
+units, model and plain substitutions. Neither supplies the registry.
+
+The positive controls `importedLookups` and `nestedLookups`
+cover both spellings of the imported name after an unrelated allocation
+and the nested option guard. The let, scrutinee and result recording
+laws remain separate obligations.
+
+## Checkpoint 4, interface change request #4 for #440 (accepted)
+
+Round 16 (`43fd9ebc`) shares `Cx.lookupCtor` between the scanner and
+translator. On an imported `leaf::V = A | B`, the checker resolves
+both `["leaf::A"]` and `["leaf","A"]` to constructor zero. At `cf613612`
+the first positional guard passed selection and scanning but failed
+`stepActOf` with `translator: pattern: unknown constructor`. The second
+translated. Both now translate on the same two-segment scrutinee.
+
+[`leafTable` and `leafGuard`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+prove the table equation and apply the guard induction to both spellings.
+The single identifier uses the global key intact. The two segments enter
+the imported unit. [The graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+also test bare guards against both tags. The remaining general lookup
+law compares a checker prefix with the final recorded table.
+
+## Checkpoint 4, interface change request #3 for #440 (accepted)
+
+Round 14 (`8a091b6a`) implements the path-text repair below. The graph
+controls in `WholeBodyLimitsTest` now read the binding in the suffix
+in all three cases and reject an unresolved qualified path.
+`guardName` proves the binding equation for both short path shapes.
+`missingState` proves that checking refutability preserves the exact
+post-pattern state.
+
+Before that repair, `ActionChildren.matching` was false for a guard with a zero-segment
+path inside `Some`. Reproduced on round 12 (`899e6965`) and after the
+equality update (`6a7c77c6`). The graph contract admits this path.
+The failure occurs with 997 units remaining.
+
+### Selected action and controls
+
+Use [the round 12 fixtures](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L56)
+in `WholeBodyLimits`. This gives `next(self)` a binding
+`let x: Option<Bool> = None;`, a single refutable guard and the tail `self`.
+
+```lean
+private def pathGuard (p : Path) : Graph :=
+  let pat := Pattern.mk (.positional (path "Some" 17019) [.mk (.path p) p.span]) ⟨17019,17026⟩
+  guardedNext 0 optionBool [.requireLet pat (ref "x" 17050) ⟨17002,17052⟩]
+```
+
+With `sp := Span.mk 17024 17025`, the three inputs below all passed
+`Check.checkModel g "demo" true`, `roots`, `entryAt`, `stateOf` and `scan`.
+The recorded scrutinee at `(0,17050,17051)` resolves to local `x` with
+type `Option<Bool>` in `State::next`.
+
+| Argument to `pathGuard` | `stepActOf` on the selected next action |
+| --- | --- |
+| `path "y" 17024` | Success |
+| `⟨[⟨"",sp⟩],sp⟩` | Success |
+| `⟨[],sp⟩` | `translator: pattern: unknown constructor` |
+
+[The checker](../../formal/Surface/Surface/Check/Expr.lean#L2554) binds
+`Check.pathText p` on a Boolean when the segment count is zero. In the
+executable check, `List.getLast!` emits a panic and evaluation continues
+with the default identifier. The outer `Some` leaves `None` uncovered,
+so the guard passes `Check.missing`. These kernel checks establish the
+disagreement independently of the panic fallback in the executable.
+
+```lean
+import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Pattern
+namespace EmptyGuard
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records TypedTLA
+
+private def child : Pattern := .mk (.path ⟨[],⟨17024,17025⟩⟩) ⟨17024,17025⟩
+
+theorem childBinding (d : Nat) (a : Check.St) :
+    (Check.patternAt (d+1) child .bool none).run a =
+      ((Check.bind "" .bool) *> pure Check.IPat.bind).run a := by
+  rw [Check.patternAt.eq_def]
+  rfl
+
+theorem childScan (n : Nat) (c : Cx) :
+    BodyLimits.pattern c false (n+1) .bool child = .ok () := by
+  rw [BodyLimits.pattern.eq_def]
+  rfl
+
+theorem childRejected (n : Nat) (c : Cx) (Φ : FnTyEnv) (v : Open Φ .bool) :
+    matchPat (n+1) c child .bool .bool v = .error "translator: pattern: unknown constructor" := by
+  rw [matchPat.eq_def]
+  rfl
+
+def pat : Pattern := .mk (.positional
+  ⟨[⟨"Some",⟨17019,17023⟩⟩],⟨17019,17023⟩⟩ [child]) ⟨17019,17026⟩
+
+theorem wholeRejected (c : Cx) (Φ : FnTyEnv) (v : Open Φ (.sum .bool .bool)) :
+    matchPat 997 c.deeper pat (.option .bool) (.sum .bool .bool) v =
+      .error "translator: pattern: unknown constructor" := by rfl
+
+end EmptyGuard
+```
+
+### Proposed change and impact
+
+Have #440 handle the zero-segment, non-constructor case of
+[`matchPat`](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean#L118)
+as a binding of `Check.pathText p`, with the same let and context update
+as the singleton case. Use `getLast?` in the checker for the uppercase
+test so the native run needs no panic fallback. Preserve qualified
+constructor lookup and rejection of unresolved multi-segment paths.
+This keeps selection, the graph contract and fuel unchanged. Check the
+three cases above and reuse the empty name in the suffix to verify scope.
+
+If this shape is outside the intended translation coverage, a reviewed
+`BodyLimit` at the zero-segment match path would also expose the failure
+before translation. It must distinguish `[]` from a singleton whose text
+is empty. Adding a nonempty-path premise to the statement family would
+leave a selected action uncovered.
+
+## Checkpoint 4, limits change request #2 (accepted)
+
+The original counterexample to `ActionChildren.matching` used a selected
+`next(self)` with `let x: Option<Option<Bool>> = None;`, 992 separate
+`require true;` guards, then `require let Some(None) = x;` and `self`.
+Checking, selection and the round 11 scan all succeed. Five units remain.
+Translation reaches `matchPat 2` on `None`, then `payload 1` and
+`subPats 0`, which fails with `exhausted`. Removing one guard leaves
+six units and the same action translates.
+
+[BodyStmtPattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPattern.lean)
+proves the three-unit minimum for a resolved fieldless constructor.
+`bareConstructorScanned` derives that budget from the actual scan,
+using the source unit and the same scoped lookup as translation. A
+readable sum then gives a condition and no lets.
+`WholeBodyStmtTest` runs both translations and evaluates the condition
+at six. Round 12 (`899e6965`) charges the empty payload traversal. The
+five-unit case now reports `bodyFuel` at the inner constructor. The
+six-unit case still scans and translates. The separate empty-path fix is recorded above.
+
+## Checkpoint 4 annotation reads
+
+Round 11 (`722eabb7`) closes the limit gap below. The scanner compares
+the declaration-scope annotation with replay, including bare `Self`.
+[BodyStmtReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+projects that comparison for predicates and ordinary action lets.
+A bound action instead exposes the selected key and the successful
+`annNoNat` check. Agreement with the original checker prefix is a
+separate lookup law. The direct and bound generic controls run in
+`WholeBodyLimitsTest`.
+
+## Checkpoint 4 interface change request for #440 (accepted)
+
+At `b1d187a7` (whole-bodies `5fe8f019`), a successful recording check,
+selection and scan still allow an action translation to fail. A generic
+parameter shadows a module alias of the same name. Both resolutions
+succeed, but they give different types.
+
+### Reproducer and control
+
+Use the [graph helpers](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L12)
+in `WholeBodyLimits`. The model is `demo`, with `State { x: Int }`,
+identity next and no predicates. The initializer either names
+`G::<Bool>::make` directly or uses `State::init` with a bound call to it.
+In both forms the body of `make` is `let a: T = true; State { x: 1 }`.
+
+```lean
+private def annotationGraph (outer : String) (direct : Bool) : Graph :=
+  let alias := Item.type ⟨ident "T" 375, [], .alias (ty outer 379), ⟨370,385⟩⟩
+  let head := Stmt.let_ (.mk (.path (path "a" 442)) ⟨442,443⟩) (some (ty "T" 445))
+    (.mk (.bool true) ⟨449,453⟩) ⟨438,454⟩
+  let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
+    .mk [head] (.mk (.struct (path "State" 460) [] [(ident "x" 469, some (.mk (.int 1) ⟨472,473⟩))]
+      none) ⟨460,475⟩) ⟨437,477⟩, ⟨413,477⟩, []⟩
+  let setting := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 240) [ty "Bool" 244] (some (ident "make" 251))) ⟨240,255⟩) ⟨232,256⟩
+  let fn := Expr.mk (.genericPath (path "G" 113) [ty "Bool" 117] (some (ident "make" 124))) ⟨113,128⟩
+  let call := Stmt.let_ (.mk (.path (path "v" 106)) ⟨106,107⟩) none
+    (.mk (.call fn []) ⟨113,130⟩) ⟨102,131⟩
+  let body : Block := .mk [call] (ref "v" 134) ⟨99,174⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [
+    .struct ⟨ident "G" 350,[ident "T" 352],[⟨ident "a" 357,ty "T" 360,⟨357,361⟩⟩],[],⟨343,363⟩⟩,
+    alias,
+    .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
+            tyArgs := [ty "T" 402], span := ⟨392,480⟩, items := [make] }]
+    (initBody := if direct then none else some body)
+    (initial := if direct then setting else entry "init" 232)
+```
+
+A focused Lean run through `lane_lean.py` checked all four combinations.
+`Check.checkModel g "demo" true`, `roots`, `scan`, the committed entry,
+the head check and `stateOf` succeeded in each. The effect list was empty.
+
+| Module alias | Initial root | Checked annotation | Replayed annotation | `stepActOf` |
+| --- | --- | --- | --- | --- |
+| `T = Bool` | `G<Bool>::make` | Bool | Bool | success |
+| `T = Nat` | `G<Bool>::make` | Bool | Nat | wrong type |
+| `T = Bool` | `State::init` | Bool | Bool | success |
+| `T = Nat` | `State::init` | Bool | Nat | wrong type |
+
+### Failed obligations
+
+At `BodyEntry.entryAt st "G<Bool>::make" (.graph g "demo")` recording is
+on. After `Check.enter`, `tySubst.lookup "T" = some .bool`.
+[The checker](../../formal/Surface/Surface/Check/Expr.lean#L313) uses that
+substitution at `445..446`. The recorded RHS at `449..453` is also Bool.
+The final state has no substitution for `T`.
+[The scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L230)
+rechecks the annotation with only the unit restored. It accepts the
+successful lookup of the outer alias. [`Cx.letAnnotation`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L171)
+does the same.
+
+* Directly, [`StepReads.value`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean#L906)
+  needs `Replay` at `some .bool` but gets `.ok (some .nat)`.
+  [`trLetValue 998`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L637)
+  then asks for an integer term for `true`.
+* In the ordinary initializer, `calledAction` resolves the bound call to
+  `G<Bool>::make` with no receiver or arguments. [`InlineChild`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean#L806)
+  in `StepChild.bound` fails even for `Out.top S`, which accepts every
+  term at the state layout `S`. With the empty environment, `inlineA 998`
+  and the enclosing `stepActOf` both return
+  `translator: an expression has the wrong type`.
+
+### Requested change and impact
+
+Implement the [existing AnnotationScope comparison](whole-bodies.md#closed-limits)
+in the shared scan. Recover the checked annotation at the same occurrence
+under the callable's substitution and `Self` context. Compare it with the
+unit-only replay, including the existing bare struct `Self` recovery.
+Report `annotationScope` at the annotation for failed or disagreeing replay.
+Use the annotation itself because coercion can change the RHS type.
+
+The two Nat cases should then stop at `G<Bool>::make`, unit 0, `445..446`.
+Both Bool cases should remain covered. This affects ordinary annotated
+lets in root and inlined bodies and the scan-to-replay proof. It needs
+no new limit tag or restriction on graph names. The committed entry and
+checker correspondence hold in the reproducer. No interface or scanner
+change is made here.
+
+## Enumeration
+
+[Syntax](../../formal/Surface/Surface/Syntax.lean#L102) has one block
+constructor, `mk stmts tail span`, and three statement constructors.
+Both inductions eliminate `Stmt` without a default case. The following
+rows split them by the [checker](../../formal/Surface/Surface/Check/Expr.lean#L2088).
+Every row is handled by the inductions. The remaining read equations are
+explicit premises of the theorems. There are no admissions in the module.
+
+| Checker branch | Translation step or rejection |
+| --- | --- |
+| `blockAt`, empty list | `valueNil` passes the checked tail term through unchanged. |
+| `blockAt`, `let_`, single name without annotation | `valueName` consumes the expression child before extending the environment. |
+| `blockAt`, `let_`, annotated name | `letTerm` uses annotation replay and the value or destination child. `annotatedTail` reaches the empty suffix. |
+| `blockAt`, `let_`, wildcard or tuple | `valuePattern` consumes the pattern child, wraps its lets in order and checks the suffix at the tail layout. |
+| `blockAt`, `require` | Impossible by `valuesInduction`. |
+| `blockAt`, `requireLet` | Impossible by `valuesInduction`. |
+| [stepBlockAt](../../formal/Surface/Surface/Check/Expr.lean#L2680), empty list | `actionNil` preserves the tail at the same continuation. |
+| `stepStmtAt`, `let_`, `one_of(maps(d,r))` | `stepDraw` supplies the suffix to the maps child under the pick temporaries or directly for symbolic keys. |
+| `stepStmtAt`, `let_`, other `one_of` | `stepDraw` binds the element of the translated set. `binaryDraw` checks a two-argument call other than `maps`. |
+| `stepStmtAt`, `let_`, bound action with a path | `stepBound` supplies the callee with the continuation under the result binding. |
+| `stepStmtAt`, `let_`, bound action without a path | `stepBound` binds the step tuple and `wrapAction` introduces the ordered pattern bindings. |
+| `stepStmtAt`, `let_`, ordinary value with a simple name | `stepName` uses the negative action lookup, translates the RHS and binds the name. |
+| `stepStmtAt`, `let_`, other ordinary pattern | `stepPattern` consumes the pattern child and wraps the bindings in order. |
+| `stepStmtAt`, `require` | `guardRun` recovers the Boolean check and its post-state. `guardCons` guards the translated suffix. |
+| `stepStmtAt`, `requireLet` | `stepMatch` guards the suffix with the pattern condition. Only that suffix receives the bindings. |
+
+`blockRun` retains the loss of literal status for nonempty value blocks.
+`stepBlockRun` keeps the action scope around the whole loop. `stepsCons`
+and `valuesCons` recover each intermediate checker state. The folds keep
+checker depth constant and quantify over independent translation fuel.
+
+## Tail and branch boundaries
+
+* [stepBranchAt and stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2799)
+  dispatch a block or another step. `actionBlock` and `valueBlock` lift block
+  results. `actionIf` preserves both guards in order. `valueIf` uses the
+  recorded join type. The checker flattens else-if chains and rejects a
+  missing else in both modes. [BodyStmtChain](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChain.lean)
+  extracts each checked condition and block in order for actions.
+  [BodyStmtAction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAction.lean)
+  combines their child translations. The value loop still has to account
+  for the checker’s sibling type inference.
+* There is no assignment or early-return statement. Each branch returns
+  its tail. A field update uses `ExprKind.struct` with a base. For init
+  and next, `returnStruct` passes the result to the continuation and
+  `stateResult` discharges the top return. The record child must still
+  derive the row for construction, variable spread or computed spread.
+  `returnSelf` proves the receiver leaf directly.
+* `directRun` and `directReturn` cover ordinary state returns, including
+  `self`, records and spread. `stepReturn` takes a set and a value block
+  for `random`, a `trAny` child for `any` or a `trMatchA` child for a
+  match. A tail call uses `InlineChild` on a positive action lookup
+  and a state term on a negative lookup. No leaf assumes `trA` for
+  its own step. `tailValueCall` checks the negative case and
+  `noQuantifiedGuardStep` excludes Boolean `all` and `exists_`.
+
+## Open lookup laws, round 8
+
+`ValueReads`, `StepReads` and `matchRead` state the outstanding local
+lookup obligations. The checker returns an effective type after coercion.
+`PatternRead` asks for the recorded type with the same layout, allowing
+the source types to differ. The maps and pattern children still need
+their own lookup laws in the mutual proof.
+
+* **Annotation replay.** Compare `Check.tyAt` at the original site with
+  `Cx.letAnnotation` for ordinary lets and `Cx.annTy` for bound actions
+  and choices. A bare `Self` in an ordinary let needs the recorded RHS
+  struct owner. Otherwise establish agreement or `AnnotationScope`.
+  A cache hit in `aliasTys` or `constTys` must agree with fresh resolution
+  under the applicable substitution in the declaration unit. Reusing a
+  name alone does not establish this.
+* **Constant bound owner and range equality.** For each constant endpoint
+  recover its defining unit and declaration through imports. Equality of
+  range types must preserve both effective bounds, including the exclusive
+  upper adjustment. This matters for annotation replay, state layouts
+  and the closed-key strategy of `one_of(maps(...))`.
+* **Action resolution and signature.** Relate the checker probe after the
+  annotation to `calledAction` and `actionOf` in the effective instance.
+  Preserve negative results for ordinary values and the return layout for
+  bound names and tuples.
+* **Expression and pattern lookup.** Recover effective type, resolution,
+  pattern and coercion writes independently, including fallback reads.
+  The set element, scrutinee, pattern bindings, tail type and branch join
+  each need their own site. The `plain` premises on `returnSelf`,
+  `valueBlock` and `valueIf` still need local absence of a coercion or
+  the separate conversion case. Record children need field owner and
+  layout agreement for explicit and inherited fields.
+
+## Deriving statement visits
+
+[BodyHistory](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyHistory.lean)
+starts from `Check.checkModel g model true = .ok st`.
+`checkedHistory` factors the resolved recording input, the run and the
+final effects update. A successful check cannot have collected any
+errors in either pass. The proof follows the ordinary unit and item
+loops, the first pending instance queue, model lowering and the second
+queue. Each visit records the state on both sides of its actual check.
+A failed body whose writes were rolled back cannot supply a visit.
+
+[BodyVisits](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyVisits.lean)
+uses the position in that schedule, including for repeated keys.
+`checkedAt` splits the actual signature lookup. It produces a successful
+function or action block whenever the signature has a body.
+`At.installed` derives the receiver and parameter scope in checker
+order. `atUnique` fixes the full state at each position.
+`checkedEntries` proves the graph-indexed `CommittedEntry` for the first
+dispatch of each key. `entryUnique` and `noOtherReplay` use the same
+recording input on both sides. The expression and statement families
+can import [BodyEntry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEntry.lean)
+for the common entry and scope definitions. `initScope` proves the empty
+scope. `stateScope` uses the checked state layout and target state
+variable for a receiver or a single named parameter.
+
+[BodyProvenance](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
+proves `checkedStatements` from the successful recording check alone.
+For every dispatched body it derives the scope brackets, each checked
+head, every suffix through the empty suffix and the tail check. The
+checker depth, expected return type, result and final state stay fixed
+across a suffix transition. A matching guard retains its actual pattern
+result and the successful refutability check. `predicateResult` recovers
+the Boolean result of a predicate from the checker itself.
+
+[BodyBindings](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyBindings.lean)
+derives the typed writes for ordinary and action lets. A negative
+action probe can change the state. A positive probe records an edge
+and may install a step slot. The dedicated choice case retains the
+set check and element type. `patternTrace` proves the order of nested
+tuple slots and source names. `patternVisible` identifies the last
+write even when the name is also a slot spelling. Given a successful
+binding translation, `valueReads` and `actionReads` prove the same
+origin order and lookup coverage at independent fuel levels.
+`writeScope` and `nameScope` transport a typed scope given the new
+layout and preservation of the receiver and unshadowed targets.
+
+The [graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+compare selected init, next and test entries with prior recordings,
+exercise receiver and named forms of next and the test, and check the
+substitution and recording point of `G<Int>::make`. The predicate with a
+parameter named `(tuple)` uses its own selected root. Its argument check
+rejects missing, mistyped and extra arguments, a missing source parameter
+and an extra receiver. The old prefix projection returned
+an earlier init even when a later predicate failed. The new projection
+rejects that run with the checker diagnostic.
+
+## Checkpoint 3. Selected entries
+
+Import [BodyStmtRoots](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoots.lean).
+Given a successful recording check, `roots st = .ok rs` and a
+`BodyEntry.Requested` occurrence, `BodyStmt.selectedEntries` yields a
+single checker state with both the graph-indexed and state-only
+`BodyEntry.Entry`. The scope proof uses `StateBinding` for the state
+layout and target variable. Init takes no arguments. Next and each
+indexed Boolean test take a receiver or one named state parameter.
+
+* [`roots_installed`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L231)
+  recovers each item and home directly from selection. It follows the
+  action lookups after spec resolution and preserves the predicate
+  lookups through both loops and list reversal. `BodySound.selectedTables`
+  specializes the result to the requested occurrence.
+* `BodyStmt.checkedRootLookup w` supplies `RootLookup w` for any completed
+  recording history. It applies [`BodySound.rootLookup`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
+  to the selected tables. [Checker coverage and preservation](checker-lemmas.md)
+  give a dispatch and agreement at every visit of the key, including
+  argument count, receiver, kind and result. `checkedRoot` uses the first
+  committed dispatch even if coverage found a later visit.
+* `BodyStmt.replayInput w` derives `w.source = BodyEntry.recordingStart st`
+  from stability of the units, resolved model and plain substitutions.
+  This equality holds independently of selection. Applying it to the
+  replay proof from `checkedRoot` fixes the same state in both entry modes.
+
+The [`repeatedEntry` control](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean#L319)
+proves that two requested predicates sharing a key enter the same scope
+across replay modes. The graph fixture uses two different path spans
+and checks that the checker dispatches the predicate once.
+
+This closes the two entry premises of the [frozen interface](whole-cache-coherence.md#shared-reachability-judgment).
+
+## Checkpoint 4. Recording at entry
+
+[`Pass.recordAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerSetup.lean)
+preserves the recording flag through declaration setup, ordinary visits,
+both instance queues and model lowering. It follows the actual key lookup,
+owner and parameter installation at the selected position. A queued job
+can enqueue more work. Each pop preserves the flag in the next job's input.
+
+`BodySound.recordingAtEntry` obtains the initial flag from the resolved
+input. It applies to every `At` without a selection or layout assumption.
+[`withLayouts`](../../formal/Pipeline/scripts/WholeBodySoundTest.lean)
+uses `BodyStmt.children` for the two statement inductions. The shared `BodyLimits.scanRoom` supplies
+the initial statement-count bound. `StmtPath.scanned` carries the successful
+scan through every move at the exact wrapper cost. At the empty suffix,
+`ActionReached.translateTail` supplies that scan, the actual step check
+and the top continuation. A final else block uses `stepBlockAt` directly.
+A final record passes through `stepAt` before its value check. The
+translation uses the same fuel in either case. The `missingElse` and
+`tightElse` controls exclude a missing arm and an arm with no fuel left.
+
+The remaining `TailChildren` hypotheses are the expression and block
+translations for each checked branch, the state term for a record, and
+the other leaf steps. They never require the translation of an if chain.
+
+### Translating a reached suffix
+
+[BodyStmtChildren](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
+proves `valueCases`, `actionCases` and their assembly `children`.
+`StmtPath.recording` also derives the flag at every suffix directly
+from the history and checked heads. The child proofs supply lexical scope
+and owner preservation. Checker effects carry the unit and recording
+flag. A successful pattern retains the caller's final checker state.
+
+* `LetLookups` covers declaration stability at annotated ordinary lets
+  and the remaining checker facts at calls. A value call resolving to a
+  function needs its pure signature. A bound action needs its instance
+  owner, preservation of the written resolution through later checks
+  at a conflict-free site and absence of an effect operation. Other expressions need no action lookup law.
+* `RhsChildren` covers the expression. `complexBinding` inverts the
+  checked pattern. `TupleLet.checked` follows the left-to-right checker
+  traversal, matching raw and coerced components by compatibility.
+  Each projection reads the original temporary. `StmtPath.tupleTargets`
+  proves a nested tuple slot cannot displace a different live name.
+* `ValueChildren` covers the predicate tail term.
+* `ActionLetChildren` covers inline calls and
+  set or map expressions. `boundWrites` recovers the actual step edge
+  and ordered checker writes. For a path, `Frame.singleBinding` installs
+  the result under the full path text after any extension preserving
+  live targets. For non-path results, `destructRun` recovers the actual
+  check after the step slot. `Frame.boundWildcard` proves both the slot
+  alias and the wildcard write. Both paths use `TupleLet.binding` for
+  tuples. The gate applies it to a pair with an Int to Nat coercion.
+* `ActionChildren` covers guard expressions, scrutinee terms and
+  the children of the action tail. `guardBoolean` derives
+  the checked guard type. None of the children supplies a translated
+  guard pattern or a translated suffix.
+
+### Using the expression induction
+
+[BodyStmtFamily](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+builds `BodySound.Remainder` at the selected roots. `valueBindings` and
+`actionLets` supply the let rules without requiring a tail translation.
+`guardCases` uses the expression family's frame preservation at the
+scrutinee, followed by the statement proof of the pattern and suffix.
+The expression induction supplies the predicate tail, ordinary action
+returns, Boolean guards and scrutinee terms. Only a `PendingStep` needs
+action children, including the separate branches of a conditional.
+
+The gate applies `familySound` to this composition in `withFamilyLayouts`.
+`checkedModes` supplies the checker flags at dispatch and through both
+kinds of statement head. Expression cases, the let children, lookup laws
+and pending step children are still hypotheses. No whole model is assumed.
+
+### Refutable guards
+
+[`Guard.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtGuardCheck.lean)
+inducts on the depth of `Check.patternAt`. It covers wildcard, Boolean,
+integer (including fixed width), path, positional, named and tuple
+patterns. The scanner excludes bit-vector syntax and nested alternatives.
+`Fields.run` uses the scan at each field's remaining fuel. Named fields
+use the declaration index in the order written, including shorthand.
+The induction keeps the scanner's recording state and source unit
+through every earlier field and payload binding. Both facts follow from
+the caller context at the guard.
+
+`Guard.matching` gives `actionCases` the actual test, ordered lets and
+suffix scope. `StmtPath.spare` protects earlier tuple and step aliases
+by depth. `Valid.wrapped` evaluates a constructor's test under the payload
+variable and keeps that variable in the suffix only when the payload
+contributes lets. `missingState` preserves the whole checker state.
+
+The guard induction consumes
+[`Guard.Lookups`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtGuardLookups.lean).
+At each constructor probe it relates the recorded prefix to the final
+table, including a miss, and preserves owner, unit, recording and
+lexical lookups. `Each` advances only through successful child checks.
+`constructorReads` now obtains the prefix facts from `constructorFacts`
+and the checked type from `GuardStorage.read` as described at checkpoint 5.
+
+The gate proves the lookup equations and applies `Guard.checked` to
+the reviewed option examples. `someBareConstructor` leaves the state unchanged
+for `Some(None)`. `someEmptyBinding` installs a Boolean source binding
+named `""` for the zero-segment child. The executable tests check the
+five and six fuel boundary and read the binding in a selected suffix.
+
+## Reusing statement visits in expressions
+
+At [`induct-expr` 73c4aed9](https://github.com/vrai-lang/vrai/blob/73c4aed930e1094c96fa07da96447323071e3513/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L203),
+`ValuePath.firstLet` reaches the first RHS in `let a = true; let b = a; b`.
+It cannot reach the second RHS or the tail.
+
+1. Import `BodyStmtRoots`, which includes `BodyProvenance`.
+   Use `checkedStatements hc` once. Keep the positional visit for
+   induction and the first committed visit for the selected key. Their
+   indices can differ. Use `BodySound.dispatch` for the committed
+   `BlockTrace` and `selectedEntries` for both entry modes and the initial
+   scope. `BodyEntry.entryUnique` identifies the committed start.
+2. Walk `Suffixes.cons`. Extract the `exprAt` run from each value-bearing
+   `Head` and pass it to `expectedRun`, preserving the state after any
+   annotation or negative action probe. For `one_of`, visit the domain.
+   A bound action follows the call edge. Use `writeScope` for each
+   ordered let binding. At the empty suffix, distinguish `Suffixes.value`
+   from `Suffixes.action` before descending into the tail.
+3. Check that the second RHS sees `a` and the tail sees `b`. Keep
+   recording modes, coercion agreement, layout and fuel explicit.
+
+## A selected initializer can still be pending
+
+The focused Lean reproducer varies the
+[`specialized` graph](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L144).
+Give the ordinary `State::init` the body `State { x: 1 }`. Set the model's
+`init` directly to the generic path `G::<Int>::make`, with a fresh path
+span. Keep `State::next` and let `make` return `State { x: 1 }` with
+its literal at span `452..453`. The recording check and selection succeed.
+
+| Point in the [schedule](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyHistory.lean#L352) | Observation for `G<Int>::make` |
+| --- | --- |
+| After ordinary visits and the first drain | No declaration, signature or dispatch. Only `State::init` and `State::next` have run. |
+| After [model lowering](../../formal/Surface/Surface/Check/Model.lean#L1127) | `roots` already selects the final key, item and unit. Both `fnDefs` and `callables` lookups equal their final values. The body is pending and `monoTy` has no entry at `(key, 0, 452, 453)`. |
+| After the second drain | The only new visit dispatches the initializer. The queue is empty and the recorded type at that site is `Int`. |
+
+The middle state is a prefix of the run. It illustrates why
+[`roots_callable`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L167)
+and declaration uniqueness alone cannot certify a completed visit.
+The example satisfies the desired correspondence at the end of the run.
+
+## Statement transitions and controls
+
+`StmtPath.suffix` consumes the actual head check. `Move` counts the block
+wrappers and specifies the target environment. A guard, choice, matching
+guard or simple value binding spends one unit. Destructuring a value
+block binding and ordinary action lets spend two. `valueSuffix` and
+`actionSuffix` preserve the final result and continuation.
+[BodyStmtCost](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCost.lean)
+proves that the scan pays for exactly the wrappers counted by `Move`.
+`StmtPath.room` gives a strict bound at every suffix. `tightLet` excludes
+an ordinary action let with fuel two, even though its list has length one. `Ready` checks
+each pattern binding in the environment left by the preceding ones.
+`InlineChild` and `MapsChild` quantify over continuations. Their callers
+prove the suffix under extensions that preserve live caller variables.
+
+`Scope.visible` requires a target at the checked layout for every
+successful local lookup. Graph identifiers can have any spelling.
+The [binding translator](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean)
+records the origin of each write before installing the locals in checker
+order. A tuple slot aliases the scrutinee, a nested tuple slot holds a
+projection and a non-path action binding also aliases the result as
+`(step)`. A tuple map key is available as `(key)`. A later source binding
+of the same spelling shadows a slot. Guards and match arms use `matchPat`
+and introduce no tuple slot.
+
+[BodyStmtHead](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtHead.lean)
+derives `StmtReached.letCases` from the checked statement and suffix scan.
+The value case starts the RHS in the post-state of a negative probe. The
+bound case retains its action. The choice case checks the actual set and
+installs the element type after it. `StmtReached.drawReads` proves the
+choice annotation read. `Rhs.nameReads` and `NonCall.nameReads` discharge
+the reads for unannotated names in values and non-call action lets.
+
+[BodyStmtNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtNames.lean)
+proves `StmtPath.separate` for every reachable suffix. A source target
+may only replace its own name. The receiver, named state parameter and
+temporary aliases are disjoint from every such target. `Frame.afterName`
+and `Frame.afterChoice` therefore need the frame after the child check,
+the binding and layout, and preservation of live targets for a choice.
+
+`Move.name` and `Move.choice` check the scope after the head statement.
+`sourceBool` rules out an integer frame for a Boolean at any name.
+`namedSlotMove` and `namedSlotLayout` check the annotated `(tuple)` edge.
+The gate checks the value and bound action tuple paths through their
+tails, including projection zero of `(tuple)` and `(step)`, a shadowing
+component, nested destructuring and a tuple map key. `tupleMissing` and
+`missingSlot` rule out dropping either a component or the tuple slot.
+
+`Move.pattern` and `Move.bound` use the actual `matchBinding` result.
+`Move.matching` uses the guard's `matchPat` result. `bindingCaller` and
+`patternCaller` establish that `moveCaller` preserves every context field
+except locals and temporary depth.
+For `let _ = true; K` with `const K: Bool = true`, the gate translates the
+recorded block and reproduces the cycle error on the fabricated stack.
+`wildRead` supplies the concrete read for `wildPost`. `matchMove` checks
+the nonbinding guard. `noCycle` excludes adding `K` on either edge.
+
+The original unrestricted premise allowed `let _ = true; true` to have
+an integer layout without reaching its tail. `noBoolAsInt` excludes
+that mismatch at every prefix. `noBoolToIntReturn` excludes a Boolean
+action with `Out.top .int`. `receiverPresent` recovers the receiver and
+layout under fresh extensions. `annotatedTail` checks the previously
+missing edge from a single annotated name to the empty value suffix.
+
+The translation of `one_of(choices(a,b))` used to fall through to an
+ordinary let because the maps optimization matched any binary call.
+The special pattern now requires the literal name `maps`, in agreement
+with the checker and scan. The `binaryDraw` regression checks the whole
+dispatch equation independently of the child translations.
+
+The local path starts at request blocks. Following nested bodies and
+assembling the three whole-model regressions belong to the shared proof.

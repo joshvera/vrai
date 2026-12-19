@@ -119,7 +119,7 @@ structure Resolved (cx : Cx) (id : Nat) (defs : Definitions) (site : Span)
   decl : Definition cx d
   found : Found cx site d.key
   ordinary : (cx.st.fxOps.lookup d.key).isSome = false
-  fresh : cx.stack.contains d.key = false
+  fresh : cx.active.contains d.key = false
   params : d.decl.params = xs.map Arg.param
   slots : ∀ a ∈ xs, a.value.slots cx id
   names : ∀ a ∈ xs, a.formal.text ≠ "self"

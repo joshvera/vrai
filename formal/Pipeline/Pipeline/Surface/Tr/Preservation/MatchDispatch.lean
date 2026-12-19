@@ -30,7 +30,7 @@ private def Iteration (Δ : TyEnv) (cx : Cx) (k : Nat) (arms : List Arm) (pts : 
     (f : Item → E (ArmStep (inner Δ cx pts))) : Prop :=
   ∀ name i e a g, ctorArm name [] (k+1) arms = .ok ([],e) →
     translate (inner Δ cx pts) cx (k+1) e = .ok a →
-    isCtor (Φ := .empty) (cx.name "$m") pts i (fun _ => varAt cx.matchVar _)
+    isCtor (Φ := .empty) (generated "m") pts i (fun _ => varAt cx.matchVar _)
       (inner Δ cx pts) = .ok g →
     f ((name,[]),i) = .ok (Ta.req g a)
 
@@ -62,7 +62,7 @@ private theorem branches {tags : List String} (ne : pts ≠ [])
   | cons name names ih =>
     obtain ⟨bs,built,run⟩ := ih (offset+1) (fun _ h => sub (List.mem_cons_of_mem _ h))
     obtain ⟨e,src,dst,a,body,agree⟩ := hs.select name k (sub (by simp))
-    obtain ⟨g,test,ev⟩ := guardAt (Δ := Δ) (cx.name "$m") cx.matchVar offset pts ne
+    obtain ⟨g,test,ev⟩ := guardAt (Δ := Δ) (generated "m") cx.matchVar offset pts ne
     refine ⟨Ta.req g a :: bs,?_,fun η j bound => ?_⟩
     · intro f step
       rw [show constructors (name :: names) = (name,[]) :: constructors names from rfl,
@@ -123,7 +123,7 @@ private theorem matchWp {scrut : SExpr} {c : Check.Ty} {names : List String}
     {t : Tm .empty Δ (Front.sumTy pts)} {bs : List (ArmStep (inner Δ cx pts))}
     (check : cx.checkTy scrut.sp = .ok c)
     (term : tr (k+1) .empty Δ cx scrut = .ok ⟨_,t⟩)
-    (known : flatNames names arms = true)
+    (known : flatNames cx c arms = true)
     (cs : cx.ctorInfo c = .ok (constructors names)) (types : cx.payloadTys c = .ok pts)
     (built : ∀ f, Iteration Δ cx k arms pts f → ((constructors names).zipIdx).mapM f = .ok bs)
     (Q : PostCond (ArmStep Δ) (.except String .pure)) :
@@ -131,9 +131,7 @@ private theorem matchWp {scrut : SExpr} {c : Check.Ty} {names : List String}
       (Q.1 (Ta.letAct cx.matchVar t (Ta.any bs))) Q := by
   apply spec
   rw [trMatchA]
-  have labels : (constructors names).map Prod.fst = names := by
-    simp [constructors,List.map_map,Function.comp_def]
-  simp only [check,bindOk,term,cs,labels,known,Bool.not_true,Bool.false_eq_true,↓reduceIte,types]
+  simp only [check,bindOk,term,cs,known,Bool.not_true,Bool.false_eq_true,↓reduceIte,types]
   apply finish (x := bs) (fun ys => Ta.letAct cx.matchVar t (Ta.any ys))
   apply built
   intro name i e a g selected body test
@@ -152,7 +150,7 @@ theorem dispatch {scrut : SExpr} {c : Check.Ty} {names : List String}
     {t : Tm .empty Δ (Front.sumTy pts)}
     (check : cx.checkTy scrut.sp = .ok c)
     (term : tr (k+1) .empty Δ cx scrut = .ok ⟨_,t⟩)
-    (known : flatNames names arms = true)
+    (known : flatNames cx c arms = true)
     (cs : cx.ctorInfo c = .ok (constructors names)) (types : cx.payloadTys c = .ok pts)
     (ne : pts ≠ []) (hs : Arms s owner (BodyAt (inner Δ cx pts) cx (k+1) P) names arms) :
     ∃ a, trMatchA (k+2) .empty Δ cx _ (Alg.act .empty .int) (Out.top .int) scrut arms = .ok a ∧

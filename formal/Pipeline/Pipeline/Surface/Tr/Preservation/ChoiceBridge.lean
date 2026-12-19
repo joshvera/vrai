@@ -195,8 +195,7 @@ theorem Arms.render {xs tree} (form : Arms cx id xs tree) (layout : Layout cx id
       rfl
 
 def context (s : Binding) (st : Check.St) : Cx :=
-  { st, unit := 0, key := "::".intercalate s.path, fn := s.decl.name.text,
-    stack := [s.decl.name.text], self := some "self" }
+  Cx.forCall st 0 ("::".intercalate s.path) s.decl.name.text (self := some "self")
 
 /-- After the receiver check, a block sees exactly the checked context.
 No restriction on the fuel, body, or result of translating the block. -/
@@ -215,7 +214,7 @@ theorem stepActOf_receiver_block (S : TypedTLA.Ty) (Γ : TyEnv)
     {st : Check.St} {f : SFn} {u : Nat} {key : String} {bound : Cx}
     {ss : List SStmt} {tail : SExpr} {outer : Span}
     (receiver : Cx.checkedState
-      { st, unit := u, key, fn := f.name.text, stack := [f.name.text] } f = .ok bound)
+      (Cx.forCall st u key f.name.text) f = .ok bound)
     (shape : f.body = .mk ss tail outer) :
     stepActOf st S (f, u, key) Γ true =
       trBlockA 1000 .empty Γ bound _ (Alg.act .empty S) (Out.top S) ss tail := by
@@ -234,8 +233,7 @@ theorem capture_step_block (x : String) (S : TypedTLA.Ty) (Γ : TyEnv)
   have shape : (Witness.step x).body =
       .mk [Capture.binding x] (Capture.choice x) ⟨112,233⟩ := rfl
   have receiver : Cx.checkedState
-      { st, unit := 0, key := "S::step", fn := (Witness.step x).name.text,
-        stack := [(Witness.step x).name.text] } (Witness.step x) = .ok (Capture.stepCx st) := by
+      (Cx.forCall st 0 "S::step" (Witness.step x).name.text) (Witness.step x) = .ok (Capture.stepCx st) := by
     simp only [Cx.checkedState, plain]
     rfl
   simp only [Capture.actionBehavior, stepActOf_receiver_block S Γ
@@ -266,8 +264,7 @@ theorem translate {s : Binding} {st : Check.St} {xs tree sp outer}
   · have plain : st.effects = [] := layout.plain.effects
     obtain ⟨x,has⟩ := Option.isSome_iff_exists.mp recv
     have receiver : Cx.checkedState
-        { st, unit := 0, key := "::".intercalate s.path, fn := s.decl.name.text,
-          stack := [s.decl.name.text] } s.decl = .ok (context s st) := by
+        (Cx.forCall st 0 ("::".intercalate s.path) s.decl.name.text) s.decl = .ok (context s st) := by
       simp only [Cx.checkedState, plain, Cx.bindState, has]
       rfl
     simp only [Binding.resolved, stepActOf_receiver_block .int env

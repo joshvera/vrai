@@ -25,7 +25,7 @@ structure Occurrence where
 def Occurrence.key (r : Occurrence) := r.id.text
 def Occurrence.expr (r : Occurrence) : SExpr := .mk (.path ⟨[r.id],r.site⟩) r.value
 def Occurrence.cx (r : Occurrence) (st : Check.St) : Cx :=
-  { st, unit := 0, key := r.key, fn := r.decl.name.text, stack := [r.decl.name.text] }
+  Cx.forCall st 0 r.key r.decl.name.text
 
 inductive Request where
   | absent

@@ -16,16 +16,71 @@ class FreshSweep(unittest.TestCase):
         old = r.load_expected()
         current = r.load_expected(fresh.current_pairs())
         self.assertEqual(current.pairs_digest,
-                         "4c79026a725dfdcd7b02b66e7a86e4c441916f24c1bdcdf6b7f0739411df4979")
+                         "58117bfe4306fcb0a1cd00876205d151976ca8f2d813ac0d34b66e3b05f00e18")
         for key, rows in current.extracts.items():
             for now, before in zip(rows, old.extracts[key], strict=True):
                 self.assertNotEqual(now["right"], before["right"])
                 self.assertEqual(dict(now, right=before["right"]), before)
         first = current.extracts[r.INIT_ORDER]
         for stale in (old.extracts[r.INIT_ORDER], [dict(first[0], right=first[0]["right"].replace(
-                "init.$l1", "init.$l0"))]):
+                "$l:1:init", "$l:0:init"))]):
             with self.assertRaisesRegex(ValueError, "right"):
                 r.validate_rows(stale, first, "init_order")
+
+    def test_subset_binders_keep_their_roles_and_scope(self):
+        rows = r.load_expected(fresh.current_pairs()).extracts["specs/bcast_folklore.spock", "four"]
+        for name, wrong in (("$subsetX:0:State::receive", "$subsetS:0:State::receive"),
+                            ("$subsetS:0:State::receive", "$subsetS:0:State::step")):
+            with self.subTest(name=name):
+                self.assertEqual(rows[0]["right"].count(name), 2)
+                stale = dict(rows[0], right=rows[0]["right"].replace(name, wrong, 1))
+                with self.assertRaisesRegex(ValueError, "right"):
+                    r.validate_rows([stale], rows, "bcast_folklore")
+
+    def test_receivers_and_map_picks_keep_their_callee_and_index(self):
+        extracts = r.load_expected(fresh.current_pairs()).extracts
+        for model, owner, counts in (("mem", "Mem", (2, 14)), ("tail", "Tail", (1, 6))):
+            rows = extracts["examples/effects/keyed_log.spock", model]
+            for method, count in zip(("append", "last"), counts, strict=True):
+                name = f"$receiver:0:<{owner} as Log>::{method}"
+                with self.subTest(name=name):
+                    self.assertEqual(rows[1]["right"].count(name), count)
+                    wrong = rows[1]["right"].replace(name, f"{owner}::{method}.self", 1)
+                    with self.assertRaisesRegex(ValueError, "right"):
+                        r.validate_rows([rows[0], dict(rows[1], right=wrong)], rows, model)
+        rows = extracts["specs/bcast_byz.spock", "no_bcast"]
+        for i in range(10):
+            name = f"$pick{i}:0:State::init"
+            with self.subTest(name=name):
+                self.assertEqual(rows[0]["right"].count(name), 2)
+                wrong = rows[0]["right"].replace(name, f"$pick{(i + 1) % 10}:0:State::init", 1)
+                with self.assertRaisesRegex(ValueError, "right"):
+                    r.validate_rows([dict(rows[0], right=wrong)], rows, "no_bcast")
+
+    def test_nested_tuple_slots_move_both_klotski_windows(self):
+        pinned = r.load_expected()
+        current = fresh.current_expected()
+        for old, new in zip(pinned.comparisons, current.comparisons, strict=True):
+            if (old["entry"], old["model"]) != ("specs/sliding_puzzles.spock", "klotski"):
+                self.assertEqual(old, new)
+                continue
+            self.assertEqual(new["exit"], 1)
+            self.assertFalse(new["verdict"]["ok"])
+            self.assertFalse(new["verdict"]["proved"]["checked"])
+            for key in ("spike", "proved"):
+                with self.subTest(route=key):
+                    verdict = new["verdict"]
+                    before = old["verdict"]
+                    if key == "proved":
+                        verdict, before = verdict[key], before[key]
+                    [difference] = verdict["diffs"]
+                    text = difference["diff"]
+                    self.assertIn("let v4 = v3.1; let v5 = v4.1;", text)
+                    self.assertIn("let v7 = v3.2; let v8 = v3.2.1;", text)
+                    self.assertEqual(before["diffs"][0]["part"], "next")
+                    for wrong in (before["diffs"][0]["diff"], text.replace("v3.2.1", "v3.1.1")):
+                        with self.assertRaisesRegex(ValueError, "diff"):
+                            r.validate_rows([dict(difference, diff=wrong)], [difference], key)
 
     def test_compared_models_and_alias_transition(self):
         for record in r.load_expected().comparisons:

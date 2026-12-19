@@ -61,11 +61,11 @@ theorem Reads.translate {cx : Cx} {owner path sp id i}
   have res : cx.resAtRec cx.unit path.span = some (.ctor (.def_ id) i) := by
     rw [unit]
     exact saved.res cx rfl
-  have run : trPath (fuel+1) Φ Γ cx path.span = .ok ⟨_,tm⟩ := by
+  have run (atSp : SSpan) : trPath (fuel+1) Φ Γ cx path.span atSp = .ok ⟨_,tm⟩ := by
     rw [trPath]
     simp only [Cx.res,res,Bind.bind,Except.bind,Pure.pure,Except.pure,payload_layout cx slot,ok]
-  refine ⟨ds,slot,atI,tm,ok,run,?_⟩
+  refine ⟨ds,slot,atI,tm,ok,run path.span,?_⟩
   rw [tr,noneAt]
-  exact run
+  exact run sp
 
 end Pipeline.Surface.Tr.Fragment.Variant

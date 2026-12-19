@@ -10,7 +10,7 @@ open Whole2 (Ref)
 namespace Constants
 
 def callee (cx : Cx) (key : String) (unit : Nat) : Cx :=
-  { st := cx.st, unit, key, fn := cx.freshScope key, stack := key :: cx.stack,
+  { Cx.forCall cx.st unit key (cx.freshScope key) cx.active with
     recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts }
 
 /-- Fuel is that of tr, including the asymmetric trBinary equality rule.
@@ -38,7 +38,7 @@ inductive Walk (ds : List Atoms.Binding) (cs : List Binding) :
       (sig : cx.st.callables.get? key = some (.fn [] t))
       (ty : cx.tyAtRec cx.unit sp = some t)
       (kind : f.kind = .fn) (free : f.selfParam = none) (args : f.params = [])
-      (fresh : cx.stack.contains key = false) (ordinary : cx.recs.lookup key = none)
+      (fresh : cx.active.contains key = false) (ordinary : cx.recs.lookup key = none)
       (body : f.body = .mk [] tail outer)
       (child : Walk ds cs (callee cx key u) k tail uses) :
       Walk ds cs cx (k+5) (.mk (.call (.mk (.path p) loc) []) sp) uses
