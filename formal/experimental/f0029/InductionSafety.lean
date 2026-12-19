@@ -44,6 +44,12 @@ theorem live : checked.source.frame.header.deadlock = true →
   | (intro _ x h p
      apply can_of_enabled (advance_total x h p)
      rw [advance_eq]
+     repeat (apply (enabledEither _ _).mpr; left)
+     apply emptyDraw
+     simp [enabledEither, enabledReturn])
+  | (intro _ x h p
+     apply can_of_enabled (advance_total x h p)
+     rw [advance_eq]
      simp only [enabledEither, enabledGuard, enabledReturn, disabledEmpty, negateOk,
        enabledCollect, mem_sortVals, existsDraw, bothOk, Bool.and_eq_true,
        _root_.and_true, or_true, true_or, or_false]

@@ -18,20 +18,24 @@ def app (f a : String) (b := "") := "(" ++ f ++ " " ++ a ++ " " ++ b ++ ")"
 inductive Key where
   | atom (i : Nat)
   | int (i : Int)
+  | flag (b : Bool)
   deriving BEq
 
 def Key.ofVal : Val → Build Key
   | .atom i => .ok (.atom i)
   | .int i => .ok (.int i)
-  | _ => .error "expected an atom or integer key"
+  | .bool b => .ok (.flag b)
+  | _ => .error "expected a scalar key"
 
 def Key.val : Key → Val
   | .atom i => .atom i
   | .int i => .int i
+  | .flag b => .bool b
 
 def Key.raw : Key → String
   | .atom i => Columns.atom i
   | .int i => app "Val.int" ("(" ++ toString i ++ ")")
+  | .flag b => app "Val.bool" (toString b)
 
 def atoms (size : Nat) := (List.range size).map Key.atom
 
@@ -39,7 +43,7 @@ inductive Cell where
   | pair (l r : Cell)
   | table (items : List (Key × Cell))
   | set (xs : String) (bound : Nat)
-  | intSet (xs : String)
+  | symbolicSet (xs : String)
   | tag (v : String) (allowed : List String)
   | elt (key : Key)
   | value (s : String)
@@ -52,7 +56,7 @@ inductive Cell where
 partial def Cell.raw : Cell → String
   | .pair l r => app "Val.pair" l.raw r.raw
   | .table vs => app "Val.map" (list (vs.map fun (k,v) => tuple [k.raw,v.raw]))
-  | .set s _ | .intSet s => app "Val.set" s
+  | .set s _ | .symbolicSet s => app "Val.set" s
   | .elt k => k.raw
   | .value s | .tag s _ => s
   | .range ks => app "Val.set" (list (ks.map Key.raw))
@@ -65,17 +69,19 @@ partial def Cell.raw : Cell → String
 partial def Cell.fields : Cell → List String
   | .pair a b => a.fields ++ b.fields
   | .table vs => vs.flatMap fun kv => kv.2.fields
-  | .set xs _ | .intSet xs => [xs]
+  | .set xs _ | .symbolicSet xs => [xs]
   | .choice p (.set a _) (.set b _) => ["(if " ++ p ++ " then " ++ a ++ " else " ++ b ++ ")"]
   | a => [a.raw]
 
 def Cell.items : Cell → Build String
-  | .set s _ | .intSet s => .ok s
+  | .set s _ | .symbolicSet s => .ok s
   | .range ks => .ok (list (ks.map Key.raw))
   | _ => .error "expected a set"
 
 def Cell.test : Cell → Build (String × String)
   | .predicate r p => .ok (r,p)
+  | .elt (.flag b) => .ok (app "EvalRes.ok" (app "Val.bool" (toString b)),
+    if b then "True" else "False")
   | _ => .error "expected a Boolean"
 
 structure Schema where
@@ -109,12 +115,12 @@ partial def skeleton (s : Schema) : Shape → Option Val → Build Cell
     if keys.isEmpty || keys.eraseDups.length != keys.length then throw "empty or duplicate keys"
     let cell ← match v with
       | .named _ t => do pure (Cell.tag "" (← tags t))
-      | .set .int => pure (.intSet "")
       | _ => skeleton s v none
     return .table (keys.map (·,cell))
   | .map k v, _ => do
     let cell ← skeleton s v none
     return .table ((atoms (← s.count k)).map (·,cell))
+  | .set .int, _ | .set (.named _ (.sum ..)), _ => return .symbolicSet ""
   | .set k, _ => return .set "" (← s.count k)
   | .seq .., _ => throw "sequence column"
   | _, _ => return .value ""
@@ -122,7 +128,7 @@ partial def skeleton (s : Schema) : Shape → Option Val → Build Cell
 partial def types : Cell → List String
   | .pair a b => types a ++ types b
   | .table vs => vs.flatMap fun kv => types kv.2
-  | .set .. | .intSet .. => ["List Val"]
+  | .set .. | .symbolicSet .. => ["List Val"]
   | _ => ["Val"]
 
 partial def fill (v : Cell) : StateM (List String) Cell := do
@@ -133,7 +139,7 @@ partial def fill (v : Cell) : StateM (List String) Cell := do
     let x := (← get).headD "missingColumn"
     modify List.tail
     if let .set _ n := v then return .set x n
-    if let .intSet _ := v then return .intSet x
+    if let .symbolicSet _ := v then return .symbolicSet x
     if let .tag _ ts := v then return .tag x ts
     return .value x
 
@@ -187,8 +193,19 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .brand _ a | .ascribe _ a | .unbrand _ a => symbolic n ρ a
   | .inl _ a => return .value (app "Val.inl" (← symbolic n ρ a).raw)
   | .inr _ a => return .value (app "Val.inr" (← symbolic n ρ a).raw)
+  | .casesOnSum e x l y r => do
+    let v ← symbolic n ρ e
+    let arg := "payload" ++ toString ρ.length
+    let arm := fun key body => do
+      let (test,_) ← (← symbolic n ((key,.value arg)::ρ) body).test
+      pure ("(fun " ++ arg ++ " => " ++ test ++ ")")
+    let test := "(inspectSum " ++ v.raw ++ " " ++ (← arm x l) ++ " " ++ (← arm y r) ++ ")"
+    return .predicate test (prop test "=" "(EvalRes.ok (Val.bool true))")
   | .primary => return .range (atoms n)
   | .carrier _ k => return .range (atoms k)
+  | t@(.range ..) => do
+    let .ok (.set ks) := fixed n ρ t | throw "dynamic interval"
+    return .range (← ks.mapM Key.ofVal)
   | .keys a => do
     let .table vs ← symbolic n ρ a | throw "keys of non-table"
     return .range (vs.map Prod.fst)
@@ -275,7 +292,7 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     match ← symbolic n ρ d with
     | .range ks =>
       return quantifier (← ks.mapM fun k => do (← symbolic n ((x,.elt k)::ρ) body).test)
-    | .intSet s =>
+    | .symbolicSet s =>
       let arg := "item" ++ toString ρ.length
       let (r,p) ← (← symbolic n ((x,.value arg)::ρ) body).test
       return .predicate ("(every (fun " ++ arg ++ " => " ++ r ++ ") (sortVals " ++ s ++ "))")

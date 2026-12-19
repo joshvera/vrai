@@ -3787,6 +3787,108 @@ Report return and proof counts, edits, guarded costs and any open
 obligations. If repeated attempts bring no new evidence, record the
 first blocked obligation and reproducer and escalate.
 
+### M6 payloads and message sets result (#557)
+
+**Both positive inputs prove source and core safety. Both mutations
+refute preservation and both safety claims.** All four keep the 16
+initial rows, generated check, assumption and deadlock requirement
+frozen at `eb21c81fe`. Fleet reviewer scalar35 reported READY at that
+head for the preceding named-fields optimization. The original adds
+one unchanged corpus selection and no user assertion. Only the receipt
+variant and its negative control request `State::received`. None
+requests `validity`.
+
+| Input | Stock-kernel evidence | Phases | Wall s | CPU s | Peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original | Safe, including generated slot 0 and progress | 5 | 15.72 | 15.36 | 1,381.2 |
+| Receipt assertion | Safe, also declared occurrence 0 at slot 1 | 5 | 16.21 | 16.00 | 1,390.4 |
+| Invalid sender | Generated slot 0 false, no declaration | 6 | 19.53 | 19.26 | 1,591.0 |
+| Unsent receipt | Generated slot 0 true, declared occurrence 0 false | 6 | 21.89 | 21.18 | 1,640.3 |
+
+**Inductive step.** The previous generator stopped in the
+base phase with `non-atom carrier`. [Columns](../formal/experimental/f0029/InductionColumns.lean)
+now represent sets of tagged messages as lists of arbitrary values.
+The observation proof checks the actual payload in each alternative
+against 1 through 2. A malformed tag produces an evaluation error.
+The [draw rule](../formal/experimental/f0029/InductionRules.lean)
+uses `mem_powersetVals` to prove all outcomes from one arbitrary
+subset of sent minus previously received. It removes sorting and
+canonicalization from the membership hypothesis. Neither the set
+size nor the sender is assumed valid by the representation.
+
+The [step generator](../formal/experimental/f0029/InductionSteps.lean)
+specializes the process and the new detector bit. For each process
+a kernel equality checks the continuation for every delivered list.
+The enclosing equation checks the actual choices against the
+independent interpreter. Abort reads the previous receive set.
+Commit reads the union with the delivery. Each input has **24 return
+sites** per step proof, from two processes, two detector choices and
+six alternatives. The [preservation tactic](../formal/experimental/f0029/InductionAdvance.lean)
+inherits payload bounds from old sets and the subset hypothesis,
+checks newly sent values, and uses growth of the sent set for the
+receipt assertion. [Progress](../formal/experimental/f0029/InductionSafety.lean)
+chooses the empty subset and the unguarded return of the updated row.
+The separate totality proof covers all choices. On the two positives
+the safety phase took 9.85 and 9.74 s wall, preservation 1.19 and
+1.42 s.
+
+**Controls.** Both negatives pass initialization and local safety.
+Each uses just the first start and its first successor. In the
+[generated-bound proof](../formal/experimental/f0029/InductionBound.lean),
+process 1 sends `YesFrom(3)`. The proof checks zero declarations, a
+single false generated observation, replay at slot 0, no error replay
+and a clean source trace. For the unsent receipt, process 1 receives
+both votes from 1 and sends only the yes vote. The existing
+[declared refutation](../formal/experimental/f0029/InductionRefute.lean)
+checks the earlier true bound and a clean two-state violation of
+`State::received`. The selection log routes the attempt. Each
+successful refutation imports the checked safety phase independently
+of the failed preservation attempt.
+
+**Proof accounting.** Five new explicit theorems, `overSubsets`,
+`emptyDraw` and the three in `InductionBound`. One existing explicit
+proof body changed, `live`. Each input generates seven theorem
+attempts. The two new `subset_*_spec` equations check the draw
+continuations. The generated `advance_total` and `advance_ok` scripts
+now introduce arbitrary subsets. The `reads`, `base` and `advance_eq`
+scripts stay the same with new propositions. All seven check on
+each positive. On each control only `advance_ok` fails among these
+seven. Applying the two refutation templates to their corresponding
+positive inputs yielded no refutation in separate scratch checks. No open
+obligation on the four requested outcomes. All four used the same templates, with
+zero model-specific Lean. No model proof imports, reachable-state
+search, SMT or native proof decisions. No production, Rust or finite driver
+changes.
+
+**Reproduction.** Use `experimental-induction-modules` then
+`experimental-induction-messages` with the existing pilot arguments
+and a fresh output directory in the [justfile](../formal/experimental/f0029/justfile).
+The [fixture builder](../formal/experimental/f0029/induction_control.py)
+makes exactly the three frozen edits. Repeat the `pilot`, `signed`,
+`starts` and `tables` induction recipes and corrupted witnesses as
+above. Recipe setup, direct `delivery-v2/lane_lean.py` calls and recipe
+assertions ran separately under the same sandbox constraint. Stock
+Lean 4.37.0 used one worker, warnings as errors and a 16 GiB guard
+per invocation. Five shared modules on prebuilt dependencies took
+7.89 s wall, 3.34 s CPU and 953.0 MiB peak. The table sums guarded
+phases including failed attempts, excluding export, orchestration
+and scratch diagnostics. Peak is maximum process RSS. Regression
+runs overlapped these measurements.
+
+The 18 previous outcomes reproduced across 96 phases (124.32 s
+wall, 118.19 s CPU, 1,495.5 MiB peak). All exports, selections,
+witnesses and phase exit codes matched the named-fields run. Four
+corrupted witnesses failed separately at their expected obligations.
+Across all 22 protocol inputs, 110 phases passed and eight expected
+proof attempts failed. All 264 staged files matched the 12 templates.
+The 150 successful axiom reports stayed within `propext`,
+`Classical.choice` and `Quot.sound`. No full Pipeline build or
+repository-wide axiom audit ran.
+
+**Scope.** This covers one symbolic powerset draw under fixed choices
+at N = 2. Nested powerset draws are refused. General dependent
+payloads, arbitrary protocol properties and every-N claims remain open.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

@@ -953,7 +953,7 @@ experimental-induction runner modules dump source name out witness="" evidence="
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     mkdir "$out"
-    cp Induction{Select,Input,Reject,Base,Safety,Advance,Refute,Sample,Substitution,Fault,Replay}.lean "$out/"
+    cp Induction{Select,Input,Reject,Base,Safety,Advance,Refute,Bound,Sample,Substitution,Fault,Replay}.lean "$out/"
     if [[ -n "$witness" ]]; then cp "$witness" "$out/witness.json"; fi
     printf '%s' "$name" > "$out/selection"
     (cd "$(dirname "$source")" && "$dump" "$(basename "$source")") > "$out/surface.json"
@@ -1003,6 +1003,13 @@ experimental-induction runner modules dump source name out witness="" evidence="
     [[ "$evidence" = prove ]] || finish "expected open safety obligation" 1
     if check InductionAdvance; then
         finish "proved initialization safety preservation" 0
+    fi
+    # The selection log only routes the attempt. Bound independently
+    # requires a generated check, no declarations and a clean replay.
+    if grep -Fq ', assertions [], generated 1,' InductionSelect.log; then
+        check InductionBound || finish "unresolved preservation (InductionAdvance and InductionBound)" 1
+        cat InductionBound.log
+        finish "proved initialization safety, refuted preservation at generated slot 0" 0
     fi
     if check InductionRefute; then
         cat InductionRefute.log
@@ -1099,3 +1106,25 @@ experimental-induction-tables runner modules dump out:
     run wrong "$out/wrong.spock" five "$props" "proved initialization safety, refuted preservation"
     grep -Fx '(1, some ("State", "inv"))' "$out/wrong/InductionRefute.log"
     run missing "$out/missing.spock" five "$props" "proved initialization, refuted safety at start, preservation unresolved"
+
+experimental-induction-messages runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --messages "$specs/nbacc_ray97.spock" "$out"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$2" two "$out/$1"
+        grep -Fx "starts 16, assertions $3, generated 1, deadlock true" "$out/$1/InductionSelect.log"
+        grep -Fx '24 instantiated returns' "$out/$1/InductionSafety.log"
+        grep -Fx "$4" "$out/$1/result"
+    }
+    ok="proved initialization safety preservation"
+    props='[(State, received)]'
+    run original "$specs/nbacc_ray97.spock" '[]' "$ok"
+    run receipt "$out/receipt.spock" "$props" "$ok"
+    run sender "$out/sender.spock" '[]' "proved initialization safety, refuted preservation at generated slot 0"
+    run unsent "$out/unsent.spock" "$props" "proved initialization safety, refuted preservation"
+    grep -Fx '(0, some ("State", "received"))' "$out/unsent/InductionRefute.log"

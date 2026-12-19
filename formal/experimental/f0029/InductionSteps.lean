@@ -62,8 +62,15 @@ def nameFields (row : Cell) : String :=
     let names := (List.range width).map fun i => "col" ++ toString i
     "rcases x with ⟨" ++ String.intercalate ", " names ++ "⟩; "
 
+def drawDomain (n : Nat) (ρ : Env) (d : Machine.Term) : Build Cell := do
+  match d with
+  | .insert .. | .singleton .. =>
+    let .ok (.set vs) := fixed n ρ d | throw "open literal draw"
+    return .range (← (sortVals vs).mapM Key.ofVal)
+  | _ => symbolic n ρ d
+
 partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path : List Bool)
-    (act : Machine.Step) : Build TreeProof := do
+    (act : Machine.Step) (picks : List (Nat × Key) := []) (inSubset := false) : Build TreeProof := do
   match act with
   | .give e =>
     let post ← symbolic n ρ e
@@ -74,26 +81,43 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
       (if safety then ["exact AllResults.give trivial"] else
       ["refine giveRow cols " ++ next ++ " ?_ ?_",
        "· change dom " ++ next ++ "; prove_domain h",
-       "· change inv " ++ next ++ "; " ++ nameFields row ++ "prove_invariant"]),[],1⟩
+       "· change inv " ++ next ++ "; " ++ nameFields row ++
+         (if inSubset then "prove_subset p subsetOK" else "prove_invariant")]),[],1⟩
   | .require a b =>
     let (r,_) ← (← symbolic n ρ a).test
-    let sub ← transition safety n row ρ path b
+    let sub ← transition safety n row ρ path b picks inSubset
     return {sub with raw := app "reqR" r sub.raw, proof := ["apply AllResults.guard","intro guardOK"] ++ sub.proof}
   | .call _ x _ a b | .letVal x a b =>
-    transition safety n row ((x,← symbolic n ρ a)::ρ) path b
+    transition safety n row ((x,← symbolic n ρ a)::ρ) path b picks inSubset
   | .either a b =>
-    return both (← transition safety n row ρ (path ++ [false]) a)
-      (← transition safety n row ρ (path ++ [true]) b)
+    return both (← transition safety n row ρ (path ++ [false]) a picks inSubset)
+      (← transition safety n row ρ (path ++ [true]) b picks inSubset)
+  | .over x (.power e) body =>
+    if inSubset then throw "nested powerset draw"
+    let xs ← (← symbolic n ρ e).items
+    let key := suffixId "subset" path ++ String.join (picks.map fun (j,_) => "_" ++ toString j)
+    let defn := "def " ++ key ++ " (x : Row) := drawAfter checked " ++ toString path ++
+      " " ++ list (picks.map fun (_,k) => k.raw) ++ " (encode x)"
+    let child ← transition safety n row ((x,.symbolicSet "ys")::ρ) path body picks true
+    let eq := "@[simp] theorem " ++ key ++ "_spec (x : Row) (ys : List Val) : " ++
+      key ++ " x (.set ys) = " ++ child.raw ++ " := by kernel_rfl"
+    let raw := "(collect (" ++ key ++ " x) (sortVals (powersetVals (canonSet " ++ xs ++ "))))"
+    let pre := ["apply overSubsets", "intro ys subsetOK", "rw [" ++ key ++ "_spec]",
+      "try simp only [pickSet]", "try\n    " ++ simplify]
+    return {child with
+      raw, proof := pre ++ child.proof
+      lemmas := child.lemmas ++ (if safety then [defn,eq] else [])}
   | .over x d body =>
-    match ← symbolic n ρ d with
+    match ← drawDomain n ρ d with
     | .range ks =>
       let mut acc : TreeProof := ⟨"([],false)",["exact AllResults.empty"],[],0⟩
-      for i in ks.reverse do
-        acc := both (← transition safety n row ((x,.elt i)::ρ) path body) acc
+      for (i,j) in ks.zipIdx.reverse do
+        acc := both (← transition safety n row ((x,.elt i)::ρ) path body
+          (picks ++ [(j,i)]) inSubset) acc
       return acc
-    | .intSet s =>
+    | .symbolicSet s =>
       let arg := "drawn" ++ toString ρ.length
-      let child ← transition safety n row ((x,.value arg)::ρ) path body
+      let child ← transition safety n row ((x,.value arg)::ρ) path body picks inSubset
       let raw := "(collect (fun " ++ arg ++ " => " ++ child.raw ++ ") (sortVals " ++ s ++ "))"
       let pre := ["apply AllResults.over", "intro " ++ arg ++ " drawnMem",
         "rw [mem_sortVals] at drawnMem"]
@@ -107,7 +131,7 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
         "simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, forall_const, _root_.and_true]"]
       let mut total := 0
       for i in List.range m do
-        let child ← transition safety n row ((x,.elt (.atom i))::ρ) path body
+        let child ← transition safety n row ((x,.elt (.atom i))::ρ) path body picks inSubset
         let name := key ++ toString i
         let lhs := key ++ " x " ++ atom i
         let hyp := " (member : " ++ atom i ++ " ∈ " ++ s ++ ")"

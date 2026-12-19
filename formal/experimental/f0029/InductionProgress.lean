@@ -46,6 +46,11 @@ theorem enabledCollect {xs : List Val} (f : Val → Outcomes) :
   | nil => simp [collect, disabledEmpty]
   | cons a xs ih => simp [collect, enabledEither, ih]
 
+theorem emptyDraw {xs : List Val} {f : Val → Outcomes} (ok : enabled (f (.set []))) :
+    enabled (collect f (sortVals (powersetVals xs))) :=
+  (enabledCollect _).mpr ⟨_, mem_sortVals.mpr (mem_powersetVals.mpr
+    ⟨[],rfl,List.nil_sublist _⟩), ok⟩
+
 theorem existsDraw (xs : List Val) : (∃ v, v ∈ xs) ↔ ¬ xs = [] := by
   cases xs <;> simp
 

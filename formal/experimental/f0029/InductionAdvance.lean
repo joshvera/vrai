@@ -36,6 +36,23 @@ macro "prove_invariant" : tactic => `(tactic| (
     | (intros; try simp_all [mem_canonSet]
        try split at * <;> simp_all)))
 
+-- Inherit pointwise facts from the old sets and the draw's upper
+-- bound. Check freshly inserted elements separately in the kernel.
+macro "prove_subset " prior:ident sub:ident : tactic => `(tactic| (
+  simp only [inv, mem_canonSet, List.mem_append, List.mem_singleton,
+    List.mem_filter, decide_eq_true_eq, forall_and, _root_.and_true, true_and] at $prior $sub ⊢
+  revert $prior $sub
+  simp only [and_imp]
+  intros
+  repeat' apply And.intro
+  all_goals first
+  | assumption
+  | (intro v hv
+     try (apply Or.elim hv; all_goals intro member)
+     all_goals first
+     | (subst v; decide +kernel)
+     | solve_by_elim -constructor [Or.inl])))
+
 run_cmd do
   let (code,count) ← Lean.ofExcept (Columns.actions false checked)
   Lean.logInfo m!"{count} instantiated returns"

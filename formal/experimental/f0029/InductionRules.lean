@@ -50,6 +50,14 @@ theorem safety (fault : ∀ x, a.wf x → a.inv x →
 
 end Columns
 
+/-- Keep the error branch for malformed messages, including in a
+symbolic set whose elements have no assumed shape. -/
+def inspectSum (v : Val) (l r : Val → EvalRes) : EvalRes :=
+  match v with
+  | .inl a => l a
+  | .inr b => r b
+  | _ => .err
+
 def onBoth (a b : EvalRes) : EvalRes :=
   match a with
   | .ok (.bool false) => .ok (.bool false)
@@ -101,6 +109,16 @@ theorem boundedStep {f : Val → Outcomes} {xs ds : List Val} {P : Val → Prop}
     AllResults P (collect f (sortVals xs)) :=
   .over fun i hi => k i (h i (mem_sortVals.mp hi)) (mem_sortVals.mp hi)
 
+/-- A symbolic subset suffices for all draws, including the empty set.
+No restriction on the size of the incoming set or the shape of its values. -/
+theorem overSubsets {P : Val → Prop} {xs : List Val} {f : Val → Outcomes}
+    (ok : ∀ ys : List Val, (∀ v ∈ ys, v ∈ xs) → AllResults P (f (.set ys))) :
+    AllResults P (collect f (sortVals (powersetVals (canonSet xs)))) := by
+  apply AllResults.over
+  intro v hv
+  obtain ⟨ys,rfl,sub⟩ := mem_powersetVals.mp (mem_sortVals.mp hv)
+  exact ok ys fun _ h => mem_canonSet.mp (sub.subset h)
+
 theorem empty_card (xs : List Val) :
     Val.int (canonSet xs).length = Val.int 0 ↔ xs = [] := by
   cases xs with
@@ -142,6 +160,30 @@ def stepAt (c : Checked g n) (path : List Bool) (v t : Val) : Outcomes :=
   match branch path c.source.plan.next with
   | .over x _ b => b.run c.source.size ((Source.bind v).extend x t)
   | _ => ([],true)
+
+/-- Extract a draw continuation under static choices and local bindings.
+Only a proposal for the enclosing step equation. Its kernel equality
+must still match all the enclosing domains, choices and guards. -/
+def drawBody (n : Nat) (ρ : ValEnv) (path : List Bool) (picks : List Val) (u : Val) :
+    Machine.Step → Outcomes
+  | .call _ x _ a b | .letVal x a b =>
+    match a.eval n ρ with
+    | .ok v => drawBody n (ρ.extend x v) path picks u b
+    | .err => ([],true)
+  | .over x _ b =>
+    match picks with
+    | [] => b.run n (ρ.extend x u)
+    | v :: vs => drawBody n (ρ.extend x v) path vs u b
+  | .either l r =>
+    match path with
+    | [] => ([],true)
+    | false :: ps => drawBody n ρ ps picks u l
+    | true :: ps => drawBody n ρ ps picks u r
+  | .require _ b => drawBody n ρ path picks u b
+  | .give _ => ([],true)
+
+def drawAfter (c : Checked g n) (path : List Bool) (picks : List Val) (v u : Val) :=
+  drawBody c.source.size (Source.bind v) path picks u c.source.plan.next
 
 
 /-- The sum is an evaluation result until the branch establishes a
