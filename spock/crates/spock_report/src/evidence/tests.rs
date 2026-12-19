@@ -104,7 +104,7 @@ fn engine_mandatory() -> Vec<MandatoryResult> {
 }
 
 fn fresh() -> RawExecution {
-    RawExecution { exit: 0, cached: false }
+    RawExecution { exit: Some(0), cached: false }
 }
 
 fn safe_candidate(covered: Vec<RequestKey>) -> CertificationCandidate {
@@ -145,7 +145,7 @@ fn report_with_exit(
         identity("one_proc"),
         inventory(keys),
         RunScope::Model,
-        RawExecution { exit, cached: false },
+        RawExecution { exit: Some(exit), cached: false },
         claims,
         engine_mandatory(),
         certification,
@@ -230,7 +230,7 @@ fn a_cached_engine_pass_cannot_satisfy_strict_certification() {
         identity("one_proc"),
         inventory(&keys),
         RunScope::Model,
-        RawExecution { exit: 0, cached: true },
+        RawExecution { exit: Some(0), cached: true },
         claims,
         mandatory,
         certified_safe(&keys),
@@ -840,7 +840,7 @@ fn an_engine_deadlock_against_a_certified_safe_model_is_a_contradiction() {
         identity("one_proc"),
         inventory(&keys),
         RunScope::Model,
-        RawExecution { exit: 11, cached: false },
+        RawExecution { exit: Some(11), cached: false },
         engine_pass(&keys).0,
         mandatory,
         certified_safe(&keys),
@@ -922,7 +922,8 @@ fn a_certificate_over_an_incomplete_engine_run_is_not_strict_success() {
 #[test]
 fn a_failing_raw_engine_exit_is_never_strict_success() {
     let keys = safety(&keys());
-    for exit in [10, 11, 12, 13, 20, 150, 7] {
+    // `None`: no search ran, so nothing the engine said can back a certificate either.
+    for exit in [Some(10), Some(11), Some(12), Some(13), Some(20), Some(150), Some(7), None] {
         let (claims, mandatory) = engine_pass(&keys);
         let report = VerificationReport::assemble(
             identity("one_proc"),
@@ -935,7 +936,7 @@ fn a_failing_raw_engine_exit_is_never_strict_success() {
         )
         .unwrap();
         let verdict = strict(Ok(&report), CertifiedScope::TypedModel);
-        assert_ne!(verdict.exit_code(), EXIT_CERTIFIED, "raw exit {exit}: {verdict:?}");
+        assert_ne!(verdict.exit_code(), EXIT_CERTIFIED, "raw exit {exit:?}: {verdict:?}");
     }
 }
 

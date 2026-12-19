@@ -1317,7 +1317,9 @@ pub enum RunScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RawExecution {
-    pub exit: i32,
+    /// The search's exit, or `None` when no search ran (a request the strict path classifies
+    /// as unsupported before collecting).
+    pub exit: Option<i32>,
     /// Whether the engine result came from a cache rather than this invocation's search.
     pub cached: bool,
 }
@@ -1627,7 +1629,13 @@ impl VerificationReport {
     /// beside a certified violation, and any engine answer beside a refusal.
     fn raw_exit_consistent(&self) -> bool {
         const ANSWERS: [i32; 6] = [0, 10, 11, 12, 13, spock_engine::report::BUDGET_STOP];
-        let exit = self.raw.exit;
+        let Some(exit) = self.raw.exit else {
+            // No search ran: only a certification that decides nothing is consistent with it.
+            return matches!(
+                self.certification,
+                Certification::NotRequested | Certification::Unsupported(_)
+            );
+        };
         match &self.certification {
             _ if !ANSWERS.contains(&exit) => false,
             Certification::Safe(_) => exit == 0 || exit == spock_engine::report::BUDGET_STOP,
@@ -1725,7 +1733,7 @@ pub enum StrictFailure {
     /// The engine's own exit contradicts the certificate or is not an answer (spock exits 10
     /// to 13 for a violation, 20 for a budget stop and 150 for an error).
     Execution {
-        exit: i32,
+        exit: Option<i32>,
     },
     Scope {
         expected: CertifiedScope,
@@ -1782,7 +1790,7 @@ pub fn strict(
     let engine_complete = report.engine_outcome().0 == Aggregate::Complete;
     match (outcome.0, report.scope) {
         (Aggregate::Failure, _) => StrictVerdict::CertifiedViolation,
-        (Aggregate::Complete, RunScope::Model) if engine_complete && report.raw.exit == 0 => {
+        (Aggregate::Complete, RunScope::Model) if engine_complete && report.raw.exit == Some(0) => {
             StrictVerdict::Certified
         }
         (_, scope) => StrictVerdict::Incomplete(outcome, scope),

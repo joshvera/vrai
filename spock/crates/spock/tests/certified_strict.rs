@@ -77,10 +77,14 @@ impl Run {
     }
 
     fn spock(&self, args: &[&str], file: &Path) -> (i32, Value) {
+        self.spock_model(args, file, "demo")
+    }
+
+    fn spock_model(&self, args: &[&str], file: &Path, model: &str) -> (i32, Value) {
         let out = Command::new(self.dir.path().join("tools/spock"))
             .args(args)
             .arg(file)
-            .args(["--model", "demo"])
+            .args(["--model", model])
             .stdin(Stdio::null())
             .stderr(Stdio::inherit())
             .output()
@@ -231,4 +235,18 @@ fn a_verdict_from_a_flag_file_or_stdin_is_refused() {
     let _ = child.stdin.take().unwrap().write_all(forged.as_bytes());
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(150));
+}
+
+#[test]
+fn an_expected_deadlock_is_unsupported_before_any_collection() {
+    // The collector cannot package a model that expects a deadlock; that failure must not
+    // turn a documented unsupported setting (15) into an evidence failure (150).
+    let run = Run::new(ACCEPT);
+    let fixture = include_str!("fixtures/reductions.spock");
+    let file = run.spec("reductions.spock", fixture);
+    let strict = ["check", "--experimental-certified-run", "--experimental-require-certification"];
+    let (code, out) = run.spock_model(&strict, &file, "stuck");
+    assert_eq!(code, 15, "{out}");
+    assert_eq!(out["evidence"]["certification"]["status"], "unsupported", "{out}");
+    assert_eq!(out["engine"], Value::Null, "{out}");
 }

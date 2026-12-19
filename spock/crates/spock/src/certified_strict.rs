@@ -123,9 +123,13 @@ fn execute(paths: &[PathBuf], model: Option<&str>, root: Option<&Path>) -> Print
         printed.files = local.files.keys().cloned().collect();
         let identity = expected_identity(&selection, &local, &pins, &nonce)?;
         let inventory = inventory(&selection.model_key()?, &local.program, &local.names)?;
-        let collected = collect(&directory, &nonce)?;
-        printed.engine = Some(json!({"exit": collected.exit, "report": collected.report}));
-        let report = judge(&directory, &selection, &local, &pins, identity, inventory, collected)?;
+        let report = if local.expect_is_set {
+            unsupported(identity, inventory)?
+        } else {
+            let collected = collect(&directory, &nonce)?;
+            printed.engine = Some(json!({"exit": collected.exit, "report": collected.report}));
+            judge(&directory, &selection, &local, &pins, identity, inventory, collected)?
+        };
         printed.report = Some(ReportRecord::of(&report));
         Ok(report)
     })();
@@ -162,27 +166,8 @@ fn judge(
             "the artifact's program is not the one the CLI lowered",
         );
     }
-    let unsupported = local.expect_is_set;
-    let (candidate, checker) = if unsupported {
-        let affected = inventory
-            .requests()
-            .iter()
-            .filter(|r| r.key.kind.is_safety())
-            .map(|r| r.key.clone())
-            .collect();
-        let reason = text("the model's expect setting is not part of a certified run")?;
-        let claim = CandidateClaim::Unsupported { reason, affected };
-        let candidate = CertificationCandidate {
-            identity: identity.clone(),
-            scope: CertifiedScope::TypedModel,
-            claim,
-        };
-        (candidate, CheckerVerdict::not_run())
-    } else {
-        let candidate = packet.candidate(&artifact, &identity, pins)?;
-        let checker = run_checker(&directory.join("certified-check"), &artifact, CHECKER_LIMIT)?;
-        (candidate, checker)
-    };
+    let candidate = packet.candidate(&artifact, &identity, pins)?;
+    let checker = run_checker(&directory.join("certified-check"), &artifact, CHECKER_LIMIT)?;
     // The tools and the sources must be the ones the identity was computed from, after too.
     if pin(directory)? != *pins {
         return fail(
@@ -205,7 +190,57 @@ fn judge(
     let certification = accept(candidate, checker, &expected)
         .or_else(|error| fail(error.clone(), format!("certification not accepted: {error:?}")))?;
     let (claims, mandatory) = engine_observations(&inventory, &collected.report, collected.exit)?;
-    let raw = RawExecution { exit: collected.exit, cached: packet.cached };
+    let raw = RawExecution { exit: Some(collected.exit), cached: packet.cached };
+    VerificationReport::assemble(
+        identity,
+        inventory,
+        RunScope::Model,
+        raw,
+        claims,
+        mandatory,
+        certification,
+    )
+    .or_else(|error| fail(error.clone(), format!("evidence does not assemble: {error:?}")))
+}
+
+/// A model whose `expect` is not the default is outside a certified run: classified from the
+/// CLI's own lowering, before any collector runs, so no search or tool failure can mask it.
+fn unsupported(
+    identity: RunIdentity,
+    inventory: RequestInventory,
+) -> Result<VerificationReport, Failure> {
+    let affected = inventory
+        .requests()
+        .iter()
+        .filter(|r| r.key.kind.is_safety())
+        .map(|r| r.key.clone())
+        .collect();
+    let reason = text("the model's expect setting is not part of a certified run")?;
+    let claim = CandidateClaim::Unsupported { reason, affected };
+    let candidate = CertificationCandidate {
+        identity: identity.clone(),
+        scope: CertifiedScope::TypedModel,
+        claim,
+    };
+    let expected =
+        Expected { identity: &identity, inventory: &inventory, scope: CertifiedScope::TypedModel };
+    let certification = accept(candidate, CheckerVerdict::not_run(), &expected)
+        .or_else(|error| fail(error.clone(), format!("certification not accepted: {error:?}")))?;
+    let not_run = || {
+        let detail = text("no search ran: the request is unsupported")?;
+        Ok(EngineObservation::unchecked(OmissionReason::PrerequisiteUnavailable { detail }))
+    };
+    let claims = inventory
+        .requests()
+        .iter()
+        .map(|r| Ok(ClaimResult::new(r.key.clone(), vec![], not_run()?, None)))
+        .collect::<Result<_, Failure>>()?;
+    let mandatory = inventory
+        .mandatory()
+        .iter()
+        .map(|m| Ok(MandatoryResult { obligation: *m, engine: not_run()?, lean: None }))
+        .collect::<Result<_, Failure>>()?;
+    let raw = RawExecution { exit: None, cached: false };
     VerificationReport::assemble(
         identity,
         inventory,
