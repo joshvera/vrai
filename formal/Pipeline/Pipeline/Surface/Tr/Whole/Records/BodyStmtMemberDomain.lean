@@ -106,14 +106,20 @@ def DomainScan (depth : Nat) (q : ScanCx) (n : Nat) (r : SExpr) (width : Option 
   | none => BodyLimits.Failure.visit depth q n (.value r) = Except.ok ()
   | some _ => BitScan depth q n r
 
-theorem domainScan (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
-    (scanner : q.toCx = scanCx { c with met := none })
+theorem domainScan {outer} (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
+    (scanner : q.toCx = scanCx { c with met := outer })
     (ok : (MemberVisit.right q l r).run depth q n = .ok ()) :
     DomainScan depth q n r (bvAt c l.sp <|> bvAt c r.sp) := by
   unfold MemberVisit.right at ok
   split at ok
   · exact (ordinary _ _ _ (by assumption)).elim
-  rw [scanBits scanner] at ok
+  have plain : ({ q with met := none } : ScanCx).toCx = scanCx { c with met := none } := by
+    change { q.toCx with met := none } = _
+    rw [scanner]
+    rfl
+  have choice : bits q l r = (bvAt c l.sp <|> bvAt c r.sp).isSome :=
+    scanBits (q := { q with met := none }) (c := c) (l := l) (r := r) plain
+  rw [choice] at ok
   cases hit : (bvAt c l.sp <|> bvAt c r.sp) <;> rw [hit] at ok
   · exact ok
   · simp only [Option.isSome_some,↓reduceIte] at ok
@@ -127,10 +133,10 @@ theorem domainScan (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
       · exact (no _ _ (by assumption)).elim
       · exact ok
 
-theorem memberLayouts {width}
+theorem memberLayouts {width outer}
     (order : ProbeOrder d b l r z p m t start hint y u)
     (record : b.record = true) (domain : TypeWrite.Survives c u r.sp)
-    (scanner : q.toCx = scanCx { c with met := none }) (scan : DomainScan depth q n r width) :
+    (scanner : q.toCx = scanCx { c with met := outer }) (scan : DomainScan depth q n r width) :
     ∃ σ, lay c.st layDepth p.ty = some σ ∧ lay c.st layDepth y.ty = some (.set σ) := by
   have site : BodyLimits.site q r.sp = .ok () := by
     cases width with
@@ -141,7 +147,7 @@ theorem memberLayouts {width}
       | succ i => exact (valueSite (d := i) (n := n) scan).1
   rw [scanner] at site
   obtain ⟨⟨_,hit,read⟩,shape⟩ := order.domain record domain
-  obtain ⟨τ,layout⟩ := BodyExpr.siteLayout (c := scanCx { c with met := none }) site hit
+  obtain ⟨τ,layout⟩ := BodyExpr.siteLayout (c := scanCx { c with met := outer }) site hit
   change lay c.st layDepth _ = some τ at layout
   rw [read,shape] at layout
   obtain ⟨σ,rfl,elem⟩ := BodyExpr.setLayout layout
@@ -186,6 +192,58 @@ def DomainChildren (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r
         (Check.exprAt d r hint).run start = .ok (y,u) →
         ScanCx.toCx q = scanCx { c with met := none } → visit depth q n (.value r) = .ok () →
         lay c.st layDepth y.ty = some (.set σ) → ∃ a, tr n .empty Γ c r = .ok ⟨.set σ,a⟩
+/-- Dispatch from the two recorded operand layouts. The checker
+intervals for a statement and for a constant assignment supply the
+terms differently, but select the same ordinary or fixed-width call. -/
+theorem assemble {outer} (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
+    (order : ProbeOrder d b l r z p m t start hint y u)
+    (record : b.record = true) (domain : TypeWrite.Survives c u r.sp)
+    (scanner : q.toCx = scanCx { c with met := outer })
+    (ok : (MemberVisit.right q l r).run depth q n = .ok ())
+    (probe : ∀ {σ}, lay c.st layDepth p.ty = some σ → ∃ a, trAt n .empty Γ c σ l = .ok a)
+    (plain : ∀ {σ}, (bvAt c l.sp <|> bvAt c r.sp) = none →
+      visit depth q n (.value r) = .ok () → lay c.st layDepth y.ty = some (.set σ) →
+      ∃ a, tr n .empty Γ c r = .ok ⟨.set σ,a⟩)
+    (bits : ∀ {sign width}, (bvAt c l.sp <|> bvAt c r.sp) = some (sign,width) →
+      BitScan depth q n r → TypeWrite.Survives c m l.sp ∧
+      (lay c.st layDepth y.ty = some (.set (.bv sign width)) →
+        ∃ a, trAt n .empty Γ c (.set (.bv sign width)) r = .ok a)) :
+    ∃ a, trBinary (n+1) .empty Γ c .in_ l r = .ok ⟨.bool,a⟩ := by
+  have scan := domainScan ordinary scanner ok
+  obtain ⟨σ,lt,rt⟩ := memberLayouts order record domain scanner scan
+  obtain ⟨a,lhs⟩ := probe lt
+  have indirect : ∀ lo hi inc pos, r ≠ .mk (.range lo hi inc) pos := by
+    rintro _ _ _ _ rfl
+    exact ordinary _ _ _ rfl
+  cases hit : (bvAt c l.sp <|> bvAt c r.sp) with
+  | none =>
+    rw [hit] at scan
+    obtain ⟨_,rhs⟩ := plain hit scan rt
+    rw [trBinary]
+    · simp only [hit,rhs,lhs,Bind.bind,Except.bind,STm.at,Tm.at?,↓reduceDIte,
+        Tm.cast,pure,Except.pure]
+      exact ⟨_,rfl⟩
+    · exact indirect
+  | some pair =>
+    obtain ⟨sign,width⟩ := pair
+    rw [hit] at scan
+    obtain ⟨slot,child⟩ := bits hit scan
+    obtain ⟨_,pl,lp⟩ := (order.probe record).1 slot
+    obtain ⟨_,pr,rp⟩ := (order.domain record domain).1
+    have eq : σ = .bv sign width := by
+      simp only [bvAt,pl,pr,Bind.bind,Option.bind,lp,rp,lt,rt] at hit
+      cases σ <;> try contradiction
+      change some (_,_) = some (sign,width) at hit
+      cases hit
+      rfl
+    subst σ
+    obtain ⟨_,rhs⟩ := child rt
+    rw [trBinary]
+    · simp only [hit,lhs,rhs]
+      exact ⟨_,rfl⟩
+    · exact indirect
+
+
 theorem domainTerms (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
     (run : ProbeRun d b l r z) (frame : BodyExpr.Frame c.st b Γ c)
     (scanner : q.toCx = scanCx { c with met := none }) (left : expected depth q n l = .ok ())
@@ -194,40 +252,16 @@ theorem domainTerms (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
     ∃ a, trBinary (n+1) .empty Γ c .in_ l r = .ok ⟨.bool,a⟩ := by
   obtain ⟨p,m,t,start,hint,y,u,order⟩ := run
   obtain ⟨domain,probe,rest⟩ := children order
-  have scan := domainScan ordinary scanner ok
-  obtain ⟨σ,lt,rt⟩ := memberLayouts order frame.recording domain scanner scan
-  obtain ⟨a,lhs⟩ := probeTerm order frame scanner left lt probe
   have base := domainFrame order frame
-  have indirect : ∀ lo hi inc pos, r ≠ .mk (.range lo hi inc) pos := by
-    rintro _ _ _ _ rfl
-    exact ordinary _ _ _ rfl
-  cases hit : (bvAt c l.sp <|> bvAt c r.sp) with
-  | none =>
-    rw [hit] at rest scan
-    obtain ⟨_,rhs⟩ := rest base order.right scanner scan rt
-    rw [trBinary]
-    · simp only [hit,rhs,lhs,Bind.bind,Except.bind,STm.at,Tm.at?,↓reduceDIte,
-        Tm.cast,pure,Except.pure]
-      exact ⟨_,rfl⟩
-    · exact indirect
-  | some pair =>
-    obtain ⟨sign,width⟩ := pair
-    rw [hit] at rest scan
+  refine assemble ordinary order frame.recording domain scanner ok
+    (fun ty => probeTerm order frame scanner left ty probe) ?_ ?_
+  · intro σ hit scan ty
+    rw [hit] at rest
+    exact rest base order.right scanner scan ty
+  · intro sign width hit scan
+    rw [hit] at rest
     obtain ⟨slot,child⟩ := rest
-    obtain ⟨_,pl,lp⟩ := (order.probe frame.recording).1 slot
-    obtain ⟨_,pr,rp⟩ := (order.domain frame.recording domain).1
-    have eq : σ = .bv sign width := by
-      simp only [bvAt,pl,pr,Bind.bind,Option.bind,lp,rp,lt,rt] at hit
-      cases σ <;> try contradiction
-      change some (_,_) = some (sign,width) at hit
-      cases hit
-      rfl
-    subst σ
-    obtain ⟨_,rhs⟩ := bitTerm base order.right rt scanner scan child
-    rw [trBinary]
-    · simp only [hit,lhs,rhs]
-      exact ⟨_,rfl⟩
-    · exact indirect
+    exact ⟨slot,fun ty => bitTerm base order.right ty scanner scan child⟩
 
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Binary.Member
