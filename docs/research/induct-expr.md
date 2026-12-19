@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 552
+# F0019 expression induction, #440 checkpoint 553
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 553, nestedBlock, retain generic instances across statement boundaries
+
+`boundarySuffix` now uses the recorded statement suffix from
+`StmtPath.indexes`. The checker flags still exclude struct lets.
+`Boundary.followed` keeps the instance entries alongside the ordinary
+recording tables through the remaining statements and callable exit.
+The gate verifies 1,549 expression reports. Eleven named obligations remain.
 
 ### Checkpoint 552, nestedBlock, preserve annotation caches until block exit
 

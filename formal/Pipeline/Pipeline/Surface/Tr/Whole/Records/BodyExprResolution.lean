@@ -127,72 +127,75 @@ open BodyHistory
 open BodyStmt (Suffixes)
 variable {g : Graph} {model : String}
 
-/-- Boundary positions retain a statement path even when no target
-environment has been constructed yet. Cut the recorded interval at
-that path using the same committed root as the records family. -/
+/-- The ordinary recording interval and generic type cache refer to
+the same pair of states. Instance creation can extend both tables. -/
+structure ExitHistory (a z : St) : Prop extends Pass.During a z where
+  instances : ∀ k v, a.monoTypes.lookup k = some v → z.monoTypes.lookup k = some v
+
+theorem ExitHistory.refl (b : St) : ExitHistory b b := ⟨.refl _,fun _ _ hit => hit⟩
+
+theorem ExitHistory.trans {b a z : St} (pre : ExitHistory b a) (post : ExitHistory a z) :
+    ExitHistory b z :=
+  ⟨pre.toDuring.trans post.toDuring, fun k v hit => post.instances k v (pre.instances k v hit)⟩
+
+theorem ExitHistory.checked {b z : St} {α : Type} {f : Check.M α} {x : α}
+    (run : f.run b = .ok (x,z)) (tables : Pass.Safe f) (log : BodyStmt.Log.Safe f) :
+    ExitHistory b z :=
+  ⟨(tables.progress (b := true) run).during,(log.run run).instances⟩
+
+/-- Use the statement interval after the same selected suffix for
+both the resolution tables and the generic instance cache. -/
 theorem boundarySuffix {act ss tail Γ}
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs tail act d b ss n Γ c) :
     ∃ z out, Suffixes d (if act then rs.state else .bool) tail z act out b ss ∧
-      Pass.During z st := by
-  induction path with
-  | root entry body =>
-    obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
-    obtain ⟨_,_,q,atQ,_,item,_,same,_,_,entered⟩ :=
-      BodyRecords.committedVisit checked selected entry hit
-    rw [← item] at body
-    have signature : q.sig.action = act ∧
-        q.sig.result = (if act then rs.state else .bool) := by
-      rw [same]
-      have req := entry.requested
-      cases act with
-      | true =>
-        rcases req with ⟨_,init,_⟩ | ⟨_,next,_⟩
-        · rw [init] at hit; cases hit; exact ⟨rfl,rfl⟩
-        · rw [next] at hit; cases hit; exact ⟨rfl,rfl⟩
-      | false =>
-        obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
-        have call := test.property
-        unfold BodyLimits.BooleanAt at call
-        rw [call] at hit
-        cases hit
-        exact ⟨rfl,rfl⟩
-    rw [← signature.2,← signature.1]
-    apply BodyRecords.rootEnd atQ body entered
-    rw [signature.1,signature.2]
-    cases act <;> simp
-  | suffix _ head _ ih =>
-    obtain ⟨_,_,trace,post⟩ := ih
-    cases trace with
-    | cons first _ rest =>
-      rw [head] at first
-      cases first
-      exact ⟨_,_,rest,post⟩
+      ExitHistory z st := by
+  obtain ⟨history⟩ := checkedHistory checked
+  have plain : b.structLets = false :=
+    congrArg (fun f => f.2.2) (VisitFacts.statement history selected path).modes
+  have final : c.st = st := by
+    clear plain
+    induction path with
+    | root entry _ => exact (requestedCaller entry.requested).1
+    | suffix _ _ move ih => exact (congrArg Cx.st (BodyStmt.moveCaller move)).trans ih
+  obtain ⟨_,_,z,post,run⟩ := path.indexes history selected
+  have last : ExitHistory z c.st := ⟨post.during,post.retained.instances⟩
+  rw [final] at last
+  cases act with
+  | true => exact ⟨_,_,BodyStmt.actionSuffixes plain run,last⟩
+  | false =>
+    obtain ⟨_,body⟩ := run
+    exact ⟨_,_,BodyStmt.valueSuffixes plain body,last⟩
 
 private theorem intervalOf {α : Type} {f : Check.M α} {x : α}
     (run : f.run b = .ok (x,z)) (safe : Pass.Safe f) : Pass.During b z :=
   (safe.progress (b := true) run).during
 
 private theorem suffixAfter {ret tail act out ss}
-    (trace : Suffixes d ret tail z act out b ss) : Pass.During b z := by
+    (trace : Suffixes d ret tail z act out b ss) : ExitHistory b z := by
+  have h := Pass.step d
+  have log := BodyStmt.Log.step d
   induction trace with
-  | value run => exact intervalOf run ((Pass.step d).exprAt _ _)
-  | action run => exact intervalOf run ((Pass.step d).stepAt _ _)
+  | value run => exact .checked run (h.exprAt _ _) (log.exprAt _ _)
+  | action run => exact .checked run (h.stepAt _ _) (log.stepAt _ _)
   | @cons step _ _ _ stmt _ head _ _ ih =>
-    apply Pass.During.trans _ ih
-    refine intervalOf head ?_
-    have _ih := Pass.step d
-    split
-    · exact _ih.stepStmtAt _
-    cases stmt <;> unfold BodyStmt.binding <;> checker_effect
+    apply ExitHistory.trans _ ih
+    refine .checked head ?_ ?_
+    · split
+      · exact h.stepStmtAt _
+      cases stmt <;> unfold BodyStmt.binding <;> checker_effect
+    · split
+      · exact log.stepStmtAt _
+      cases stmt <;> unfold BodyStmt.binding <;> check_log
 
 def Followed (st : St) (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) : Prop :=
   ∃ v z, (Check.exprAt d e w).run b = .ok (v,z) ∧ Pass.During z st
 
 theorem Boundary.followed (root : Boundary rs c d b e w)
     (checked : Check.checkModel g model true = .ok st)
-    (selected : BodyLimits.roots st = .ok rs) : Followed st d b e w := by
+    (selected : BodyLimits.roots st = .ok rs) :
+    ∃ v z, (Check.exprAt d e w).run b = .ok (v,z) ∧ ExitHistory z st := by
   cases root with
   | predicate path =>
     obtain ⟨_,_,trace,post⟩ := boundarySuffix checked selected path
@@ -205,7 +208,8 @@ theorem Boundary.followed (root : Boundary rs c d b e w)
       cases head with
       | value ann run pat _ _ =>
         cases ann
-        exact ⟨_,_,run,(intervalOf pat ((Pass.step d).letPatternAt _ _ _)).trans
+        exact ⟨_,_,run,(ExitHistory.checked pat ((Pass.step d).letPatternAt _ _ _)
+          ((BodyStmt.Log.step d).letPatternAt _ _ _)).trans
           ((suffixAfter rest).trans post)⟩
   | matching path =>
     obtain ⟨_,_,trace,post⟩ := boundarySuffix checked selected path
@@ -213,8 +217,10 @@ theorem Boundary.followed (root : Boundary rs c d b e w)
     | cons _ head rest =>
       cases head with
       | matching run pat miss =>
-        exact ⟨_,_,run,(intervalOf pat ((Pass.step d).patternAt _ _ _)).trans
-          ((intervalOf miss (Pass.Safe.missing _ _)).trans ((suffixAfter rest).trans post))⟩
+        exact ⟨_,_,run,(ExitHistory.checked pat ((Pass.step d).patternAt _ _ _)
+          ((BodyStmt.Log.step d).patternAt _ _ _)).trans
+          ((ExitHistory.checked miss (Pass.Safe.missing _ _) (BodyStmt.Log.Safe.missing _ _)).trans
+            ((suffixAfter rest).trans post))⟩
   | action site =>
     cases site with
     | guard path =>
@@ -281,7 +287,7 @@ theorem VisitPath.intervalOfGaps (selected : BodyLimits.roots st = .ok rs)
       rcases path.location.2 rfl with ⟨root,_⟩ | nested
       · obtain ⟨_,_,checked⟩ := path.checkedModel
         obtain ⟨_,_,run,post⟩ := root.followed checked selected
-        exact .ofFull run post
+        exact .ofFull run post.toDuring
       apply Classical.byContradiction
       intro missing
       apply other path
@@ -1106,7 +1112,7 @@ theorem IntervalGap.boundary (gap : IntervalGap rs d b e w)
     (checked : Check.checkModel g model true = .ok st)
     (root : Boundary rs c d b e w) : False := by
   obtain ⟨_,_,run,post⟩ := root.followed checked selected
-  exact gap.missing (.ofFull run post)
+  exact gap.missing (.ofFull run post.toDuring)
 
 set_option maxHeartbeats 1600000 in
 /-- Every first missing interval contradicts either the committed
