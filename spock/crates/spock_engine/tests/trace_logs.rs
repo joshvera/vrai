@@ -338,7 +338,6 @@ fn the_answer_is_the_brute_force_one_on_random_logs() {
     let names = ["a", "b", "c"];
     let mut rng = Rng(0x5eed_1e55_0f10_0095);
     let (mut matches, mut diverges, mut errors) = (0, 0, 0);
-    let mut savings = 0;
     for case in 0..400 {
         let n = 2 + rng.below(2) as usize;
         // A real run: a random interleaving, to see the x of each step.
@@ -402,9 +401,7 @@ fn the_answer_is_the_brute_force_one_on_random_logs() {
         }
         let logs = Logs { logs, edges: edges.clone(), probes: vec![] };
         let (bfs, dfs) = both(&program, &logs);
-        let movers = check(&program, &logs, Search::ExperimentalMovers);
         if let Outcome::Error { message, .. } = &bfs.report.outcome {
-            assert_eq!(movers.report.outcome, bfs.report.outcome, "cycle {case}");
             assert!(message.contains("before itself"), "case {case}: {message}");
             errors += 1;
             continue;
@@ -445,13 +442,7 @@ fn the_answer_is_the_brute_force_one_on_random_logs() {
         }
         assert_eq!(bfs.report.matched, expected, "case {case}");
         assert_eq!(dfs.report.matched, expected, "case {case}: {logs:?}");
-        assert_eq!(movers.report.matched, expected, "movers case {case}");
-        if !all {
-            assert!(matches!(movers.report.outcome, Outcome::Diverges { .. }));
-            assert_eq!(movers.frontier, bfs.frontier, "case {case}");
-        }
-        savings += usize::from(movers.report.most < bfs.report.most);
-        for report in [&bfs, &dfs, &movers] {
+        for report in [&bfs, &dfs] {
             assert_eq!(
                 matches!(report.report.outcome, Outcome::Matches { .. }),
                 all,
@@ -480,9 +471,7 @@ fn the_answer_is_the_brute_force_one_on_random_logs() {
             diverges += 1;
         }
     }
-    println!(
-        "race oracle: {matches} match, {diverges} diverge, {errors} cycles, {savings} narrower"
-    );
+    println!("race oracle: {matches} match, {diverges} diverge, {errors} cycles");
     assert_eq!(matches + diverges + errors, 400);
     assert!(matches > 40 && diverges > 40, "{matches} match, {diverges} diverge, {errors} errors");
 }
@@ -556,22 +545,12 @@ fn readers(extra: &str) -> Program {
     spock_types::load("race.spock", &source, Some("race")).expect("readers")
 }
 
-// Measure only matches with at least two active logs. Rejections may
-// restart, and the final report alone would undercount that work.
-fn matched_cuts(program: &Program, logs: &Logs) -> (usize, usize) {
-    let cuts = |search| {
-        let r = spock_engine::validate_logs_stats(program, logs, &Options::default(), search);
-        assert!(matches!(r.report.outcome, Outcome::Matches { .. }));
-        r.stats.unwrap().cuts
-    };
-    let full = cuts(Search::Breadth);
-    let movers = cuts(Search::ExperimentalMovers);
-    assert!(movers < full);
-    (full, movers)
+fn measured_breadth(program: &Program, logs: &Logs) -> LogsReport {
+    spock_engine::validate_logs_stats(program, logs, &Options::default(), Search::Breadth)
 }
 
 #[test]
-fn movers_agree_on_every_three_reader_combination() {
+fn breadth_first_agrees_with_every_three_reader_combination() {
     let program = readers("");
     // Every product of absent, unobserved x, correct x, wrong x and a
     // repeated (disabled) read. The last two require the full frontier.
@@ -582,8 +561,7 @@ fn movers_agree_on_every_three_reader_combination() {
         &[(true, Some(1))],
         &[(true, None), (true, None)],
     ];
-    let (mut accepted, mut rejected, mut narrower) = (0, 0, 0);
-    let (mut full_cuts, mut mover_cuts) = (0, 0);
+    let (mut accepted, mut rejected, mut independent_cuts) = (0, 0, 0);
     for a in choices {
         for b in choices {
             for c in choices {
@@ -596,41 +574,27 @@ fn movers_agree_on_every_three_reader_combination() {
                 }
                 let total = logs.logs.iter().map(|l| l.trace.events.len()).sum::<usize>();
                 let expected = brute_force(&steps, &[Some(0); 3], &vec![vec![]; total - 3]);
-                let full = check(&program, &logs, Search::Breadth);
-                let reduced = check(&program, &logs, Search::ExperimentalMovers);
-                for r in [&full, &reduced] {
-                    assert_eq!(r.report.matched, expected, "{steps:?}");
-                    if expected == total {
-                        assert_eq!(order(r).len(), total);
-                    } else {
-                        assert!(matches!(r.report.outcome, Outcome::Diverges { .. }));
-                    }
-                }
+                let full = measured_breadth(&program, &logs);
+                assert_eq!(full.report.matched, expected, "{steps:?}");
                 if expected == total {
+                    assert_eq!(order(&full).len(), total);
                     accepted += 1;
                     if steps.iter().filter(|log| !log.is_empty()).count() >= 2 {
-                        let (before, after) = matched_cuts(&program, &logs);
-                        full_cuts += before;
-                        mover_cuts += after;
+                        independent_cuts += full.stats.unwrap().cuts;
                     }
-                    narrower += usize::from(reduced.report.most < full.report.most);
                 } else {
                     rejected += 1;
-                    assert_eq!(full.frontier, reduced.frontier);
-                    assert_eq!(full.report.outcome, reduced.report.outcome);
+                    assert!(matches!(full.report.outcome, Outcome::Diverges { .. }));
+                    assert!(!full.frontier.is_empty());
                 }
             }
         }
     }
-    println!(
-        "reader oracle: {accepted} match, {rejected} diverge, {narrower} narrower, cuts on 20 independent matches {full_cuts} -> {mover_cuts}"
-    );
-    assert_eq!((full_cuts, mover_cuts), (92, 48));
-    assert_eq!((accepted, rejected, narrower), (27, 98, 20));
+    assert_eq!((accepted, rejected, independent_cuts), (27, 98, 92));
 }
 
 #[test]
-fn movers_keep_intermediate_violations_and_refusal_probes() {
+fn breadth_first_keeps_intermediate_violations_and_refusal_probes() {
     let pair = |p: &Program| Logs {
         logs: vec![log(p, 0, &[(true, None)]), log(p, 1, &[(true, None)])],
         ..Logs::default()
@@ -640,12 +604,10 @@ fn movers_keep_intermediate_violations_and_refusal_probes() {
         // a then b passes. b first violates the check, even though a is ready.
         let logs = pair(&p);
         let full = check(&p, &logs, Search::Breadth);
-        let reduced = check(&p, &logs, Search::ExperimentalMovers);
         assert!(matches!(
             full.report.outcome,
             Outcome::InvariantViolated { .. } | Outcome::PropertyViolated { .. }
         ));
-        assert_eq!(full.report.outcome, reduced.report.outcome);
     }
     let p = readers("");
     let mut logs = pair(&p);
@@ -657,11 +619,10 @@ fn movers_keep_intermediate_violations_and_refusal_probes() {
     });
     let full = check(&p, &logs, Search::Breadth);
     assert_eq!(full.probes.len(), 1);
-    assert_eq!(check(&p, &logs, Search::ExperimentalMovers).probes, full.probes);
 }
 
 #[test]
-fn movers_respect_edges_observations_and_the_full_layer_budget() {
+fn breadth_first_respects_edges_observations_and_the_full_layer_budget() {
     let p = readers("");
     let mut logs = Logs {
         logs: vec![
@@ -672,19 +633,21 @@ fn movers_respect_edges_observations_and_the_full_layer_budget() {
         ..Logs::default()
     };
     logs.edges.push(edge((1, 1), (0, 1)));
-    let reduced = check(&p, &logs, Search::ExperimentalMovers);
-    assert_eq!(order(&reduced)[3].log, 1);
-    assert_eq!(reduced.report.most, 1);
+    let relative_order = |report: &LogsReport| {
+        order(report)
+            .into_iter()
+            .filter(|p| p.event == 1 && p.log < 2)
+            .map(|p| p.log)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(relative_order(&check(&p, &logs, Search::Breadth)), [1, 0]);
     logs.edges.clear();
-    // b observes a's write, so a must be first. That order would succeed
-    // even if we failed to include the observation in the read set.
+    // B observes A's write, so A must precede B.
     let Seen::Fields(fields) = &mut logs.logs[1].trace.events[1].state else { unreachable!() };
     fields[4] = Seen::Is(Value::Int(1));
     let full = check(&p, &logs, Search::Breadth);
     assert!(full.report.most > 1);
-    let actual = check(&p, &logs, Search::ExperimentalMovers);
-    assert_eq!(full.report.outcome, actual.report.outcome);
-    assert_eq!(full.report.generated, actual.report.generated);
+    assert_eq!(relative_order(&full), [0, 1]);
 
     // A and B commute, but a later event on B's log observes A's write.
     // Looking only at the ready heads would skip the cut with B first.
@@ -694,10 +657,8 @@ fn movers_respect_edges_observations_and_the_full_layer_budget() {
     logs.logs[1].trace.events.push(later);
     logs.logs.pop();
     let full = check(&p, &logs, Search::Breadth);
-    let actual = check(&p, &logs, Search::ExperimentalMovers);
     assert_eq!(order(&full).len(), 5);
     assert_eq!(full.report.most, 2);
-    assert_eq!(actual.report.most, full.report.most);
 
     // Equal unnamed heads can have many successors. The product of log
     // lengths alone fits the limit, but the full first layer does not.
@@ -708,14 +669,10 @@ fn movers_respect_edges_observations_and_the_full_layer_budget() {
         logs.logs.push(l);
     }
     let full = check(&p, &logs, Search::Breadth);
-    let reduced = check(&p, &logs, Search::ExperimentalMovers);
-    assert_eq!(order(&reduced).len(), 6);
-    assert!(reduced.report.most < full.report.most);
+    assert_eq!(order(&full).len(), 6);
     let options = Options { max_states: 8 };
     let full = validate_logs(&p, &logs, &options, Search::Breadth);
-    let actual = validate_logs(&p, &logs, &options, Search::ExperimentalMovers);
     assert!(matches!(full.report.outcome, Outcome::Error { .. }));
-    assert_eq!(actual.report.outcome, full.report.outcome);
 }
 
 #[test]
@@ -723,8 +680,7 @@ fn equal_events_keep_every_nondeterministic_successor() {
     let p = program();
     // Identical partial observations can stand for different actions or
     // stutters. Compare every one with the original, unrestricted race.
-    let mut narrower = 0;
-    let (mut full_cuts, mut mover_cuts) = (0, 0);
+    let mut full_cuts = 0;
     for n in 2..=3 {
         for x in [None, Some(0), Some(1), Some(2)] {
             let mut logs = Logs::default();
@@ -736,29 +692,16 @@ fn equal_events_keep_every_nondeterministic_successor() {
                 steps.push(vec![Ev { p: i, read: None, x }]);
             }
             let expected = brute_force(&steps, &vec![Some(0); n], &vec![vec![]; n]);
-            let full = check(&p, &logs, Search::Breadth);
-            let reduced = check(&p, &logs, Search::ExperimentalMovers);
-            for r in [&full, &reduced] {
-                assert_eq!(r.report.matched, expected);
-                if expected == 2 * n {
-                    assert_eq!(order(r).len(), expected);
-                } else {
-                    assert!(matches!(r.report.outcome, Outcome::Diverges { .. }));
-                }
-            }
+            let full = measured_breadth(&p, &logs);
+            assert_eq!(full.report.matched, expected);
             if expected == 2 * n {
-                let (before, after) = matched_cuts(&p, &logs);
-                full_cuts += before;
-                mover_cuts += after;
+                assert_eq!(order(&full).len(), expected);
+                full_cuts += full.stats.unwrap().cuts;
+            } else {
+                assert!(matches!(full.report.outcome, Outcome::Diverges { .. }));
+                assert!(!full.frontier.is_empty());
             }
-            assert_eq!(full.frontier, reduced.frontier);
-            narrower += usize::from(reduced.report.most < full.report.most);
         }
     }
-    println!(
-        "equal-event oracle: 8 verdicts, {narrower} narrower, cuts on 4 matches {full_cuts} -> {mover_cuts}"
-    );
-    assert_eq!((full_cuts, mover_cuts), (20, 10));
-    // With two fully unknown events the final set of ten states is already the widest.
-    assert_eq!(narrower, 3);
+    assert_eq!(full_cuts, 20);
 }

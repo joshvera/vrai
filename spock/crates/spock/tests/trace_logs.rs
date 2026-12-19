@@ -377,7 +377,7 @@ fn the_json_report_lists_receives_no_log_sends() {
 }
 
 #[test]
-fn experimental_movers_reduce_independent_logs_only_when_requested() {
+fn breadth_first_reports_the_full_width_and_enforces_the_layer_budget() {
     let spec = r#"
 struct State { a: Bool, b: Bool }
 impl State {
@@ -406,40 +406,17 @@ model marks { init = State::init; next = State::next; deadlock = false; }
     assert!(text.contains("at most 2 candidates"));
     assert_eq!(full["search"], "breadth_first");
     assert_eq!(full["most"], 2);
-    assert!(full.get("movers").is_none());
-    assert!(full.get("retained_width").is_none());
+    assert_eq!(full["matched"], 4);
 
-    // Both first steps are possible. Only one is retained on the selected order.
-    let flag = "--experimental-movers";
-    let (text, reduced) = run("b=b", &[flag], 0);
-    assert!(reduced.get("most").is_none(), "{reduced}");
-    assert_eq!(reduced["search"], "experimental_movers");
-    assert_eq!(reduced["movers"], "reduced");
-    assert_eq!(reduced["matched"], 4);
-    assert_eq!(reduced["retained_width"], 1);
-    assert!(text.starts_with("search: experimental movers\n"), "{text}");
-    assert!(text.contains("peak retained width 1"), "{text}");
-    assert!(!text.contains("candidate"), "{text}");
-
-    // A budget of two fits full BFS but not the four-cut bound. A budget
-    // of one stops BFS. The impossible observation forces a restart.
     for (log, extra, code) in [
         ("b=b", &["--max-states", "2"][..], 0),
         ("b=b", &["--max-states", "1"][..], 150),
         ("b=bad", &[][..], 14),
     ] {
-        let (_, reference) = run(log, extra, code);
-        let (text, fallback) = run(log, &[&[flag][..], extra].concat(), code);
-        assert_eq!(fallback["search"], "breadth_first");
-        assert_eq!(fallback["movers"], "fallback");
-        assert_eq!(fallback["most"], reference["most"]);
-        assert_eq!(fallback["outcome"], reference["outcome"]);
-        assert!(fallback.get("retained_width").is_none());
-        assert!(
-            text.starts_with("search: breadth first (experimental movers fallback)\n"),
-            "{text}"
-        );
+        let (text, report) = run(log, extra, code);
+        assert_eq!(report["search"], "breadth_first");
+        assert!(report["most"].is_number());
+        assert!(text.starts_with("search: breadth first\n"), "{text}");
         assert!(text.contains("candidate"), "{text}");
-        assert!(!text.contains("retained width"), "{text}");
     }
 }

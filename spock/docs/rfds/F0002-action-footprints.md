@@ -312,32 +312,6 @@ trace cleanup, which keeps one count over the closure. The text below is kept as
 4. **Slice d:** cut and width counters for multi-log search. Built, as the
    `multilog_stats` bench in `spock_engine` (not a report field or a `trace` flag).
 
-## Experimental multi-log search ([#384](https://github.com/vrai-lang/vrai/issues/384))
-
-`spock trace --log` still uses full breadth-first search by default.
-`--experimental-movers` tries one topological order in two cases. Either all
-post-initial events are identical, so every order applies the same sequence
-of relations, or the logs name independent guarded field updates. For the
-latter, every arm of `next` must be a direct call with only `self`. Guards
-compare fields or literals for equality or inequality. Updates copy fields
-or assign literals on flat Bool or Int state. Across logs, no write may
-overlap a write, guard read, copied field or observed post-state field.
-This covers future events as well as ready ones. Swapping adjacent unordered
-events preserves both enabledness and the resulting state.
-
-The experiment excludes invariants, step and temporal properties, constraints,
-hidden steps, mappers and refusal probes. It accepts only a complete match.
-The product of log lengths bounds the number of cuts. At each cut, independent
-updates have at most one successor per initial state. Identical events have
-the same state set at every cut of a given depth. If the cut bound times the
-largest retained state set could exceed `--max-states`, or the attempt fails,
-full search supplies the verdict and rejection frontier.
-
-The `multilog_stats` experiment compares expanded cuts and pairs with full
-search. The older optimistic probe remains a measurement only. Neither a cut
-count nor agreement on the small interleaving oracle establishes a speedup
-on Paxos or EWD998.
-
 ## Future possibilities
 
 - **POR in multi-log search, only if the `multilog_stats` measurement shows real cost that

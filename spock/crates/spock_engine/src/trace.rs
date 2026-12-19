@@ -29,7 +29,7 @@ mod owes;
 
 pub use crate::properties::{CheckRefuses, Needs, Setting, Unchecked};
 pub(crate) use logs::validate_logs;
-pub use logs::{Cut, LogsReport, MoverSearch, Search, Stats};
+pub use logs::{Cut, LogsReport, Search, Stats};
 
 use crate::{
     Backend,
@@ -242,8 +242,7 @@ pub struct Report {
     /// How many of the trace's events, from the first, a behavior matches.
     pub matched: usize,
     /// The most states the run could have been in at one event, hidden steps included: how
-    /// much the trace left open. For multiple logs see [`LogsReport::report`],
-    /// especially when only a reduced order was searched.
+    /// much the trace left open.
     pub most: usize,
     /// The successors generated.
     pub generated: u64,
