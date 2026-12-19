@@ -183,6 +183,20 @@ diagnostics-publication:
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --test diagnostics
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --bin spock suite::report::tests
 
+# Keep separate executables. The first build has no experimental features.
+diagnostics-corpus:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    (
+        cd spock
+        cargo +1.97 build --locked --profile gate -p spock-cli --bin spock
+        cp target/gate/spock "$tmp/ordinary"
+        cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features experimental-diagnostics
+    )
+    python3 -B ci/diagnostics_corpus.py "$tmp/ordinary" spock/target/gate/spock
+
 diagnostics-help:
     #!/usr/bin/env bash
     set -euo pipefail
