@@ -2948,6 +2948,26 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       tr 16 .empty (fun _ => none) { cx with consts := ["K"] } row
     | throw <| IO.userError "field translation dropped the recursive constant stack"
 
+private def checkJoinSpans (sites : SExpr → Except BodyLimits.Occurrence.Failure Unit) : IO Unit := do
+  let root : Span := ⟨2000,2040⟩
+  let nested : Span := ⟨2017,2040⟩
+  let test : Span := ⟨2020,2024⟩
+  let wrapper : Span := ⟨2035,2040⟩
+  let choice := fun stamp =>
+    let last := _root_.Surface.Expr.mk (.block (.mk [] (.mk (.int 2) ⟨2037,2038⟩) wrapper)) wrapper
+    let next := _root_.Surface.Expr.mk (.if_ (.mk (.bool true) test)
+      (.mk [] (.mk (.int 1) ⟨2027,2028⟩) ⟨2025,2030⟩) (some last)) stamp
+    _root_.Surface.Expr.mk (.if_ (.mk (.bool false) ⟨2003,2008⟩)
+      (.mk [] (.mk (.int 0) ⟨2011,2012⟩) ⟨2009,2014⟩) (some next)) root
+  let .ok () := sites (choice nested)
+    | throw <| IO.userError "distinct conditional join stamps failed the source walk"
+  for collision in [root,test,wrapper] do
+    let .error (.alias 0 (.expression,lo,hi)) := sites (choice collision)
+      | throw <| IO.userError "source walk accepted an aliased conditional join stamp"
+    unless lo == collision.lo && hi == collision.hi do
+      throw <| IO.userError "wrong conditional join collision"
+  IO.println "Checked nested join stamps against the root, a test and a peeled wrapper"
+
 private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Failure Unit) : IO Unit := do
   let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
   let pat := fun n s => Pattern.mk (.path (name n s)) s
@@ -3213,6 +3233,7 @@ private def checkMatchSubjects (seed : Check.St)
         unless cx.tyAtRec 0 box.sp == some (.def_ 0) && cx.tyAtRec 0 rhs.sp == some .int do
           throw <| IO.userError "field initializer lost the receiver or field type in the suffix"
   IO.println "Checked receiver slots through annotated value and action lets and rejected span aliases"
+  checkJoinSpans sites
   let left : Span := ⟨951,955⟩
   let middle : Span := ⟨981,985⟩
   let right : Span := ⟨1011,1015⟩
@@ -6104,6 +6125,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.Recording.Peeled.cost,
   ``BodyStmt.Conditional.Recording.peeledAbsent,
   ``BodyStmt.Paths.lastAlternative,
+  ``BodyStmt.Conditional.Recording.stamped,
+  ``BodyStmt.Conditional.Recording.stampRead,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

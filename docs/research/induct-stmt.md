@@ -1577,7 +1577,14 @@ uses the recursive constant proofs at the test and alternative
 budgets and charges the extra block step on the true branch.
 `Recording.hintedLayout` rules out a bit-vector result in a probe
 with an integer hint. The gate evaluates both outcomes with distinct
-branches. Chained rows still need translation.
+branches. For chained rows, `AssignmentWrite` now tracks the slot by
+span. A join has no independent expression check at each nested
+span. `Recording.stamped` captures the post-join table after all
+scheduled visits, using the source budget to separate the root from
+each nested stamp. `Recording.stampRead` applies `closeWrites` in the
+ordinary assignment and recovers the final read and conversion layout.
+The gate rejects stamps colliding with the root, an operand or the
+peeled wrapper. Recursive translation of the stamped rows remains open.
 
 `Peeled.cost` counts the omitted wrapper separately from the visited
 parts and the join stamps, including through nested rows. The selected

@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtDefinitionSites
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtIfLayouts
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtIfWrites
 
 /-! F0019, #440. Recover the actual test, block and alternative
 intervals in a constant assignment, including early inference visits. -/
@@ -542,5 +542,112 @@ theorem peeledAbsent {test yes no s mid sp}
     q.toCx.tyAtRec q.toCx.unit sp = none ∧ q.toCx.wantAtRec q.toCx.unit sp = none := by
   obtain ⟨rows,sites,last,chain,⟨h⟩⟩ := fromBody run
   exact input.skipped ((Peeled.more peeled).skipped h chain exit)
+
+private theorem captureLoop {α β : Type} {xs : List α} {init result : β}
+    {step : α → β → Check.M (ForInStep β)}
+    (run : (forIn xs init step).run b = .ok (result,z))
+    (keep : ∀ x acc s out t, (step x acc).run s = .ok (out,t) →
+      ∀ {k : Focus}, State k s → State (Slots.save k t) t)
+    {k : Focus} (start : State k b) : State (Slots.save k z) z := by
+  induction xs generalizing b init k with
+  | nil =>
+    cases run
+    exact start.capture rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  | cons x xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨v,_,head,rest⟩ := bindRun run
+    have middle := keep _ _ _ _ _ head start
+    cases v with
+    | done => cases rest; exact middle
+    | yield => exact ih (k := Slots.save k _) rest middle
+
+set_option maxHeartbeats 1200000 in
+private theorem captureClose {k : Focus} (closing : Closing sites b z)
+    (start : State k b) : State (Slots.save k z) z := by
+  obtain ⟨first,vs,last,out,run⟩ := closing
+  unfold close at run
+  cases first <;> dsimp only at run
+  all_goals
+    obtain ⟨ty,_,join,post⟩ := bindRun run
+    have keep := captureLoop join (by
+      intro x acc s out t step k h
+      split at step <;> cases step <;>
+        exact h.capture rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl) start
+    obtain ⟨_,_,get,done⟩ := bindRun post
+    cases get
+    split at done
+    · obtain ⟨_,_,writes,last⟩ := bindRun done
+      cases last
+      rw [← Array.forIn_toList] at writes
+      refine captureLoop (k := Slots.save k _) writes ?_ keep
+      intro sp acc s out t step k h
+      obtain ⟨_,_,read,rest⟩ := bindRun step
+      cases read
+      repeat' first
+        | split at rest
+        | simp only [StateT.run_bind,StateT.run_set,StateT.run_pure,pure_bind] at rest
+        | cases rest
+      all_goals exact h.capture rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    · cases done
+      exact keep
+
+private theorem apartRoot {sp s : Span} {rs spans} {n : Nat}
+    (chain : Chain root rs (s :: spans) last) (hit : sp ∈ spans)
+    (room : Room sp (walk n (.expr root)) 1) : s ≠ sp := by
+  intro eq
+  subst s
+  cases chain with
+  | @more test yes no _ _ _ _ tail =>
+    cases n with
+    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | succ n =>
+      rw [BodyLimits.Occurrence.visit] at room
+      dsimp only at room
+      have first := stampCost (s := sp) (sp := sp)
+      have rest := tail.cost sp n
+      have bound := Room.bound room (first.seq (Cost.seq growsVisit (Cost.seq growsVisit rest)))
+      rw [stamp,ite_eq_left List.mem_cons_self,stamp,ite_eq_left hit] at bound
+      omega
+
+open BodyStmt.Paths (AssignmentWrite)
+
+/-- The join stamps every nested row after all operand checks.
+Save the post-join slot, then protect it through the outer check. -/
+theorem stamped {mid sp} (h : Schedule d b rows sites last w v mid)
+    (chain : Chain root rows.toList (root.sp :: sites.toList) last)
+    (hit : sp ∈ sites.toList) (exit : Finish root mid z) :
+    AssignmentWrite b z root sp mid := by
+  obtain ⟨ps,u,order,log,closing⟩ := (scheduled h chain).path
+  have total := sumPerm (order.map (count sp))
+  have cost := chain.cost sp
+  have mem : sp ∈ root.sp :: sites.toList := .tail _ hit
+  constructor
+  · intro n x y run
+    have bound := cost n x y run
+    rw [stamp,ite_eq_left mem] at bound
+    omega
+  intro mode n k start _ room
+  have bound := Room.bound room (cost n)
+  rw [stamp,ite_eq_left mem] at bound
+  have zero : (ps.map (count sp)).sum = 0 := by omega
+  have held := captureClose closing (log.safe (k := k) zero start)
+  exact ⟨exit.keep (fun _ => apartRoot chain hit room) held,held⟩
+
+/-- Read the ordinary constant stamp in the caller's table. If a
+destination is present the committed conversion must share its layout. -/
+theorem stampRead {mid sp} (h : Schedule d b rows sites last w v mid)
+    (chain : Chain root rows.toList (root.sp :: sites.toList) last)
+    (hit : sp ∈ sites.toList) (exit : Finish root mid z)
+    (active : b.record = true) (input : DefinitionSites q b z root)
+    (site : BodyLimits.site q sp = .ok ()) (layout : lay q.toCx.st layDepth v.ty = some σ) :
+    q.toCx.tyAtRec q.toCx.unit sp = some v.ty ∧
+    ∀ dst, q.toCx.wantAtRec q.toCx.unit sp = some dst → lay q.toCx.st layDepth dst = some σ := by
+  obtain ⟨ordinary,survives,target⟩ := input.saved (stamped h chain hit exit)
+  have record : mid.record = true := by
+    obtain ⟨_,_,_,log,_,_,_,_,run⟩ := (scheduled h chain).path
+    exact (closePass.progress (b := true) run).record.trans (log.flag.trans active)
+  have read : q.toCx.tyAtRec q.toCx.unit sp = some v.ty :=
+    survives.2.trans (closeWrites h.join record hit _ (by intro on; rw [ordinary] at on; contradiction))
+  exact ⟨read,target site (Option.bind_eq_some_iff.mpr ⟨_,read,layout⟩)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional.Recording

@@ -22,24 +22,25 @@ section
 open BodyHistory.Slots BodyLayout BodyLayout.Operand BodyLimits.Occurrence
 local notation "walk" => BodyLimits.Occurrence.visit
 
-/-- Project only the recorded type from a visit. A comparison's
+/-- Track a saved slot by span. Conditional joins stamp their
+nested sites without an independent expression check. A comparison's
 intrinsic RHS can be completed with expectedV for translation, but
 the extra conversion conflicts are not part of the committed run. -/
-structure AssignmentWrite (b z : St) (e x : SExpr) (u : St) : Prop where
-  cost : ∀ n, Cost x.sp (walk n (.expr e)) 1
-  protect : ∀ {mode n}, let k := focus mode x.sp
-    State k b → b.record = true → Room x.sp (walk n (.expr e)) 1 →
-    State (save k u) z ∧ Recorded k x u
+structure AssignmentWrite (b z : St) (e : SExpr) (sp : Span) (u : St) : Prop where
+  cost : ∀ n, Cost sp (walk n (.expr e)) 1
+  protect : ∀ {mode n}, let k := focus mode sp
+    State k b → b.record = true → Room sp (walk n (.expr e)) 1 →
+    State (save k u) z ∧ State (save k u) u
 
 open BodyLayout.ConstantRows in
 private theorem AssignmentWrite.survives {g model} {h : History g model st} {phase : Phases h}
-    {rs : BodyLimits.RequestRoots st} {key item x u}
+    {rs : BodyLimits.RequestRoots st} {key item sp u}
     (assignment : ConstantRows.Visit st phase.declared key item e)
     (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some e)
     (state : c.st = st) (unit : c.unit = item.valueUnit)
-    (site : AssignmentWrite (entering assignment.before item) assignment.after e x u) :
-    TypeWrite.Survives c u x.sp := by
-  let a := focus ⟨item.valueUnit,none,false,false⟩ x.sp
+    (site : AssignmentWrite (entering assignment.before item) assignment.after e sp u) :
+    (u.inMono || u.synthetic) = false ∧ TypeWrite.Survives c u sp := by
+  let a := focus ⟨item.valueUnit,none,false,false⟩ sp
   have inj := BodyLimits.roots_spanInjective selected
   have pre := assignment.beforeValue selected assigned (site.cost checkDepth)
   have start := pre.atUnit item.valueUnit
@@ -47,12 +48,12 @@ private theorem AssignmentWrite.survives {g model} {h : History g model st} {pha
     start.keep rfl rfl rfl rfl rfl rfl rfl rfl start.calls rfl start.stored rfl rfl
   have flag := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
   obtain ⟨last,node⟩ := site.protect (n := checkDepth) init
-    (flag.record.symm.trans assignment.active) (assignment.sourceRoom inj assigned x.sp).1
+    (flag.record.symm.trans assignment.active) (assignment.sourceRoom inj assigned sp).1
   have off : (u.inMono || u.synthetic) = false := by
-    rw [node.atNode.instance_,node.atNode.synthetic]; rfl
-  refine ⟨fun on => by rw [off] at on; contradiction,?_⟩
+    rw [node.instance_,node.synthetic]; rfl
+  refine ⟨off,fun on => by rw [off] at on; contradiction,?_⟩
   rw [unit,assignment.finalLookup selected assigned state site.cost,
-    TypeWrite.slot,off,ite_eq_right (by decide),show u.cur = item.valueUnit from node.atNode.cur]
+    TypeWrite.slot,off,ite_eq_right (by decide),show u.cur = item.valueUnit from node.cur]
   apply assignment.throughJobs selected assigned (site.cost checkDepth)
   apply assignment.otherValues inj assigned (site.cost checkDepth) assignment.suffixChecks
     (Pass.intervals phase).total.constants (assignment.once selected).2
@@ -66,17 +67,23 @@ private theorem AssignmentWrite.survives {g model} {h : History g model st} {pha
 /-- The checker visits operands but skips the roots of flattened
 prefixes. Both observations follow the committed constant assignment. -/
 structure DefinitionSites (c : Cx) (b z : St) (e : SExpr) : Prop where
-  saved : ∀ {x u}, AssignmentWrite b z e x u → TypeWrite.Survives c u x.sp ∧
-    ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
-      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ
+  saved : ∀ {sp u}, AssignmentWrite b z e sp u →
+    (u.inMono || u.synthetic) = false ∧ TypeWrite.Survives c u sp ∧
+    ∀ {σ}, BodyLimits.site c sp = .ok () → BodyExpr.NumericRead c sp σ →
+      ∀ dst, c.wantAtRec c.unit sp = some dst → lay c.st layDepth dst = some σ
   skipped : ∀ {t}, Skipped e t b z →
     c.tyAtRec c.unit t = none ∧ c.wantAtRec c.unit t = none
 
 theorem DefinitionSites.checked {z x u} (sites : DefinitionSites c b z e)
     (child : InsideValue b z e x u) : TypeWrite.Survives c u x.sp ∧
     ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
-      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ :=
-  sites.saved ⟨child.cost,child.protect⟩
+      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ := by
+  apply And.right (a := (u.inMono || u.synthetic) = false)
+  apply sites.saved
+  refine ⟨child.cost,?_⟩
+  intro mode n k start flag room
+  obtain ⟨done,node⟩ := child.protect start flag room
+  exact ⟨done,node.atNode⟩
 
 /-- The assignment is outside specialization. A clean conversion therefore
 uses a source and destination from the same table, even in a keyed caller. -/
@@ -89,11 +96,12 @@ theorem definitionSites {g model} {h : History g model st} {phase : Phases h}
     DefinitionSites c (BodyLayout.ConstantRows.entering assignment.before item) assignment.after e := by
   have checked : BodyRecords.ConversionSources c.st := by rw [state]; exact BodyRecords.checkedSources h
   constructor
-  · intro x u child
-    refine ⟨child.survives assignment selected assigned state unit,?_⟩
+  · intro sp u child
+    obtain ⟨ordinary,kept⟩ := child.survives assignment selected assigned state unit
+    refine ⟨ordinary,kept,?_⟩
     intro σ site numeric dst want
     obtain ⟨src,slot,layout⟩ := Option.bind_eq_some_iff.mp numeric
-    have read : c.checkTy x.sp = .ok src := by rw [Cx.checkTy,slot]; rfl
+    have read : c.checkTy sp = .ok src := by rw [Cx.checkTy,slot]; rfl
     have pair : BodyRecords.ConversionPair src dst := by
       apply (checked.pairOrCrossed site read want).resolve_right
       rintro ⟨specific,_⟩
@@ -130,7 +138,7 @@ private theorem DefinitionSites.under {mid z a u x} (sites : DefinitionSites c b
     DefinitionSites c a u x := by
   constructor
   · intro y v child
-    obtain ⟨cost,proper,cut⟩ := lift (y := y) child.cost
+    obtain ⟨cost,proper,cut⟩ := lift (y := .mk .hole y) child.cost
     apply sites.saved
     refine ⟨cost,?_⟩
     intro mode n k start active room
