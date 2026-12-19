@@ -115,20 +115,25 @@ The legacy strict path and the frozen M4b driver are unchanged.
 cover the mutant at N = 2, rejection of the same edge on the original,
 the finite and induction regression groups, process failures and a
 108-run ordinary Rust comparison. The [installed G1 acceptance run](research/f0029-unified-driver.md#g1-installed-acceptance-and-product-test)
-passed 43 cases at `9e22140b5`. Auto certified the independent chain
-register in 35 states and replayed the early-acknowledgement violation.
-Induction still lacks direct Boolean field tests and general integer
-ordering. The follow-up names the unsupported predicate and rewrite,
-checks strategy applicability before initialization and strengthens
-the report tests under optimized Python.
+passed 43 cases at `9e22140b5` and 47 at `418800dd6`. Auto certified
+the independent chain register in 35 states and replayed the early
+acknowledgement violation. Forced induction initially refused direct
+Boolean tests and integer ordering. The [fixed induction extension](research/f0029-unified-driver.md#fixed-induction-on-the-product-input)
+proved the unchanged safe selection in the stock kernel at `ee8a163eb`
+with all three user invariants and no search. The broken selection
+left preservation open and retained its four-state replay.
 
-**G2 preparation.** The [source list](research/f0029-g2-cohort.tsv) and
+**G2 baseline.** The [source list](research/f0029-g2-cohort.tsv) and
 [driver-first protocol](research/f0029-g2.md) fix 26 prior and 16 new
 selections. The source audit found all 42 among the 264 historical and
 294 current identities. Each selection set has 70 invariant occurrences and
 140 mandatory checks. A refusal-only rehearsal validated all 42 current
-bindings and the accounting with no certification credit. The separate
-guarded runs on both snapshots remain open.
+bindings and the accounting with no certification credit. The [rescored
+host runs](research/f0029-g2.md#rescored-host-runs) agree on 14 automated
+verdicts per snapshot, eight safe and six violations. Eleven reached
+the state cap and 17 were unsupported. One of 16 new selections earned
+credit. The [ranked frontend work](research/f0029-g2.md#ranked-frontend-work)
+separates shared blockers from the raw refusal categories.
 
 ### Technical gates and measurements
 

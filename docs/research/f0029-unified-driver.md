@@ -269,7 +269,7 @@ Auto handled both selections without edits or user Lean.
 | `broken_early_ack`, auto | Stock kernel replay refuting `State::read_fresh` in four states | 3.455 s | 872,251,392 |
 | `safe`, inductive | Exit 15, unsupported, no receipt | 2.006 s | No verification |
 
-**Induction boundary.** The checked frontend accepts the model. Starts
+**Induction boundary before the extension.** The checked frontend accepts the model. Starts
 and the generated bounds check pass. A guarded per-expression probe
 found the first refusal at `!self.stale_read`. Symbolic scalar columns
 range over general values. The generator lacks a proof of the Boolean
@@ -300,10 +300,20 @@ bind exits, verdicts, subject, method and receipt presence. The transport
 test accepted all five malformed replies before the fix under optimized
 Python. It now rejects all five. The ten transport cases and 108 ordinary
 Rust comparisons passed with optimization enabled. Installation resolves
-Python 3.10+ to the interpreter executable. The expanded 47-case installed
-suite still needs a host rerun. Transport doubles confer no proof credit.
+Python 3.10+ to the interpreter executable. Transport doubles confer no
+proof credit.
+
+**G1 acceptance at `418800dd6`.** Fleet reviewer scalar35 returned READY.
+The host ran `experimental-driver-test` under optimized Python on the
+installation used for the [G2 runs](f0029-g2.md#rescored-host-runs).
+Exit zero across 47 cases, with 16 certifications, 10 certified violations,
+15 expected incomplete answers and six expected evidence errors. Log
+SHA-256 `ea4645d3bbe9c8d5b3d6875601acf3c6767cbd7d41de6f5615a5af52354d3fc9`.
+This run predates the induction changes below.
 
 ### Plan for direct Boolean tests and integer ordering
+
+The plan below records the starting point at `77eb9f9af`.
 
 **Target.** Certify the unchanged `chain_register.safe` by fixed induction
 with all three supplied invariants, no state search, user Lean or SMT.
@@ -340,6 +350,82 @@ alone stays inconclusive.
 Stop on repeated stalls with the first residual goal and reproducer.
 No design decision is needed for this plan. Changing auto selection or
 the certification contract would be a separate decision.
+
+### Fixed induction on the product input
+
+At `ee8a163eb` the stock Lean 4.37.0 kernel checked
+`F0029.Induction.Run.certified` for the unchanged `chain_register.safe`.
+The exported graph matched the independent finite report's Surface
+object. The original ordered requests were `read_fresh`,
+`chain_monotone` and `tail_has_acked`, with one generated bounds
+predicate and deadlock checking enabled. There were no assumptions or
+extra hints. The result covers initialization, fault freedom, preservation,
+progress and the requested safety predicates in source and core for
+three nodes and three writes. It uses zero model-specific Lean, no
+reachable-state search and no SMT. The final axiom audit found only
+`propext`, `Classical.choice` and `Quot.sound`.
+
+| Direct guarded run | Sum of Lean wall times | Largest child RSS |
+|---|---:|---:|
+| Applicability probe and all six proof phases | 6.906 s | 1,230,536,704 B |
+| Fresh proof from the installed templates and modules, six phases | 6.505 s | 1,229,160,448 B |
+
+Both runs used `lane_lean.py`, one thread and the 16 GiB guard. The
+second used installation digest
+`5946e08909b4806c4e211bdb28529e4e5251d71538c35c705859846ee295d5a2`.
+The two subjects matched exactly and passed the driver's inventory check
+against the original inductive request. Timings exclude CLI overhead.
+The lane's nested CLI invocation could not open the guard's slot file.
+An installed host receipt and the expanded 51-case suite remain separate
+checks.
+
+**Proof changes since G1.** Three new reusable theorems in
+[InductionRules](../../formal/experimental/f0029/InductionRules.lean#L189-L223)
+relate range membership to inequalities, establish successful checked
+literals and recover signed integer payloads for bounded draws. No
+existing named Lean theorem statement or handwritten theorem body
+changed. Two [preservation tactics](../../formal/experimental/f0029/InductionAdvance.lean)
+and the generated proofs for initialization, observation and step
+equations, fault freedom and preservation changed. The kernel checks
+the proposed tags and all starts. Integer writes require signed 64-bit
+bounds from the pre-state and guard before rebuilding a map. In
+particular, the source evaluates the increment before the update.
+The independent successor equation rejected the first attempt to build
+the updated table directly.
+
+The two step proofs each covered five returns, one write, two forwards,
+one acknowledgement and one read. The last forward short-circuits at
+the index guard. The generator can skip an operand only on a successful
+fixed test that determines the result. When the right operand runs,
+the source still checks its Boolean tag. Omitting that check at
+`fe80ffd6f` broke the observation equation for Regular and the message
+set controls. Both positive proofs passed after restoring the check.
+
+**Controls.** The original `broken_early_ack` requests only
+`read_fresh`. Its read preservation goal needs
+`acked ≤ ver[tail]` and stays open. Separately, the kernel verified
+the original four-state replay refuting occurrence 0 at slot 1.
+In the separate [guarded fixture](../../formal/experimental/f0029/fixtures/guarded.spock)
+the correct limit proves safety. Changing only the read limit from 2
+to 3 opens `InductionSafety` with goal `False`. A one-state kernel
+replay confirms a step fault. The two corrupt initial tag controls
+refuse Boolean-as-integer and integer-as-Boolean.
+
+The ordinary Rust checker completed the guarded fixture in 36 distinct
+states and reported a missing map key from the initial state on the
+exposed selection (ordinary exit 150). The proof-only replay classifies
+that evaluation fault as a mandatory violation.
+
+**Direct regression checks at `ee8a163eb`.** Thirteen fixed proofs
+passed, counting the product, guarded fixture, four indicator selections,
+strengthened LostUpdate, snapshot store, TCommit, Channel, Simple,
+Regular and the receipt model. The parametric TCommit proof passed
+separately. Safety stayed open for exposed, missing key, weak LostUpdate
+and overflow. Preservation stayed open for broken early acknowledgement,
+unsent receipt and the store with the extra `no_open` invariant. None
+of these seven failed proofs received credit. Regular took 25.513 s
+including its probe, with 1,596,145,664 B peak. The ten optimized
+transport controls also passed on a disposable copy.
 
 ## One request
 
