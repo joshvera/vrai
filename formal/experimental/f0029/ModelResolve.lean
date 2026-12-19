@@ -113,6 +113,9 @@ def scalar (l : Layout) (t : TypeExpr) : Option Shape := do
 
 def column (l : Layout) : TypeExpr → Option Shape
   | .mk (.tuple [x,y]) _ => do return .pair (← column l x) (← column l y)
+  | .mk (.tuple [x,y,z]) _ => do
+    -- Preserve arity until lowering. A nested pair has the same core representation.
+    return .named "#triple" (.pair (← column l x) (.pair (← column l y) (← column l z)))
   | .mk (.range ..) _ => some .int
   | .mk (.path ⟨[m],_⟩ [v]) _ => do
     if m.text == "Seq" then return .seq (← column l v)
@@ -169,7 +172,12 @@ def element : Option Shape → Option Shape
 def hint (l : Layout) : Expr → Option Shape
   | .mk (.field (.mk .selfValue _) f) _ => l.columns.lookup f.text
   | .mk (.field (.mk (.path ⟨[x],_⟩) _) f) _ =>
-    if l.stateLocals.contains x.text then l.columns.lookup f.text else none
+    if l.stateLocals.contains x.text then l.columns.lookup f.text else do
+      let .named key _ ← l.hints.lookup x.text | none
+      (← l.records.lookup key).lookup f.text
+  | .mk (.setOf (.mk (.path ⟨[x],_⟩) _) [.mk (.mk (.path ⟨[y],_⟩) _) (.in_ d) _] _) _ =>
+    if x.text == y.text then hint l d else none
+  | .mk (.method (.mk .selfValue _) m _) _ => (l.methods.find? (·.key == m.text)).map Function.result
   | .mk (.range ..) _ => some (.set .int)
   | .mk (.binary .union a _) _ | .mk (.binary .intersect a _) _
   | .mk (.binary .sub a _) _ => hint l a
@@ -529,9 +537,22 @@ def visit : Nat → Reader
         | some (.pair x y) => (some x,some y)
         | _ => (none,none)
       return .join (← expression l receiver locals u a) (← expression l receiver locals v b)
+    | .mk (.tuple [a,b,c]) _ => do
+      let (x,y,z) := match want with
+        | some (.named "#triple" (.pair x (.pair y z))) => (some x,some y,some z)
+        | _ => (none,none,none)
+      let read := expression l receiver locals
+      return .brand "#triple" (.join (← read x a) (.join (← read y b) (← read z c)))
     | .mk (.component e i _) _ => do
-      guard (i < 2)
       let v ← expression l receiver locals none e
+      if let some (.named "#triple" _) := hint l e then
+        let u := Term.unbrand "#triple" v
+        match i with
+        | 0 => return .left u
+        | 1 => return .left (.right u)
+        | 2 => return .right (.right u)
+        | _ => none
+      guard (i < 2)
       return if i == 0 then .left v else .right v
     | .mk (.setOf e bs pred) _ => do
       let (ctx,ys,it) ← iterations expression l receiver locals bs
@@ -841,6 +862,12 @@ def invariant (l : Layout) (depth : Nat) (e : Term) : TypeExpr → Option (Optio
     let a ← invariant l (depth+1) (.left e) x
     let b ← invariant l (depth+1) (.right e) y
     return pack Term.conj (a.toList ++ b.toList)
+  | .mk (.tuple [x,y,z]) _ => do
+    let u := Term.unbrand "#triple" e
+    let a ← invariant l (depth+1) (.left u) x
+    let b ← invariant l (depth+1) (.left (.right u)) y
+    let c ← invariant l (depth+1) (.right (.right u)) z
+    return pack Term.conj (a.toList ++ b.toList ++ c.toList)
   | _ => none
 
 def stateBounds (l : Layout) (fields : List FieldDecl) : Option (Option Term) := do
