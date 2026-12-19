@@ -3295,6 +3295,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "spock_engine",
  "spock_ir",
  "spock_report",

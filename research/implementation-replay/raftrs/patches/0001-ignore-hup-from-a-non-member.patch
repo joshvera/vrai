@@ -1,0 +1,20 @@
+--- a/vendor/raft-rs/src/raft.rs
++++ b/vendor/raft-rs/src/raft.rs
+@@ -1640,6 +1640,17 @@
+             return;
+         }
+
++        // A node that is no member of its configuration (it applied its own removal) has no
++        // progress of its own: campaigning, and winning, would panic in become_leader. etcd's
++        // hup ignores an unpromotable node; this narrower check leaves learners to the model.
++        if self.prs().get(self.id).is_none() {
++            warn!(
++                self.logger,
++                "ignoring MsgHup because {} is no member of the configuration", self.id;
++            );
++            return;
++        }
++
+         // Scan all unapplied committed entries to find a config change.
+         // Paginate the scan, to avoid a potentially unlimited memory spike.
+         //

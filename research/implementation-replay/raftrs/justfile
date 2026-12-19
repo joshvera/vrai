@@ -1,0 +1,97 @@
+# Experimental implementation replay (#562, F0024): tikv/raft-rs #35, recorded and replayed.
+# Run from this directory. Local evidence only: the driver and its vendored raft-rs come from
+# the conformance testbed at a pinned commit, exported into ./testbed and never committed.
+
+testbed_rev := "b33e1041c49f869f5f81548f271d5c97cc4f01bb"
+testbed_tree := "b2f97165c8050fa0de73d224d48a6291817dc782"
+
+default:
+    @just --list
+
+# Export the pinned testbed into ./testbed, checking its commit and tree.
+testbed repo=(home_directory() / "github/conformance-testbed"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export GIT_NO_REPLACE_OBJECTS=1
+    if [[ -e testbed ]]; then echo "testbed/ exists: remove it to export again" >&2; exit 1; fi
+    test "$(git -C {{quote(repo)}} rev-parse '{{testbed_rev}}^{commit}')" = {{testbed_rev}}
+    test "$(git -C {{quote(repo)}} rev-parse '{{testbed_rev}}^{tree}')" = {{testbed_tree}}
+    mkdir testbed
+    git -C {{quote(repo)}} archive {{testbed_rev}} | tar -x -C testbed
+    echo {{testbed_rev}} > testbed/REVISION
+
+# The ported spec is the testbed's, byte for byte.
+spec-pin repo=(home_directory() / "github/conformance-testbed"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export GIT_NO_REPLACE_OBJECTS=1
+    for f in raftrs raftrs_commit; do
+        git -C {{quote(repo)}} show {{testbed_rev}}:specs/raftrs/$f.spock | cmp - spec/$f.spock
+    done
+    echo "spec matches {{testbed_rev}}"
+
+patch := "patches/0001-ignore-hup-from-a-non-member.patch"
+
+# Every adapter test, for whichever raft-rs the export holds (`just fix` or `just unfix`).
+test *features:
+    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 test --locked --offline -p raftrs-replay {{features}}
+
+# Apply the repair to the export's raft-rs. Fails if it is already applied.
+fix:
+    patch -p1 --forward --batch -d testbed < {{patch}}
+
+# Take the repair back out. Fails if it is not applied.
+unfix:
+    patch -p1 --reverse --batch -d testbed < {{patch}}
+
+# Build the binary as bin/NAME, with the export's raft-rs as it is now and FEATURES (cargo
+# flags, `--release` included). It copies the executable cargo reports producing.
+# RAFTRS_CARGO replaces `cargo +1.97` (a test's stand-in).
+build name *features:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p bin
+    exe=$(${RAFTRS_CARGO:-cargo +1.97} build --locked --offline -p raftrs-replay \
+        --message-format=json-render-diagnostics {{features}} | python3 -I -c '
+    import json, sys
+    exes = [m["executable"] for m in map(json.loads, sys.stdin)
+            if m.get("reason") == "compiler-artifact" and m.get("executable")
+            and m["target"]["name"] == "raftrs-replay" and "bin" in m["target"]["kind"]]
+    if len(exes) != 1:
+        sys.exit(f"cargo reported {len(exes)} raftrs-replay executables")
+    print(exes[0])')
+    cp "$exe" bin/{{quote(name)}}
+    bin/{{quote(name)}} build | tee bin/{{quote(name)}}.build.json
+    shasum -a 256 bin/{{quote(name)}} testbed/vendor/raft-rs/src/raft.rs | tee bin/{{quote(name)}}.sha256
+
+# Drive raft-rs with a schedule and save the failure in OUT, which must be a new file.
+record out schedule="fixtures/removed_campaign.schedule.json":
+    cargo +1.97 build --locked --offline -p raftrs-replay
+    env -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay --bin raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
+
+# Replay a recording in a fresh process and require EXPECTED: reproduced, passed or differs.
+# raftrs-verdict judges the output apart from the binary that replayed: it must decode as
+# spock_trace's Verdict of that kind, with its exit code, and a pass must take every recorded
+# input. RAFTRS_REPLAY_BIN names the replaying binary (`just build NAME` makes bin/NAME) and
+# RAFTRS_VERDICT_BIN the judge; unset, each is `cargo run`. RAFTRS_FAULT passes through, so the
+# binary refuses a seeded driver fault.
+replay expected file="recordings/removed_campaign.json":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    cargo_run=(cargo +1.97 run --locked --offline -q -p raftrs-replay --bin)
+    if [[ -n "${RAFTRS_REPLAY_BIN:-}" ]]; then
+        run=("$RAFTRS_REPLAY_BIN")
+    else
+        run=("${cargo_run[@]}" raftrs-replay --)
+    fi
+    if [[ -n "${RAFTRS_VERDICT_BIN:-}" ]]; then
+        judge=("$RAFTRS_VERDICT_BIN")
+    else
+        judge=("${cargo_run[@]}" raftrs-verdict --)
+    fi
+    out=$(mktemp)
+    trap 'rm -f "$out"' EXIT
+    env -u SPOCK_DRIVE_SEED "${run[@]}" replay {{quote(file)}} > "$out"
+    code=$?
+    head -c 300 "$out"; echo
+    "${judge[@]}" "$out" "$code" {{quote(expected)}} {{quote(file)}}
