@@ -354,3 +354,58 @@ fn an_unsupported_last_call_cannot_turn_a_prefix_into_a_pass() {
     assert_eq!(failed.step, 2);
     assert_eq!(failed.inputs, inputs);
 }
+
+/// #562: the original failure, saved as a recording and read back, reproduces on the faulty
+/// cache, passes on the fixed one, and an adapter that breaks instead is neither.
+#[test]
+fn a_saved_recording_reproduces_passes_on_the_fix_and_never_counts_a_broken_adapter() {
+    use spock_trace::recording::{Build, Origin, Recording, Replaying, Verdict};
+    let build = || Build { adapter: "cache test".into(), source: "store".into() };
+    let under = Replaying { spec: SPEC, model: Some("hook"), build: build(), sources: &["store"] };
+    let original = original_failure();
+    let saved = Recording::of(
+        SPEC,
+        Some("hook"),
+        build(),
+        Origin::Sampled { seed: original.seed },
+        &original,
+    )
+    .unwrap()
+    .to_json()
+    .unwrap();
+    let recording = Recording::from_json(&saved).unwrap();
+    assert_eq!(recording.inputs(), original.inputs.as_slice());
+
+    let faulty = recording.replay(&under, || {
+        let mut cache = Cache::on_flush();
+        cache.fault = Some(Fault::FlushSkipsLast);
+        Ok(Hook(OnRequest(cache)))
+    });
+    assert_eq!(faulty, Ok(Verdict::Reproduced));
+
+    let fixed = recording.replay(&under, || Ok(Hook(OnRequest(Cache::on_flush())))).unwrap();
+    assert_eq!(fixed, Verdict::Passed { steps: original.inputs.len() as u64 });
+
+    struct BreaksOnFlush(Hook);
+    impl Adapter for BreaksOnFlush {
+        fn inputs(&self) -> Vec<Input> {
+            self.0.inputs()
+        }
+
+        fn apply(&mut self, input: &Input) -> Result<Applied, DriverError> {
+            if input.action == "State::flush" {
+                return Err(DriverError::Broken("the adapter lost its flush".into()));
+            }
+            self.0.apply(input)
+        }
+
+        fn observe(&self) -> Result<Value, DriverError> {
+            self.0.observe()
+        }
+    }
+    let broken =
+        recording.replay(&under, || Ok(BreaksOnFlush(Hook(OnRequest(Cache::on_flush()))))).unwrap();
+    let Verdict::Differs { got, .. } = broken else { panic!("{broken:?}") };
+    assert!(matches!(got.failure, Failure::Runtime(DriverError::Broken(_))), "{got:?}");
+    assert_eq!(got.step, original.step);
+}

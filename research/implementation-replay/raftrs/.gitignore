@@ -1,0 +1,5 @@
+# The pinned conformance-testbed export (`just testbed`), never committed.
+/testbed/
+/target/
+# Binaries `just build` copies out, one per raft-rs variant.
+/bin/

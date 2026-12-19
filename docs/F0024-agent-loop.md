@@ -225,6 +225,64 @@ in-call observations stop the run. Success requires the whole sequence
 and the normal session finish. The caller still owns package validation,
 complete observations and reset evidence.
 
+### Experimental recordings
+
+[#562](https://github.com/vrai-lang/vrai/issues/562) saves such a failure as a
+file. `spock_trace::recording::Recording` (format `spock-recording/2`) holds
+the spec path, the model, the spec digest (the bytes the drive loaded the
+checked program from, once: the spec and every module it uses, each module
+named by its path from the spec's folder, or by the loader's own spelling,
+which may be absolute, for a module outside it), the adapter build (its identity and the digest of the system
+source it compiled), the digest of the inputs in order (computed by the
+reader, never taken from the caller), where the inputs came from (a sampled seed or a
+directed schedule), the inputs, and the failure: class, step and the checked
+trace. Only conformance failures are recorded: a check that could not finish
+(a part of the model that fails to evaluate) is a `spec` failure, not a
+conformance one. Every check of a run, the coverage recheck included, is
+against that loaded program: nothing reads the spec a second time. Reading refuses another version (format 1 bound no
+digests, so it is recorded again rather than migrated), an inputs digest
+that is not that of the inputs, unknown fields, a step or
+trace length that disagrees with the inputs, and a trace line that does not
+name its input. `Recording::replay` reports `reproduced` only for the same
+class, step and byte-identical trace. Every input conforming is `passed`,
+and anything else, an adapter error included, is `differs`, with the drive's
+message. `replay_command` is the same as a command for an adapter's own
+binary, so each replay runs in a fresh process. It refuses, with exit 3 and
+no verdict, a recording of another spec path or model, another adapter, or a
+system source the adapter does not support, and after the run, one whose
+spec digest is not that of the files the replay's own drive loaded. A
+module outside the spec's folder is bound by its path as the loader spells
+it, so moving the checkout can refuse a recording that still matches: a
+conservative refusal, not a false verdict. The adapter's own source may differ from the
+recorded one, among those it supports: that is how a repair replays as
+`passed`.
+
+The first adapter drives tikv/raft-rs (the conformance testbed's vendor at
+`b33e1041`) in [research/implementation-replay/raftrs](../research/implementation-replay/raftrs),
+outside the spock workspace. Its recording of raft-rs #35 (a removed node
+campaigns) reproduces in fresh processes. The repair is a committed patch
+(`patches/0001-ignore-hup-from-a-non-member.patch`: `hup` ignores a node
+that is no member of its configuration), applied to the gitignored testbed
+export with `just fix`. On the patched build the same recording replays as
+`passed` in a drive session; on the export as pinned it is still
+`reproduced`. A control build whose adapter gives every tick twice, a change
+unrelated to the repair, replays as `differs`. `just replay EXPECTED` fails
+unless the verdict is the one expected.
+
+Two limits of this first adapter. The drive asks an adapter for its inputs
+once, before the first step, so an alphabet that grows with the state
+(raft-rs's messages) has to be read from the recorded schedule itself; a
+second adapter will need the drive to ask again at each step. And a
+raft-rs panic is an adapter error (`runtime`), so #35's own panic, when a
+removed node wins and `become_leader` finds no progress of its own, is out
+of scope: a recording reproduces the conformance symptom, the campaign.
+
+What the bindings do not cover: a recording forged whole, its digests
+recomputed, still reads, since nothing outside the file pins them; a
+changed adapter that keeps its reported identity (the control) is caught
+only by its verdict; and the host is not bound. Reset stays the adapter's
+responsibility. A second adapter is the rest of #562.
+
 ## 5. Specify what would qualify a backend replacement
 
 **Decided (Josh, 2026-12-12)**

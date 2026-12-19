@@ -25,20 +25,23 @@
 //! The code `spock types --lang rust` generates for a model (a `Driver` trait, `Action`,
 //! `dispatch`) becomes an adapter with [`crate::adapter!`].
 
-use std::{collections::BTreeMap, fmt, ops::Range, path::Path};
+use std::{collections::BTreeMap, fmt, ops::Range};
 
+use serde::{Deserialize, Serialize};
 pub use serde_json::Value;
 use serde_json::json;
 use spock_engine::{
     trace::{Holds, Options, Outcome, Report, Session},
     walk::Rng,
 };
-use spock_ir::{Event, Program};
+use spock_ir::Event;
 
-use crate::check::{Coverage, CoverageSuite, Rejected, check_str, resolve_spec_path};
+use crate::check::{Coverage, CoverageSuite, Rejected, TRACE, check_program};
+use crate::recording::Loaded;
 
 /// One input: an action's name and its arguments after `self`, as a trace line writes them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Input {
     pub action: String,
     pub args: Value,
@@ -62,7 +65,8 @@ pub enum Applied {
 }
 
 /// A failure of the adapter, not of the system: the run stops.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DriverError {
     /// The adapter or its harness broke.
     Broken(String),
@@ -297,11 +301,33 @@ impl<'a> Drive<'a> {
         seed: u64,
         seeds: impl Iterator<Item = u64>,
         recorded: Option<&[Input]>,
+        start: impl FnMut() -> Result<A, DriverError>,
+    ) -> Result<DriveReport, Box<Failed>> {
+        let loaded = self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
+        // What the run is checked against, for a recording to bind (#562).
+        match self.drive_loaded(&loaded, seed, seeds, recorded, start) {
+            Ok(mut report) => {
+                report.spec_digest = Some(loaded.digest);
+                Ok(report)
+            }
+            Err(mut failed) => {
+                failed.spec_digest = Some(loaded.digest);
+                Err(failed)
+            }
+        }
+    }
+
+    fn drive_loaded<A: Adapter>(
+        &self,
+        loaded: &Loaded,
+        seed: u64,
+        seeds: impl Iterator<Item = u64>,
+        recorded: Option<&[Input]>,
         mut start: impl FnMut() -> Result<A, DriverError>,
     ) -> Result<DriveReport, Box<Failed>> {
-        let program = self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
+        let program = &loaded.program;
         let options = Options { max_states: self.max_states };
-        let mut session = Session::open(&program, &options).map_err(|outcome| {
+        let mut session = Session::open(program, &options).map_err(|outcome| {
             self.failed(seed, Failure::Spec, format!("the model can't be driven: {outcome:?}"))
         })?;
         // A refusal of an input the model enables fails only when every step is observed.
@@ -312,7 +338,7 @@ impl<'a> Drive<'a> {
                 .map_err(|e| self.failed(run_seed, Failure::Runtime(e.clone()), e.to_string()))?;
             let mut run = Run {
                 drive: self,
-                program: &program,
+                loaded,
                 session: &mut session,
                 rng: Rng::new(run_seed),
                 seed: run_seed,
@@ -337,13 +363,10 @@ impl<'a> Drive<'a> {
         Ok(driven)
     }
 
-    fn load(&self) -> Result<Program, String> {
-        let resolved = resolve_spec_path(Path::new(self.spec));
-        let path = resolved.display().to_string();
-        let source =
-            std::fs::read_to_string(&resolved).map_err(|e| format!("can't read {path}: {e}"))?;
-        spock_types::load_all(&path, &source, self.model)
-            .map_err(|errors| spock_report::diagnostics(&errors, &path, &source, false))
+    /// The program the drive checks against, and the digest of the exact files it was
+    /// built from ([`crate::recording::spec_digest`]).
+    fn load(&self) -> Result<Loaded, String> {
+        crate::recording::load(self.spec, self.model)
     }
 
     fn failed(&self, seed: u64, failure: Failure, message: String) -> Box<Failed> {
@@ -355,6 +378,7 @@ impl<'a> Drive<'a> {
             trace: String::new(),
             rejected: None,
             message,
+            spec_digest: None,
         })
     }
 }
@@ -374,12 +398,16 @@ pub struct DriveReport {
     /// How many times each action was taken.
     pub taken: BTreeMap<String, u64>,
     pub coverage: CoverageSuite,
+    /// The digest of the spec files the drive loaded ([`crate::recording::spec_digest`]).
+    pub spec_digest: Option<String>,
 }
 
 /// Why a drive failed, in the turmoil runner's terms, and the refusal check it lacks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Failure {
-    /// The spec doesn't load, or its model can't be driven.
+    /// The spec doesn't load, its model can't be driven, or the check could not finish: a
+    /// part of the model failed to evaluate on the run (`spock trace`'s `error` outcome).
     Spec,
     /// The adapter failed, or the system did what the model's types exclude.
     Runtime(DriverError),
@@ -408,6 +436,9 @@ pub struct Failed {
     pub rejected: Option<Rejected>,
     /// `spock trace`'s report, or why the run stopped.
     pub message: String,
+    /// The digest of the spec files the drive loaded and checked the run against
+    /// ([`crate::recording::spec_digest`]); `None` if it loaded none.
+    pub spec_digest: Option<String>,
 }
 
 impl fmt::Display for Failed {
@@ -428,7 +459,8 @@ impl std::error::Error for Failed {}
 /// One run: a fresh system, driven until `steps` or until no input is left.
 struct Run<'r, 'a> {
     drive: &'r Drive<'a>,
-    program: &'r Program,
+    /// What every check of this run is against: the spec is never read again (#562).
+    loaded: &'r Loaded,
     session: &'r mut Session,
     rng: Rng,
     seed: u64,
@@ -463,13 +495,13 @@ impl Run<'_, '_> {
             let enabled = self.session.enabled_many(&probes).map_err(|outcome| {
                 self.diverged(
                     step,
-                    Some(Report {
+                    Report {
                         matched: 0,
                         most: 0,
                         generated: 0,
                         elapsed: Default::default(),
                         outcome,
-                    }),
+                    },
                 )
             })?;
             let i = if let Some(schedule) = recorded {
@@ -551,7 +583,7 @@ impl Run<'_, '_> {
         let report = self.session.finish();
         self.dump();
         if !matches!(report.outcome, Outcome::Matches { .. }) {
-            return Err(self.diverged(self.drive.steps, Some(report)));
+            return Err(self.diverged(self.drive.steps, report));
         }
         Ok(())
     }
@@ -579,12 +611,12 @@ impl Run<'_, '_> {
             let number = (self.lines.len() + lines.len()) as u32 + 1;
             let event = self.event(line.clone(), number, Some(step))?;
             lines.push(line.to_string());
-            if self.session.push(&event).is_err() {
+            if let Err(report) = self.session.push(&event) {
                 self.session.rewind(mark);
                 // The failing trace ends with those states, unnamed: `spock trace` rejects
                 // it too.
                 self.lines.extend(lines);
-                let mut failed = self.diverged(step, None);
+                let mut failed = self.diverged(step, report);
                 let what = if k < last {
                     format!("a state seen during {input}")
                 } else {
@@ -600,11 +632,16 @@ impl Run<'_, '_> {
 
     /// Adds the run's coverage, checked whole, to `suite`, not counting refusals as stutters.
     fn cover(&self, suite: &mut CoverageSuite) -> Result<(), Box<Failed>> {
-        match check_str(self.drive.spec, self.drive.model, &self.lines.join("\n")) {
+        match self.recheck(&self.lines.join("\n")) {
             Ok(mut matched) => {
                 matched.stutters = matched.stutters.saturating_sub(self.refusals);
                 suite.record(&matched);
                 Ok(())
+            }
+            // A recheck that could not decide (the state limit, a part that fails to evaluate)
+            // says nothing about the system.
+            Err(rejected) if rejected.is_error() => {
+                Err(self.fail(self.drive.steps, Failure::Spec, rejected.to_string()))
             }
             Err(rejected) => {
                 let message = rejected.to_string();
@@ -629,13 +666,8 @@ impl Run<'_, '_> {
 
     /// Reads `line` as the trace's line `number`, the initial state's when 1.
     /// Only the adapter's input inventory is parsed without an observation step.
-    fn event(
-        &self,
-        line: Value,
-        number: u32,
-        step: Option<u32>,
-    ) -> Result<Event, Box<Failed>> {
-        spock_types::trace_line(self.program, &line.to_string(), number, number == 1)
+    fn event(&self, line: Value, number: u32, step: Option<u32>) -> Result<Event, Box<Failed>> {
+        spock_types::trace_line(&self.loaded.program, &line.to_string(), number, number == 1)
             .map_err(|d| {
                 let message = format!("line {number}: {}", d.message);
                 match step {
@@ -652,24 +684,35 @@ impl Run<'_, '_> {
         self.lines.push(line.to_string());
         match self.session.push(&event) {
             Ok(_) => Ok(()),
-            Err(report) => Err(self.diverged(step, Some(report))),
+            Err(report) => Err(self.diverged(step, report)),
         }
     }
 
     /// The failure at `step` that the session's `report` gives: `spock trace`'s own verdict
-    /// on the run's trace.
-    fn diverged(&self, step: u32, report: Option<Report>) -> Box<Failed> {
+    /// on the run's trace. A check that could not finish (a part of the model that fails to
+    /// evaluate) is [`Failure::Spec`]: it says nothing about the system.
+    fn diverged(&self, step: u32, report: Report) -> Box<Failed> {
+        let failure = match report.outcome {
+            Outcome::Error { .. } => Failure::Spec,
+            _ => Failure::Conformance,
+        };
         let text = self.lines.join("\n");
-        let (rejected, message) = match check_str(self.drive.spec, self.drive.model, &text) {
+        let (rejected, message) = match self.recheck(&text) {
             Err(rejected) => {
                 let message = rejected.to_string();
                 (Some(rejected), message)
             }
-            Ok(_) => (None, format!("{:?}", report.map(|r| r.outcome))),
+            Ok(_) => (None, format!("{:?}", report.outcome)),
         };
-        let mut failed = self.fail(step, Failure::Conformance, message);
+        let mut failed = self.fail(step, failure, message);
         failed.rejected = rejected;
         failed
+    }
+
+    /// Checks the run's trace against the program the drive loaded, not the spec as it is now.
+    fn recheck(&self, text: &str) -> Result<crate::check::Matched, Rejected> {
+        let loaded = self.loaded;
+        check_program(&loaded.path, &loaded.source, &loaded.program, TRACE, text)
     }
 
     fn driver(&self, step: u32, error: DriverError) -> Box<Failed> {
@@ -686,6 +729,7 @@ impl Run<'_, '_> {
             trace: self.lines.join("\n"),
             rejected: None,
             message,
+            spec_digest: None,
         })
     }
 }
