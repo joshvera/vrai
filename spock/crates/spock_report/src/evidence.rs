@@ -1495,9 +1495,19 @@ impl VerificationReport {
         &self.certification
     }
 
-    /// The claim's status in the certified tier: only an accepted certificate establishes or
-    /// refutes, and an unsupported dependency makes the claim unsupported.
-    pub fn certified_status(&self, claim: &ClaimResult) -> ClaimStatus {
+    /// This report's result for `key`, if it requested it.
+    fn claim(&self, key: &RequestKey) -> Option<&ClaimResult> {
+        self.claims.iter().find(|c| c.key == *key)
+    }
+
+    /// The status of this report's claim `key` in the certified tier: only an accepted
+    /// certificate establishes or refutes, and an unsupported dependency makes the claim
+    /// unsupported. `None` when the report has no such claim.
+    pub fn certified_status(&self, key: &RequestKey) -> Option<ClaimStatus> {
+        self.claim(key).map(|claim| self.certified_status_of(claim))
+    }
+
+    fn certified_status_of(&self, claim: &ClaimResult) -> ClaimStatus {
         let Some(request) = self.inventory.get(&claim.key) else {
             return ClaimStatus::Unchecked(OmissionReason::OutsideScope);
         };
@@ -1520,7 +1530,7 @@ impl VerificationReport {
     pub fn engine_outcome(&self) -> EngineOutcome {
         let tier = Tier {
             mandatory: self.mandatory.iter().map(|m| &m.engine.status).collect(),
-            claims: self.claims.iter().map(|c| (self.engine_status(c), true)).collect(),
+            claims: self.claims.iter().map(|c| (self.engine_status_of(c), true)).collect(),
         };
         EngineOutcome(aggregate(&tier))
     }
@@ -1550,16 +1560,22 @@ impl VerificationReport {
             claims: self
                 .claims
                 .iter()
-                .map(|c| (self.certified_status(c), c.unsupported_dependency().is_none()))
+                .map(|c| (self.certified_status_of(c), c.unsupported_dependency().is_none()))
                 .collect(),
         };
         CertifiedOutcome(aggregate(&tier))
     }
 
-    /// The claim's status in the engine tier. A reported violation becomes refuted only here,
-    /// when this report's accepted replay names the same request of the same run and inventory
-    /// (F0023 §2, decision 5). [`ClaimResult::engine`] keeps the observation as reported.
-    pub fn engine_status(&self, claim: &ClaimResult) -> ClaimStatus {
+    /// The status of this report's claim `key` in the engine tier. A reported violation
+    /// becomes refuted only here, when this report's accepted replay names the same request of
+    /// the same run and inventory (F0023 §2, decision 5); the observation is always this
+    /// report's own, never one passed in from another run. [`ClaimResult::engine`] keeps the
+    /// observation as reported. `None` when the report has no such claim.
+    pub fn engine_status(&self, key: &RequestKey) -> Option<ClaimStatus> {
+        self.claim(key).map(|claim| self.engine_status_of(claim))
+    }
+
+    fn engine_status_of(&self, claim: &ClaimResult) -> ClaimStatus {
         match &self.certification {
             Certification::Violation(replay)
                 if replay.key == claim.key && claim.engine.status.is_unvalidated_violation() =>
@@ -1573,7 +1589,11 @@ impl VerificationReport {
     /// Engine results that contradict the accepted certificate: a run error (F0023 §4).
     pub fn contradictions(&self) -> Vec<Contradiction> {
         let claims = self.claims.iter().map(|claim| {
-            (Subject::Claim(claim.key.clone()), &claim.engine.status, self.certified_status(claim))
+            (
+                Subject::Claim(claim.key.clone()),
+                &claim.engine.status,
+                self.certified_status_of(claim),
+            )
         });
         let certified_mandatory = self.certification.mandatory_status();
         let mandatory = self.mandatory.iter().map(|m| {
@@ -1624,7 +1644,7 @@ impl VerificationReport {
 
     /// The certified claims among the named requests, for "n of m named claims certified".
     pub fn certified_count(&self) -> usize {
-        self.claims.iter().filter(|c| self.certified_status(c).is_established()).count()
+        self.claims.iter().filter(|c| self.certified_status_of(c).is_established()).count()
     }
 }
 

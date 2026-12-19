@@ -184,7 +184,7 @@ fn certified_safety_with_an_open_temporal_claim_is_partial_safety() {
     assert_eq!(report.certified_count(), 2);
     let temporal = &report.claims()[2];
     assert_eq!(
-        report.certified_status(temporal),
+        report.certified_status(temporal.key()).unwrap(),
         ClaimStatus::Unchecked(OmissionReason::OutsideScope)
     );
     let verdict = strict(Ok(&report), CertifiedScope::TypedModel);
@@ -257,7 +257,7 @@ fn unsupported_fairness_keeps_a_certified_claim_from_completing() {
     );
     let report = report_with(&keys, claims, certified_safe(&keys));
     assert!(matches!(
-        report.certified_status(&report.claims()[0]),
+        report.certified_status(report.claims()[0].key()).unwrap(),
         ClaimStatus::Unsupported(UnsupportedReason::Dependency { setting: Setting::Fairness, .. })
     ));
     assert_eq!(report.outcome(), CertifiedOutcome(Aggregate::PartialSafety));
@@ -308,7 +308,7 @@ fn a_certified_violation_fails_the_model_and_keeps_the_raw_violation() {
     );
     let report = report_with_exit(&keys, claims, certification, 12);
     assert_eq!(report.outcome(), CertifiedOutcome(Aggregate::Failure));
-    assert_eq!(report.certified_status(&report.claims()[0]), ClaimStatus::Refuted);
+    assert_eq!(report.certified_status(report.claims()[0].key()), Some(ClaimStatus::Refuted));
     assert!(report.contradictions().is_empty());
     let verdict = strict(Ok(&report), CertifiedScope::TypedModel);
     assert_eq!(verdict, StrictVerdict::CertifiedViolation);
@@ -435,7 +435,7 @@ fn certification_does_not_overwrite_a_disagreement() {
             route: EvaluationRoute::Executable,
         }
     );
-    assert_eq!(report.certified_status(&report.claims()[0]), ClaimStatus::Established);
+    assert_eq!(report.certified_status(report.claims()[0].key()), Some(ClaimStatus::Established));
 }
 
 #[test]
@@ -1093,4 +1093,35 @@ fn only_the_exact_checker_protocol_accepts() {
         let result = accept(safe_candidate(keys.clone()), verdict, &expected(&id, &inv));
         assert!(result.is_err(), "{exit:?} {stdout:?}: {result:?}");
     }
+}
+
+#[test]
+fn replay_promotion_reads_only_the_reports_own_observation() {
+    let keys = keys();
+    let id = identity("one_proc");
+    let inv = inventory(&keys);
+    let candidate = CertificationCandidate {
+        identity: id.clone(),
+        scope: CertifiedScope::TypedModel,
+        claim: CandidateClaim::Violation {
+            key: keys[0].clone(),
+            origin: model("one_proc"),
+            trace: digest('d'),
+            receipt: digest('c'),
+        },
+    };
+    let certification = accept(candidate, checked(), &expected(&id, &inv)).unwrap();
+    // This run's engine established the request; another run with the same keys reported a
+    // violation of it. The other run's observation is not this report's to promote.
+    let report = report_with(&keys, engine_pass(&keys).0, certification);
+    let foreign = ClaimResult::new(
+        keys[0].clone(),
+        vec![],
+        EngineObservation::reported_violation(RawViolation {
+            exit: 12,
+            reported: text("State::count_ok"),
+        }),
+        None,
+    );
+    assert_eq!(report.engine_status(foreign.key()), Some(ClaimStatus::Established));
 }

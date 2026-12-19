@@ -223,11 +223,11 @@ impl ReportRecord {
                 key: claim.key().clone(),
                 resolution: request.resolution.clone(),
                 dependencies: claim.dependencies().to_vec(),
-                engine: report.engine_status(claim),
+                engine: report.engine_status_of(claim),
                 engine_reported: claim.engine().status().clone(),
                 lean: claim.lean().cloned(),
                 comparison: claim.comparison().clone(),
-                certified: report.certified_status(claim),
+                certified: report.certified_status_of(claim),
             })
             .collect();
         let mandatory = report
