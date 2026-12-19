@@ -14,6 +14,10 @@ impl State {
         Self { ..self, tripped: false }
     }
 
+    action sample(self) -> State {
+        Self { ..self, tripped: self.tripped || (self.tripped && !self.tripped) }
+    }
+
     fn quiet(self) -> Bool { !self.tripped }
     fn clear(self) -> Bool { self.tripped == false }
     fn below(self) -> Bool { self.count < 2 }
@@ -40,5 +44,13 @@ model comparison {
     init = State::init;
     next = State::next;
     invariants = [State::clear, State::below];
+    deadlock = false;
+}
+
+model boolean {
+    const START = 0;
+    init = State::init;
+    next = State::sample;
+    invariants = [State::quiet];
     deadlock = false;
 }

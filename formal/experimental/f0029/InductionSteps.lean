@@ -4,7 +4,7 @@ namespace F0029.Induction.Columns
 open Machine TypedTLA
 
 partial def resultTerm : Cell → String
-  | .checked r => r
+  | .checked r | .predicate r _ => r
   | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
   | .pair a b => app "pairR" (resultTerm a) (resultTerm b)
   | .table vs =>

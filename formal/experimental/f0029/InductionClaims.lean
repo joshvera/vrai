@@ -24,11 +24,19 @@ partial def literal : Val → Build String
   | .inr v => return app "Val.inr" (← literal v)
   | _ => throw "unsupported initial data"
 
-partial def unpack : Val → Build (List String)
-  | .pair l r => return (← unpack l) ++ (← unpack r)
-  | .map kvs => return (← kvs.mapM fun p => unpack p.2).flatten
-  | .set xs => return [list (← xs.mapM literal)]
-  | v => return [← literal v]
+/-- Project payloads only at columns whose encoding restores the same tag.
+The kernel checks the reconstructed list against all source starts. -/
+partial def unpack : Cell → Val → Build (List String)
+  | .pair a b, .pair l r => return (← unpack a l) ++ (← unpack b r)
+  | .table xs, .map kvs => do
+    unless xs.length == kvs.length do throw "inconsistent initial table width"
+    return (← (xs.zip kvs).mapM fun ((k,a),(j,v)) => do
+      unless k.val == j do throw "inconsistent initial table key"
+      unpack a v).flatten
+  | .flag _, .bool b => return [toString b]
+  | .flag _, _ => throw "expected Boolean initial field"
+  | .set .., .set xs | .symbolicSet _, .set xs => return [list (← xs.mapM literal)]
+  | _, v => return [← literal v]
 
 def signature (row : Cell) : Code :=
   ["abbrev Row := " ++ String.intercalate " × " (types row),
@@ -86,7 +94,7 @@ partial def condition (n : Nat) (row : Cell) (i : Nat) (path : List Bool)
   return ⟨r,p,[],[]⟩
 
 def claims (c : Checked g name) (row : Cell) : Build Code := do
-  let rows ← c.source.initial.1.mapM fun v => do return tuple (← unpack v)
+  let rows ← c.source.initial.1.mapM fun v => do return tuple (← unpack row v)
   let cs ← c.source.checks.zipIdx.mapM fun (e,i) => do
     match condition c.source.size row i [] e with
     | .ok claim => return claim

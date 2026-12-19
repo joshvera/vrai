@@ -47,6 +47,7 @@ inductive Cell where
   | tag (v : String) (allowed : List String)
   | elt (key : Key)
   | value (s : String)
+  | flag (b : String)
   | predicate (r p : String)
   | range (keys : List Key)
   | choice (p : String) (a b : Cell)
@@ -59,6 +60,7 @@ partial def Cell.raw : Cell → String
   | .set s _ | .symbolicSet s => app "Val.set" s
   | .elt k => k.raw
   | .value s | .tag s _ => s
+  | .flag b => app "Val.bool" b
   | .range ks => app "Val.set" (list (ks.map Key.raw))
   | .card xs => "(Val.int (canonSet " ++ xs ++ ").length)"
   | .choice p a b => "(if " ++ p ++ " then " ++ a.raw ++ " else " ++ b.raw ++ ")"
@@ -71,6 +73,9 @@ partial def Cell.fields : Cell → List String
   | .table vs => vs.flatMap fun kv => kv.2.fields
   | .set xs _ | .symbolicSet xs => [xs]
   | .choice p (.set a _) (.set b _) => ["(if " ++ p ++ " then " ++ a ++ " else " ++ b ++ ")"]
+  | .flag b => [b]
+  | .elt (.flag b) => [toString b]
+  | .predicate _ p => [app "decide" p]
   | a => [a.raw]
 
 def Cell.items : Cell → Build String
@@ -80,6 +85,7 @@ def Cell.items : Cell → Build String
 
 def Cell.test : Cell → Build (String × String)
   | .predicate r p => .ok (r,p)
+  | .flag b => .ok (app "EvalRes.ok" (app "Val.bool" b), prop b "=" "true")
   | .elt (.flag b) => .ok (app "EvalRes.ok" (app "Val.bool" (toString b)),
     if b then "True" else "False")
   | .value _ => .error "induction cannot test a Boolean scalar directly. Write flag == true for flag or flag == false for !flag"
@@ -123,6 +129,7 @@ partial def skeleton (s : Schema) : Shape → Option Val → Build Cell
     return .table ((atoms (← s.count k)).map (·,cell))
   | .set .int, _ | .set (.named _ (.sum ..)), _ => return .symbolicSet ""
   | .set k, _ => return .set "" (← s.count k)
+  | .bool, _ => return .flag ""
   | .seq .., _ => throw "sequence column"
   | _, _ => return .value ""
 
@@ -130,6 +137,7 @@ partial def types : Cell → List String
   | .pair a b => types a ++ types b
   | .table vs => vs.flatMap fun kv => types kv.2
   | .set .. | .symbolicSet .. => ["List Val"]
+  | .flag _ => ["Bool"]
   | _ => ["Val"]
 
 partial def fill (v : Cell) : StateM (List String) Cell := do
@@ -141,6 +149,7 @@ partial def fill (v : Cell) : StateM (List String) Cell := do
     modify List.tail
     if let .set _ n := v then return .set x n
     if let .symbolicSet _ := v then return .symbolicSet x
+    if let .flag _ := v then return .flag x
     if let .tag _ ts := v then return .tag x ts
     return .value x
 
@@ -191,7 +200,7 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     (match (ρ.lookup x.text) with | some v => .ok v | none => .error "unbound variable")
   | .piece p => do
     match p.eval (fun _ => none) with
-    | .ok (.bool b) => return .value (app "Val.bool" (toString b))
+    | .ok (.bool b) => return .flag (toString b)
     | .ok (.int i) => return .value (app "Val.int" ("(" ++ toString i ++ ")"))
     | _ => throw "open scalar"
   | .brand _ a | .ascribe _ a | .unbrand _ a => symbolic n ρ a
