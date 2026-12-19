@@ -55,4 +55,4 @@ absolute path of a diagnostics-enabled executable and `CODE` to the VS Code
 executable if needed. The host checks an imported invariant beside a local
 namesake, follows the trace, repairs the import and breaks it again. The
 language server and an independent diagnostic on the import retain their
-own findings. The hosted diagnostics job uses the same CLI as the corpus check.
+own findings. The manual `tree-sitter` workflow builds the publisher and runs this test under Xvfb.

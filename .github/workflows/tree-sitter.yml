@@ -18,7 +18,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
-      - name: Mask runner cache credentials
+      - &mask-cache
+        name: Mask runner cache credentials
         shell: bash
         working-directory: .
         env:
@@ -91,9 +92,41 @@ jobs:
           node spock/editors/tree-sitter-spock/scripts/acceptance.mjs \
             --spock spock/target/release/examples/fmt_stdin --root .
 
+  # Run the real editor on demand without rebuilding the whole comparison corpus.
+  vscode:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Build the diagnostics publisher
+        working-directory: spock
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build --locked -p spock-cli --bin spock --features experimental-diagnostics
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check imported diagnostics in the VS Code Extension Host
+        run: |
+          npm install --prefix spock/editors/vscode-spock --no-package-lock --ignore-scripts --no-audit --no-fund
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://update.code.visualstudio.com/1.96.4/linux-x64/stable -o code.tar.gz
+          echo "36afc71e07ad0d94ba4f2e4ae173209d39727f33c0adc30f6b55b5599220373f  code.tar.gz" | sha256sum -c -
+          tar -xzf code.tar.gz
+          cd "$GITHUB_WORKSPACE"
+          export CODE="$RUNNER_TEMP/VSCode-linux-x64/code" SPOCK="$PWD/spock/target/debug/spock"
+          xvfb-run -a just diagnostics-vscode
+
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/tree-sitter.yml@')
-    needs: [grammar]
+    needs: [grammar, vscode]
     permissions:
       actions: read
       contents: read
