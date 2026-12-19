@@ -1601,7 +1601,12 @@ unit and exit for a local path. The control checks
 the same position. `ScopedDefinition.term` now consumes this callback for standalone
 blocks. `definitionChild` obtains the unit and `ConstantExit` from
 the committed assignment. A scoped block no longer requires a
-`DefinitionWork` terminal translation. Conditional arms obtain their unit and exit from the scheduled visit.
+`DefinitionWork` terminal translation. Conditional arms obtain their
+unit and exit from the scheduled visit. Since `ScopedDefinition.closed`
+also accepts a closed product, `definitionChild` needs a single case
+split for these assignments. `DefinitionWork` has one exclusion for
+both, and `ScopedDefinition.atExpected` dispatches closed forms to
+`ProductDefinition.term`.
 
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
@@ -1701,7 +1706,9 @@ the inferred layouts, inner path resolution, missing wrapper slots,
 result `{3}` and the 19/18 fuel boundary. It classifies the arm's
 operands with `ScopedInputs` and the whole projection with
 `ScopedDefinition`. The latter checks that the translation proof
-covers the same syntax as the execution control.
+covers the same syntax as the execution control. Replacing the final
+set with a second read of `xs` must fail at that path. The earlier
+check of the inference seed cannot extend the sibling's scope.
 
 `Recording.Interval` retains checker progress from the existing visits.
 `Seen.frame` combines the right interval with `closePass`.
@@ -1720,6 +1727,20 @@ carry its unit and the interval back to the assignment exit.
 `DefinitionSites.tuple` obtains these facts from `itemsProgress`
 on the two lists already exposed by `splitItems`. No extra traversal
 of the conditional or its arms is needed.
+
+The local-read extension added three proof obligations, all discharged.
+
+| Obligation | Existing proofs changed | Evidence used |
+| --- | --- | --- |
+| Resolve a local only in the prefix that binds it | `inferredSequence`, `inferredTerm`, `inferredBlockValue` | `PrefixInput`, `LocalBindings` and `NameVisit` |
+| Recover the unit and exit interval of the scheduled arm | `Interval` constructors, `Seen.frame`, `children`, `checkedNames`, `checkedThen`, `checkedRow`, `conditionalValue` | `Joined`, `closePass` and the `scopedArm` callback |
+| Carry that evidence through the enclosing projection | `DefinitionSites.tuple`, `ProductDefinition.ready`, `ScopedDefinition.ready`, `definitionChild` | The actual item and projection checks, including their suffix intervals |
+
+The extension introduced no new row traversal, schedule inversion,
+fuel induction or outstanding premise. The callable migration in
+`0d1d69394` is separate from the local-read extension. Both use the
+unchanged expression provider. The statement proof still requires
+child translations outside the supported constant forms.
 
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals

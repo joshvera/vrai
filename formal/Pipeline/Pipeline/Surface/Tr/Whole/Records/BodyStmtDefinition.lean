@@ -2795,7 +2795,7 @@ private theorem ScopedDefinition.atExpected {z v w outer} (form : ScopedDefiniti
       BodyExpr.Ready n .empty Γ c e σ) :
     ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
   by_cases closed : ProductDefinition e
-  · exact closed.atExpected run active sites same pass layout ready
+  · exact closed.term run active sites same pass layout
   have regular : BodyLimits.Failure.immediate q e = false := by
     cases form with
     | closed => contradiction
@@ -3167,7 +3167,6 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     n = k+2 → BodyLayout.ValueRecording (home q key item) value →
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
-    ¬ ProductDefinition value →
     ¬ ScopedDefinition value →
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
@@ -3215,9 +3214,6 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     have active := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
     have numeric := assignmentLayout (c := own) assignment state read ok cached
     rw [← eq] at sites
-    by_cases product : ProductDefinition value
-    · exact product.term (d := checkDepth) (c := own) assignment.run
-        (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
     by_cases named : ScopedDefinition value
     · exact named.term (d := checkDepth) (c := own) assignment.run
         (active.record.symm.trans assignment.active) sites rfl
@@ -3231,7 +3227,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass product named member
+      work same hit free found assigned slot layout length record pass named member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested (noTerminalPath (c := base) numeric member nested)

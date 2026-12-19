@@ -2907,6 +2907,16 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
           (ctx.tyAtRec 0 peeled.sp).isNone && (ctx.wantAtRec 0 peeled.sp).isNone do
         throw <| IO.userError "later seed lost its local resolution or recorded the peeled wrapper"
       checkTyped (matched nameN) none (.set [.int 3]) 19 (start := caller)
+      -- The later seed runs early, but the peeled alternative is outside its scope.
+      let escaped : SExpr := .mk (.path ⟨[⟨"xs",1915,1917⟩],⟨1915,1917⟩⟩) ⟨1915,1917⟩
+      let badElse : SExpr := .mk (.block (.mk [] escaped ⟨1913,1920⟩)) ⟨1913,1920⟩
+      let badArm : SExpr := .mk (.if_ second (.mk [seedBinding] localPath ⟨1899,1912⟩)
+        (some badElse)) ⟨1891,1920⟩
+      let bad : SExpr := .mk (.if_ first (.mk [] blank ⟨1881,1887⟩) (some badArm)) ⟨1872,1920⟩
+      let .error err := (Check.exprAt 48 bad none).run seed
+        | throw <| IO.userError "a later seed leaked its local into the peeled alternative"
+      unless err.span == escaped.sp do
+        throw <| IO.userError s!"expected rejection at the out-of-scope read, got {err.span.lo} {err.msg}"
   IO.println "Checked constant conditional recordings for direct, early block and early final visits"
   IO.println "Checked a named initializer in the inferred seed of a flattened constant conditional"
   IO.println "Checked a local read in a later constant inference seed with a peeled final block"
