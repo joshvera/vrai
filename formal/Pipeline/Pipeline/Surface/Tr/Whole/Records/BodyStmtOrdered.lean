@@ -28,6 +28,53 @@ private theorem rowsEq (later : Tables b z) (valid : Allocated b t) :
   case def_ id =>
     simp only [variants,getElem!_def,later.rows id (valid id rfl)]
 
+/-- The resolver can extend the type array. Only the declaration
+already allocated for this scrutinee must agree at the two reads.
+In particular the global constructor map need not be compared. -/
+theorem resolvedFields {i : Nat} {name fs}
+    (input : Good (Index.extent b) t)
+    (row : ∀ id, t = .def_ id → a.st.types[id]? = b.types[id]?)
+    (hit : (Check.resolveCtorAt d path (some t)).run b = .ok (some (t,i),m))
+    (found : a.lookupCtor t path = some (i,name,fs)) :
+    fs = ((variants m t).getD [])[i]!.fields := by
+  have start := allocated input
+  have stepTables := ((step d).resolveCtorAt _ _).tables hit
+  have same : variants m t = variants a.st t := by
+    rw [← rowsEq stepTables start]
+    cases t <;> try rfl
+    case def_ id => simp only [variants,getElem!_def,row id rfl]
+  obtain ⟨cs,table,index⟩ := lookupIndex found
+  rw [ctorInfo,← same] at table
+  cases decl : variants m t with
+  | none => rw [decl] at table; contradiction
+  | some ks =>
+    rw [decl] at table
+    cases table
+    rw [rows,List.getElem?_map] at index
+    obtain ⟨k,atIndex,eq⟩ := Option.map_eq_some_iff.mp index
+    cases eq
+    obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp atIndex
+    simp only [Option.getD_some,getElem!_pos ks i lt]
+
+/-- A successful constructor table read rules out the struct branch at both
+reads of the named pattern, even if the registry has grown. -/
+theorem namedMisses {cs}
+    (input : Good (Index.extent b) t)
+    (row : ∀ id, t = .def_ id → a.st.types[id]? = b.types[id]?)
+    (table : a.ctorInfo t = .ok cs) :
+    (Check.structFields t).run b = .ok (none,b) ∧ (a.structFields t).isOk = false := by
+  rw [ctorInfo] at table
+  cases t <;> try exact ⟨rfl,rfl⟩
+  case def_ id =>
+    have lt := Good.allocated input
+    simp only [Check.structFields,Check.defOf,StateT.run_bind,StateT.run_get,pure_bind,
+      StateT.run_pure,Cx.structFields,variants,getElem!_def,row id rfl,
+      Array.getElem?_eq_getElem lt] at table ⊢
+    revert table
+    obtain ⟨_,kind⟩ := b.types[id]
+    intro table
+    cases kind <;> first | exact ⟨rfl,rfl⟩ | contradiction
+
 def Registry (st : St) : Prop :=
   ∀ key id i, st.ctors.get? key = some [(id,i)] →
     ∃ cs k, variants st (.def_ id) = some cs ∧ cs[i]? = some k

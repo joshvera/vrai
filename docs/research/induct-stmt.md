@@ -538,6 +538,146 @@ address gives `siteConflict` under either owner. The gate also checks
 a recursive constant stack, a singleton constructor at index one, and
 a generic constructor at two fuel on the initial and cached instances.
 
+[`Quantified.rhsBoolean`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtQuantified.lean)
+uses `BinderPath.quantified` and `BodyQuant.quantify` for both `all`
+and `exists_`. The statement prefix preserves the empty recursion
+stack. After charging any conversion, the scan supplies room for
+the checked binder prefix and the remaining Boolean block. `checkedDomains`
+selects the scanner entry at the exact prefix length. `BinderScan.domain`
+uses that entry for the checked layout and domain, including Boolean
+type domains. `quantNameBinding` and `tupleBinding` then install the
+locals. `DirectDomain` eliminates the operand hypothesis for Boolean
+type domains, unmarked literal set trees, unmarked local set paths
+and unmarked singleton sets containing a local read.
+`BinderPath.Path.along`
+identifies the value visit after its checked prefix. `RhsSlots` protects
+its nested recordings, which `BodyQuant.DomainIH.literalSet` uses for
+the actual translation environment. The gate checks an integer set of
+sets after a Boolean binder in ordinary and instance modes, and rejects
+an integer element reusing the first binder's Boolean element span.
+
+For a local set, `Quantified.domainLog` follows the checked binder
+prefix and singleton run, then uses that binder's actual accumulator
+for the suffix. `Quantified.localDomain` recovers the whole set layout
+from the scanned type slot and reads the resolution at the path span.
+The gate uses a third binder to shadow the set name after the read.
+It covers both named and tuple binders in both recording modes and
+rejects a body read of a different name at the domain's path span.
+
+For `{x}`, `Quantified.singletonChildren` uses `BodyQuant.ElementCheck`
+to identify the sole operand check. Whether inference checks it early
+or the loop visits it directly, the read starts in the binder prefix
+and ends at the exit of the set body. `BodyQuant.setAtTrace` then
+translates the set. The gate checks a binder reading the previous
+`x` before shadowing it and rejects conflicting local names at one
+path span.
+
+The statement path and preceding record fields preserve the caller's
+recording mode. For an ordinary owner, `Slots.tablesAt` excludes
+specialized pattern entries. `BinderPath.Loop.afterDomain` then
+locates the exact write, so the binder no longer assumes pattern
+history. The gate accepts matching writes at a shared pattern span.
+Conflicting writes retain the last ordinary or the first specialized
+type and the scanner reports `siteConflict` in both cases.
+`StmtPath.binderSpace` tracks tuple alias targets under every function
+prefix. `Quantified.prefixSpace` carries this through each translated
+binder. A tuple consumes the current binder temporary, and `slotDepth`
+distinguishes all deeper ones even if the next binder renames its scope.
+The gate reads both a shadowed name and the second tuple's synthetic
+slot after a source binding named `(tuple)`.
+
+`Quantified.scopedBlock` spends one step on the expected Boolean type
+and one on the empty statement list. With one typed Boolean binder and
+a literal tail, both quantifiers succeed at six fuel and fail at five.
+`Quantified.directTail` also translates a local Boolean path visible
+after the last binder. Both cases require an empty conversion slot.
+The two scope exits preserve the selected resolution history.
+`Paths.localValue` uses that history for both spread bases and
+quantifier tails. The final state, unit and key agree even when the
+translator renames the binder scope. In both recording modes the gate
+checks that the inner path span retains the local name and rejects a
+second name at the same span with `siteConflict`.
+
+`Quantified.statements` reduces a nonempty body to `Nested.Children`
+using the final binder frame and the original scanner context.
+`booleanValues` derives the result layout from the tail check. A tuple
+binder followed by a named let and a tuple let evaluates both
+projections at twelve fuel. The scanner and translator reject eleven.
+The child obligations still include the lets' reads and translations,
+their scope extensions, and the remaining domain and tail expressions.
+
+The one-binder set fixture needs eight fuel.
+The second fixture adds a binder whose domain reads the first and
+needs nine. Both reject one less in the scanner and translator.
+The checker also rejects the second binder alone and a non-Boolean
+body. `fieldTerm` uses the same proof one scanner level deeper.
+The two-binder override on a computed spread evaluates in ordinary
+and instance contexts. Reusing its Boolean tail span for the base
+match's integer scrutinee fails the check.
+
+For a selected predicate whose first let projects the last named
+binder of an unfiltered set comprehension, `checkedLocalProjection`
+uses `BodyQuant.checkedProjectionInputs` for the checked run and
+translated prefix. All domains here are literal set trees. The last
+source write supplies the checker type. The last translation step
+gives a local table hit even for `self`, and the scope relates it
+to the checked layout. The gate evaluates singleton and shadowing
+projections for `x`, `self` and `(tuple)` in both recording modes.
+
+`checkedProjectionRead` uses the committed entry to recover the
+projection visit, including the checker's scope exit and the rest
+of the predicate. The expected-type scan has `996 - bs.length`
+fuel. After spending one step, the value scan still covers the
+conversion charge and two steps for a local read. The resolution
+at the inner path span agrees with the final binder. With an empty
+conversion slot at the outer expression span, `projectionTerm`
+also proves the expected-type translation. The projection alone
+succeeds at three fuel and fails at two. The gate also rejects a later projection recording a
+different name at the same inner span.
+
+`projectionInterior` recovers the projection occurrence and uses
+the shared recording frame through every literal domain, the local
+read and both enclosing recording steps. An unhinted visit preserves
+any old destination. The gate checks an empty slot and a prior Nat
+destination separately. Its replay uses distinct outer spans because
+the two sets have different types. `projectionPlain` uses the shared
+`BodyQuant.firstLetReads` to resume the walk across the remaining
+pattern and statements. A later Nat conversion keeps its own slot
+without marking the set or its projection in either recording mode.
+
+`checkedProjectionUnion` derives both empty destinations and proves
+translation of the whole initializer. The proof uses
+`BodyQuant.setComprehension` and supplies `projectionAtPrefix` for every
+terminal prefix reached by the binder loop. The checked local fixes
+the result layout even if it shadows a binder of a different type.
+The gate binds `x` over both Booleans, `y` over `{false}` and `x`
+again over `{7, 8}`. Projecting `x` yields `{7, 8}` in both recording
+modes. The scanner and translator accept this fixture at ten fuel
+and exhaust at nine.
+
+The projection can name any binder in the list. `namedLocal` follows
+the checker through later domains and writes, allowing the type to
+change on shadowing. `namedTranslated` recovers the corresponding
+table hit once the unprocessed suffix no longer binds the name.
+The gate reads the first Boolean through two later writes, then
+changes the middle binder to shadow the first and checks that the
+result changes from true to false.
+
+`checkedProjectionSuffix` carries the named let into the predicate
+suffix. `readyNameSuffix` identifies the result layout using the
+initializer's surviving type write and advances the actual checker
+run past the let pattern. The remaining statements have 997 fuel
+and see the bound set. The gate binds the result to the projection
+variable's own name, copies that set in a second let and checks
+both successful and unsuccessful membership in both recording modes.
+
+`checkedProjectionBlock` combines this let with the recursive translation
+of its reached suffix to obtain a Boolean block at 999 fuel.
+`checkedProjectionReturn` handles the empty statement suffix using
+`BodyExpr.Cases` in the context after binding the set. The same membership
+control runs with a direct read of the bound set and checks that the
+absent second let has no type recording.
+
 [`rhsMatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMatch.lean)
 uses the checked prefix and optional action probe to establish valid
 indices at the initializer. The scrutinee is checked without a hint,
@@ -548,6 +688,780 @@ branches when a later arm binds the scrutinee and supplies the type of
 an earlier empty set. It checks ordinary and instance recordings.
 Both the ordinary and conversion-marked paths use these child results.
 
+`MatchRhs.replayClear` and `replayMember` recover the scanner's replay
+check for every source arm before dispatch, including arms after a
+wildcard. A passing plan requires agreement with recorded pattern
+roles at the sites the scanner checks. This does not require stable
+constructor tables across declarations. The control changes a later
+binding to a constructor in the recording and checks for
+`patternReplay` at that span in both recording modes.
+
+`Guard.Observed.path` identifies the selected role at a replayed path.
+A recorded binding gives a constructor miss. A recorded constructor
+gives the same index and the translator's payload table at that index.
+These implications use the recorded role as a premise. Connecting that
+read to the original write still requires recording survival. The tests
+check `leaf::A` with and without a global key, then add or remove the key
+or change its index. Each changed decision fails replay at the path span.
+
+`Guard.Observed.first` identifies the selected slot after an observation
+when it was empty on entry. `retains` preserves every occupied key.
+`selected` shows why the ordinary case also needs absence of a masking
+specialized write. Repeating the check after adding the key leaves the
+original role in the same mode. Switching modes selects the specialized
+role, whichever check produced it.
+
+`Guard.Observed.shortWrite` extracts the actual bare probe, role write
+and checked pattern result. Given an initially empty slot, its survival
+to replay and the checker mode, `shortBinding` recovers `Guard.Lookups`
+for a short path that bound a name. The control fills an empty variant
+with constructors A and B. Replay accepts the local named `local` and
+rejects the old binding of `A`. For a constructor hit, `shortLookups`
+also needs payload agreement at that index.
+
+[`Guard.Observed.survives`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleFrame.lean)
+applies the shared committed-interval frame to the selected role.
+Both expression recording steps preserve the role table. A pattern
+write can miss the watched address, repeat an existing observation,
+or be masked by an existing specialized role. `bindingOfIntervals`
+takes the prefix from recording start and the suffix from the original
+binding, then derives vacancy and survival at that path.
+
+Constructing those intervals for the entire schedule remains open.
+`BodyRecordingVisit.Passive` currently admits every change preserving
+`tyAt`, `wantAt` and `monoWant`. Clearing only `patternRoles` preserves
+all three but loses the binding. The control checks a narrowed literal,
+a Boolean and another binding between recording and replay, then clears
+only the roles and verifies the failure span. The shared traversal needs
+to distinguish neutral changes from explicit role writes.
+
+`repeatedShort` extends the suffix interval through a second check of
+the same path at the same recording key. `specificSurvives` tracks the
+specialized key independently so an ordinary fallback cannot conceal
+a change in which table is selected. The gate checks `None` as a binding
+at Bool and a constructor at Option Bool in both orders. An intervening
+Boolean and a disjoint binding leave the first observation visible,
+and replay of the other role fails at that span.
+
+`MatchRhs.replayBinding` specializes this argument to an arm of the
+checked match. The checker's row prefix restores the incoming frame,
+and the scan supplies replay for the source arm even if an earlier
+wildcard stops translation. Only the two recording intervals are
+needed to connect a short binding in that row to its guard lookup.
+
+`pathOfIntervals` and `MatchRhs.replayPath` also handle constructor hits,
+including qualified paths. The prefix ends at the actual probe result
+so it includes any resolver work before the role write. The successful
+lookup uses only the allocated scrutinee row. A short miss uses the
+original state. The control replays both spellings of `Mode::Quiet`,
+rejects a reversed tag order and checks the binding of a fresh name.
+
+[`Guard.Observed.Children`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleChildren.lean)
+projects replay onto the positional zip and the named sites in source
+order. The named case covers explicit and synthesized shorthand paths.
+Structs use their own fields without a constructor role. Tuple and
+alternative replay descend at the same one-step fuel cost. The control
+erases one child at a time while retaining the parent role, and checks
+the rejected span in both recording modes.
+
+`positionalVisit` identifies the state after the field checks and
+before the parent's write. `writtenRole` uses that state and the
+two intervals to recover the original index. `positionalOfIntervals`
+requires agreement on the fields at this index and recursive cases at
+the actual child prefixes. `Children.lookups` supplies the successful
+checks and replay to those cases. `tupleLookups` uses the same argument
+without a constructor lookup.
+
+`namedChecks` projects a successful named-field loop to those same
+child checks with both endpoints unchanged. `namedVisit` locates the
+parent write after the loop. `namedOfIntervals` handles the variant
+branch given the checker and translator struct misses, the selected
+payload agreement and the same interval and child premises. The gate
+removes both child roles and checks which one fails first when the
+named fields reverse declaration order. A duplicate is rejected at
+the second field.
+
+`throughParent` composes the interval for later siblings with the
+enclosing constructor write and the remaining suffix. `payloadBinding`
+uses it for a short binder at a distinct span. The shared-span control
+shows why the order matters. The child records first, so the child alone
+replays and the enclosing constructor fails at the same span.
+
+[`siblingWindows`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleSiblings.lean)
+derives the two intervals for each short path from intervals outside
+the whole list. It follows the actual child checks in order. Earlier
+probes extend the prefix and later ones precede the suffix. Only path
+spans must be distinct among these siblings. Wildcards write nothing.
+`bindingChildren` discharges the recursive cases when each such path
+misses the final constructor lookup. The control puts a binder between
+two siblings and reuses its span for two wildcards. Reusing the first
+binder's span at a different type instead fails replay.
+
+`tupleBindings` uses the intervals outside the tuple directly.
+`payloadChildren` also extends the parent's vacancy proof through its
+children, and carries each child through the parent's final write.
+`positionalBindings` and `namedBindings` therefore need intervals only
+up to the resolver result and from the parent result onwards. They
+retain the selected field agreement and require the parent span to
+differ from the binding spans.
+
+[`positionalPick` and `namedPick`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleProbe.lean)
+supply the binder shapes and misses from a successful `patBinds` call
+at a valid unit, given distinct probe spans. Named fields reuse
+`MatchRhs.asPositional`. `singletonMiss` compares the original field path
+with the path rebuilt from the identifier, both at the final state.
+The control separates all three spans and checks that both probes bind
+`local` and reject the nested constructor `None`.
+
+[`selectedArmRoom`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleSites.lean)
+follows the reached suffix to its committed source declaration. The
+pattern budget there covers every source arm. `positionalDistinct`,
+`tupleDistinct` and `namedDistinct` project this budget onto the probe
+spans. The named case charges a shorthand field at its identifier.
+The source walk also charges wildcards, even though they have no role
+write. The shared-wildcard fixture exercises the local checker lemma.
+The occurrence control separately verifies that selection rejects
+parent and sibling span collisions for all three forms.
+
+`MatchRhs.replayPositional`, `replayNamed` and `replayTuple` combine
+this separation with the row's actual pattern check and the arm plan.
+The constructor cases take a successful flat pick at the checked
+fields. The tuple case takes the child shapes and final misses directly.
+They recover the recording context from the checked row and use only
+the intervals outside the sibling list. For both constructor forms,
+`observedExports` also derives the lexical writes from the same sibling
+windows. It exposes the checked scope before those writes so the caller
+can reinstall them at the arm entry, even for a temporary scope.
+
+`Guard.resolvedFields` derives payload agreement at the recorded
+index from the allocated scrutinee declaration. `ArmIndices.scrutinee`
+projects this declaration from the checked row. The proof allows
+the constructor registry to grow. For a named pattern, a successful
+constructor table read also rules out both struct branches via
+`Guard.namedMisses`. The control appends another variant and registers
+its constructor, then changes the original payload type and checks that
+replay rejects the shorthand field.
+
+The flat pick uses the translator's actual constructor and fields.
+`positionalShape` uses the arity check and `namedShape` uses each
+successful field probe. These give the syntax of the checker children
+before their types are compared. `parentRead` can therefore recover the
+parent's index first. `pickedFields` combines that replay with the
+distinct tag names and the actual constructor selected by flat dispatch,
+so both exports use exactly the fields consumed by the translator.
+
+`MatchRhs.leafWrites` composes these results at an immediate flat arm.
+It derives the positional or named visit from the check. Path arms
+use `noBinding` with the replayed lookup, and wildcard arms export
+the original scope. `LeafIntervals` states the remaining outside
+observations only at actual checker results.
+
+`leafBody` follows a reached flat constructor through its actual arm
+pick and checked row. `FlatAt.member` recovers the corresponding table
+entry and `FlatChildren.install` supplies the exported frame to the body
+induction hypothesis. Both the existing flat proof and the replay proof
+use this installation step. The latter still needs the outside intervals
+and the recursive body translation.
+
+[`BodyStmtRolePattern`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRolePattern.lean)
+states `WalksPatternRoles`. The shared
+`Passive` permits updates that replace the role table. Its use in
+pattern, scope and resolver traversal prevents applying it directly.
+`RolePassive` adds preservation of that table. For the statement policy
+`rolePassive` proves this condition and `apartWrite` covers every
+disjoint write. Given the traversal rule and the resolver hypothesis,
+`apartVisits` carries the interval across checked later alternatives,
+including entry and exit of their temporary scopes.
+
+`BodyStmtRolePattern` uses the shared lexical traversal for the
+constructor probe and checks the committed role update separately.
+Tuple and positional children follow the zipped input. Alternatives
+check their first branch in the current scope and their tail in fresh
+scopes. An empty list uses the checker's default wildcard.
+`structSources` identifies every checked struct row with a source
+field, including shorthand. `namedRoles` covers the struct and variant
+loops. `patternRoles` proves the traversal rule by induction on checker
+depth. Each recursive call inherits only the writes charged to its
+own subpattern.
+
+`ReplayAt.alternative` and `Sibling.Route.replayed` descend from the
+selected arm to a leaf. Each expansion spends a level in both the
+occurrence walk and replay scan. Skipping a queue entry spends neither.
+The gate checks nested flat dispatch at three and two fuel, then erases
+the later binder's observation and checks its exact span in both modes.
+
+`Sibling.Route.visitAt` retains a `Descent` through the actual checker
+states. A later branch carries the earlier visits, temporary entry,
+checked alternative, exit and remaining visits. `routeWrites` applies
+leaf replay in that scope and reinstalls the writes at the original
+arm entry using the checker's agreement on names. `RouteIntervals`
+asks for outside intervals only along a checked descent to a leaf
+with a successful pick. `leafBody` now covers these alternatives too.
+Within one group, `separate` spends the selected occurrence and rules
+out that role on both sides. Given the traversal and resolver premises,
+`branchIntervals` then frames the earlier checks and later checks,
+including entry and exit for a temporary scope. The selected check
+itself only has to preserve the active sources and recording mode.
+For nested groups `descentCharge` lifts the cost of a watched leaf
+site to the original arm. `descentIntervals` composes both sides along
+the actual checker path, passing the active state down to the leaf.
+`positionalCharge` and `namedCharge` account for the constructor and
+all fields read by a successful probe, including shorthand fields.
+`bareInterval` handles a short name. A caught resolver error restores
+the entry state, so only a successful lookup contributes writes.
+
+`ArmIntervals.route` derives `RouteIntervals` from the outer arm.
+`leafBody` takes an active focus with resolver walks and the intervals
+before and after the entire pattern for each charged site. No caller
+has to supply an interval inside a selected alternative.
+
+`armSeparation` uses `armOrder.perm` and `Operand.focusByRole` to
+exclude writes to the selected role from the scrutinee, the chosen
+body and all other arms in checker order. This is a fact about the
+source walk.
+
+[`BodyStmtRoleArms`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleArms.lean)
+uses that separation at actual checker visits. `ArmCalls.sibling` follows
+entry, pattern, body and exit. `earlier` and `later` apply this step to
+the checked prefix and suffix with their actual inferred expectations.
+The expression premise is restricted to disjoint bodies of source arms.
+The pattern walk follows from `patternRoles`. `AliasIntervals.resolve`
+uses the actual checker depth and the shared declaration traversal to
+preserve active sources. `namedRoleMiss` rules out a role change on a
+scalar fallback, a direct type definition or an alias cache hit. Only
+successful uncached alias visits that fill their key can change the
+role table. The recursive type proof below handles these visits.
+
+`Alias.Targets.chain` follows the checker loop through consecutive
+bare aliases. `Alias.probe` proves that a successful bare probe has
+no state effect. For a terminal target, `Alias.declared` identifies
+the actual declaration state, and `Alias.Targets.visit` carries both
+expression and pattern support into that state. Only its successful
+`tyAt` interval needs a recursive type proof.
+
+`Alias.Bounds.type` proves tuple and range cases and rules out a
+successful function type. `Bounds.endpoint` opens the fresh constant
+body and keeps the role observations when the checker restores the
+caller and records a bound. The second endpoint starts in the first
+endpoint's output state.
+
+`Alias.path` follows the checker through substitutions, built-in type
+arguments and both local and qualified lookups. `Alias.trait` uses the
+selected local implementation. A qualified name enters the alias loop
+directly. A local name first obtains its key. Both recurse on smaller
+checker depth, retaining both source checks at the declaration home.
+The control for `Result<any Witness, lib::B>` checks the two binding
+observations at distinct units.
+
+`Alias.genericAt` visits arguments before the instance cache check.
+On a miss, `Alias.instanceAt` selects the struct, alias or variant row
+from the checker tables. `SiteWalk.declaration` switches to its unit
+and actual type substitution, then restores the caller. Named fields
+and positional payloads use the recursive type proof. The gate primes
+the instance with recording off. With recording on, the cached alias
+leaves both pattern slots empty. A second alias for the same instance
+records the argument alone. The expression checks inside alias
+resolution come from the disjoint integer bounds.
+
+`Alias.supportedIntrinsic` handles nested matches in those bounds by
+induction on checker depth. `ArmCalls.whole` visits the scrutinee and
+all arms in inference order. `unitPattern` permits coincident pattern
+spans in another unit while tracking resolver calls back into the
+watched unit. The gate checks that the second unit records the binding
+and leaves the caller's slot empty. `Alias.supportedBounds` derives
+the endpoint walks from table support and the depth limit. The
+`Branches` definition enumerates every `ExprKind` without a default
+case at recursive depth. `nonValueRoles` covers impossible value checks,
+including `try_` in expression position and generic paths with no member.
+
+[BodyStmtRoleCall](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleCall.lean)
+covers direct arguments, parameter checks and the action probes used by
+`enabled` and `steps_to`. `callBranchRoles` checks the receiver and argument
+depths for a method in probe position. The gate checks an ordinary function
+and both probes on a hinted empty set. A target at a shared pattern span
+preserves the first binding. A distinct span records the target type.
+The gate also checks that `enabled` rejects an ordinary function.
+
+[BodyStmtRoleMethod](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleMethod.lean)
+follows receiver-first dispatch. `methodBranchRoles` checks the three
+argument depths. The starting node of `reachable` is a direct expression,
+a parameter goes through `callArgsAt`, and an impl fallback first enters
+`selfCallAt`. The gate checks a sequence push, an implicit self call and
+a reachability query, including source order, distinct recording sites,
+named argument rejection and the method reference.
+
+[BodyStmtRoleImpl](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleImpl.lean)
+covers the registration steps shared by calls and methods. `Bounds.matchHead`
+checks concrete patterns in the impl's unit and recurses on paired
+arguments. `Bounds.stamp` registers the parameter and result types under
+the matched substitution and queues the body. `Bounds.ensure` and
+`Bounds.pureMethod` recover both kinds of support from the selected impl.
+The gate checks a mismatch that still records a bound, a successful
+signature with a nested substitution, scope restoration, and cache hits
+that neither record patterns nor queue a second body.
+
+[BodyStmtRoleStruct](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleStruct.lean)
+proves `Alias.structSteps` for both field loops. Shorthand uses
+`Bounds.readPath` directly. Explicit values use the declared field type,
+and a spread follows the fields with the struct owner as its hint.
+`Bounds.instantiate` supplies the type argument and declaration checks
+for generic structs and member paths under the two source supports.
+`structBranchRoles` checks the remaining child premises for a literal
+without type arguments. The gate shares a pattern slot between a field
+and the base to expose their order, separates the slots to verify both
+writes, and checks rejection of a constructor spread before a bad field.
+
+`Alias.reference` covers local and atom resolution and uses the existing
+alias intervals for constructor probes. `Alias.constantType` uses the
+constant's declaration unit on a miss. The gate distinguishes a cold
+imported range from a primed type with no recorded patterns and checks
+rejection of a cycle on a miss.
+
+`Alias.genericMember` separates instantiation from nullary member
+lookup. For alias bounds the existing argument and payload walks now
+supply the instantiation interval from both source supports. The gate
+checks an imported variant with range matches in both units, the
+constructor recorded on the path and rejection of a payload constructor
+or missing member.
+
+`Alias.binderSteps` follows the binder loop with both accumulators
+and the enclosing sequence flag. The domain check precedes the
+binder type note and local name writes, including tuple components.
+`Alias.quantSteps` then checks the scoped block with a Boolean hint
+except in sums. `quantBranchRoles` checks both domain depths and the
+predicate depth. The gate checks a typed Boolean binder followed by
+a set domain that matches on that binder, then another match in the
+predicate. Only the two matches install roles.
+
+`Alias.comprehensionSteps` reuses those binder checks for sets and
+sequences. The optional Boolean guard runs before the projection.
+`comprehensionRoles` checks the domain depth and the element hint for
+each container. The gate gives the guard and projection a shared
+pattern site so their first write reveals the order. An empty projected
+set needs the hint, and a sequence domain works only on the sequence
+route. A read after scope exit checks that the binder did not escape.
+
+`Alias.mapSteps` distinguishes the single path key from the tuple route.
+The former receives the hinted domain type without a key expression
+check. The latter checks the key under the original binders, closes that
+scope and binds the projections for the value. `mapBranchRoles` and
+`tupleMapBranchRoles` check the child depths and hints. The gate checks
+the differing key stamps, a later domain reading an earlier binder,
+the projected value's pattern type and scope exit.
+
+`Alias.guardedSteps` uses the selected index to recover the source
+pattern even when a later arm seeds inference. It follows each guard
+and body inside the pattern scope, then uses the checker's coverage
+test on unguarded rows. `guardedBranchRoles` checks the Boolean guard
+hint. A shared pattern slot in the first guard and second body records
+Bool with a result hint and Int without one. The gate also rejects
+guard-only coverage, a read after scope exit and an action-context guard.
+
+`Alias.Branches.intrinsic` uses the same induction for the initializer's
+scrutinee and arm bodies. It asks for the scrutinee without a hint and
+the arm bodies for every hint. The control
+`nestedBranchRoles` places a match in both positions. Literal leaves
+leave no expression obligations. `Alias.supportedCalls` combines the
+pattern separation for those visits with the expression separation
+that `Want.separated` derives from the selected initializer.
+
+Tuples follow the checker's zipped expectations and ranges visit both
+integer endpoints. `BodyExpr.componentRun` and `BodyExpr.indexRun`
+supply the actual receiver and key visits. `indexedBranchRoles` checks
+that a range paired with an indexed read using a projected literal key
+needs no additional child premise, including for the collection path.
+
+`SiteWalk.unary` covers the fixed-width literal probe and ordinary
+operand evaluation. `BodyExpr.fieldRun` identifies the receiver visit.
+Stored fields stop there. For derived fields, `SiteWalk.note` preserves
+the pattern table through the function resolution write.
+`unaryFieldRoles` checks signed `-128i8` and a negated receiver field.
+
+`Want.siblingSteps` and `Want.mapSteps` carry both conversion and pattern
+observations through the same checker schedules. Sets and sequences
+visit a selected seed before the loop and reuse it at its index. Map
+rows visit the key before the value. `collectionBranchRoles` covers a
+map with nested sequence and set values. A checker-only control makes
+two patterns share a slot so the first type reveals the visit order.
+The later seed records Bool with no hint. A declared element type puts
+the Int pattern first, as does the map key. This collision is outside
+the selected inputs.
+
+`Want.membershipSteps` follows the literal probe and the two context
+orders. `Want.pairSteps` handles both sibling orders for equality,
+inequality and `<=`. The right operand can stop after its intrinsic
+stamp, as can a literal probe on the left of membership.
+`stampInterval` uses the actual successful suffix for those writes.
+`probeBranchRoles` checks the distinct depths and the literal hint.
+
+`Want.binaryOrder` selects the same checker schedule for conversion and
+pattern recording. `Want.pairedRun` recovers the output state after
+one arithmetic pair. `Want.chainSteps` follows `ChainLeaf` visits
+along a flattened left spine and the final right operand. Implication
+checks both operands directly. `chainBranchRoles` distinguishes a single
+addition from a repeated one by the head call's checker depth. The gate
+checks three match operands for each logical and arithmetic operator.
+
+`Want.typedSteps` covers subtraction, union, intersection and
+concatenation using the checked `TypedOp.Spine`. `TypedLeaf` tracks
+the extra inference step for the first pair without a collection hint.
+Later operands use the accumulator depth in either mode.
+`typedBranchRoles` checks those depths on a union with three calls.
+The gate checks all four operators with three match operands, with
+and without a hint.
+
+`Alias.valueBlock` follows scope entry, each let and the tail through
+scope exit. `Alias.letNames` proves that irrefutable binding preserves
+the watched pattern slot. `Alias.supportedBranches` uses `Bounds.type`
+at smaller depth for annotations in both the caller and declarations.
+Type arguments retain the caller's mode. An alias target switches to
+its declaration unit with recording owner cleared. The gate checks
+both routes on the same range in specialized and synthetic callers.
+`blockBranchRoles` checks the child depths and the
+tail hint. The gate observes two match bindings across a tuple let and
+an annotated let, checks that the let names have no match entries and
+checks that the tuple name leaves scope.
+
+For a complete conditional, `Alias.conditionalSteps` follows the
+checker's flattened rows, including any branch checked early to infer
+a type. `BlockInputs` supplies the same let and tail checks for each
+then block as for a standalone value block. `ifBranchRoles` checks that
+an empty block around the final else costs no extra step.
+`Alias.closeIf` preserves the pattern slot through all nested type
+stamps. The gate uses a common pattern span to distinguish an early
+branch or final else from a direct visit to the first condition.
+
+For a range alias `A` with lower bound `match true { x => 0 }` and
+upper bound `1`, the checker can resolve `A::K` to no constructor and
+still record `x`. The enclosing expression span says nothing about that
+binding. `MatchSteps.calls` asks for support in the final
+tables at the watched pattern span. `finalTables` transfers support from
+the end of declarations to the final state. `Log.available` tracks each
+spec in the file or in the installed table. A fresh registration preserves
+that set, and a duplicate key fails before the update. `Sites.Ready.final`
+locates generic and builtin impls after both queue drains.
+`pathLocated` follows the selected visit through earlier statements.
+`backedAtRhs` carries support into the initializer after its annotation
+and any negative action probe. This removes the `MatchSteps.backed`
+premise. `scopedRole` preserves support even across the
+selected pattern, whose own writes are allowed. `Backed.named` uses
+the shared slot traversal for subsequent lookups. The negative control
+reproduces the write, and `excludesAliasCollision` proves that a binding
+at the watched span in the same unit violates the alias premise.
+
+`Observed.neighbors` uses the pattern key in the same visit-order
+argument used for resolutions. Each other block has a different key,
+and every other ordinary block at the selected unit has a disjoint
+pattern walk. Generated siblings can reuse syntax under their own key.
+`aroundJobs` cuts the shared recording schedule at the selected visit
+and handles queue pops and the final effects update. It still needs
+the intervals for setup, model lowering and the other jobs.
+`Log.VisitRoute` preserves the owner input, mark, block run and scope
+restoration. `aroundBlock` uses that route for the selected job and
+both lists of neighbors. The job wrappers are discharged, leaving the
+neighboring block runs under the shared declaration support premise.
+`ownerAtVisit` checks the receiver at full checker depth, including
+uncached alias targets. `expressionFocus` keeps the unrelated expression
+slot inactive by choosing a different unit and a specialized owner.
+Declarations reset the owner at home. The pattern address stays fixed.
+`annotationInterval` and `expressionInterval` therefore need only the
+actual pattern-site support and the checked call. The extra three steps in `Bounds.type` count
+the enclosing calls in the proof. The checker and scanner limits are
+unchanged.
+
+`neighborFunction` uses disjoint body sites for a neighboring ordinary
+function. `LocalChecks.function` handles both an ordinary value block
+and a propagating Result block. In the latter, the checker visits the
+operand of `?` at full depth and binds the success value directly.
+The control checks a match in that operand with and without propagation.
+
+`LocalChecks.actionBlock` splits the occurrence scan into the statement
+list and the terminal step. `actionLine` retains the guard pattern visit
+for `require let`, visits only the argument for `one_of`, and keeps the
+probe effects on both the action and value paths. With the same `None`
+pattern on an Option argument, the guard records a constructor and an
+ordinary let binds a local name. `LocalChecks.actionTail` derives the
+terminal step by induction on checker depth, including choice bodies,
+conditionals and every scoped match arm.
+
+`aroundNeighbors` derives both intervals outside the selected block from
+final table support and the setup and lowering intervals. `localLive`
+requires disjoint source sites only for ordinary writes or writes under
+the selected key in the watched unit. `markedOwner` recovers the other
+key from the committed job for queued instances and synthetic copies.
+Their syntax can repeat. Inside a declaration the checker resets the
+owner, so the proof uses support at the declaration's home again.
+The control checks both sides of a constant conditional, then repeats
+their syntax under other owners with occupied and empty ordinary slots.
+
+Inside the selected block, `LocalChecks.remaining` follows the checked
+suffix after the let, given a disjoint pattern scan. `beforeMatch` checks
+the annotation and derives that a match cannot dispatch as an action.
+`installed` carries the observation through the actual binding writes.
+`matchLetRoom` spends the single pattern occurrence on the initializer.
+`MatchCut.binding` uses the remaining zero budgets for the annotation
+and suffix. `MatchCut.before` extends the split through each earlier
+checked statement. The control overlaps each neighboring pattern in
+turn and keeps a same-span expression throughout.
+
+`ArmCalls.around` cuts the schedule at the selected pattern. The
+scrutinee and earlier rows precede entry. The body, exit, later rows
+and exhaustiveness check follow the pattern. `ArmIntervals.ofSchedule`
+connects these two pieces to the intervals outside the match.
+`selectedSlotRoom` recovers the occurrence budget of the whole
+initializer. The slot and schedule use the enclosing match span.
+`rowFacts`, `replayTuple` and `leafBody` take the plan span separately
+so `Inputs` can use the scrutinee span even when the two spans differ.
+
+`replayFlatHeads` installs the selected payload in every reached
+constructor branch. It uses `checkedRow` with the schedule's own end
+state. The only declaration comparison beyond that point is the row
+for the scrutinee type. `FlatChildren` receives the body's checked
+indices without any equality of constructor tables across declarations.
+`MatchIntervals` collects the traversal and outside intervals
+for each source arm. The checker's two recording wrappers
+are covered by the committed expression trace.
+
+`Inputs.replay` applies the recursive hypotheses to the scrutinee
+and checked arm schedule. Both dispatch paths get their scoped body
+translations. `MatchIntervals.row` projects the same recording
+intervals for flat and ordered arms. `replayOrderedHeads` uses the
+actual scan at each reached leaf. It gives the recursive body its
+checked indices without requiring constructor registry agreement.
+At a reached let, `rhsRaw` now uses `Inputs.translateLet` for the
+match initializer. Both conversion branches of `rhsValue` pass the
+same committed visit and fuel bound. Matches nested in struct fields
+still use the registry proof through the general `rhsMatch` entry point.
+
+For a value or action let, `Inputs.replayLet` derives the slot, depth,
+scope, checked arm visits and type row agreement. It
+uses the actual annotation and, for actions, the negative dispatch
+probe. `scheduleSize` keeps the scrutinee's allocated index in bounds.
+The declaration comparison uses the checked suffix of this callable.
+The recursive inputs and `MatchIntervals` remain hypotheses.
+
+`Inputs.translateLet` applies dispatch and gives the translation
+equation for the initializer in both statement modes. It derives the
+checked scrutinee type, layout and arm plan from the selected scan.
+The result read follows from slot survival and the supplied layout.
+The conversion marker, caller frame, fuel bound and recursive translations
+remain inputs. The selected job supplies the outer recording intervals.
+
+`Want.activeAt` recovers the active recording state immediately after
+the annotation and action probe, before checking the initializer.
+`Inputs.translateLet` uses this state for the scrutinee and every arm.
+[BodyStmtRoleSource](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleSource.lean)
+charges a pattern site to the source function of the committed visit.
+`matchAssignmentApart` uses that charge to separate a constant value
+from the arm, including values supplied by a model or an import.
+
+For each charged pattern site, `MatchSteps.calls` requires support in the
+final tables and two recording intervals, one from recording start to
+match entry and one from match exit to the final state. `backedAtRhs`
+derives entry support. `backedAfterRhs` recovers support at the actual
+initializer output from its retained indexes and declaration origins.
+
+`MatchCut.intervals` splits the committed block at the initializer.
+`MatchCut.along` follows the reached path back to the selected root.
+`matchIntervals` combines these results to derive `MatchSteps.calls`
+from `PhaseInputs`. The request carries a `MatchJob` recovered at the
+root of that path. It ties the initializer cut to the recorded block,
+visit index, unit and key in the same checker run. A source charge
+alone would include unvisited fairness functions. The gate checks an
+init match-let alongside a named fairness function whose closure has
+its own match. Only referencing the function in the model's fairness
+setting records that second binding. The selected arm's entry slot is
+empty and its read at initializer exit survives to the final state.
+
+`LocalChecks.behavior` follows both model action settings. A generic
+reference can check range bounds in its arguments and during method
+registration. The proof uses three levels above `checkDepth` in the
+induction bound to cover both full-depth checker calls. Checker fuel is
+unchanged. `SiteWalk.actionsOf` covers the plain paths in action lists.
+The gate compares an ordinary initializer with a cold generic reference
+whose range argument records a binding.
+
+For formula closures, `LocalChecks.liftFn` and `LocalChecks.liftAction`
+follow the parameter checks and the fresh body. The action uses
+`actionBranch` at full checker depth. The gate exercises both bare
+and block-wrapped matches, checks the outer scope after each call,
+and requires failure without the captured local.
+
+`SiteWalk.inUnit` frames both unit switches around a supported visit.
+`LocalChecks.names` reuses the action binder walk for formula domains.
+The gate checks a domain that matches on an earlier typed binder in
+two different units and rejects the reversed order.
+
+Pattern support for signatures leaves formula bodies unconstrained.
+`Model.Registry` keeps their support separately. `Model.Walk.bind`
+uses the suffix to recover duplicate-free callable order at the
+intermediate state, then applies `BodyRecords.FormulaLog.progress`.
+`Model.fairness` follows imported paths and calls, lists, quantified
+domains and both primitives under that registry. The gate checks both
+closure writes with `changes` first, and rejects a nonempty argument
+list on a named fairness call. `Model.lowering` composes these visits
+with the other model settings and temporal formulas.
+
+`Model.registryAtModel` supplies the initial registry for the charged
+visit. An imported body has a different home. For a distinct local
+function, the paid pattern rules out another occurrence. Queued
+methods cannot occur in the direct headers. For the direct function
+itself, charging its tail expression distinguishes a checked block
+from a formula body even when the pattern has no resolution site.
+
+`Model.readyAtModel` observes the unit just beyond the file array to
+recover the mode after direct visits and the first queue drain. No
+assignment or checked body can have that home. `Model.modelInterval`
+uses the registry, that mode and the duplicate-free exit order from
+the selected run. `Model.lowering` supplies the walk for
+`Check.lowerModel false`. The adapter `Model.phaseInputsOfSetup` uses
+the source charge for declaration setup and the committed job for the
+model interval.
+
+`Model.temporal` covers the recursive formula cases under
+`TemporalCall`. Registered references switch units. Quantifiers use
+`Walk.scope` to restore locals while keeping both operand intervals.
+The gate checks two predicate closures under universal and existential
+quantification and verifies the caller's scope depth.
+
+`Model.temporalCall` discharges `TemporalCall`. Arithmetic on formula
+fuel follows the checker. Probability operators descend directly to
+the single positional predicate inside `eventually`. An empty call
+can instead enter a registered formula at its own unit. The gate
+checks all three probability operators, the selected match write,
+same-name registered formulas, invalid arguments, and bounded calls.
+`Model.temporalAt` now requires only the final declaration support.
+
+`Model.properties` follows inline properties and registered formula
+references in order. `Model.fairnessList` checks the fairness entries
+in the selected settings. Both restore the caller's temporary body.
+The control checks the order and units of an imported fairness
+property and an inline probability assertion, plus the diagnostic
+when that assertion appears inside `always`.
+
+`Model.findSpec` recovers support from the active specification table.
+`Model.specSettings` carries that support through successful settings
+collection. `Model.countedFairness` follows the loop used by refinements.
+The control checks two numbered fairness obligations in the spec unit
+and rejects a duplicate fairness setting.
+
+`Model.refinement` checks behavior and counted fairness in the spec
+unit and qualifies the refinement map in the caller's unit. The
+registration write preserves the watched slot. `Model.suffix` composes
+properties, model or spec fairness, refinements and the final expectation.
+The control uses distinct unit prefixes and both recording modes. Its
+property expectation fails when the refinement is removed.
+
+`Model.entries` and `Model.selectSpec` recover supported settings and
+the unchanged state from the successful checker prefix. Refinements use
+the same spec lookup and collection results. `Model.behaviorChoice`
+covers imported and local behavior and stateless allocation. The gate
+checks the selected action keys and fairness slots, all three conflicting
+settings and the synthetic state for assumptions alone.
+
+`Model.lowering` follows the checks between behavior selection and
+the model suffix, including the action settings and five predicate
+lists. The control reaches an
+inline probability predicate after the setting checks, preserves a
+prior binding and rejects a one-state step constraint.
+
+`BodyCharge.file` separates signature and field types from the
+selected pattern even when they belong to the same declaration.
+`BodyCharge.initial` recovers pattern support at the source state,
+including givens in importing files and inherited model settings.
+The gate moves only a range-bound pattern onto a match-let site,
+once in an alias and once in a parameter type.
+
+`Registration.schedule` cuts the committed run at all eight declaration
+passes. `Registration.Runs.tables` propagates source support through
+the header tables and transfers it across constant definition. Five
+passes preserve the full pattern table. `Runs.constantInterval` follows
+the two committed constant loops, using the declaration unit for the
+type and the assignment unit for the value. A control checks both
+units with matches in the type bound and the supplied value.
+The gate checks a constant match that
+binds during setup, leaving the selected site empty until init runs.
+Moving only the constant binder to the init site fails selection.
+
+Before type definitions, `Runs.beforeTypes` uses the installed names,
+generic types and constant rows. Specs are still absent. The definition
+walk covers struct fields, positional and named constructor arguments,
+empty constructors and aliases. The gate observes four bound patterns
+in the definition pass and none during name reservation.
+
+`Registration.callables` uses the installed impl metadata and the
+ordinary headers returned by `fnItems`. Receiver, parameter and result
+checks may evaluate bounds. Formula registration stores the body for
+later. The control records both signature patterns and neither body
+pattern. `Registration.setup` composes the eight passes, and
+`Registration.phases` derives the outer intervals for `Inputs.translateLet`
+and the gate's `matchLetReads` from selection at the committed job.
+
+`Intrinsic.walk` uses the actual expression trace to open the body
+two checker steps below the call. `Ready.stamp` and `Ready.expected`
+preserve source support through the final type and conversion writes.
+`baseBody` handles literals, holes and successful receiver reads
+without a recursive premise. The same-span control applies this to
+an integer checked against Nat and to a receiver read.
+
+`ArmIntervals.descend` retains every charged role through expansion,
+including sites nested in a payload. `orderedRoute` pairs the reached
+head with its successful scan and uses `scannedLookup` to discharge
+lookup for the entire pattern. The route gives each path a spare
+checker step for bare resolution. The checked suffix carries the type
+rows for nested fields back from the end of the arm. Flat dispatch
+uses `retainedAtLeaf` for its single scrutinee declaration.
+
+`ArmIntervals.tupleChildren` uses the successful tuple length check to
+recover the full order of child visits. For each charged site inside a
+child, `childIntervals` frames the earlier checks in its prefix and the
+later checks in its suffix. It preserves each intermediate checker
+state, including any bindings introduced by earlier children.
+`patternRoles` proves the pattern walk. The resolver uses the
+supported alias visits described above.
+
+`scannedTuple` applies that result at the selected tuple in an
+ordered alternative. The scanner's replay and occurrence bounds and the
+checker's recording flag, unit and owner are recovered for each child.
+Recursive lookup at that checked child remains the induction step.
+
+For positional constructors `ArmIntervals.payloadCases` includes the
+resolver in the prefix of each child and the constructor role write in
+its suffix. It also frames all child visits before the parent write.
+`scannedPositional` uses the scrutinee declaration to identify
+the payload types, with child checks starting after resolution.
+
+`scannedNamed` uses a successful ordered scan to rule out the
+struct branch. The successful field loop identifies the exact source
+order, including shorthand. At minimum occurrence depth only shorthand
+fits. Its direct charge equals a one-step path visit, and replay of that
+path agrees at both depths. This lets named constructors reuse the
+positional interval argument without a spare-depth assumption.
+
+`scannedLookup` proves the recursive child step by induction on checker
+depth. Each child gets its actual start state, a successful scan at the
+remaining field budget and the type rows retained after its check.
+The parent role first identifies the field list used by the scanner.
+This avoids assuming a successful child scan at an unrelated type or
+requiring the constructor registry to be unchanged across declarations.
+
+`Window.push` recovers the original binding state, including the role
+write, from a singleton miss and the checked probe. `Window.fieldStep`
+installs this local at the payload index or skips a wildcard. It needs
+the child's intervals and replay without any agreement on the tables
+between declarations.
+
+`Window.positionalWrites` and `Window.namedWrites` follow the same
+checked list through these steps. Each probe keeps its declaration
+index until the lexical write. The control checks two writes around
+a wildcard, reverses their indices with named fields, and rejects an
+absent field even when its pattern is a wildcard.
+
+The positional and named field proofs keep the actual checker runs
+and their successive role observations. The lexical `FieldWrites`
+derivation uses the final role table at both ends, so its end state
+is the checked state and its start has the original locals.
+
 `MatchRhs.dispatch` derives the arm plan from the shared constructor
 table, payload layout and flat-name check. `orderedArms` follows the
 scanner through alternatives and stops at unconditional patterns.
@@ -555,9 +1469,554 @@ For the Boolean fixtures, the wildcard needs four fuel, a false test
 followed by that wildcard in an alternative needs six, and wrapping
 that alternative again needs seven. The scanner and translator both
 reject each fixture one unit below its minimum.
-`MatchRhs.Inputs` still requires the recursive scrutinee translation,
-the scoped body terms at reached ordered heads, and
-the selected flat bodies under their payload bindings.
+For selected match lets, `MatchRhs.subjectLeaf` supplies the scrutinee
+term to `Inputs.replayLet` for scanner-approved leaves. `rhsAddress`
+keeps the first checked operand's committed address. The expression
+family's `SavedAddress.conversion` rules out crossed type and destination
+reads. A marker for the parent leaves a child's conversion active.
+The receiver control replays an existing conversion in both recording
+modes and distinguishes one fuel at the same site from two at a
+different site. This replay tests lookup behavior in isolation.
+
+For a local-path scrutinee, `subjectSuffix` follows the inferred arm
+order through scope entry, pattern, value, exit and exhaustiveness.
+`subjectLocal` uses the path's inner resolution and the expression's
+outer type and conversion. The control binds `item` outside the match.
+The second arm shadows it and supplies the type of the first arm's
+empty set. A second control matches `pick = true` with outer `item = false`.
+The arm must return `{true}` in both recording modes.
+
+Plain paths with no recorded constant and generic members are also
+in `SubjectLeaf`. `subjectPath` splits the name step from the outer
+conversion charge. `plainTerm` uses the committed constructor index and
+the retained declaration, and `genericTerm` uses the instance returned
+by the checker. Neither relies on an unchanged global constructor table.
+An arm that returns its binding distinguishes `Quiet` at index one from
+`Maybe<Int>::Absent` at index zero, including on instance reuse. A
+constant returns true with an empty stack and fails on the active stack.
+
+`Paths.constantVisit` uses the actual scanner visit and the paid
+definition translation. `destinationMore` lifts the latter when a
+matching conversion marker leaves extra fuel. At selected lets, `subjectTerm`
+discharges the constant path under the exact inherited or installed
+marker. For both direct let paths and match subjects, `definitionChild`
+uses the committed block to recover the scheduled assignment and its
+surviving source type. `definitionDest` handles scalar and nested Nat
+checks. `DirectDefinition.source` recovers the Boolean layout from the
+assignment check. `DirectDefinition.term` handles ordinary scalar reads
+with or without a conversion marker.
+
+`ScalarDefinition.term` handles checked chains of unary operators
+over Boolean, integer and suffixed bit-vector literals.
+`DefinitionSites.single` carries each checked operand's recording
+through a unary operator or tuple projection.
+For logical negation, `invertValue` uses the surviving operand type to
+exclude bitwise negation under the scanner premise. The operand can
+be any covered constant expression. The gate negates membership at
+the computed upper bound of a range and checks that changing the
+boundary reverses both Boolean results.
+The match controls return false for `!true` at eight fuel and true
+for `!!true` at ten. Both the scanner and translator exhaust at
+one less in each case.
+
+The gate reads 300 from unit one with a signed byte recorded
+at the same span in unit zero. The checked Int and Nat fixtures need
+six fuel each. A synthetic Nat conversion slot raises both minima to
+seven. The checker normally narrows a nonnegative Nat literal in place.
+`ImmediateDefinition.term` uses the assignment's expected-type visit
+for a signed or unsigned bit-vector literal at the recorded layout.
+The signed byte fixtures for 127 and −128 need five fuel each.
+An ordinary negative integer and a suffixed `255u8` still visit the
+value expression. Both controls need six fuel. The `-0` control needs
+six fuel bare and seven with a synthetic Nat conversion at the sign.
+For `-5i8`, the checker records the operand separately.
+`minusSuffixTerm` uses its surviving type slot and digit check both
+in assignments and in ordinary let initializers. In the constant match
+control the translator folds the sign at six fuel. The scanner needs
+seven to visit the digits, where it rejects `__i8`.
+
+For a computed operand, `minusOperandRun` identifies the child's
+exit state. `computedMinus` uses the same numeric layout at the sign
+and the operand for both constant assignments and let initializers.
+The Int controls return 128 for `-(-128)` at eight fuel and −128 for
+`-(-(-128))` at ten. For `-(-5i8)` the translator returns the signed
+byte 5 at eight fuel. The scanner needs nine and still rejects `__i8`
+at the inner digit span. These checks concern translation and the
+listed evaluations. They make no claim about overflow equivalence.
+
+`ProductDefinition.minus` keeps those literal paths and uses
+`computedValue` for a recursive operand. The match controls evaluate
+`-(3 * 4)` and `-(3i8 * 4)` to −12 at the integer and signed byte
+layouts respectively.
+
+For a constant block, `valuesBlockRun` recovers scope entry, the
+checked value sequence and scope exit. The block result has the
+tail's type even when the checker drops metadata. The translator
+visits the tail as a value. The controls put the two
+negated products in blocks at thirteen fuel and check the tail `127`
+with a signed byte hint at eight fuel.
+
+The standalone block and a then-block share `DefinitionSites.scopedInput`.
+It transfers a `PartFrame` through entry, earlier bindings, the selected
+annotation, the binding pattern, later statements and scope exit.
+`DefinitionSites.namedInput` recovers the checker run and the recording
+facts for a `BodyExpr.NameVisit` by constructing the corresponding
+`InputAt` trace. It covers both initializer and tail positions, even
+when the tail has no hint. The gate checks that in
+`{ let x = 1 + 2 + 3; let y = false; x }` the first sum prefix has no
+type or destination, the operands and tail retain their integer types,
+the second binding retains its Boolean type and the result is six.
+The control uses separate path and expression spans for the local
+tail read. `ConstantExit.assignment` carries the ordinary assignment
+through the remaining declarations and jobs, ruling out a specialized
+entry at the same address. `ConstantExit.block` removes the scope
+exit and expression wrappers. `inferredLocalRead` uses the expression
+lane's `NameVisit.exitInterval` for the remaining statements and
+recovers the local resolution and layout given a visible checker
+binding.
+`LocalBindings.extend` tracks only names installed by the checked
+prefix. It preserves distinct names and replaces both the source
+type and the target environment entry on shadowing.
+`inferredLocalTerm` translates a reached read using this agreement,
+including any recorded conversion. The two controls read the first
+integer across a Boolean binding of a different name, then read the
+Boolean when it shadows the integer.
+
+The same sequence induction now handles closed products and reads.
+At statement `fb37ebc46` and expression `fd2011adf`, `NameVisit`
+in `BodyExprReach` supplies the checker and translation position.
+`NameVisit.locals` in `BodyExprShort` preserves absence of unbound locals
+and `BodyExprScope` addresses callable scope. Neither supplies a
+typed variable in the constant environment. Whole-bodies `a875f065c`
+has no equivalent name sequence translation.
+
+`PrefixInput` identifies the names preceding the current operand.
+`inferredSequence` consumes the actual RHS and pattern run before
+extending `LocalBindings`. Both standalone blocks and branch blocks
+use `checkedLoop`, whose `NameTerms` callback supplies translation at
+that visit's fuel and result layout. `closedNames` uses the existing
+product proof. `scopedNames` additionally uses the active assignment's
+unit and exit for a local path. The control checks
+`let x = (1 + 2) + 3` followed by `let y = x` and a read of `y` and rejects `let y = y` in
+the same position. `ScopedDefinition.term` now consumes this callback for standalone
+blocks. `definitionChild` obtains the unit and `ConstantExit` from
+the committed assignment. A scoped block no longer requires a
+`DefinitionWork` terminal translation. Conditional arms obtain their
+unit and exit from the scheduled visit. Since `ScopedDefinition.closed`
+also accepts a closed product, `definitionChild` needs a single case
+split for these assignments. `DefinitionWork` has one exclusion for
+both, and `ScopedDefinition.atExpected` dispatches closed forms to
+`ProductDefinition.term`.
+
+`DefinitionSites.branch` transfers the frame for an expression tested
+or returned by a conditional.
+
+For unannotated names, `inferredScan` splits the block scan at the
+checked binding. The initializer gets two fewer units and the suffix
+gets one fewer. `inferredTerm` recovers the initializer layout from
+the type slot using `SiblingSite.read`. `inferredSequence` composes
+these translations with `valueName`, extending the environment only
+after translating the initializer. It takes child facts indexed by
+the actual `NameVisit`. `inferredBlockValue` discharges those facts
+using `DefinitionSites.namedInput` and the recursive hypotheses for
+each initializer and the tail. `ProductDefinition.block` now includes
+any number of simple unannotated bindings whose children are supported.
+The gate instantiates it with the sum and Boolean initializers above
+and an independent integer tail of eleven. Both examples need fifteen
+fuel and fail one step below that boundary.
+
+[BodyStmtDefinitionIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtDefinitionIf.lean)
+derives those frames from `Conditional.Schedule`. After each prefix,
+the visited parts and the remaining calls form a permutation of the
+source tests, blocks and final expression. An inference visit removes
+the chosen block or alternative from the remaining calls. Every test
+still runs. `Recording.scheduled` uses the original source counts to
+protect each visit through its neighbors and the closing writes.
+`Recording.children` supplies both the recording and the checked
+layout for each test, then-block and final expression. A
+`CheckedBlock` retains the actual sequence run and the recordings at
+each `NameVisit`. `Recording.joined` matches the expression lane's
+`IfChain.shared` against the actual checker cursor by `Chain.unique`.
+The same `Schedule.layouts` proof supplies the joined layout for every
+row, including an early seed at its original index.
+`Recording.hintedLayout` rules out a bit-vector result in a probe
+with an integer hint. The gate evaluates both outcomes with distinct
+branches. For chained rows, `AssignmentWrite` now tracks the slot by
+span. A join has no independent expression check at each nested
+span. `Recording.stamped` captures the post-join table after all
+scheduled visits, using the source budget to separate the root from
+each nested stamp. `Recording.stampRead` applies `closeWrites` in the
+ordinary assignment and recovers the final read and conversion layout.
+The gate rejects stamps colliding with the root, an operand or the
+peeled wrapper.
+
+`ProductDefinition.branch` composes the three source operands. When
+the alternative is another conditional, it prepends a row to the
+existing `BodyExpr.IfChain`. The shared row proof uses the recorded
+type at each nested span. The checker depth stays
+fixed while translation spends fuel on each expected-type wrapper,
+conversion and block. `Paths.conditionalValue` handles any number of
+rows and a supported final alternative. `ProductDefinition.branchNames`
+accepts simple unannotated bindings in any then-block. The initializer
+and tail proofs use `checkedNames` just as in a standalone block.
+`checkedThen` also accounts for the expected-type wrapper. This
+covers children in the product grammar. The scoped case below also
+admits local path reads. Annotated bindings remain separate.
+
+The shared provider is now `BodyExpr.IfRows.translate` from
+`BodyExprIfRows`, byte-identical at expression `97073a854` and
+`aba407d7e`. The `BodyRecordPatternScope` role-write fix is unchanged.
+`Paths.assignmentArms` supplies the assignment scan, `Joined` evidence,
+peeled absence and child translations. It restricts these facts to the
+next row and delegates the terminal to `lastAlternative`. The provider
+alone recurses over the remaining rows, charges each conversion and
+updates the marker. The outer value still uses `checkedRow` for
+its caller's value request.
+
+At expression `3fb5674b7`, `IfChain.translate` required a callable owner
+and a vacant destination. The assignment has `within = none` and
+`Joined.stamp` gives a layout for any recorded destination. The
+shared theorem accepts both contexts. Whole-bodies `a875f065c`
+provides the child scans in `BodyValueBranch`, without translation.
+The previous statement induction at `2cc0f87a4` has been removed.
+No new row schedule, fuel induction or callable proof is needed.
+
+`Peeled.cost` counts the omitted wrapper separately from the visited
+parts and the join stamps, including through nested rows. The selected
+occurrence budget leaves no other write at that span. `peeledAbsent`
+therefore recovers both empty slots. `Paths.lastAlternative` uses the
+absence of a conversion to restore the translator's block wrapper.
+With two empty blocks the control requires the inner block and its
+tail to be recorded, the outer slots to stay empty, and the match to
+evaluate to the inner value.
+
+The constant controls check a direct hint and two projections that
+require inference from a later block or the final alternative. They
+check both Boolean tests, every set result, the nested join and the
+absence of a recording for the peeled wrapper. The direct case needs
+fifteen fuel and both projections without bindings need nineteen.
+Adding a Boolean binding to the later block that supplies the set type
+leaves that projection's minimum at nineteen. Each control checks both
+scanner and translator exhaustion one step below its minimum.
+
+The added projection uses an empty first set, a later arm with
+`let xs = {3}` and a read of `xs`, and a final empty block around
+`{7}`. The projection removes the expected set hint. The gate checks
+the inferred layouts, inner path resolution, missing wrapper slots,
+result `{3}` and the 19/18 fuel boundary. It classifies the arm's
+operands with `ScopedInputs` and the whole projection with
+`ScopedDefinition`. The latter checks that the translation proof
+covers the same syntax as the execution control. Replacing the final
+set with a second read of `xs` must fail at that path. The earlier
+check of the inference seed cannot extend the sibling's scope.
+
+`Recording.Interval` retains checker progress from the existing visits.
+`Seen.frame` combines the right interval with `closePass`.
+`CheckedBlock` and `Joined` retain the parent unit at arm entry
+and `Pass.During` from the end of the values loop to the end of the
+conditional body. This supplies the two facts needed to transport
+the enclosing assignment's recording evidence to the arm.
+`scopedArm` uses those facts to supply `ArmTerms` at the actual
+loop exit. `ScopedDefinition.ready` uses the same `conditionalValue`
+and `IfRows.translate` as the closed case. The local path case adds
+one arm callback and no checker or fuel induction. The regression
+also exercises the tuple and projection cases of that theorem.
+`projectReady` and `tupleReady` factor the original
+`ProductDefinition.ready` cases. To reach a scoped component they
+carry its unit and the interval back to the assignment exit.
+`DefinitionSites.tuple` obtains these facts from `itemsProgress`
+on the two lists already exposed by `splitItems`. No extra traversal
+of the conditional or its arms is needed.
+
+The local-read extension added three proof obligations, all discharged.
+
+| Obligation | Existing proofs changed | Evidence used |
+| --- | --- | --- |
+| Resolve a local only in the prefix that binds it | `inferredSequence`, `inferredTerm`, `inferredBlockValue` | `PrefixInput`, `LocalBindings` and `NameVisit` |
+| Recover the unit and exit interval of the scheduled arm | `Interval` constructors, `Seen.frame`, `children`, `checkedNames`, `checkedThen`, `checkedRow`, `conditionalValue` | `Joined`, `closePass` and the `scopedArm` callback |
+| Carry that evidence through the enclosing projection | `DefinitionSites.tuple`, `ProductDefinition.ready`, `ScopedDefinition.ready`, `definitionChild` | The actual item and projection checks, including their suffix intervals |
+
+The extension introduced no new row traversal, schedule inversion,
+fuel induction or outstanding premise. The callable migration in
+`0d1d69394` is separate from the local-read extension. Both use the
+unchanged expression provider. The statement proof still requires
+child translations outside the supported constant forms.
+
+`intervalValue` translates range constants with recursive
+endpoints. `DefinitionSites.pair` uses the two actual checker intervals
+to protect each endpoint's descendants across its sibling and the
+range's result write. Both operands receive the same fuel. In the
+match controls, `-1` to `1` needs eight fuel. Replacing the upper
+endpoint with `-(-1)` raises the minimum to ten. Keeping the upper
+endpoint at `1` and using `-(-(-1))` below raises it to twelve.
+All three cases check both inclusive and exclusive results.
+
+`DefinitionSites.tuple` aligns a component's translation position
+with its prefix and suffix in the checked item list. The prefix
+preserves recording activity, and both lists protect a descendant
+slot chosen inside the component. The mixed tuple control checks the
+nested signs between Boolean and unsigned byte siblings. It evaluates
+to `(false, 128, 7u8)` at eleven fuel.
+
+`ProductDefinition.ready` follows checked tuple components recursively
+through arbitrary nesting, including empty and singleton tuples.
+`ProductDefinition.term` also handles the scalar assignment at the root.
+The same `tupleValue` proof assembles the checked components for
+constants and let initializers. `ScalarDefinition.value`
+uses the recorded width and the paid value visit for a fixed-width
+literal. The signed byte pair `(127, -128)` needs nine fuel. The
+negative literal records the sign's type and skips the positive
+magnitude. The singleton around `((), !true)` needs thirteen fuel.
+Placing that inner tuple between the byte pair and `7u8` needs fourteen.
+Both controls check the evaluated layout and reject one less fuel.
+A range can also occur inside any tuple component. With a singleton
+wrapper, `(!true, -1..-(-1), 7u8)` needs fifteen fuel for either
+boundary convention. The result distinguishes the two sets by the
+presence of 1.
+
+`DefinitionSites.collection` recovers an element check at the shared
+layout from a set or sequence schedule. It moves the inference seed
+to the front once, skips its reuse in the loop and retains all other
+occurrences when checking for conflicting writes. The translation
+budget still follows source order. The declared Boolean controls
+check both neighbors and the operand of `!true` at twelve fuel.
+A separate check without a declared type uses the second sequence
+to infer the type of the first, empty sequence.
+
+`collectionReady` supplies both translations for nonempty sets and
+sequences. `ProductDefinition.ready` applies it recursively, so the
+element can itself be a tuple, range or collection. The list budget
+comes from the source position even if inference ran in a different
+order. A tuple containing a sequence of byte pairs and a Boolean set
+needs fifteen fuel. For a sequence containing the signed byte set
+`{127, -128}`, translation needs eleven and scanning needs twelve.
+At a known byte width, the translator can go directly to the elements.
+
+`DefinitionSites.mapEntry` splits each row into the two checker
+intervals for its key and value. A key must survive its own value
+and the rows that follow. A value inherits the key's writes before
+it starts. The three-row control reads descendants of both double
+negations in the middle row, with distinct values on either side.
+It evaluates to `{0: 3, 128: 1, 256: 8}` at twelve fuel. Changing
+the first key to 128 still translates and fails at evaluation.
+
+`assembleRows` builds the direct update or the guarded update from
+the key and value translations. Statement initializers supply the
+lexical frame at each row position. For constants, `mapReady` uses
+`DefinitionSites.mapEntry` and the recursive proof in both target
+environments. The source fuel is shared within the row. A map of
+maps with a computed second key at each level puts the inner value
+under two guard bindings. Its match control needs sixteen fuel.
+
+`checkedComponent` translates a projection from the recorded tuple
+layout and the index selected by the checker. It applies both to a
+let initializer and to a constant definition. The base checks without
+a type hint. In the nested tuple control, the pair `(127, -128)` now
+has two Int components. Projecting each at eighteen fuel returns its
+own value. The checker rejects index two.
+
+`DefinitionSites.pair` preserves observations in the base across
+the key check and result write. `checkedIndex` uses the recorded
+base layout for the value visit and the corresponding domain for
+the key's expected-type visit. The controls index a Boolean map
+and a sequence with computed keys. The checker also rejects the
+sequence's Int key on the Boolean map.
+
+`DefinitionSites.paired` relates both scalar operands to the exit of
+the committed `pairAt` check. For a left-first pair, the right
+operand's intrinsic exit agrees with the full numeric check. For a
+right-first pair, `DefinitionSites.reversed` splits occurrence counts
+in source order and protects the right operand through the left
+check. The controls check both recorded widths and opposite results
+for `2 < 3u8` and `3u8 < 2`.
+
+`NumericOperand.term` uses the same layout for operator dispatch
+and recursive translation. The paired branch of `ProductDefinition`
+covers `lt`, `gt`, `ge`, `shl`, `shr` and `xor`, plus single steps of
+`add`, `mul`, `div` and `rem`. It excludes `le` and subtraction.
+The match controls check `2 + (3 * 4)` and `2 + (3u8 * 4)` at twelve
+fuel. Only the latter supplies a width to the leading literal.
+Left chains of the same arithmetic operator use a separate flattened
+checker schedule.
+
+`DefinitionSites.logical` recovers the two Boolean checks for
+implication and the base of a conjunction or disjunction chain.
+Implication keeps a left-nested occurrence even when its operator
+matches the parent. The control checks the recorded antecedent and
+evaluates `(false => true) => false` to false at twelve fuel.
+For flattened arithmetic and Boolean prefixes, `DefinitionSites.chain`
+splits the full expression at the last operand. `DefinitionSites.flat`
+follows the checker’s left spine, retaining the entry and exit of
+each checked leaf. At a skipped root only the two child intervals
+run. The shared `ConstantRows.Visit.skipped` transports this vacancy
+through the rest of the constant pass and the callable visits.
+The empty type slot also rules out a recorded conversion. Four-term
+addition and disjunction controls check the four leaves, both skipped
+prefixes and the final result at fifteen fuel.
+
+`OperandSites.term` reads the width of each checked numeric operand.
+`ChainSites.term` translates a skipped prefix without a conversion
+charge and dispatches on its checked right operand. In the control
+`(48u8 / 2) / (6u8 / 3)`, only the left quotient lacks a recording.
+The right quotient keeps its byte layout. The match returns 12 at
+twelve fuel. Flattening the right quotient as well would return 1.
+The `ProductDefinition.chain` case uses `Want.ChainLeaf` for the
+left subtree and an ordinary child hypothesis for the last operand.
+Its recursive hypotheses cover only the expressions checked in full.
+The byte division control also proves that the expression belongs to
+this branch of the constant grammar.
+
+For `eq`, `ne` and `le`, `DefinitionSites.siblings` also covers
+the left-first path where the right operand stops at `exprInnerAt`.
+`SiblingSite.read` uses the recorded intrinsic type there. Both
+checking orders supply the layout of the inferred pair. The constant
+controls check widths and results in both orders at nine fuel.
+The right operand can reuse the full-expression induction through
+`SiblingSite.asFull`. The sibling hint never narrows to Nat, so the
+extra `expectedV` can record a coercion but cannot change a type
+slot. `AssignmentWrite` retains the type observation without asking
+the checker history to run backwards. A local `Option<Nat>` checked
+against `Option<Int>` keeps its recorded type. With a preexisting
+Boolean destination only the replay registers a conversion conflict.
+The `comparison` case of `ProductDefinition` covers `eq`, `ne` and
+`le`. Equality infers the left layout except on the fixed-width path,
+where both operands have a target. For set inclusion the left operand
+is translated under the generated set temporary. The controls check
+an empty set on either side and two equal singleton sets.
+
+For a single subtraction, union, intersection or concatenation,
+`DefinitionSites.initial` splits the operand intervals in checker order.
+Set and sequence expectations reach both children. Other assignments
+use sibling inference. The `typed` case of `ProductDefinition` uses the
+recorded layout to dispatch subtraction on integers, sets and bit
+vectors, union and intersection on sets and bit vectors, and sequence
+concatenation. Controls include two empty sets that need the declared
+type and concatenation with distinguishable elements.
+
+The same case handles left-associated chains. `typedInterval` and
+`DefinitionSites.typedStep` show that a skipped prefix has no type
+or destination write, while the next operand keeps its layout.
+`typedSpine` uses the right operand for width dispatch there and
+pays the expected-type scan cost for a fixed-width prefix. Six
+four-operand controls check both skipped prefixes, every operand
+and the final result. For these fixtures the scanner and translator
+both require 13 fuel for integer subtraction, 15 for bit vectors
+and 16 for set difference or sequence concatenation.
+
+For range membership the checker visits the range first. The scanner
+visits its two endpoints directly. `rangeTerms` uses the range and
+probe recordings to exclude bit-vector dispatch, then translates the
+probe and each endpoint at the expected integer layout. The controls
+put 7 at the computed upper bound `3 + 4` of both an exclusive and an
+inclusive range.
+
+For set membership, `DefinitionSites.member` separates the probe
+and domain intervals in checker order. The integer probe of a literal
+set finishes at the expected-value check. Its saved type comes from
+the preceding intrinsic check. A byte probe stops there. The controls
+check both literal paths, an empty set that needs the probe type and
+a byte set that supplies the type of an unsuffixed probe. The byte
+probe against a literal set also fails a full integer check.
+
+The `memberSet` proof uses the recursive domain proof for both a
+whole-set visit and direct visits to literal elements. For a fixed-width
+probe, `fullProbe` removes the integer hint and recovers the same value
+and exit state. This uses the syntax of `ProductDefinition`. It makes
+no claim about arbitrary expressions checked under a different hint.
+The controls put `10u8 - 3 - 2` in `{4, 5}` and `{4, 6}` and check
+the skipped prefix and the widths of both elements.
+
+`ProductDefinition.binary` covers every surface binary operator given
+proofs for the two source operands. It recovers the flattened leaves
+from the left operand and the direct membership visits from the right.
+
+Standalone ranges and range membership share `endpointTerms`. Both
+accept recursive `ProductDefinition` proofs for the bounds. The proof
+uses `BodyExpr.intervalRun` to split the recordings in checker order
+and translates each endpoint at the expected integer type. The
+standalone control checks the recordings for `1 + 1` and `8 - 3` and
+expects exactly `{2, 3, 4}` or `{2, 3, 4, 5}` according to the upper
+boundary.
+
+`visitedEmpty` uses the scanner visit at the assignment or the let
+initializer to pay for the collection terminator. `emptyReady`
+provides both value and expected-type translations at any tuple
+depth. The match controls need seven
+scan fuel for the empty tuple, sequence, bit-vector set, explicit map
+and empty braces checked as a map. They check the translated layout
+and evaluated value at that budget. For a tuple of an empty sequence,
+an empty byte set and braces at a map type, translation needs ten
+fuel. The scanner needs eleven because it charges a terminator for
+the final braces. Translation builds that map directly.
+
+`definitionChild` follows a nested path by induction on the scanner
+depth. Each `ConstantLink` uses the inner name resolution and outer
+source layout. `definitionSites` derives the conversion layout
+at every protected assignment site, including nested operands.
+The assignment has no keyed type at that site, ruling out a keyed
+source paired with an ordinary destination. The caller key stays
+fixed while the stack grows and the value unit changes. In the control,
+A reads B, B reads N and N supplies 300 across three units. The minimum
+fuel is 14, or 15 when B checks N against Nat. Starting with N already
+active fails at the inner name in the scanner and translator.
+
+`MemberDefinition.term` translates a nullary constructor in the
+assignment. `definitionTerminal` identifies its ordinary resolution at
+the name span, including under a specialized caller. The constructor
+index comes from the checked generic member search or the plain
+constructor lookup with the registry at the assigned expression.
+The controls clear earlier observations but retain a cached instance.
+They distinguish `Quiet` at index one from `Maybe<Int>::Absent` at
+index zero and check the seven-fuel boundary for both.
+
+A plain path also terminates when the model assignment selects an
+atom at atom layout. `definitionMember` excludes a local read using the
+assignment's empty scopes. `definitionTerminal` carries the checked
+owner and index through recording, and `definitionAtom` adds the
+owner's base. The control gives `shared` index zero in Color and
+index two in Shape (owner one). Both need seven fuel. A synthetic
+Shape base of six gives atom eight. The ambiguous unhinted read
+and the same read in a spec constant both fail.
+
+`AtomRows.registered` traces every owner in the label table to its
+source unit and abstract type declaration. The selected declaration
+keys are unique, so defining a struct or variant cannot replace that
+owner's type row. `AtomRows.layout` follows the row from header
+checking through the constant visit to the final state. The control
+registers both owners of `shared` before defining Box and Tag, then
+checks that a struct named Shape would fail registration.
+
+`assignmentCache` splits the type pass at the assignment's position
+in the constant order. `constTypeResult` proves that either a fresh
+lookup or a cache hit leaves the returned type at the requested key.
+The two-unit control elaborates both Int and Nat from an empty cache.
+One unit of checker depth suffices only on the second lookup.
+
+`Log.History.constants` carries existing entries through the checker.
+On a miss, `Progress.insertConst` uses the state before elaborating
+the annotation, which can recursively fill other entries.
+`scheduledType` follows the remaining type visits, the value pass
+and the committed jobs through lowering. It proves that the value
+pass reads a present entry and the final table retains that type.
+In the control, checking R's range computes N before N's turn. Both
+the immediate result and the completed passes retain K, R and N.
+
+`assignmentRead` proves that the surviving expression slot has the
+layout of the type used at the scheduled value check. In the Nat
+chain the source stays Int even though the expected type is Nat.
+At the caller, `plainTerm` carries the type returned after writing
+the resolution. `linkedType` does the same for each nested constant
+using the assignment's checked path and the clean name slot.
+`assignmentLayout` identifies the two final cache entries. The
+three-unit control checks A, B and N at their separate read sites.
+`DefinitionWork` retains the expected-type translation for other
+expressions. `noTerminalPath` excludes every `PathForm` from that
+remaining work. A recorded constant edge recurses at smaller depth,
+and a terminal atom gets its layout from the owner's declaration.
+`MatchRhs.Inputs`
+also needs other nonleaf, nonpath subjects at selected lets, all nested
+field scrutinees, scoped body terms at reached ordered heads and the
+selected flat bodies under their payload bindings.
 
 [`Probe.arm`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatProbe.lean)
 compares the scanner's first matching constructor probe to `ctorArm`.
@@ -740,9 +2199,10 @@ checks the binding strategy, an override and an inherited field in both
 cases.
 
 [`Braces.sites`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSpread.lean)
-uses `ValuePath.spreadSurvives` for value lets. Action lets use
-`ValueSlot.spread` and the committed statement interval. The two
-recording wrappers preserve the nominal owner. `rhsSpread` inverts
+uses `ValueSlot.spread` and the committed statement interval for both
+value and action lets. `nestedSlot` transports each recording in the
+actual base or explicit field to its enclosing row. The two recording
+wrappers preserve the nominal owner. `rhsSpread` inverts
 the checker through the last written entry, rules out a variant,
 and recovers the base's actual input, layout and smaller value scan.
 Computed rows retain the source scope under a fresh temporary. The
@@ -757,20 +2217,171 @@ scope and transported to the deeper context for computed bases. The gate
 checks a fully inherited row, a Boolean override and a local shorthand in
 both spread contexts.
 
-`directFields` reuses that row proof without a base. It recovers the
-intrinsic nominal type from the final read, carries the checked field
-list forward and requires coverage of every declared field. A named
-constructor would give a successful payload lookup, contradicting a
-struct declaration at the same index. The gate checks reordered Boolean
-fields and rejection of an incomplete row. Recursive base and field
-translations, shorthand source agreement and variant injection remain
-open.
+For a literal without a base, `rhsStruct` recovers the intrinsic nominal
+type from the final read. Both structs and named constructors use
+`directFields` for the complete row. For variants, `namedRead` recovers
+the constructor index written after the fields. `namedTerm` uses that
+same index to select the payload layout and inject the ordered row into
+the sum. The gate checks a nullary first tag, a second tag with fields
+written in reverse order and rejection of an empty row for the second
+tag.
+
+`rowSources` reconstructs a records `Visit` for predicate lets using
+the annotation exit and both recording wrappers. `Visit.shortSource`
+then supplies each shorthand in the checked row. For action lets,
+[`Short.sources`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtShort.lean)
+uses the state after the negative probe and the field's actual position
+in the checker run. `Short.actionLocals` excludes extra locals across
+guards and earlier bindings. The gate evaluates a nested nullary
+constructor and repeats the action let with a local shadowing that
+constructor.
+
+`fieldValues` uses the published names to identify the declaration
+selected by the checker. It transports the frame through the row start
+and preceding entries, then recovers the child layout from the expected
+type. `fieldSlots` takes an `InsideValue` for the field or a nested
+operand. It uses `ValueSlot.written` with the committed interval for
+both predicate and action lets. It tracks the write through later
+fields, a spread or the final tag, and the outer recording wrappers. The gate checks a computed Boolean after
+a constructor shorthand, rejects a tag in the Boolean field and checks
+two distinct field slots against a conflicting same-span pair.
+`immediateField` uses compatibility before and after coercion to identify
+the bit-vector destination with the recorded sign and width. The records
+proof then builds the literal directly. A reversed named payload with
+signed −128 and unsigned 65535 takes four fuel and fails at three.
+For unmarked leaves outside this shortcut, `rhsLeafReady` uses the
+field's own scan depth. The gate checks a negative integer alongside
+`255u8` and rejects `256u8` at the field's digit limit.
+
+For a nested `Nat` field without a recorded conversion, `nestedField`
+recovers the source type from the surviving write. The destination
+scan supplies the conversion for that source and declaration. The gate
+checks tuple widening without a conversion marker and narrowing with
+one. The same narrowing term accepts `(7, 11)` and evaluates to an
+error for `(-1, 11)` at the nested Nat destination.
+
+`fieldReady` derives the expected-type result from the ordinary
+field translation. For nonempty bit-vector sets, `setList` extracts the
+ordinary element translations and `moreList` preserves them with one
+extra fuel step. The gate compares both terms for a field containing
+7 and 255 at unsigned width 8.
+
+For a nonempty tuple field, `fromParts` uses the same `rhsTuple` proof
+as an initializer, with the scan depth reduced by one. It applies any
+matching outer conversion once. The control checks the second component
+of an Int and Nat pair at nine fuel and rejects eight.
+
+For nonempty sequence and set fields, `listReady` uses `listValues` to
+build the list from checked element visits at depth 998. If an outer
+conversion changes the context of a bit-vector set, `ListWork` also
+asks for those visits in the original context. Two applications of
+`moreList` recover the expected-type budget there. The gate checks both
+collection forms with a final Int receiver at a Nat destination. Both
+need ten fuel, preserve the values for 2 and reject −1.
+
+For matches, `MatchRhs.Inputs` uses scan depth 999 for initializer
+children and 998 for children inside fields and spread bases. The
+same depth follows flat probes, ordered retries and arm bodies.
+`RowIndices.after` tracks the owner and declared fields through each
+explicit or shorthand check. `MatchSpace.deeper` keeps the match slot
+fresh when the translator binds a computed base. The checker depth
+bound follows from the callable entry and every suffix transition.
+The gate pairs a flat or retried override with an ordered match base,
+reuses the binder name with different types, and checks that aliasing
+the two scrutinee spans fails. Recursive children remain as above.
+
+For ordinary and generic paths, `Paths.plain` and `Paths.generic`
+use the field's checker state and scan. Only the constant definition's
+value recurses. The gate checks a constant, a nullary constructor and
+a cached generic constructor in one row, and rejects a recursive
+constant stack in both recording modes.
+
+For stored and derived accesses inside fields, the row prefix carries
+constructor agreement and the caller context to the access. The suffix
+preserves its dispatch through later writes. `Fields.rhsField` uses both
+facts with the receiver slot. The gate projects a stored field and
+invokes a derived method after a sibling or above a computed spread,
+in ordinary and specialized recording modes.
+
+For binary fields, `Binary.rhsBinary` dispatches the same six cases
+as an initializer. The scan supplies depth 998 for field operands and
+999 for initializer operands. The gate checks right-first inference,
+equality, ordering, addition and subtraction chains, sequence append,
+fixed-width set membership and both range endpoint conventions.
+The same recursive translations and operand recording premises remain.
+
+For unary fields, `rhsNot` and `rhsMinus` use the nested operand slot
+at the field scan depth. The gate checks Boolean negation, double
+negation and signed eight-bit values. The checker rejects −129 and
+accepts −128. The scanner reports `bitNot` on the operator expression
+and `bitDigits` on the malformed operand of minus.
+
+For projection and index fields, `fieldTerm` uses the nested slot to
+recover the layout of the selected tuple, sequence or map. The gate
+checks a projection followed by each index kind. Giving the operands
+the same span triggers the checker's type conflict diagnostic.
+
+For block and conditional fields, `Nested.rhsBlock` and
+`Conditional.rhsIf` follow the block suffixes and checked arms at
+the field scan depth. A control declares fields in the opposite order
+to their writes. The block and both conditional arms bind the same
+local name to different values. The gate checks both outcomes.
+
+For range fields, `rhsRange` checks both endpoints at the same budget.
+In the fixture, both inclusive and exclusive ranges need seven fuel.
+The upper endpoint appears only for the inclusive range.
+
+For nonempty map fields, `rhsMap` consumes the checked row positions at
+depth 998. `StmtPath.entryFresh` excludes the generated entry name at
+any temporary depth, so `EntrySpace.deeper` carries freshness through a
+computed spread. The control reads the receiver as both key and value,
+checks the inherited flag and both entries, and rejects a duplicate
+key and a negative Nat value separately.
+
+`baseAt` derives the expected-type translation of a spread base from
+its ordinary translation. A nonempty set cannot check against a nominal
+owner. An empty set can, and uses ordinary translation even if a single
+field gives the record a set-of-bits layout. The gate checks both cases.
+For an unmarked local or `self`, `directBase` uses the frame after all
+overrides. `RhsSuffix.body` removes the recording wrappers so the final
+resolution can be recovered at the inner name span. The control gives
+the local and receiver different values, checks both recording modes
+and rejects a conflicting write at that span. `directReady` also handles
+unmarked leaves and empty literals, for both spread bases and explicit
+fields. The gate evaluates all four empty literal forms in fields,
+including set syntax at map type.
+
+For a recorded conversion with the checked layout and a fresh marker,
+`convertedReady` covers the same forms. `localValue` uses the inner
+name span at the reduced budget. The shared `rhsMeet` proof applies
+the conversion at the outer expression span. Local and receiver fields
+at a Nat destination accept zero and reject minus one.
+
+Computed bases use `fieldTerm` at the same scan depth as explicit
+fields. `rhsSpread` carries constructor agreement and the caller context
+through every override to the base's checker input. The gate indexes a
+sequence of records, replaces one field and inherits the other in both
+recording modes. Reusing the override's integer span for the sequence
+fails the checker. The fallback shares `checkedRhsForm` with initializers,
+so it excludes non-values and generic paths without a member. The gate
+checks all eight exclusions inside fields and spreads, with complete
+conditionals as controls. Remaining forms outside `FieldWork` still
+need ordinary translation. Recursive children and incompatible recorded
+destinations remain open.
+
+Explicit fields use the same proof at the earlier point where their
+expression ran. `Short.afterRow` and `Short.beforeRow` carry the
+resolution history back through the final constructor write or spread
+and the rest of the row. A computed spread extends the translation
+environment but keeps this history. The gate checks that an override
+reads its local or receiver, inherits the untouched field and rejects
+a conflicting name written by the later spread.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
 For nonempty tuples,
-[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProducts.lean)
+[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTuples.lean)
 requires translations only at the checked element positions. It derives
 the frame, scan and layout for each element. The parent marker remains
 in effect throughout the list.
@@ -869,8 +2480,20 @@ the actual sibling join for the separate layout proof.
 `Schedule.layouts` proves that each completed branch and the final
 alternative have the joined layout, including after coercion and
 integer widening. The gate evaluates both sides of a Nat and Int join.
-`Conditional.rhsIf` consumes the checked schedule in source order.
-Each nested else-if costs two translation steps and one scan depth.
+At statement `1de3fabd3`, `Conditional.rhsIf` still used a separate
+induction on `BodyLayout.Conditions.Chain`. It now takes the original
+`IfChain` from `BodyExpr.valueChainRun` and uses `IfChain.shared` and
+`Chain.unique` (from `BodyReplayIf`) to identify its rows, stamps and
+peeled terminal with the checked schedule. `Conditional.callableArms`
+uses the same `BodyExpr.IfRows.translate` as constant assignments.
+`Retained.read` gives the numeric layout before conversion to a term
+read. `translateRow` and the nested callback use `RowChildren.terms`
+to translate a test and block at their scheduled index. The independent
+row assembly and alternative wrapper proofs are gone. No extra premise
+enters `rhsIf` or the assignment theorem. The callable proof must show
+that a vacant destination preserves the marker and advances the index
+at the paid budget. Each nested else-if here costs two translation
+steps and one scan depth.
 On the three-row fixture, the literal `42` needs 8 fuel bare and 9
 inside a final empty block. For `40 + 2` the minima are 10 and 12.
 The ordinary expression receives `n - 1` fuel bare and `n - 3` wrapped.
@@ -884,9 +2507,28 @@ ordinary write when the join is ordinary. The mixed-table control shows
 why the latter is separate. A specialized slot can hide an ordinary
 conflict and return a different type. Children supply recursive terms
 and absence of conversions at skipped wrappers.
-`Fields.fieldRun` distinguishes stored and derived fields after checking
-the receiver. `storedLayout` matches the first stored field to its tuple
-position. `storedScan` uses the rejection of inherited resolutions to
+
+Field projection has one provider. At statement `08668cd28` and
+expression `fd2011adf`, `BodyExprProjection` is identical (blob
+`e96119a86`). Whole-bodies `a875f065c` has tuple projections but
+lacks the field inversion and record layouts. Both consumers import
+`BodyExprProjection` directly.
+
+* `Fields.rhsField` and the field case of `BodyStmtIntervals` use
+  `BodyExpr.fieldRun` on the successful field body. It gives one
+  receiver check, its struct declaration and `FieldEnd` for the
+  result type. A stored hit preserves the state. Only a miss can
+  resolve a getter and record its key. The interval proof consumes
+  that state transition without requiring a tuple layout.
+* Given visibility, the declaration and the receiver layout,
+  `BodyExpr.storedLayout` adds the first stored index, slot and
+  field layout on a hit. Its witnesses are types, field type, index
+  in that order. The derived case uses `BodyExpr.recordTuple` for
+  the same mapped types and `Fields.missingIndex` for the miss.
+
+These applications add no checker or layout obligations and change
+no expression proofs. The statement gate audits the providers directly.
+`storedScan` uses the rejection of inherited resolutions to
 recover the receiver scan. The gate checks a stored field with a derived
 namesake, a fabricated resolution and the derived fallback.
 `StmtReached.rhsCaches` splits the committed suffix at the initializer

@@ -35,13 +35,10 @@ private theorem chargeZero {a : Target} {xs : List Visit} (zero : a.total xs = 0
   rw [Target.add,Target.add,Target.single] at zero
   omega
 
-/-- The same source cannot reappear at another ordinary position,
-even if the visit names are different or the visit records equal. -/
-theorem distinctDirect (selected : BodyLimits.roots st = .ok rs)
+theorem distinctCharge (selected : BodyLimits.roots st = .ok rs)
     (cut : w.visits = front ++ v :: back) (hit : blockAt v = some q)
-    (direct : Slots.generated v.job = false)
-    (mem : u ∈ front ++ back) (plain : Slots.generated u.job = false)
-    (unit : home u.job = home v.job) : u.job.item ≠ q.item := by
+    (mem : u ∈ front ++ back) :
+    ∃ sp, (chosen v q sp).charge u.job ≠ (chosen v q sp).charge v.job := by
   obtain ⟨p⟩ := phases w
   have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
   have row := lines p uniq (v := v) (by rw [cut]; simp)
@@ -58,13 +55,27 @@ theorem distinctDirect (selected : BodyLimits.roots st = .ok rs)
   change a.charge v.job = 1 at one
   rw [Target.add,Target.add,Target.single,one] at total
   have zero := chargeZero (a := a) (by rw [Target.add]; omega) mem
+  exact ⟨tail.sp,by rw [zero,one]; decide⟩
+
+/-- The same source cannot reappear at another ordinary position,
+even if the visit names are different or the visit records equal. -/
+theorem distinctDirect (selected : BodyLimits.roots st = .ok rs)
+    (cut : w.visits = front ++ v :: back) (hit : blockAt v = some q)
+    (direct : Slots.generated v.job = false)
+    (mem : u ∈ front ++ back) (plain : Slots.generated u.job = false)
+    (unit : home u.job = home v.job) : u.job.item ≠ q.item := by
+  obtain ⟨p⟩ := phases w
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have row := lines p uniq (v := v) (by rw [cut]; simp)
+  obtain ⟨sp,diff⟩ := distinctCharge selected cut hit mem
+  let a := chosen v q sp
   intro same
   rw [(row.block _ hit).2.1] at same
   have eq : a.charge u.job = a.charge v.job := by
     cases x : u.job <;> cases y : v.job <;>
       simp only [x,y,Slots.generated,home,Job.item] at direct plain unit same <;> try contradiction
     simp only [Target.charge,unit,same]
-  omega
+  exact diff eq
 
 theorem otherDirect (selected : BodyLimits.roots st = .ok rs)
     (cut : w.visits = front ++ v :: back) (hit : blockAt v = some q)
@@ -85,18 +96,18 @@ theorem otherDirect (selected : BodyLimits.roots st = .ok rs)
   simpa only [List.mem_append,List.mem_cons] using
     ((List.mem_append.mp mem).imp_right (fun h => Or.inr (a := u = v) h))
 
-/-- Cut the recorded sequence at a reserved resolution. Every ordinary
+/-- Cut the recorded sequence at a reserved occurrence. Every ordinary
 neighbor in the same unit has a disjoint body when the selected
 visit is itself ordinary. -/
-theorem directNeighbors {i sp}
+theorem directNeighbors {i}
     (selected : BodyLimits.roots st = .ok rs)
     (atQ : At w i q)
-    (paid : AtLeast (resolution sp) (bodySites q.item) 1) :
+    (paid : AtLeast k (bodySites q.item) 1) :
     ∃ v, w.visits[i]? = some v ∧ blockAt v = some q ∧
       w.visits = w.visits.take i ++ v :: w.visits.drop (i+1) ∧
       (Slots.generated v.job = false → ∀ u ∈ w.visits.take i ++ w.visits.drop (i+1),
         Slots.generated u.job = false → home u.job = home v.job →
-        AtMost (resolution sp) (bodySites u.job.item) 0) := by
+        AtMost k (bodySites u.job.item) 0) := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp atQ.position
   obtain ⟨lt,eq⟩ := List.getElem?_eq_some_iff.mp pos
   have cut := (List.take_append_drop i w.visits).symm

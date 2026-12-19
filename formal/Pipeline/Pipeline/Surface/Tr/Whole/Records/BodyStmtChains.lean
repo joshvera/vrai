@@ -11,7 +11,7 @@ open BodyLayout ValueOperands
 open BodyExpr (Logical Arithmetic ScalarOp Paired NumericRead scalar)
 open Front (lay layDepth)
 
-variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v : V} {σ τ : Ty} {w : Option Check.Ty} {t : Check.Ty} {s : Span}
   {x l r : SExpr} {op : BinaryOp} {mark : Option (Nat × Nat × Nat)}
 
@@ -175,19 +175,19 @@ private theorem chainTerm (kind : Kind op t) (tree : Chain op d t b j x z)
       · have ne : t ≠ .bool := by rintro rfl; cases ty
         exact numericTerms ty (.inr ⟨arith,ty⟩) layout layout (rl ne) (rr ne) lhs rhs
 
-def ChainChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (op : BinaryOp) (l r : SExpr)
+def ChainChildren (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (op : BinaryOp) (l r : SExpr)
     (s : Span) (σ : Ty) : Prop :=
   ∀ {t z}, Kind op t → lay a.st layDepth t = some σ →
     Chain op d t b (d+4) (.mk (.binary op l r) s) z →
-    Children a Γ d op t b 1000 n (.mk (.binary op l r) s) z
+    Children a Γ d op t b (depth+1) n (.mk (.binary op l r) s) z
 
 theorem rhsChain (other : ¬ Paired op l) (kind : Logical op ∨ Arithmetic op) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.binary op l r) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.binary op l r) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : ChainChildren { c with met := mark } Γ (n - charge c s) (d-4) b op l r s σ) :
+    (children : ChainChildren depth { c with met := mark } Γ (n - charge c s) (d-4) b op l r s σ) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.binary op l r) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
@@ -214,8 +214,8 @@ theorem rhsChain (other : ¬ Paired op l) (kind : Logical op ∨ Arithmetic op) 
         rw [BodyExpr.scalarLayout ty] at intrinsic
         exact ⟨j,t,depth,.inr ⟨arith,fixed⟩,intrinsic,arithmeticChain arith tree⟩
     obtain ⟨j,t,rfl,mode,lay,tree⟩ := data
-    have term := chainTerm (c := a) (i := 1000) mode tree (by omega) caller scanner ok lay skip
-      (by change Children a Γ j op t b 1000 (n - charge q s) _ mid
+    have term := chainTerm (c := a) (i := (depth+1)) mode tree (by omega) caller scanner ok lay skip
+      (by change Children a Γ j op t b (depth+1) (n - charge q s) _ mid
           rw [cost]
           exact children mode lay tree)
     simpa only [_root_.Surface.Expr.sp,cost] using term.2

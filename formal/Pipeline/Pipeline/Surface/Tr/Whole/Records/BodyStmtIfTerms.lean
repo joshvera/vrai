@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtIfWrites
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIfRows
 
 /-! F0019, #440. Follow a flattened conditional in source order.
 The checker depth stays fixed. Scanner depth and translator fuel
@@ -61,6 +62,25 @@ def RowChildren (h : Schedule d b rows sites last w v z) (c : Cx) (Γ : TyEnv)
     TestChild c Γ i n d r.before rows[j]!.1 ∧
     Nested.Inputs c Γ (n-1) (i-1) (d-1) r.start r.hint rows[j]!.2 σ
 
+private theorem RowChildren.terms {rs : List Row} {xs tail pos}
+    (children : RowChildren h c Γ σ j (i+2) n)
+    (frame : BodyExpr.Frame c.st b Γ c) (layout : lay c.st layDepth v.ty = some σ)
+    (eq : rows.toList.drop j = (test,.mk xs tail pos)::rs)
+    (scanner : q.toCx = scanCx { c with met := none })
+    (guard : expected (i+2) q n test = .ok ())
+    (block : visit (i+2) q (n-1) (.block false (.mk xs tail pos)) = .ok ()) :
+    (∃ x, trAt n .empty Γ c .bool test = .ok x) ∧
+    (∃ x, trBlockAt n .empty Γ c σ xs tail = .ok x) := by
+  obtain ⟨lt,hit,_⟩ := headRow eq
+  obtain ⟨y,slot,⟨r⟩⟩ := h.atRow lt
+  have ty := ((h.layouts (by omega)).2 j lt y slot c.st layDepth).trans layout
+  obtain ⟨testIH,yesIH⟩ := children slot r
+  have cond := r.test
+  have arm := r.body
+  rw [hit] at cond arm testIH yesIH
+  exact ⟨testTerm (r.pre.frame frame) cond scanner guard testIH,
+    yesTerm (r.frame frame) arm ty scanner block yesIH⟩
+
 theorem translateRow {rs : List Row}
     (frame : BodyExpr.Frame c.st b Γ c) (layout : lay c.st layDepth v.ty = some σ)
     (eq : rows.toList.drop j = (test,yes)::rs)
@@ -75,16 +95,20 @@ theorem translateRow {rs : List Row}
       .ok ⟨σ,t⟩ := by
   have enough := branchDepth ok
   obtain ⟨k,rfl⟩ : ∃ k, i = k+3 := ⟨i-3,by omega⟩
-  obtain ⟨lt,hit,_⟩ := headRow eq
-  obtain ⟨y,slot,⟨r⟩⟩ := h.atRow lt
-  have ty := ((h.layouts (by omega)).2 j lt y slot c.st layDepth).trans layout
-  obtain ⟨testIH,yesIH⟩ := children slot r
-  have cond := r.test
-  have arm := r.body
-  rw [hit] at cond arm testIH yesIH
   obtain ⟨xs,tail,pos⟩ := yes
-  exact row (i := k) (r.pre.frame frame) cond (r.frame frame) arm ty read skip scanner ok
-    testIH yesIH other
+  have room : charge q s < n := (valueSite (d := k+2) ok).2
+  obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := RowChildren.terms (i := k) children frame layout eq scanner
+    (BranchChild.passes (d := k+2) .test ok) (BranchChild.passes (d := k+2) .yes ok)
+  obtain ⟨_,e⟩ := other (BranchChild.passes (d := k+2) .no ok)
+  rw [show n-charge q s = valueBudget q n s+1 by unfold valueBudget; omega]
+  cases hit : c.wantAtRec c.unit s with
+  | none => exact ⟨_,valueIf pos s hit read a b e⟩
+  | some dst =>
+    have marker := skip.resolve_left (by simp [hit])
+    rw [tr,hit]
+    simp only [marker,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,read,a,b,e,
+      Bind.bind,Except.bind]
+    exact ⟨_,rfl⟩
 
 def TailChildren (h : Schedule d b rows sites last w v z) (c : Cx) (Γ : TyEnv) (σ : Ty)
     (j n : Nat) (e : SExpr) : Nat → Prop
@@ -95,7 +119,8 @@ def TailChildren (h : Schedule d b rows sites last w v z) (c : Cx) (Γ : TyEnv) 
       c.wantAtRec c.unit s = none ∧ Retained c z s ∧
       RowChildren h c Γ σ j i (n-2) ∧ TailChildren h c Γ σ (j+1) (n-2) no i
     | .mk (.block (.mk [] t _)) s =>
-      c.wantAtRec c.unit s = none ∧ Nested.Children d (i-1) h.hint t σ [] h.before Γ c (n-2)
+      c.wantAtRec c.unit s = none ∧
+        Nested.Children (scanCx { c with met := none }) d (i-1) h.hint t σ [] h.before Γ c (n-2)
     | _ =>
       ∀ {q}, BodyExpr.Frame c.st h.before Γ c →
         (Check.exprAt d e h.hint).run h.before = .ok (h.final,h.after) →
@@ -152,53 +177,66 @@ private theorem finishTerm
     rw [same] at run
     exact children (h.frame frame) run scanner ok layout
 
-theorem remaining {rs : List Row} {spans : List Span}
-    (chain : Chain e rs spans last)
+/-- A callable's checked row index and surviving stamps supply the
+per-row evidence. IfRows owns the descent and the expected-type wrappers. -/
+theorem callableArms {rs spans terminal}
+    (chain : BodyExpr.IfChain e rs spans terminal) (lastEq : last = Conditions.finish terminal)
     (frame : BodyExpr.Frame c.st b Γ c) (layout : lay c.st layDepth v.ty = some σ)
-    (nonempty : 0 < rows.size) (eq : rows.toList.drop j = rs)
+    (nonempty : 0 < rows.size) (eq : rows.toList.drop j = rs.toList)
     (unit : z.cur = c.unit) (owner : z.within = some c.key)
-    (writes : ∀ p ∈ spans, Written z p v.ty)
+    (writes : ∀ p ∈ spans.toList, Written z p v.ty)
     (scanner : q.toCx = scanCx { c with met := none })
     (room : 2 ≤ i) (ok : expected i q n e = .ok ())
     (children : TailChildren h c Γ σ j n e i) :
     ∃ x, trAt n .empty Γ c σ e = .ok x := by
-  induction chain generalizing i n j with
-  | last final =>
-    exact finishTerm frame final rfl (((h.layouts nonempty).1 _ _).trans layout)
-      scanner room ok children
-  | @more test yes no s rs spans last rest ih =>
-    obtain ⟨k,rfl⟩ : ∃ k, i = k+1 := ⟨i-1,by omega⟩
-    rw [TailChildren.eq_def] at children
-    obtain ⟨plain,keep,one,later⟩ := children
-    have checked : BodyLimits.site q.toCx s = .ok () := expectedSite ok
-    rw [scanner] at checked
-    have read := keep.read (writes s List.mem_cons_self) unit owner checked layout
-    apply alternative plain scanner ok
-    intro scan
+  let P : BodyExpr.IfRows.Evidence := fun a k fuel source suffix ps =>
+    a = c ∧ 2 ≤ k ∧ (∀ p ∈ ps, Written z p v.ty) ∧
+    ∃ idx, rows.toList.drop idx = suffix ∧ TailChildren h c Γ σ idx fuel source k
+  refine BodyExpr.IfRows.translate (P := P) chain (by rw [scanner]; exact ⟨rfl,rfl,rfl⟩) ok
+    ⟨rfl,room,writes,j,eq,children⟩ ?_ ?_
+  · intro a k n test ss x p no s rest ps _ here scan site
+    intro fuel u guard arm _
+    obtain ⟨same,_,stamps,idx,atRow,kids⟩ := here
+    subst a
     have enough := branchDepth scan
-    have budget : valueBudget q (n-1) s = n-2 := by
+    obtain ⟨m,rfl⟩ : ∃ m, k = m+2 := ⟨k-2,by omega⟩
+    rw [TailChildren.eq_def] at kids
+    obtain ⟨plain,keep,one,later⟩ := kids
+    have plainQ : q.toCx.wantAtRec q.unit s = none := by rw [scanner]; exact plain
+    have mark : u = c := by simp [u,BodyExpr.IfRows.after,plainQ]
+    have budget : fuel = n+1-2 := by
+      dsimp only [fuel]
       rw [valueBudget,uncharged plain scanner]
       omega
     rw [← budget] at one later
-    exact translateRow frame layout eq read (.inl plain) scanner scan one
-      (fun pass => ih (h := h) (headRow eq).2.2
-        (fun p mem => writes p (List.mem_cons_of_mem _ mem)) (by omega) pass later)
+    have read : BodyExpr.NumericRead q.toCx s σ := by
+      rw [scanner] at site ⊢
+      exact keep.read (stamps s List.mem_cons_self) unit owner site layout
+    obtain ⟨cond,body⟩ := RowChildren.terms (i := m) one frame layout atRow scanner guard arm
+    rw [mark]
+    exact ⟨read,fun dst hit => by rw [plainQ] at hit; contradiction,cond,body,rfl,by omega,
+      fun p mem => stamps p (.tail _ mem),idx+1,(headRow atRow).2.2,later⟩
+  · intro a k n final here seen
+    obtain ⟨same,bound,_,idx,_,kids⟩ := here
+    subst a
+    exact finishTerm frame final lastEq (((h.layouts nonempty).1 _ _).trans layout)
+      scanner bound seen kids
 
-def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (w : Option Check.Ty)
+def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (w : Option Check.Ty)
     (test : SExpr) (yes : _root_.Surface.Block) (no : SExpr) (s : Span) (σ : Ty) : Prop :=
   ∀ {v z rows sites last},
     (Check.exprBodyAt (d+2) (.mk (.if_ test yes (some no)) s) w).run b = .ok (v,z) →
     Chain (.mk (.if_ test yes (some no)) s) rows.toList (s::sites.toList) last →
     ∀ h : Schedule d b rows sites last w v z,
-      RowChildren h c Γ σ 0 999 (n-1) ∧ TailChildren h c Γ σ 1 (n-1) no 999
+      RowChildren h c Γ σ 0 depth (n-1) ∧ TailChildren h c Γ σ 1 (n-1) no depth
 
-theorem rhsIf (fresh : c.met = none)
+theorem rhsIf {depth : Nat} (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.if_ test yes (some no)) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.if_ test yes (some no)) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.if_ test yes (some no)) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : Inputs { c with met := mark } Γ (n-charge c s) (d-4) b w test yes no s σ) :
+    (children : Inputs depth { c with met := mark } Γ (n-charge c s) (d-4) b w test yes no s σ) :
     ∃ x, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.if_ test yes (some no)) s) =
       .ok ⟨σ,x⟩ := by
   obtain ⟨caller,_,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
@@ -224,14 +262,18 @@ theorem rhsIf (fresh : c.met = none)
       | more rest =>
         have cost : charge q s = charge c s := by rw [scanner]; rfl
         rw [← cost]
-        apply translateRow (i := 1000) (j := 0) caller intrinsic pos (markedRead read) skip
+        have room := branchDepth ok
+        apply translateRow (i := depth+1) (j := 0) caller intrinsic pos (markedRead read) skip
           scanner ok one
         intro pass
         obtain ⟨nonempty,_,tail⟩ := headRow (j := 0) pos
         have effect := ((BodyHistory.Pass.step (j+2)).exprBodyAt _ _).run (b := true) body
         have active := effect.record.trans frame.recording
-        exact remaining rest caller intrinsic nonempty tail
+        obtain ⟨_,_,_,_,_,⟨_,_,_,⟨rs,ps,terminal,syntaxChain,_⟩,_⟩,_⟩ :=
+          BodyExpr.valueChainRun body
+        obtain ⟨suffix,spans,final⟩ := rest.unique syntaxChain.shared
+        exact callableArms syntaxChain final caller intrinsic nonempty (tail.trans suffix)
           (effect.cur.trans frame.unit) ((exprBodyOwner body).trans frame.owner)
-          (fun _ mem => closeWrites h.join active mem) scanner (by decide) pass later
+          (fun _ mem => closeWrites h.join active (spans.symm ▸ mem)) scanner (by omega) pass later
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional

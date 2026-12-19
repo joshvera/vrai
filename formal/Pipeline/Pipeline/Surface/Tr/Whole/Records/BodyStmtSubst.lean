@@ -38,7 +38,7 @@ theorem contextEq {s t : St}
     (cur : t.cur = s.cur) (sub : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) :
     context t = context s := by
   simp only [Log.indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at tables
-  obtain ⟨⟨units,consts,names,gs,gt,plain⟩,_⟩ := tables
+  obtain ⟨⟨units,consts,names,gs,gt,plain,_,_⟩,_⟩ := tables
   have eq : genericKey t = genericKey s := by
     funext key
     simp only [genericKey,gs,gt]
@@ -290,7 +290,7 @@ succeeds, the spelling alone determines the returned type. -/
 theorem missingName {s u : St} {d k x a}
     (absent : s.names.get? k = none)
     (run : (Check.typeNamedAt d k x).run s = .ok (a,u)) :
-    fallback x.text = some a := by
+    fallback x.text = some a ∧ u.patternRoles = s.patternRoles := by
   cases d with
   | zero => rw [Check.typeNamedAt.eq_def] at run; contradiction
   | succ d =>
@@ -317,8 +317,35 @@ theorem missingName {s u : St} {d k x a}
           StateT.run_pure] at sr
         split at sr
         · cases sr
-        · exact (Prod.mk.inj (Except.ok.inj sr)).1
+        · obtain ⟨value,state⟩ := Prod.mk.inj (Except.ok.inj sr)
+          cases state
+          exact ⟨value,rfl⟩
     · obtain ⟨_,_,bad,_⟩ := bindRun one; contradiction
+
+/-- A change to the pattern table during type lookup can only come
+from a cache miss on an alias. -/
+theorem namedRoleMiss {s u : St} {d k x a}
+    (run : (Check.typeNamedAt d k x).run s = .ok (a,u))
+    (changed : u.patternRoles ≠ s.patternRoles) :
+    ∃ target home, s.names.get? k = some (.alias target home) ∧ s.aliasTys.get? k = none := by
+  cases decl : s.names.get? k with
+  | none => exact (changed (missingName decl run).2).elim
+  | some name =>
+    cases d with
+    | zero => rw [Check.typeNamedAt.eq_def] at run; contradiction
+    | succ d =>
+      cases name with
+      | def_ i =>
+        rw [defined decl x d] at run
+        cases run
+        exact (changed rfl).elim
+      | alias target home =>
+        cases hit : s.aliasTys.get? k with
+        | none => exact ⟨_,_,rfl,rfl⟩
+        | some v =>
+          rw [Pass.aliasCached decl hit x d] at run
+          cases run
+          exact (changed rfl).elim
 
 theorem namedAgree {s t u v : St} {d f k x a b}
     (names : s.names = t.names)
@@ -327,8 +354,8 @@ theorem namedAgree {s t u v : St} {d f k x a b}
     (later : Pass.Tables u t) : a = b := by
   cases decl : s.names.get? k with
   | none =>
-    exact Option.some.inj ((missingName decl left).symm.trans
-      (missingName (by rw [← names,decl]) right))
+    exact Option.some.inj ((missingName decl left).1.symm.trans
+      (missingName (by rw [← names,decl]) right).1)
   | some _ =>
     cases f with
     | zero => rw [Check.typeNamedAt.eq_def] at right; contradiction

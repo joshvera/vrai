@@ -16,12 +16,12 @@ variable {st b z u : St} {Γ : TyEnv} {c : Cx} {d n i : Nat} {e : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s : Span} {xs : List SExpr}
   {mark : Option (Nat × Nat × Nat)}
 
-theorem literalVisits {a : CollectionLiteral}
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk a.kind s))) :
+theorem literalVisits {depth : Nat} {a : CollectionLiteral}
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk a.kind s))) :
     a.count < n - charge c s - 1 ∧
       ∃ q : ScanCx, q.toCx = scanCx c ∧ ∀ {child},
-        CollectionLiteral.Entry q (n - charge c s - 1) a child → child.run 999 = .ok () := by
-  have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧ visit (999+1) q n (.value (.mk a.kind s)) = .ok () := by
+        CollectionLiteral.Entry q (n - charge c s - 1) a child → child.run depth = .ok () := by
+  have scan : ∃ q : ScanCx, q.toCx = scanCx c ∧ visit (depth+1) q n (.value (.mk a.kind s)) = .ok () := by
     unfold Scanned at seen
     exact ⟨_,rfl,seen⟩
   obtain ⟨q,eq,ok⟩ := scan
@@ -31,7 +31,7 @@ theorem literalVisits {a : CollectionLiteral}
     rfl
   rw [← budget]
   exact ⟨Nat.lt_of_not_ge fun h => (CollectionLiteral.Issue.spent (a := a) h).rejects
-    (d := 999) ok,q,eq,fun row => row.passes (d := 999) ok⟩
+    (d := depth) ok,q,eq,fun row => row.passes (d := depth) ok⟩
 
 private theorem stepFrame {pre indices t} (frame : BodyExpr.Frame st b Γ c)
     (pos : StepPosition d xs pre b indices w i u t) : BodyExpr.Frame st u Γ c := by
@@ -48,11 +48,11 @@ theorem listFrame {t} (frame : BodyExpr.Frame st b Γ c)
   | later _ run pos => exact stepFrame (frame.transport (exprPreserves run)) pos
 
 /-- Child hypotheses at the inferred or declared element layout. -/
-def ListChildren (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
+def ListChildren (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (xs : List SExpr) (w : Option Check.Ty) (n : Nat) : Prop :=
   ∀ {j u t v z σ q}, j < xs.length → ListPosition d xs b w j u t →
     BodyExpr.Frame c.st u Γ c → (Check.exprAt d xs[j]! t).run u = .ok (v,z) →
-    ScanCx.toCx q = scanCx c → expected 999 q (n-1-j) xs[j]! = .ok () →
+    ScanCx.toCx q = scanCx c → expected depth q (n-1-j) xs[j]! = .ok () →
     lay c.st layDepth v.ty = some σ →
     ∃ a, trAt (n-1-j) .empty Γ { c with met := mark } σ xs[j]! = .ok a
 
@@ -77,11 +77,11 @@ private theorem indexedTerms (enough : xs.length < n)
       rw [trListAt,head,tail]
       exact ⟨_,rfl⟩
 
-theorem listTerms {ty q} (schedule : Schedule d xs b ty z w)
+theorem listTerms {depth : Nat} {ty q} (schedule : Schedule d xs b ty z w)
     (frame : BodyExpr.Frame c.st b Γ c) (enough : xs.length < n)
     (caller : ScanCx.toCx q = scanCx c)
-    (seen : ∀ {x j}, (x,j) ∈ xs.zipIdx → expected 999 q (n-1-j) x = .ok ())
-    (layout : lay c.st layDepth ty = some σ) (children : ListChildren c Γ mark d b xs w n) :
+    (seen : ∀ {x j}, (x,j) ∈ xs.zipIdx → expected depth q (n-1-j) x = .ok ())
+    (layout : lay c.st layDepth ty = some σ) (children : ListChildren depth c Γ mark d b xs w n) :
     ∃ ts, trListAt n .empty Γ { c with met := mark } σ xs = .ok ts := by
   apply indexedTerms enough
   intro j lt
@@ -119,27 +119,22 @@ theorem skipMeeting (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,
 def listShape (seq : Bool) (items : List SExpr) : ExprKind :=
   if seq then .seq items else .set items
 
-theorem rhsList {seq : Bool} {x : SExpr}
-    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+/-- The scanner follows the list at its actual depth. The caller may
+use the elements directly when translating a set at a fixed width. -/
+theorem listValues {depth : Nat} {seq : Bool} {x : SExpr}
     (run : (Check.exprAt d (.mk (listShape seq (x::xs)) s) w).run b = .ok (v,z))
-    (frame : BodyExpr.Frame st b Γ c) (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (listShape seq (x::xs)) s)))
+    (frame : BodyExpr.Frame st b Γ c)
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (listShape seq (x::xs)) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : ListChildren c Γ mark (d-4) b (x::xs)
+    (children : ListChildren depth c Γ mark (d-4) b (x::xs)
       (if seq then BodyExpr.seqWant w else BodyExpr.setWant w) (n - charge c s - 1)) :
-    ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
-      (.mk (listShape seq (x::xs)) s) = .ok ⟨σ,t⟩ := by
+    ∃ τ, σ = (if seq then .seq τ else .set τ) ∧ 1 < n - charge c s ∧
+      ∃ ts, trListAt (n - charge c s - 1) .empty Γ { c with met := mark } τ (x::xs) = .ok ts := by
   obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
   have intrinsic := trace.intrinsicLayout.trans layout
   rw [← frame.finalState] at intrinsic
   have caller : BodyExpr.Frame c.st b Γ c := by rw [frame.finalState]; exact frame
-  let a := { c with met := mark }
-  have typed : a.tyAt s = .ok σ := markedRead read
-  have bypass : a.wantAtRec a.unit s = none ∨
-      ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
-    skipMeeting skip
-  change ∃ t, tr _ .empty Γ a _ = .ok ⟨σ,t⟩
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
@@ -149,24 +144,37 @@ theorem rhsList {seq : Bool} {x : SExpr}
       rw [ty] at intrinsic
       obtain ⟨τ,rfl,elem⟩ := BodyExpr.setLayout intrinsic
       obtain ⟨enough,q,eq,visits⟩ := literalVisits (a := .values .set (x::xs)) (c := c) (n := n) (s := s) seen
-      obtain ⟨_,terms⟩ := listTerms schedule caller enough eq
-        (fun mem => visits (.item mem)) elem children
-      change trListAt _ .empty Γ a τ (x::xs) = .ok _ at terms
-      rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
-      rcases bypass with eq | ⟨_,eq,off⟩ <;>
-        simp only [listShape,Bool.false_eq_true,↓reduceIte,tr, *, Bind.bind,Except.bind] <;>
-        exact ⟨_,rfl⟩
+      exact ⟨τ,rfl,by omega,listTerms schedule caller enough eq
+        (fun mem => visits (.item mem)) elem children⟩
     | true =>
       obtain ⟨_,_,rfl,ty,schedule⟩ := BodyExpr.seqRun body
       rw [ty] at intrinsic
       obtain ⟨τ,rfl,elem⟩ := BodyExpr.seqLayout intrinsic
       obtain ⟨enough,q,eq,visits⟩ := literalVisits (a := .values .seq (x::xs)) (c := c) (n := n) (s := s) seen
-      obtain ⟨_,terms⟩ := listTerms schedule caller enough eq
-        (fun mem => visits (.item mem)) elem children
-      change trListAt _ .empty Γ a τ (x::xs) = .ok _ at terms
-      rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
-      rcases bypass with eq | ⟨_,eq,off⟩ <;>
-        simp only [listShape,Bool.false_eq_true,↓reduceIte,tr, *, Bind.bind,Except.bind] <;>
-        exact ⟨_,rfl⟩
+      exact ⟨τ,rfl,by omega,listTerms schedule caller enough eq
+        (fun mem => visits (.item mem)) elem children⟩
+
+theorem rhsList {depth : Nat} {seq : Bool} {x : SExpr}
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (listShape seq (x::xs)) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (read : BodyExpr.NumericRead c s σ)
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (listShape seq (x::xs)) s)))
+    (layout : lay st layDepth v.ty = some σ)
+    (children : ListChildren depth c Γ mark (d-4) b (x::xs)
+      (if seq then BodyExpr.seqWant w else BodyExpr.setWant w) (n - charge c s - 1)) :
+    ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
+      (.mk (listShape seq (x::xs)) s) = .ok ⟨σ,t⟩ := by
+  let a := { c with met := mark }
+  have typed : a.tyAt s = .ok σ := markedRead read
+  have bypass : a.wantAtRec a.unit s = none ∨
+      ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+    skipMeeting skip
+  change ∃ t, tr _ .empty Γ a _ = .ok ⟨σ,t⟩
+  obtain ⟨τ,rfl,room,_,terms⟩ := listValues run frame seen layout children
+  change trListAt _ .empty Γ a τ (x::xs) = .ok _ at terms
+  rw [show n - charge c s = (n - charge c s - 1)+1 by omega]
+  cases seq <;> rcases bypass with eq | ⟨_,eq,off⟩ <;>
+    simp only [listShape,Bool.false_eq_true,↓reduceIte,tr, *, Bind.bind,Except.bind] <;>
+    exact ⟨_,rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

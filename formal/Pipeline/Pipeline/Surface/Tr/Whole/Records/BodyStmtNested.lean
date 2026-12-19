@@ -16,35 +16,38 @@ variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s pos : Span} {xs : List SStmt}
   {tail : SExpr} {mark : Option (Nat × Nat × Nat)}
 
-def Children (d i : Nat) (w : Option Check.Ty) (tail : SExpr) (σ : Ty) :
+/-- Keep the scanner context fixed as the translator extends its
+lexical environment. A quantified binder may already have changed
+the function prefix before the first statement. -/
+def Children (src : Cx) (d i : Nat) (w : Option Check.Ty) (tail : SExpr) (σ : Ty) :
     List SStmt → St → TyEnv → Cx → Nat → Prop
   | [], b, Γ, c, n =>
     ∀ {q v z}, BodyExpr.Frame c.st b Γ c → (Check.exprAt d tail w).run b = .ok (v,z) →
-      ScanCx.toCx q = scanCx { c with met := none } → visit i q (n-1) (.value tail) = .ok () →
+      ScanCx.toCx q = src → visit i q (n-1) (.value tail) = .ok () →
       lay c.st layDepth v.ty = some σ → ∃ t, tr (n-1) .empty Γ c tail = .ok ⟨σ,t⟩
   | .let_ p ann e s :: xs, b, Γ, c, n =>
     ∀ {q m hint t}, BodyExpr.Frame c.st b Γ c → Rhs d b m p ann e hint t →
-      ScanCx.toCx q = scanCx { c with met := none } →
+      ScanCx.toCx q = src →
       suffix i q n false (.let_ p ann e s :: xs) tail = .ok () →
       ValueReads c p ann e tail hint t σ ∧
       ∃ τ, LetChild .empty Γ c (n-1) e hint t τ ∧
         (∀ x path pat, p = .mk (.path ⟨[x],path⟩) pat →
           let Δ := Γ.extend (c.name x.text) τ
           BodyExpr.Frame c.st m Δ (c.bind x.text) ∧
-          Children d i w tail σ xs m Δ (c.bind x.text) (n-1)) ∧
+          Children src d i w tail σ xs m Δ (c.bind x.text) (n-1)) ∧
         (¬ Simple p → ∀ raw, c.checkTy e.sp = .ok raw →
           ∃ r, PatternChild .empty c (n-1) p raw τ r ∧
             let Δ := Γ.extend (c.temp "l") τ
             Ready r.lets Δ ∧ BodyExpr.Frame c.st m (letEnv r.lets Δ) r.cx ∧
-            Children d i w tail σ xs m (letEnv r.lets Δ) r.cx (n-2))
+            Children src d i w tail σ xs m (letEnv r.lets Δ) r.cx (n-2))
   | _, _, _, _, _ => True
 
-theorem sequence (frame : BodyExpr.Frame c.st b Γ c)
+theorem sequence {src : Cx} (frame : BodyExpr.Frame c.st b Γ c)
     (run : (values d w xs tail).run b = .ok (v,z))
     (layout : lay c.st layDepth v.ty = some σ)
-    (scanner : q.toCx = scanCx { c with met := none })
+    (scanner : q.toCx = src)
     (ok : suffix (i+1) q n false xs tail = .ok ())
-    (children : Children d (i+1) w tail σ xs b Γ c n) :
+    (children : Children src d (i+1) w tail σ xs b Γ c n) :
     ∃ t, trBlock n .empty Γ c xs tail = .ok ⟨σ,t⟩ := by
   induction xs generalizing b Γ c n with
   | nil =>
@@ -71,26 +74,23 @@ theorem sequence (frame : BodyExpr.Frame c.st b Γ c)
         obtain ⟨post,more⟩ := name x path pat rfl
         have cost : stmtCost false (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s) = 1 := rfl
         rw [cost] at pass last
-        obtain ⟨_,term⟩ := ih (c := c.bind x.text) post rest layout scanner pass more
+        obtain ⟨_,term⟩ := ih (c := c.bind x.text) post rest layout pass more
         cases n with
         | zero => omega
         | succ => exact ⟨_,valueName path pat s rhs term⟩
       · obtain ⟨⟨raw,read,_⟩,ty⟩ := reads.pattern simple
         obtain ⟨r,pat,ready,post,more⟩ := pattern simple raw read
         rw [patternCost simple] at pass last
-        have same : caller r.cx = caller c := bindingCaller (cx := c.deeper) pat.matched
-        have scan : q.toCx = scanCx { r.cx with met := none } := by
-          rw [scanner]
-          exact congrArg (fun a => { a with self := none, met := none }) same.symm
         have term := ih ⟨post.scope,rfl,post.unit,post.owner,post.recording,post.ordinary⟩ rest
-          (post.finalState.symm ▸ layout) scan pass more
+          (post.finalState.symm ▸ layout) pass more
         obtain ⟨j,rfl⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
         exact valuePattern simple read rhs pat ty ready term
 
 def Inputs (c : Cx) (Γ : TyEnv) (n i d : Nat) (b : St) (w : Option Check.Ty)
     (block : _root_.Surface.Block) (σ : Ty) : Prop :=
   let .mk xs tail _ := block
-  ∀ {u}, Check.enter.run b = .ok ((),u) → Children d i w tail σ xs u Γ c n
+  ∀ {u}, Check.enter.run b = .ok ((),u) →
+    Children (scanCx { c with met := none }) d i w tail σ xs u Γ c n
 
 theorem block (frame : BodyExpr.Frame c.st b Γ c)
     (run : (Check.blockAt d (.mk xs tail pos) w).run b = .ok (v,z))
@@ -113,20 +113,20 @@ theorem block (frame : BodyExpr.Frame c.st b Γ c)
       rw [blockSucc] at ok
       exact sequence (Branches.entered frame enter) check ty scanner ok (children enter)
 
-theorem rhsBlock {blk : _root_.Surface.Block} (fresh : c.met = none)
+theorem rhsBlock {depth : Nat} {blk : _root_.Surface.Block} (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.block blk) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.block blk) s)))
+    (seen : Scanned (depth+3) (scanCx c) n (.value (.mk (.block blk) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : Inputs { c with met := mark } Γ (n-charge c s-1) 998 (d-4) b w blk σ) :
+    (children : Inputs { c with met := mark } Γ (n-charge c s-1) (depth+1) (d-4) b w blk σ) :
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.block blk) s) =
       .ok ⟨σ,t⟩ := by
   obtain ⟨xs,tail,pos⟩ := blk
   let a := { c with met := mark }
   obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
-  have pass : visit 999 q (valueBudget q n s) (.block false (.mk xs tail pos)) = .ok () :=
-    BranchChild.passes (d := 999) .block ok
+  have pass : visit (depth+2) q (valueBudget q n s) (.block false (.mk xs tail pos)) = .ok () :=
+    BranchChild.passes (d := depth+2) .block ok
   rw [budget] at pass
   obtain ⟨j,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
@@ -137,7 +137,7 @@ theorem rhsBlock {blk : _root_.Surface.Block} (fresh : c.met = none)
     rw [Check.exprBodyAt.eq_def] at body
     simp only [_root_.Surface.Expr.k] at body
     rw [← frame.finalState] at intrinsic
-    obtain ⟨_,term⟩ := block (i := 997) (w := w) (d := j) caller body intrinsic scanner pass children
+    obtain ⟨_,term⟩ := block (i := depth) (w := w) (d := j) caller body intrinsic scanner pass children
     change trBlock _ .empty Γ a xs tail = .ok _ at term
     change ∃ t, tr _ .empty Γ a _ = .ok ⟨_,t⟩
     have bypass : a.wantAtRec a.unit s = none ∨

@@ -102,14 +102,13 @@ theorem boundary (p : Phases h) (selected : BodyLimits.roots st = .ok rs)
   obtain ⟨out,last⟩ := resume after
   exact .seq last (.seq (post out) (rules.passive.output p))
 
-private theorem resumeSources {k : Focus} (saved : Slots.State (Slots.save k u) u) :
-    Active k u := by
-  have tables : Slots.Tables k u := saved.toTables.expect (y := k.key.expected)
+theorem resumeSources {k : Focus} (tables : Slots.Tables k u)
+    (mode : Slots.Mode.ofState u = k.mode) : Active k u := by
   have signature {j : Nat} {imp : ImplItem} (ok : Good (quiet k.key j) imp) :
       SignatureSupport (quiet k.key j) imp :=
     ⟨ok.1,fun f hf => ⟨(ok.2 f hf).1,(ok.2 f hf).2.1⟩⟩
   refine ⟨⟨tables.names,tables.consts,tables.structs,tables.types,?_,?_,tables.model,tables.specs,
-    registeredBodies (key := quiet k.key) tables.calls,?_,fun j => (tables.files j).2⟩,saved.mode⟩
+    registeredBodies (key := quiet k.key) tables.calls,?_,fun j => (tables.files j).2⟩,mode⟩
   · exact fun name xs hit item mem => signature (tables.impls name xs hit item mem)
   · exact fun item mem => signature (tables.builtin item mem)
   · intro j x mem
@@ -157,6 +156,6 @@ theorem resumeAt (p : Phases h) (selected : BodyLimits.roots st = .ok rs)
     intro b eq prior t run
     cases Option.some.inj (hit.symm.trans eq)
     exact site mode prior (congrArg Prod.fst flags) room t run
-  exact resumeSources result.2.atNode
+  exact resumeSources (result.2.atNode.toTables.expect (y := k.key.expected)) result.2.atNode.mode
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

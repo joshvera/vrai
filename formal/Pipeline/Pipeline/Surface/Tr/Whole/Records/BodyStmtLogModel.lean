@@ -58,7 +58,63 @@ theorem Safe.declareTypes : ∀ r, From false r (Check.declareTypes) := by unfol
 
 theorem Safe.checkGivens : Safe (Check.checkGivens) := by unfold Check.checkGivens; check_log
 
-theorem Safe.declareSpecs : Safe (Check.declareSpecs) := by unfold Check.declareSpecs; check_log
+private theorem insertSpec {s : St} {u key spec}
+    (mem : _root_.Surface.Item.spec spec ∈ s.units[u]!.file.items)
+    (miss : ¬ s.specs.contains key = true) :
+    available {s with specs := s.specs.insert key (spec,u)} = available s := by
+  funext i x
+  apply propext
+  constructor
+  · rintro (src | ⟨name,hit⟩)
+    · exact .inl src
+    dsimp only at hit
+    rw [Std.HashMap.get?_insert] at hit
+    split at hit
+    · cases hit; exact .inl mem
+    · exact .inr ⟨name,hit⟩
+  · rintro (src | ⟨name,hit⟩)
+    · exact .inl src
+    refine .inr ⟨name,?_⟩
+    dsimp only
+    rw [Std.HashMap.get?_insert]
+    split
+    · rename_i eq
+      have same := eq_of_beq eq
+      subst name
+      rw [Std.HashMap.contains_eq_isSome_getElem?,← Std.HashMap.get?_eq_getElem?,hit] at miss
+      contradiction
+    · exact hit
+
+theorem Safe.declareSpecs : Safe Check.declareSpecs := by
+  intro locked r s prior v z run
+  unfold Check.declareSpecs at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨⟨⟩,_,loop,last⟩ := bindRun run
+  cases last
+  refine forMembers (P := Progress locked r) loop prior ?_
+  intro u _ _ a _ z h check
+  obtain ⟨_,_,read,next⟩ := bindRun check
+  cases read
+  obtain ⟨_,_,items,last⟩ := bindRun next
+  cases last
+  suffices Progress locked r z ∧ z.units = a.units from this.1
+  refine forMembers (P := fun b => Progress locked r b ∧ b.units = a.units) items ⟨h,rfl⟩ ?_
+  intro item mem _ b _ _ pre one
+  cases item <;> dsimp only at one <;> try (cases one; exact pre)
+  case spec decl =>
+    obtain ⟨_,_,read,next⟩ := bindRun one
+    cases read
+    split at next
+    · contradiction
+    rename_i miss
+    obtain ⟨_,_,put,last⟩ := bindRun next
+    cases put
+    cases last
+    refine ⟨pre.1.trans (sameFields ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl),pre.2⟩
+    have src : _root_.Surface.Item.spec decl ∈ b.units[u]!.file.items := by
+      rw [pre.2]; exact mem
+    simp only [indexes,insertSpec src miss]
+
 
 theorem Safe.fields a : Safe (Check.fields a) := by unfold Check.fields; check_log
 
@@ -197,7 +253,7 @@ theorem declarationLog {s a b c d e f y t : St} {out}
   · rw [post.derived]
     have middle : Progress false {s with derived := f.derived} f := by
       conv => rhs; rw [eq]
-      exact ⟨⟨rfl,pre.ops,pre.clean,pre.mono,pre.instances,pre.ordinary⟩,
+      exact ⟨⟨rfl,pre.ops,pre.clean,pre.mono,pre.instances,pre.constants,pre.ordinary⟩,
         pre.mode,pre.subst,pre.self,pre.other,by simp⟩
     exact Safe.defineConsts false _ (Safe.declareSpecs false _ middle specs) finish
   · apply Registry.Keep.trans _ (post.origins rfl)

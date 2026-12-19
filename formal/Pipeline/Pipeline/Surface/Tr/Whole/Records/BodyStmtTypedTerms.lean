@@ -13,7 +13,7 @@ open BodyLayout.Operand.Chain (Typed)
 open BodyHistory (bindRun)
 open Front (lay layDepth)
 
-variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v y p h : V} {σ τ : Ty} {w : Option Check.Ty} {s : Span}
   {x l r : SExpr} {op : BinaryOp} {mark : Option (Nat × Nat × Nat)}
 
@@ -61,7 +61,7 @@ theorem nextTerm (kind : Typed op) (run : (nextPair d op w v r).run b = .ok ((p,
 
 def budget (k : Bool) (n : Nat) := if k then n-1 else n
 
-private theorem prefixScan (tree : Spine d op w b x v z)
+theorem prefixScan (tree : Spine d op w b x v z)
     (scan : (input q k n x).run i = .ok ()) :
     visit i q (budget k n) (.value x) = .ok () := by
   cases k with
@@ -78,7 +78,7 @@ private theorem prefixScan (tree : Spine d op w b x v z)
       rw [slow] at scan
       exact scan
 
-private theorem prefixTerm (tree : Spine d op w b x v z)
+theorem prefixTerm (tree : Spine d op w b x v z)
     (scan : (input q k n x).run i = .ok ())
     (term : ∃ a, tr (budget k n) .empty Γ c x = .ok ⟨σ,a⟩) : OperandTerm k c Γ n x σ := by
   cases k with
@@ -152,20 +152,20 @@ theorem terms (kind : Typed op) (tree : Spine d op w b x v z)
         exact ⟨final,wrap skip room (typedTerms allowed scanner (.inr noBits) rr
           (prefixTerm tree left term) rhs)⟩
 
-def TypedChildren (c : Cx) (Γ : TyEnv) (n d : Nat) (op : BinaryOp) (w : Option Check.Ty)
+def TypedChildren (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (op : BinaryOp) (w : Option Check.Ty)
     (b : St) (l r : SExpr) (s : Span) : Prop :=
   if BodyExpr.sameLeft op l then
     ∀ {v z}, (Check.typedChainAt (d+1) op l r w s).run b = .ok (v,z) →
-      Children c Γ d op w b 1000 n (.mk (.binary op l r) s) v z
-  else DirectChildren c Γ 999 (n-2) d op w b l r
+      Children c Γ d op w b (depth+1) n (.mk (.binary op l r) s) v z
+  else DirectChildren c Γ depth (n-2) d op w b l r
 
 theorem rhsTyped (kind : Typed op) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.binary op l r) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.binary op l r) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : TypedChildren { c with met := mark } Γ (n - charge c s) (d-5) op w b l r s) :
+    (children : TypedChildren depth { c with met := mark } Γ (n - charge c s) (d-5) op w b l r s) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.binary op l r) s) = .ok ⟨σ,t⟩ := by
   unfold TypedChildren at children
@@ -184,8 +184,8 @@ theorem rhsTyped (kind : Typed op) (fresh : c.met = none)
   | succ i =>
     obtain ⟨j,rfl,eq⟩ := typedRun kind body
     rw [ite_eq_left same] at eq
-    have term := terms (c := a) (i := 1000) kind (spine kind eq) caller scanner ok intrinsic skip
-      (by change Children a Γ j op w b 1000 (n - charge q s) _ raw mid
+    have term := terms (c := a) (i := (depth+1)) kind (spine kind eq) caller scanner ok intrinsic skip
+      (by change Children a Γ j op w b (depth+1) (n - charge q s) _ raw mid
           rw [cost]
           exact children eq)
     simpa only [_root_.Surface.Expr.sp,cost] using term.2

@@ -42,11 +42,8 @@ theorem flatRoute {name fields}
 theorem noBinding {path sp ip}
     (known : c.flatCtor t path = true)
     (run : (Check.patternAt (d+2) (.mk (.path path) sp) t none).run b = .ok (ip,z))
-    (sites : Guard.Prefixes c (d+2) b (.mk (.path path) sp) t)
-    (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = []) :
+    (look : Guard.Lookups c (d+2) b (.mk (.path path) sp) t) :
     locals z = locals b := by
-  rw [Guard.Prefixes] at sites
-  have look := sites.path (sp := sp) unit clear
   rw [Guard.Lookups] at look
   rw [Check.patternAt.eq_def] at run
   obtain ⟨_,_,read,flow⟩ := bindRun run
@@ -143,7 +140,8 @@ theorem flatWrites {ip} (flat : flatPattern c t p = true)
     cases pick
     obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le (show 2 ≤ j by omega)
     rw [Nat.add_comm 2] at check sites
-    exact ⟨b,.nil,nothing (noBinding known check sites unit clear)⟩
+    rw [Guard.Prefixes] at sites
+    exact ⟨b,.nil,nothing (noBinding known check (sites.path unit clear))⟩
   all_goals rw [patBinds.eq_def] at pick; cases pick
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

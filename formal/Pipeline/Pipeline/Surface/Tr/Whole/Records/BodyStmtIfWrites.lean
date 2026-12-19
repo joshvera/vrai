@@ -149,8 +149,7 @@ def Retained (c : Cx) (z : St) (s : Span) : Prop :=
 theorem Retained.read {σ : TypedTLA.Ty} (keep : Retained c z s) (write : Written z s t)
     (unit : z.cur = c.unit) (owner : z.within = some c.key)
     (scan : BodyLimits.site (scanCx { c with met := none }) s = .ok ())
-    (layout : Front.lay c.st Front.layDepth t = some σ) : c.tyAt s = .ok σ := by
-  apply markedRead (c := c) (mark := c.met)
+    (layout : Front.lay c.st Front.layDepth t = some σ) : BodyExpr.NumericRead c s σ := by
   unfold BodyExpr.NumericRead
   have hit : c.tyAtRec c.unit s = some t := by
     unfold Retained at keep

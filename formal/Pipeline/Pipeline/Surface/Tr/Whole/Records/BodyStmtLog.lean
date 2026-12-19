@@ -11,10 +11,16 @@ open BodyHistory
 
 variable {s t u : St} {locked : Bool}
 
+/-- Registration copies a spec out of its file. Track availability in
+either place across that pass and all subsequent checker visits. -/
+def available (s : St) (u : Nat) (spec : _root_.Surface.SpecItem) : Prop :=
+  _root_.Surface.Item.spec spec ∈ s.units[u]!.file.items ∨
+    ∃ key, s.specs.get? key = some (spec,u)
+
 /-- The early passes can install types and constants. Only the
 separate derived-field pass can change the method rows. -/
 def indexes (locked : Bool) (s : St) :=
-  (if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain)
+  (if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain,s.model,available s,s.atoms)
    else none, s.derived)
 
 def target : Res → Option String
@@ -30,8 +36,14 @@ structure History (locked : Bool) (s t : St) : Prop where
   clean : ∀ i, t.resClash.contains i = false → s.resClash.contains i = false
   mono : ∀ i r, s.monoRes.get? i = some r → t.monoRes.get? i = some r
   instances : ∀ k v, s.monoTypes.lookup k = some v → t.monoTypes.lookup k = some v
+  constants : ∀ k v, s.constTys.get? k = some v → t.constTys.get? k = some v
   ordinary : ∀ i r, s.resAt.get? i = some r → t.resClash.contains (none,i) = false →
     ∃ v, t.resAt.get? i = some v ∧ target v = target r
+
+theorem History.atoms (h : History true s t) : t.atoms = s.atoms := by
+  have eq := h.tables
+  simp only [indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at eq
+  exact eq.1.2.2.2.2.2.2.2.2
 
 theorem History.derived (h : History locked s t) : t.derived = s.derived :=
   congrArg Prod.snd h.tables
@@ -39,7 +51,8 @@ theorem History.derived (h : History locked s t) : t.derived = s.derived :=
 theorem History.trans (a : History locked s t) (b : History locked t u) : History locked s u := by
   refine ⟨b.tables.trans a.tables,b.ops.trans a.ops,fun i h => a.clean i (b.clean i h),
     fun i r h => b.mono i r (a.mono i r h),
-    fun k v h => b.instances k v (a.instances k v h),?_⟩
+    fun k v h => b.instances k v (a.instances k v h),
+    fun k v h => b.constants k v (a.constants k v h),?_⟩
   intro i r h clear
   obtain ⟨v,hit,eq⟩ := a.ordinary i r h (b.clean _ clear)
   obtain ⟨y,found,last⟩ := b.ordinary i v hit clear
@@ -69,10 +82,11 @@ def registrations (locked : Bool) (s : St) :=
 theorem sameFields (tables : indexes locked t = indexes locked s) (ops : t.fxOps = s.fxOps) (clash : t.resClash = s.resClash)
     (mono : t.monoRes = s.monoRes) (plain : t.resAt = s.resAt) (mode : owner t = owner s)
     (subst : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?)
-    (instances : t.monoTypes = s.monoTypes)
+    (instances : t.monoTypes = s.monoTypes) (constants : t.constTys = s.constTys)
     (sources : registrations locked t = registrations locked s) : Progress locked s t :=
   ⟨⟨tables,ops,by rw [clash]; exact fun _ => id,by rw [mono]; exact fun _ _ => id,
     by rw [instances]; exact fun _ _ => id,
+    by rw [constants]; exact fun _ _ => id,
     fun _ _ h _ => ⟨_,by rw [plain,h],rfl⟩⟩,mode,subst,self,(by rw [mono]; intros; rfl),by
       rintro rfl
       obtain ⟨a,b,c⟩ := show t.genericImpls = s.genericImpls ∧ t.builtinImpls = s.builtinImpls ∧
@@ -80,7 +94,7 @@ theorem sameFields (tables : indexes locked t = indexes locked s) (ops : t.fxOps
             Prod.mk.injEq] using sources
       exact .same a b c⟩
 
-theorem Progress.refl (s) : Progress locked s s := sameFields rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+theorem Progress.refl (s) : Progress locked s s := sameFields rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 /-- A nested check can fill further slots before the outer insertion.
 The initial miss protects all lookups that existed at entry. -/
@@ -90,12 +104,27 @@ theorem Progress.insert {r : St} {k v} (p : Progress locked r s)
     (rest : Progress locked s { t with monoTypes := s.monoTypes }) :
     Progress locked r t ∧ t.monoTypes.lookup k = some v := by
   have e := p.trans rest
-  refine ⟨⟨⟨e.tables,e.ops,e.clean,e.mono,?_,e.ordinary⟩,e.mode,e.subst,e.self,e.other,fun h => (e.origins h).trans (.same rfl rfl rfl)⟩,?_⟩
+  refine ⟨⟨⟨e.tables,e.ops,e.clean,e.mono,?_,e.constants,e.ordinary⟩,e.mode,e.subst,e.self,e.other,fun h => (e.origins h).trans (.same rfl rfl rfl)⟩,?_⟩
   · intro i a hit
     have ne : i ≠ k := by rintro rfl; rw [miss] at hit; contradiction
     rw [put,List.lookup_cons]
     simpa [beq_eq_false_iff_ne.mpr ne] using (show s.monoTypes.lookup i = some a from e.instances _ _ hit)
   · simp [put]
+
+/-- The lookup that protects an existing entry precedes elaboration
+of the new constant's type, which can itself populate the cache. -/
+theorem Progress.insertConst {r : St} {k v} (p : Progress locked r s)
+    (miss : r.constTys.get? k = none)
+    (put : t.constTys = s.constTys.insert k v)
+    (rest : Progress locked s { t with constTys := s.constTys }) :
+    Progress locked r t := by
+  have e := p.trans rest
+  refine ⟨⟨e.tables,e.ops,e.clean,e.mono,e.instances,?_,e.ordinary⟩,
+    e.mode,e.subst,e.self,e.other,fun h => (e.origins h).trans (.same rfl rfl rfl)⟩
+  intro j a hit
+  have ne : k ≠ j := by rintro rfl; rw [miss] at hit; contradiction
+  rw [put,Std.HashMap.get?_insert,ite_eq_right (by simpa using ne)]
+  exact e.constants _ _ hit
 
 private theorem cleanBefore {o a b c r i}
     (h : (s.afterRes o a b c r).contains i = false) : s.resClash.contains i = false := by
@@ -121,7 +150,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
     split at run
     · rename_i k found
       cases run
-      refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h => h,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_,fun _ => .same rfl rfl rfl⟩
+      refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h => h,fun _ _ h => h,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_,fun _ => .same rfl rfl rfl⟩
       · intro i v h
         simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at h ⊢
         split
@@ -134,7 +163,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
         simp [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,ne]
     · cases run; exact .refl _
   · cases run
-    refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,fun _ _ h => h,?_⟩,rfl,rfl,rfl,(fun _ _ _ => rfl),fun _ => .same rfl rfl rfl⟩
+    refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,fun _ _ h => h,fun _ _ h => h,?_⟩,rfl,rfl,rfl,(fun _ _ _ => rfl),fun _ => .same rfl rfl rfl⟩
     intro i v hit clear
     by_cases e : (s.cur,sp.lo,sp.hi) = i
     · subst i

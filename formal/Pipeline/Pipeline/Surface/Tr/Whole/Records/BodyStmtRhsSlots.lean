@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
+import Pipeline.Surface.Tr.Whole.Records.BodyExprAddress
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
 
 /-! F0019, #440. Lift a nested expression recording through the
@@ -152,13 +153,24 @@ theorem selectedEntry {g model r}
   obtain ⟨state,unit,root,_⟩ := BodySound.requestedContext entry.requested
   exact ⟨i,q,visit,item,action,mode,enter,state,unit.trans home.symm,root.trans key.symm⟩
 
-private theorem Capture.survives {g model}
+/-- Keep the committed address alongside the surviving type. The
+destination may fall back independently of the type in instance mode. -/
+def AddressAt (c : Cx) (x : SExpr) (u : St) : Prop :=
+  ∃ q, BodyExpr.SavedAddress q x u c.st ∧ u.cur = c.unit ∧ c.key = q.key
+
+private theorem Capture.recorded {g model}
     (history : BodyHistory.History g model st)
     (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail act d b xs n Γ c)
-    (site : Capture act d b xs tail x u) : TypeWrite.Survives c u x.sp := by
+    (site : Capture act d b xs tail x u) : TypeWrite.Survives c u x.sp ∧ AddressAt c x u := by
   induction path with
-  | suffix _ head move ih => exact .ofCaller (moveCaller move) (ih (site.before head))
+  | suffix _ head move ih =>
+    obtain ⟨hold,addr⟩ := ih (site.before head)
+    have same := moveCaller move
+    refine ⟨.ofCaller same hold,?_⟩
+    change AddressAt (caller _) x u
+    rw [same]
+    exact addr
   | @root r _ _ _ _ _ entry body =>
     obtain ⟨_,q,visit,item,action,mode,enter,state,unit,key⟩ :=
       selectedEntry history selected entry
@@ -169,7 +181,13 @@ private theorem Capture.survives {g model}
         rw [action] at trace
         exact site.protect h active room trace)
     have keep := committed selected visit cost localRun
-    exact keep.survives state (unit.trans keep.unit.symm) key
+    have saved := BodyExpr.savedAddress selected visit cost (u := u) (by
+      intro mode k input active room z trace
+      obtain ⟨last,recorded⟩ := localRun mode input active room z trace
+      exact ⟨last,recorded.atNode,recorded.checked.active⟩)
+    refine ⟨keep.survives state (unit.trans keep.unit.symm) key,q,?_,saved.unit.trans unit.symm,key⟩
+    rw [state]
+    exact saved
 
 end RhsSlots
 
@@ -178,15 +196,24 @@ no earlier receiver probe at the same source occurrence. -/
 def RhsSlots (c : Cx) (a z : St) (e : SExpr) : Prop :=
   NonCall e → ∀ {x u}, InsideValue a z e x u → TypeWrite.Survives c u x.sp
 
+theorem StmtReached.rhsAddress
+    (here : StmtReached rs act (if act then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : BeforeRhs (p := p) act d b ann e w a)
+    (run : (Check.exprAt d e w).run a = .ok (v,z))
+    (plain : NonCall e) (child : InsideValue a z e x u) :
+    TypeWrite.Survives c u x.sp ∧ RhsSlots.AddressAt c x u := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  exact RhsSlots.Capture.recorded history selected here.path (.binding plain start run child)
+
 theorem StmtReached.rhsSlots
     (here : StmtReached rs act (if act then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
     (selected : BodyLimits.roots st = .ok rs)
     (start : BeforeRhs (p := p) act d b ann e w a)
     (run : (Check.exprAt d e w).run a = .ok (v,z)) : RhsSlots c a z e := by
-  obtain ⟨_,_,hc⟩ := here.checked
-  obtain ⟨history⟩ := checkedHistory hc
   intro plain x u child
-  exact RhsSlots.Capture.survives history selected here.path (.binding plain start run child)
+  exact (here.rhsAddress selected start run plain child).1
 
 /-- A first operand keeps its slot when the rest of the parent
 check respects slots disjoint from the remaining source sites. -/

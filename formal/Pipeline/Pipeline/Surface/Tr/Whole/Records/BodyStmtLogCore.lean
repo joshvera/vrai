@@ -184,10 +184,29 @@ theorem advance_typeNamedAt {n} (_ih : Step n) a b : Safe (Check.typeNamedAt (n+
   dsimp -zeta only
   check_log
 
-theorem advance_constTyAt {n} (_ih : Step n) a b : Safe (Check.constTyAt (n+1) a b) := by
-  rw [Check.constTyAt.eq_def]
-  dsimp -zeta only
-  check_log
+theorem advance_constTyAt {n} (ih : Step n) a b : Safe (Check.constTyAt (n+1) a b) := by
+  intro locked r s pre v t run
+  rw [Check.constTyAt.eq_def] at run
+  simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · cases run; exact pre
+  rename_i miss
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · rw [StateT.run_bind,StateT.run_modify,pure_bind] at run
+    obtain ⟨_,z,inside,rest⟩ := bindRun run
+    have checked : Progress locked s z :=
+      Safe.inDeclaration (fun r => ih.tyAt _ locked r) (by apply sameFields <;> rfl) inside
+    cases rest
+    have empty : s.constTys.get? a = none := by
+      cases hit : s.constTys.get? a with
+      | none => rfl
+      | some x => exact (miss x hit).elim
+    exact pre.trans (checked.insertConst empty rfl (by apply sameFields <;> rfl))
+  contradiction
 
 theorem advance_exprAt {n} (_ih : Step n) a b : Safe (Check.exprAt (n+1) a b) := by
   rw [Check.exprAt.eq_def]

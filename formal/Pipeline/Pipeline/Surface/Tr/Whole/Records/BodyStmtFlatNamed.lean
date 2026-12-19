@@ -22,7 +22,7 @@ private theorem mappedIndex {fs : List Check.Field} {i j : Nat} {f : Ident} {a}
     · cases found; rfl
     · exact ih found
 
-private theorem asPositional {fs : List Check.Field} {j : Nat} {f : Ident} {q a name}
+theorem asPositional {fs : List Check.Field} {j : Nat} {f : Ident} {q a name}
     (found : fs.zipIdx.find? (·.1.name == f.text) = some (a,j)) :
     Probe.named name (fs.map c.patternField) (f,q) =
       Probe.positional ((shorthand f q,c.patternField a),j) := by
@@ -37,12 +37,12 @@ private theorem asPositional {fs : List Check.Field} {j : Nat} {f : Ident} {q a 
     case path path =>
       obtain ⟨_|⟨_,_|_⟩,_⟩ := path <;> rfl
 
-theorem namedWrites {xs : Named} {acc last : Slots} {name values}
+theorem namedWrites {snapshot : St} {xs : Named} {acc last : Slots} {name values}
     (unit : c.unit < c.st.units.size)
     (checks : (forIn xs acc (visitNamed (d+2) k)).run b = .ok (last,z))
     (sites : Each (d+2) (Prefixes c (d+2)) b (namedSites k.fields xs))
     (picked : xs.mapM (Probe.named name (k.fields.map c.patternField)) = .ok values) :
-    BodyExpr.FieldWrites k.fields (values.filterMap id) b z := by
+    BodyExpr.FieldWrites k.fields (values.filterMap id) (withRoles snapshot b) (withRoles snapshot z) := by
   induction xs generalizing b acc values with
   | nil => cases checks; cases picked; exact .nil
   | cons pair xs ih =>
@@ -111,9 +111,8 @@ theorem namedChecked {path xs other sp ip n cs t binds}
     obtain ⟨ctors,a,rows,fields⟩ := bindRun rest
     let row := (ctors.getD [])[i]!
     obtain ⟨after,w,checks,last⟩ := bindRun fields
-    have back : z = w := by
+    have back : withRoles z w = z := by
       repeat' first | split at last | contradiction | (cases last; rfl)
-    subst w
     obtain ⟨lex,info⟩ := first.table unit clear resolve rows
     have same : k.fields = row.fields := Option.some.inj (selected.symm.trans info.1)
     simp only [tested,Bool.not_true,Bool.false_eq_true,↓reduceIte,same] at pick
@@ -126,8 +125,10 @@ theorem namedChecked {path xs other sp ip n cs t binds}
       rw [result] at pick
       cases pick
       rw [same]
-      exact ⟨a,by unfold Sibling.locals; rw [lex.locals],
-        namedWrites (k := row) (last := after) (xs := xs)
-          (acc := row.fields.toArray.map fun _ => none) unit checks (more resolve rows) result⟩
+      have writes := namedWrites (snapshot := z) (k := row) (last := after) (xs := xs)
+        (acc := row.fields.toArray.map fun _ => none) unit checks (more resolve rows) result
+      rw [back] at writes
+      exact ⟨withRoles z a,show Sibling.locals a = Sibling.locals b by
+        unfold Sibling.locals; rw [lex.locals],writes⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

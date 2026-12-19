@@ -31,7 +31,10 @@ theorem Keep.same (impls : t.genericImpls = s.genericImpls)
 theorem Keep.trans (a : Keep s t) (b : Keep t z) : Keep s z := fun P => b P ∘ a P
 
 theorem Sources.start (st : St) : Sources P (BodyEntry.recordingStart st) := by
-  constructor <;> simp [BodyEntry.recordingStart]
+  constructor
+  · simp [show (BodyEntry.recordingStart st).genericImpls = ∅ from rfl]
+  · simp [show (BodyEntry.recordingStart st).builtinImpls = [] from rfl]
+  · simp [show (BodyEntry.recordingStart st).pending = [] from rfl]
 
 theorem Sources.addBuiltin (h : Sources P s) (ok : Methods P u i) :
     Sources P {s with builtinImpls := s.builtinImpls ++ [(u,i)]} := by

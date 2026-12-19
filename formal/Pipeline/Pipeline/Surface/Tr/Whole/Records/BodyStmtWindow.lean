@@ -201,36 +201,46 @@ private theorem tupleSteps {es ws vs} (rules : LocalRules k) (le : d ≤ checkDe
     exact (rules.expr d le _ _ (src _ (.head _)) run).trans
       (ih (fun x mem => src x (List.mem_cons_of_mem _ mem)))
 
-private theorem mapSteps {es kt vt kw vw} (rules : LocalRules k) (le : d ≤ checkDepth)
-    (rows : BodyExpr.Rows d kt vt b es kw vw z) (src : Good k es) : Across k b z := by
+/-- A successful element visit carries the selected observation and
+the source invariant needed for the next element. -/
+def ElementWalk (pol : Policy) (ready : St → Prop) (d : Nat) (e : SExpr) : Prop :=
+  ∀ ⦃hint b v z⦄, (Check.exprAt d e hint).run b = .ok (v,z) → Carries pol ready b z
+
+variable {pol : Policy} {ready : St → Prop}
+
+theorem mapSteps {es kt vt kw vw}
+    (rows : BodyExpr.Rows d kt vt b es kw vw z)
+    (src : ∀ pair ∈ es, ElementWalk pol ready d pair.1 ∧ ElementWalk pol ready d pair.2) :
+    Carries pol ready b z := by
   induction rows with
   | nil => exact Carries.refl _
   | cons key value _ _ _ ih =>
     have pair := src _ (.head _)
-    exact (rules.expr d le _ _ pair.1 key).trans
-      ((rules.expr d le _ _ pair.2 value).trans
+    exact (pair.1 key).trans
+      ((pair.2 value).trans
         (ih (fun x mem => src x (List.mem_cons_of_mem _ mem))))
 
 /-- The seed, when present, is checked before the loop and is only
 reused at its source position. All other indices pay one child check. -/
-private theorem siblings {es t} (rules : LocalRules k) (le : d ≤ checkDepth)
-    (order : BodyExpr.Schedule d es b t z w) (src : Good k es) : Across k b z := by
-  have item (i) (mem : i ∈ List.range es.length) : Good k es[i]! := by
+theorem siblingSteps {es t}
+    (order : BodyExpr.Schedule d es b t z w) (src : ∀ e ∈ es, ElementWalk pol ready d e) :
+    Carries pol ready b z := by
+  have item (i) (mem : i ∈ List.range es.length) : ElementWalk pol ready d es[i]! := by
     rw [getElem!_pos es i (List.mem_range.mp mem)]
     exact src _ (List.getElem_mem _)
   have rest {pre a indices expected z} (steps : BodyExpr.Steps d es pre t a indices expected z)
-      (subset : indices ⊆ List.range es.length) : Across k a z := by
+      (subset : indices ⊆ List.range es.length) : Carries pol ready a z := by
     induction steps with
     | nil => exact Carries.refl _
     | check _ run _ _ ih =>
-      exact (rules.expr d le _ _ (item _ (subset (.head _))) run).trans
+      exact (item _ (subset (.head _)) run).trans
         (ih (fun _ mem => subset (List.mem_cons_of_mem _ mem)))
     | reuse _ _ ih => exact ih (fun _ mem => subset (List.mem_cons_of_mem _ mem))
   cases order with
   | direct _ steps => exact rest steps (fun _ h => h)
   | seed pick checked _ steps =>
     have mem := (BodyExpr.seedIndexRun pick).2 _ rfl
-    exact (rules.expr d le _ _ (item _ mem) checked).trans (rest steps (fun _ h => h))
+    exact (item _ mem checked).trans (rest steps (fun _ h => h))
 
 theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules k)
     (src : Good k lit.kind) (le : d ≤ checkDepth) :
@@ -242,7 +252,11 @@ theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules 
     cases lit with
     | pairs =>
       obtain ⟨_,_,_,rows⟩ := BodyExpr.mapRun run
-      exact mapSteps rules (Nat.le_of_succ_le le) rows src
+      apply mapSteps rows
+      intro pair mem
+      have pairGood := src _ mem
+      exact ⟨fun {_ _ _ _} run => rules.expr d (by omega) _ _ pairGood.1 run,
+        fun {_ _ _ _} run => rules.expr d (by omega) _ _ pairGood.2 run⟩
     | values shape es =>
       cases shape with
       | tuple =>
@@ -256,7 +270,7 @@ theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules 
           split at run <;> cases run <;> exact Carries.refl _
         | cons =>
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.setRun run
-          exact siblings rules (by omega) order src
+          exact siblingSteps order fun e mem {_ _ _ _} run => rules.expr i (by omega) e _ (src e mem) run
       | seq =>
         cases es with
         | nil =>
@@ -265,7 +279,7 @@ theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules 
           split at run <;> cases run <;> exact Carries.refl _
         | cons =>
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
-          exact siblings rules (by omega) order src
+          exact siblingSteps order fun e mem {_ _ _ _} run => rules.expr i (by omega) e _ (src e mem) run
 
 /-- At the outer if, the chain stamps only the nested branch sites.
 The shared conditional rule includes a possible early inference call. -/
@@ -284,6 +298,30 @@ theorem conditionalWalk {test yes other} (rules : LocalRules k)
       exact Walks.ifExprAt (rules.expr d (by omega))
         (rules.calls.value (BodyQuant.wantPassive _) (by omega)) (BodyQuant.wantValues _) src
 
+def InnerWalk (pol : Policy) (ready : St → Prop) (d : Nat) (e : SExpr) : Prop :=
+  ∀ ⦃hint b v z⦄, (Check.exprInnerAt d e hint).run b = .ok (v,z) → Carries pol ready b z
+
+theorem membershipSteps {l r : SExpr}
+    (run : (Check.binaryAt (d+1) .in_ l r w s).run b = .ok (v,z))
+    (left : ElementWalk pol ready d l) (right : ElementWalk pol ready d r)
+    (probe : ∀ ⦃a x m⦄, (Check.exprInnerAt d l (some (Check.probeTy .int))).run a = .ok (x,m) →
+      Carries pol ready a m)
+    (expected : ∀ ⦃a x y m⦄, (Check.expectedV l x (some (Check.probeTy .int))).run a = .ok (y,m) →
+      Carries pol ready a m) : Carries pol ready b z := by
+  obtain ⟨_,_,_,_,_,_,_,_,order⟩ := BodyQuant.probeRun run
+  cases order with
+  | literal _ lhs width rhs =>
+    refine (probe lhs).trans (Carries.trans ?_ (right rhs))
+    rcases BodyQuant.literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+    · exact Carries.refl _
+    · exact expected meet
+  | infer _ test lhs rhs =>
+    cases BodyExpr.contextProbe test
+    exact (left lhs).trans (right rhs)
+  | known _ test rhs _ lhs =>
+    cases BodyExpr.contextProbe test
+    exact (right rhs).trans (left lhs)
+
 theorem membershipWalk {l r : SExpr} (rules : LocalRules k)
     (src : Good k (ExprKind.binary .in_ l r)) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary .in_ l r) s) w) := by
@@ -298,23 +336,22 @@ theorem membershipWalk {l r : SExpr} (rules : LocalRules k)
     intro b value z run
     rw [Check.exprBodyAt.eq_def] at run
     change (Check.binaryAt (i+1) .in_ l r w s).run b = .ok (value,z) at run
-    obtain ⟨_,_,_,_,_,_,_,_,order⟩ := BodyQuant.probeRun run
-    have check := rules.expr i (by omega)
-    cases order with
-    | literal _ lhs width rhs =>
-      refine (rules.inner (by omega) left lhs).trans (Carries.trans ?_ (check r _ right rhs))
-      rcases BodyQuant.literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
-      · exact Carries.refl _
-      · exact Walks.expectedInt meet
-    | infer _ test lhs rhs =>
-      cases BodyExpr.contextProbe test
-      exact (check l _ left lhs).trans (check r _ right rhs)
-    | known _ test rhs _ lhs =>
-      cases BodyExpr.contextProbe test
-      exact (check r _ right rhs).trans (check l _ left lhs)
+    exact membershipSteps run
+      (fun {_ _ _ _} h => rules.expr i (by omega) l _ left h)
+      (fun {_ _ _ _} h => rules.expr i (by omega) r _ right h)
+      (fun {_ _ _} h => rules.inner (by omega) left h)
+      (fun {_ _ _ _} h => Walks.expectedInt h)
 
 /-- The sibling checker may infer the right side first. In the other
 order its last call stops before the expected-value check. -/
+theorem pairSteps {l r : SExpr} {p q : V}
+    (run : (Check.pairAt (d+1) l r).run b = .ok ((p,q),z))
+    (left : ElementWalk pol ready d l) (right : ElementWalk pol ready d r)
+    (probe : InnerWalk pol ready (d-1) r) : Carries pol ready b z := by
+  cases Binary.siblings run with
+  | left _ lhs rhs _ _ => exact (left lhs).trans (probe rhs)
+  | right _ rhs lhs _ _ => exact (right rhs).trans (left lhs)
+
 theorem pairWalk {l r : SExpr} (rules : LocalRules k) (le : d ≤ checkDepth)
     (left : Good k l) (right : Good k r) :
     Walks (wantPolicy k.key) k (Check.pairAt d l r) := by
@@ -322,12 +359,10 @@ theorem pairWalk {l r : SExpr} (rules : LocalRules k) (le : d ≤ checkDepth)
   | zero => rw [Check.pairAt]; exact Walks.failure _
   | succ d =>
     rintro b ⟨p,h⟩ z run
-    have check := rules.expr d (by omega)
-    cases Binary.siblings run with
-    | left _ lhs rhs _ _ =>
-      exact (check l _ left lhs).trans (rules.inner (by omega) right rhs)
-    | right _ rhs lhs _ _ =>
-      exact (check r _ right rhs).trans (check l _ left lhs)
+    exact pairSteps run
+      (fun {_ _ _ _} h => rules.expr d (by omega) l _ left h)
+      (fun {_ _ _ _} h => rules.expr d (by omega) r _ right h)
+      (fun {_ _ _ _} h => rules.inner (by omega) right h)
 
 theorem comparisonWalk {op l r} (kind : Binary.Equality op ∨ op = .le)
     (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
@@ -343,21 +378,55 @@ theorem comparisonWalk {op l r} (kind : Binary.Equality op ∨ op = .le)
     · obtain ⟨i,_,_,rfl,_,pair,_⟩ := Binary.orderRun run
       exact pairWalk rules (by omega) left right pair
 
-private theorem operandCarries {first t} (rules : LocalRules k) (le : d ≤ checkDepth)
-    (src : Good k e) (item : Binary.Operand first d t b e z) : Across k b z := by
+/-- Only the left spine of a repeated operator is flattened.
+Implication checks its left input as a complete expression. -/
+inductive ChainLeaf (op : _root_.Surface.BinaryOp) : SExpr → SExpr → Prop where
+  | first {x} (stop : op = .implies ∨ BodyExpr.sameLeft op x ≠ true) : ChainLeaf op x x
+  | left {l r s x} (flat : op ≠ .implies) (prev : ChainLeaf op l x) :
+      ChainLeaf op (.mk (.binary op l r) s) x
+  | right {l r s} (flat : op ≠ .implies) : ChainLeaf op (.mk (.binary op l r) s) r
+
+theorem ChainLeaf.good {ρ} {f : FocusFor ρ} {op x} (leaf : ChainLeaf op e x)
+    (src : Good f e) : Good f x := by
+  induction leaf with
+  | first => exact src
+  | left _ _ ih => exact ih src.ofExpr.takeExprKind_binary.1
+  | right => exact src.ofExpr.takeExprKind_binary.2
+
+private theorem operandCarries {first t} (check : ElementWalk pol ready d e)
+    (item : Binary.Operand first d t b e z) : Carries pol ready b z := by
   cases item with
-  | logic _ run | numeric _ run _ => exact rules.expr d le e _ src run
+  | logic _ run | numeric _ run _ => exact check run
 
-private theorem chainCarries {op t j} (rules : LocalRules k) (le : d ≤ checkDepth)
-    (src : Good k e) (tree : Binary.Chain op d t b j e z) : Across k b z := by
+private theorem chainCarries {op t j} (tree : Binary.Chain op d t b j e z)
+    (ordinary : op = .implies → j = d)
+    (check : ∀ x, ChainLeaf op e x → ElementWalk pol ready d x) : Carries pol ready b z := by
   induction tree with
-  | first _ item => exact operandCarries rules le src item
-  | step _ _ item ih =>
-    obtain ⟨left,right⟩ := Good.takeExprKind_binary src.ofExpr
-    exact (ih left).trans (operandCarries rules le right item)
+  | first stop item => exact operandCarries (check _ (.first stop)) item
+  | step rest _ item ih =>
+    have flat : op ≠ .implies := by intro eq; specialize ordinary eq; omega
+    exact (ih rest (fun x leaf => check x (.left flat leaf))).trans
+      (operandCarries (check _ (.right flat)) item)
 
-/-- A flattened node has no operand stamp. Start with its two children,
-then follow the checked spine down to the first actual operand. -/
+/-- Recover the successful chain at the operand depth, then follow
+only its checked leaves, in order, through the recording interval. -/
+theorem chainSteps {op l r} (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic op)
+    (other : ¬ BodyExpr.Paired op l)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z))
+    (left : ∀ x, ChainLeaf op l x → ElementWalk pol ready (d-1) x)
+    (right : ElementWalk pol ready (d-1) r) : Carries pol ready b z := by
+  have data : ∃ i t, d = i+1 ∧ Binary.Chain op i t b (i+4) (.mk (.binary op l r) s) z := by
+    rcases kind with logic | arith
+    · obtain ⟨i,depth,_,tree⟩ := BodyExpr.logicRun logic run
+      exact ⟨i,_,depth,Binary.logicalChain tree⟩
+    · obtain ⟨t,_,⟨single,_⟩ | ⟨_,i,depth,tree⟩⟩ := BodyExpr.arithmeticRun arith run
+      · exact (other (.inr ⟨arith,single⟩)).elim
+      exact ⟨i,t,depth,Binary.arithmeticChain arith tree⟩
+  obtain ⟨i,t,rfl,tree⟩ := data
+  cases tree with
+  | step ordinary rest item =>
+    exact (chainCarries rest ordinary left).trans (operandCarries right item)
+
 theorem chainWalk {op l r} (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic op)
     (other : ¬ BodyExpr.Paired op l)
     (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
@@ -366,49 +435,75 @@ theorem chainWalk {op l r} (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic o
   | zero => rw [Check.exprBodyAt]; exact Walks.failure _
   | succ d =>
     intro b value z run
-    have data : ∃ i t, d = i+1 ∧ Binary.Chain op i t b (i+4) (.mk (.binary op l r) s) z := by
-      rcases kind with logic | arith
-      · obtain ⟨i,depth,_,tree⟩ := BodyExpr.logicRun logic run
-        exact ⟨i,_,depth,Binary.logicalChain tree⟩
-      · obtain ⟨t,_,⟨single,_⟩ | ⟨_,i,depth,tree⟩⟩ := BodyExpr.arithmeticRun arith run
-        · exact (other (.inr ⟨arith,single⟩)).elim
-        exact ⟨i,t,depth,Binary.arithmeticChain arith tree⟩
-    obtain ⟨i,t,rfl,tree⟩ := data
     obtain ⟨left,right⟩ := src.takeExprKind_binary
-    cases tree with
-    | step _ rest item =>
-      exact (chainCarries rules (by omega) left rest).trans (operandCarries rules (by omega) right item)
+    exact chainSteps kind other run
+      (fun x leaf {_ _ _ _} h => rules.expr _ (by omega) x _ (leaf.good left) h)
+      (fun {_ _ _ _} h => rules.expr _ (by omega) r _ right h)
 
-private theorem typedCarries {op} (kind : BodyExpr.TypedOp op) (rules : LocalRules k)
-    (le : d ≤ checkDepth) (src : Good k e.k)
-    (tree : BodyExpr.TypedOp.Spine op d w b e v z) : Across k b z := by
+/-- The initial pair spends an extra step on inference unless the
+caller supplied a set or sequence hint. Later operands share the
+accumulator depth, even when the initial pair was inferred. -/
+def firstCost (w : Option Check.Ty) : Nat :=
+  if (w.map Check.isSetOrSeq).getD false then 2 else 3
+
+inductive TypedLeaf (op : _root_.Surface.BinaryOp) (w : Option Check.Ty) :
+    SExpr → SExpr → Nat → Prop where
+  | start {l r s x} (atomic : BodyExpr.sameLeft op l ≠ true) (side : x = l ∨ x = r) :
+      TypedLeaf op w (.mk (.binary op l r) s) x (firstCost w)
+  | left {l r s x cost} (prev : TypedLeaf op w l x cost) :
+      TypedLeaf op w (.mk (.binary op l r) s) x cost
+  | later {l r s} (more : BodyExpr.sameLeft op l = true) :
+      TypedLeaf op w (.mk (.binary op l r) s) r 2
+
+theorem TypedLeaf.good {ρ} {f : FocusFor ρ} {op x cost} (leaf : TypedLeaf op w e x cost)
+    (src : Good f e.k) : Good f x := by
+  induction leaf with
+  | start _ side =>
+    obtain ⟨a,b⟩ := src.takeExprKind_binary
+    rcases side with rfl | rfl <;> assumption
+  | left _ ih => exact ih src.takeExprKind_binary.1.ofExpr
+  | later => exact src.takeExprKind_binary.2
+
+theorem typedSteps {op} (kind : BodyExpr.TypedOp op)
+    (tree : BodyExpr.TypedOp.Spine op d w b e v z)
+    (check : ∀ x cost, TypedLeaf op w e x cost →
+      ElementWalk pol ready (d+2-cost) x ∧ InnerWalk pol ready (d+2-cost-1) x) :
+    Carries pol ready b z := by
   induction tree with
-  | start _ pair combine =>
+  | start atomic pair combine =>
     cases (BodyExpr.TypedOp.values kind combine).1
-    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
+    have left := check _ _ (.start atomic (.inl rfl))
+    have right := check _ _ (.start atomic (.inr rfl))
     unfold BodyExpr.TypedOp.first at pair
+    unfold firstCost at left right
     split at pair
-    · obtain ⟨_,_,lhs,more⟩ := bindRun pair
+    · rename_i hint
+      rw [if_pos hint] at left right
+      obtain ⟨_,_,lhs,more⟩ := bindRun pair
       obtain ⟨_,_,rhs,done⟩ := bindRun more
       cases done
-      exact (rules.expr d le _ _ left lhs).trans (rules.expr d le _ _ right rhs)
-    · exact pairWalk rules le left right pair
+      exact (left.1 lhs).trans (right.1 rhs)
+    · rename_i infer
+      rw [if_neg infer] at left right
+      cases d with
+      | zero => rw [Check.pairAt] at pair; contradiction
+      | succ d => exact pairSteps pair left.1 right.1 right.2
   | extend rest pair combine ih =>
     cases (BodyExpr.TypedOp.values kind combine).1
-    obtain ⟨left,right⟩ := Good.takeExprKind_binary src
-    refine (ih left.ofExpr).trans ?_
+    refine (ih (fun x cost leaf => check x cost (.left leaf))).trans ?_
+    have right := check _ _ (.later (by cases rest <;> cases kind <;> rfl))
     unfold BodyExpr.TypedOp.next at pair
     split at pair
     · obtain ⟨_,_,rhs,done⟩ := bindRun pair
       cases done
-      exact rules.expr d le _ _ right rhs
+      exact right.1 rhs
     · cases d with
       | zero => rw [Check.pairRhsAt] at pair; contradiction
       | succ d =>
         rw [Check.pairRhsAt.eq_def] at pair
         obtain ⟨_,_,rhs,done⟩ := bindRun pair
         obtain ⟨_,rfl,_⟩ := Binary.pairCompatible done
-        exact rules.inner le right rhs
+        exact right.2 rhs
 
 theorem typedWalk {op l r} (kind : BodyExpr.TypedOp op)
     (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
@@ -418,12 +513,15 @@ theorem typedWalk {op l r} (kind : BodyExpr.TypedOp op)
   | succ d =>
     intro b value z run
     obtain ⟨i,rfl,tree⟩ := BodyExpr.TypedOp.recover kind run
-    exact typedCarries (e := .mk (.binary op l r) s) kind rules (by omega) src tree
+    apply typedSteps kind tree
+    intro x cost leaf
+    have good := leaf.good src
+    constructor
+    · exact fun {_ _ _ _} h => rules.expr _ (by omega) x _ good h
+    · exact fun {_ _ _ _} h => rules.inner (by omega) good h
 
-private theorem pairedValues {p q op l} (kind : BodyExpr.Paired op l) :
-    Walks (wantPolicy k.key) k (Check.binaryValuesAt d op p q s) := by
-  intro b v z run
-  suffices z = b by subst z; exact .refl _
+private theorem pairedValues {p q op l} (kind : BodyExpr.Paired op l)
+    (run : (Check.binaryValuesAt d op p q s).run b = .ok (v,z)) : z = b := by
   rcases kind with ⟨_,scalar⟩ | ⟨arith,_⟩
   · cases d with
     | zero => rw [Check.binaryValuesAt] at run; contradiction
@@ -440,6 +538,39 @@ private theorem pairedValues {p q op l} (kind : BodyExpr.Paired op l) :
           | split at run
   · exact (BodyExpr.arithmeticValues arith run).1
 
+/-- Recover the pair with its output state. The later scalar or
+arithmetic result check does not write any checker tables. -/
+theorem pairedRun {op l r} (kind : BodyExpr.Paired op l)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ i p q, d = i+3 ∧ (Check.pairAt (i+1) l r).run b = .ok ((p,q),z) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.binaryAt d op l r w s).run b = .ok (v,z) at run
+  cases d with
+  | zero => rw [Check.binaryAt] at run; contradiction
+  | succ d =>
+    have single : (Check.defaultBinaryAt d op l r w s).run b = .ok (v,z) := by
+      rw [Check.binaryAt.eq_def] at run
+      rcases kind with ⟨_,scalar⟩ | ⟨arith,one⟩
+      · cases scalar <;> exact run
+      · unfold BodyExpr.sameLeft at one
+        dsimp only at run
+        generalize l.k = lk at one run
+        cases arith <;> cases lk <;> first | exact run | rw [ite_eq_right one] at run; exact run
+    cases d with
+    | zero => rw [Check.defaultBinaryAt] at single; contradiction
+    | succ d =>
+      have both : (Check.pairAt d l r >>= fun pq =>
+          Check.binaryValuesAt d op pq.1 pq.2 s).run b = .ok (v,z) := by
+        rw [Check.defaultBinaryAt.eq_def] at single
+        rcases kind with ⟨_,scalar⟩ | ⟨arith,_⟩
+        · cases scalar <;> exact single
+        · cases arith <;> exact single
+      obtain ⟨⟨p,q⟩,a,pair,combine⟩ := bindRun both
+      cases pairedValues kind combine
+      cases d with
+      | zero => rw [Check.pairAt] at pair; contradiction
+      | succ d => exact ⟨d,p,q,rfl,pair⟩
+
 theorem pairedWalk {op l r} (kind : BodyExpr.Paired op l)
     (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
@@ -447,46 +578,50 @@ theorem pairedWalk {op l r} (kind : BodyExpr.Paired op l)
   cases d with
   | zero => rw [Check.exprBodyAt]; exact Walks.failure _
   | succ d =>
-    rw [Check.exprBodyAt.eq_def]
-    change Walks _ k (Check.binaryAt d op l r w s)
-    cases d with
-    | zero => rw [Check.binaryAt]; exact Walks.failure _
-    | succ d =>
-      have single : Walks (wantPolicy k.key) k (Check.defaultBinaryAt d op l r w s) := by
-        cases d with
-        | zero => rw [Check.defaultBinaryAt]; exact Walks.failure _
-        | succ d =>
-          have both := (pairWalk rules (d := d) (by omega) left right).bind
-            (fun pq => pairedValues kind (d := d) (op := op) (p := pq.1) (q := pq.2) (s := s))
-          rw [Check.defaultBinaryAt.eq_def]
-          rcases kind with ⟨_,scalar⟩ | ⟨arith,_⟩
-          · cases scalar <;> exact both
-          · cases arith <;> exact both
-      rw [Check.binaryAt.eq_def]
-      rcases kind with ⟨_,scalar⟩ | ⟨arith,one⟩
-      · cases scalar <;> exact single
-      · unfold BodyExpr.sameLeft at one
-        dsimp only
-        generalize l.k = lk at one ⊢
-        cases arith <;> cases lk <;> first | exact single | rw [ite_eq_right one]; exact single
+    intro _ _ _ run
+    obtain ⟨i,_,_,rfl,pair⟩ := pairedRun kind run
+    exact pairWalk rules (by omega) left right pair
+
+/-- The checker uses a pair for a single arithmetic operation and a
+chain for a repeated left operator. Logical chains include implication,
+whose left operand is always checked directly. -/
+inductive BinaryOrder (op : _root_.Surface.BinaryOp) (l : SExpr) where
+  | pair (kind : BodyExpr.Paired op l)
+  | comparison (kind : Binary.Equality op ∨ op = .le)
+  | chain (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic op) (flat : ¬BodyExpr.Paired op l)
+  | typed (kind : BodyExpr.TypedOp op)
+  | member (kind : op = .in_)
+
+private def arithmeticOrder {op} (arith : BodyExpr.Arithmetic op) (l : SExpr) : BinaryOrder op l :=
+  if same : BodyExpr.sameLeft op l = true then
+    .chain (.inr arith) (by
+      rintro (⟨_,h⟩ | ⟨_,bad⟩)
+      · cases arith <;> cases h
+      · contradiction)
+  else .pair (.inr ⟨arith,same⟩)
+
+def binaryOrder (op : _root_.Surface.BinaryOp) (l : SExpr) : BinaryOrder op l := by
+  cases op with
+  | in_ => exact .member rfl
+  | eq => exact .comparison (.inl (.inl rfl))
+  | ne => exact .comparison (.inl (.inr rfl))
+  | le => exact .comparison (.inr rfl)
+  | and | or | implies =>
+    apply BinaryOrder.chain (.inl (by simp [BodyExpr.Logical]))
+    rintro (⟨_,h⟩ | ⟨h,_⟩) <;> cases h
+  | add | div | rem | mul => exact arithmeticOrder (by constructor) l
+  | sub | union | intersect | concat => exact .typed (by constructor)
+  | lt | gt | ge | xor | shl | shr => exact .pair (.inl ⟨_,by constructor⟩)
 
 theorem binaryWalk {op l r} (rules : LocalRules k)
     (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
-  by_cases pair : BodyExpr.Paired op l
-  · exact pairedWalk pair rules src le
-  cases op with
-  | in_ => exact membershipWalk rules src le
-  | eq => exact comparisonWalk (.inl (.inl rfl)) rules src le
-  | ne => exact comparisonWalk (.inl (.inr rfl)) rules src le
-  | le => exact comparisonWalk (.inr rfl) rules src le
-  | and => exact chainWalk (.inl (.inl rfl)) pair rules src le
-  | or => exact chainWalk (.inl (.inr (.inl rfl))) pair rules src le
-  | implies => exact chainWalk (.inl (.inr (.inr rfl))) pair rules src le
-  | add | div | rem | mul => exact chainWalk (.inr (by constructor)) pair rules src le
-  | sub | union | intersect | concat => exact typedWalk (by constructor) rules src le
-  | lt | gt | ge | xor | shl | shr =>
-    exact (pair (.inl ⟨_,by constructor⟩)).elim
+  cases binaryOrder op l with
+  | pair kind => exact pairedWalk kind rules src le
+  | comparison kind => exact comparisonWalk kind rules src le
+  | chain kind flat => exact chainWalk kind flat rules src le
+  | typed kind => exact typedWalk kind rules src le
+  | member eq => subst op; exact membershipWalk rules src le
 
 /-- The checker can change mode below a path or a pattern. Use the
 completed induction only for smaller bodies, with their actual mode. -/

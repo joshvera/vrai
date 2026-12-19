@@ -253,4 +253,109 @@ theorem preferredTable {x : Ident} {sp : Span} {k : Check.Ctor}
   tableOfResolution clear unit decl
     (preferred ((replayVariants a t).trans decl) first (checkDepth-1)) slot
 
+namespace Observed
+
+variable {s : Span} {role : Check.PatternRole} {d : Nat}
+
+private theorem tyBEq (x y : Check.Ty) : Check.instBEqTy.beq x y = true ↔ x = y :=
+  Check.Ty.beq_iff_eq x y
+
+local instance : LawfulBEq Check.PatternRole where
+  rfl := by intro x; cases x <;> simp [BEq.beq,Check.instBEqPatternRole.beq,tyBEq] <;> grind
+  eq_of_beq := by
+    intro x y
+    cases x <;> cases y <;> simp [BEq.beq,Check.instBEqPatternRole.beq,tyBEq] <;> grind
+
+/-- The scanner selects a specialized observation before falling
+back to the ordinary one, independently of the other recordings. -/
+def read (a : Cx) (s : Span) :=
+  (a.st.patternRoles.get? (some a.key,a.unit,s.lo,s.hi)).orElse fun _ =>
+    a.st.patternRoles.get? (none,a.unit,s.lo,s.hi)
+
+theorem roleAt (ok : BodyLimits.roleAgrees a s t role = true) :
+    read a s = some (t,role) := eq_of_beq ok
+
+theorem path (ok : BodyLimits.replayPattern a (d+1) t (.mk (.path p) s) = none) :
+    read a s = some (t,match a.lookupCtor t p with
+      | some (i,_,_) => .ctor t i
+      | none => .binding) := by
+  rw [BodyLimits.replayPattern] at ok
+  apply roleAt
+  dsimp only at ok
+  split at ok <;> rename_i h <;> rw [h] <;> split at ok <;> first | assumption | contradiction
+
+theorem binding (ok : BodyLimits.replayPattern a (d+1) t (.mk (.path p) s) = none)
+    (seen : read a s = some (t,.binding)) :
+    a.lookupCtor t p = none ∧ ctorOf a t p = .ok none := by
+  have same := (path ok).symm.trans seen
+  cases hit : a.lookupCtor t p with
+  | none => exact ⟨rfl,by rw [ctorOf,hit]; rfl⟩
+  | some row => simp [hit] at same
+
+theorem constructor (ok : BodyLimits.replayPattern a (d+1) t (.mk (.path p) s) = none)
+    (seen : read a s = some (t,.ctor t i)) (clear : a.st.opaqueTys = []) :
+    ∃ name fs, a.lookupCtor t p = some (i,name,fs) ∧ Table a t p i fs := by
+  have same := (path ok).symm.trans seen
+  cases hit : a.lookupCtor t p with
+  | none => simp [hit] at same
+  | some row =>
+    obtain ⟨j,name,fs⟩ := row
+    simp [hit] at same
+    subst j
+    exact ⟨name,fs,rfl,tableOfLookup clear hit⟩
+
+variable {b : Check.St}
+
+/-- A first observation becomes the selected role in either mode.
+The no-shadow condition is checked at the incoming state. -/
+theorem first (active : b.record = true) (unit : b.cur = a.unit)
+    (owner : b.within = some a.key)
+    (empty : read { a with st := b } s = none) :
+    read { a with st := { b with patternRoles := b.observePattern s t role } } s =
+      some (t,role) := by
+  have special : b.patternRoles[(some a.key,a.unit,s.lo,s.hi)]? = none := by
+    simp only [read,Std.HashMap.get?_eq_getElem?,Option.orElse] at empty
+    split at empty <;> first | assumption | contradiction
+  have ordinary : b.patternRoles[((none : Option String),a.unit,s.lo,s.hi)]? = none := by
+    simpa only [read,Std.HashMap.get?_eq_getElem?,special,Option.orElse] using empty
+  cases mode : b.inMono || b.synthetic <;>
+    simp only [read,Check.St.observePattern,active,mode,unit,owner,Bool.not_true,
+      Bool.false_eq_true,↓reduceIte,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] <;>
+    simp [Std.HashMap.mem_iff_isSome_getElem?,special,ordinary]
+
+/-- Insertion never replaces an observation at the same recording key. -/
+theorem retains {k prior} (old : b.patternRoles.get? k = some prior) :
+    (b.observePattern s t role).get? k = some prior := by
+  rw [Std.HashMap.get?_eq_getElem?] at old ⊢
+  unfold Check.St.observePattern
+  split
+  · exact old
+  generalize (if b.inMono || b.synthetic then b.within else none) = key
+  rw [Std.HashMap.getElem?_insertIfNew]
+  split
+  · rename_i fresh
+    have mem : k ∈ b.patternRoles := by simp [Std.HashMap.mem_iff_isSome_getElem?,old]
+    simp only [beq_iff_eq] at fresh
+    grind
+  · exact old
+
+/-- A later ordinary write cannot mask a specialized role. For an
+ordinary observation only a new specialized key could mask it. -/
+theorem selected {prior} {pos : Span}
+    (hit : read { a with st := b } s = some prior)
+    (unmasked : b.patternRoles.get? (some a.key,a.unit,s.lo,s.hi) = none →
+      (b.observePattern pos t role).get? (some a.key,a.unit,s.lo,s.hi) = none) :
+    read { a with st := { b with patternRoles := b.observePattern pos t role } } s =
+      some prior := by
+  cases key : b.patternRoles.get? (some a.key,a.unit,s.lo,s.hi) with
+  | none =>
+    simp only [read,key,Option.orElse] at hit
+    simpa only [read,unmasked key,Option.orElse] using retains (s := pos) (t := t) (role := role) hit
+  | some old =>
+    have kept := retains (s := pos) (t := t) (role := role) key
+    simp only [read,key,Option.orElse] at hit
+    simpa only [read,kept,Option.orElse] using hit
+
+end Observed
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard

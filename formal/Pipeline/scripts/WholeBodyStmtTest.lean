@@ -1117,6 +1117,46 @@ theorem changedGlobal : ¬ BodyHistory.Pass.Tables noGlobal leafState := by
   rw [same.globals] at h
   simp [noGlobal,Std.HashMap.get?_eq_getElem?] at h
 
+#eval show IO Unit from do
+  let ty := Check.Ty.def_ 1
+  let p := Pattern.mk (.path joinedA) joinedA.span
+  let replay := fun st => BodyLimits.replayPattern (ctx st) 9 ty p
+  for mono in [false,true] do
+    let .ok (.bind,bound) := (Check.patternAt 9 p ty none).run { noGlobal with inMono := mono }
+      | throw <| IO.userError "missing global did not bind the source path"
+    let .ok (.ctor 0 [],found) := (Check.patternAt 9 p ty none).run { leafState with inMono := mono }
+      | throw <| IO.userError "declared global did not select the first constructor"
+    unless (replay bound).isNone && (replay found).isNone do
+      throw <| IO.userError "unchanged path role failed replay"
+    unless replay { bound with ctors := leafState.ctors } == some joinedA.span &&
+        replay { found with ctors := noGlobal.ctors } == some joinedA.span do
+      throw <| IO.userError "binding and constructor traded roles without a replay failure"
+    let moved := { found with ctors := found.ctors.insert "leaf::A" [(1,1)] }
+    unless replay moved == some joinedA.span do
+      throw <| IO.userError "replay missed a changed constructor index"
+    let swapped := { bound with ctors := leafState.ctors }
+    let .ok (.ctor 0 [],again) := (Check.patternAt 9 p ty none).run swapped
+      | throw <| IO.userError "repeated pattern did not resolve the new constructor"
+    unless replay again == some joinedA.span do
+      throw <| IO.userError "repeated pattern replaced the first recording"
+    let .ok (.ctor 0 [],opposite) :=
+        (Check.patternAt 9 p ty none).run { swapped with inMono := !mono }
+      | throw <| IO.userError "cross-mode pattern check failed"
+    unless replay opposite == (if mono then some joinedA.span else none) do
+      throw <| IO.userError "pattern replay lost specialized precedence"
+    let early := { noGlobal with inMono := mono, types := #[default,⟨"leaf::V",.variant []⟩] }
+    for (x,changes) in [("local",false),("A",true)] do
+      let q := Pattern.mk (.path ⟨[⟨x,joinedA.span⟩],joinedA.span⟩) joinedA.span
+      let .ok (.bind,out) := (Check.patternAt 9 q ty none).run early
+        | throw <| IO.userError "empty variant did not admit a local"
+      let later := { out with types := leafState.types, ctors := leafState.ctors }
+      let expected := if changes then some joinedA.span else none
+      unless BodyLimits.replayPattern (ctx later) 9 ty q == expected do
+        throw <| IO.userError s!"wrong replay for {x} after completing the variant"
+  IO.println "Checked binding replay before and after filling an empty variant"
+  IO.println "Checked first pattern writes and specialized shadowing of ordinary roles"
+  IO.println "Checked recorded path roles under changed global constructors in both recording modes"
+
 theorem effectAlone :
     BodyHistory.Pass.Effect true noGlobal leafState ∧
     (Check.patternAt 10 (someGuard joinedA) (.option (.def_ 1)) none).run noGlobal =
@@ -2197,12 +2237,15 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Frame.singleBinding, ``complexBinding,
     ``destructRun, ``Frame.retarget, ``Frame.preserve, ``Frame.aliasResult, ``Frame.boundWildcard,
     ``leafTable, ``leafGuard,
-    ``TupleTargets.bind, ``TupleTargets.binding, ``StmtPath.tupleTargets, ``Guard.loopSeen,
+    ``TupleTargets.bind, ``TupleNamespaces.binding, ``StmtPath.tupleTargets, ``Guard.loopSeen,
     ``TupleLet.Valid.append, ``TupleLet.named, ``TupleLet.aliasSlot, ``TupleLet.nestedSlot,
     ``TupleLet.reflexive, ``TupleLet.checked, ``TupleLet.binding, ``coercedPair,
     ``Guard.lookupIndex, ``Guard.payloads, ``Guard.tableOfLookup, ``Guard.variantRun,
     ``Guard.ctorInfo, ``Guard.preferred, ``Guard.replayVariants, ``Guard.lookupAgreement,
     ``Guard.tableOfResolution, ``Guard.preferredTable,
+    ``Guard.Observed.roleAt, ``Guard.Observed.path, ``Guard.Observed.binding, ``Guard.Observed.constructor,
+    ``Guard.Observed.first, ``Guard.Observed.retains, ``Guard.Observed.selected,
+    ``Guard.Observed.shortWrite, ``Guard.Observed.shortLookups, ``Guard.Observed.shortBinding,
     ``Guard.bareHit, ``Guard.bareMiss, ``Guard.ShortTables.transfer, ``Guard.probeThen,
     ``Guard.ShortTables.lookups, ``laterAllocation,
     ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,

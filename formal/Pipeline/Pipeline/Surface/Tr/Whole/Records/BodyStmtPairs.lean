@@ -12,19 +12,19 @@ open BodyLayout ValueOperands
 open BodyExpr (Logical Arithmetic ScalarOp Paired NumericRead scalar)
 open Front (lay layDepth)
 
-variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v : V} {σ τ : Ty} {w : Option Check.Ty} {t : Check.Ty} {s : Span}
   {x l r : SExpr} {op : BinaryOp} {mark : Option (Nat × Nat × Nat)}
 
 open BodyExpr (CheckedPair PairPosition ScalarOutput)
 
-def PairChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
-  ∀ {side u x w}, PairPosition d b l r side u x w → NumberChild a Γ 999 n d u x w
+def PairChildren (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
+  ∀ {side u x w}, PairPosition d b l r side u x w → NumberChild a Γ depth n d u x w
 
 private theorem pairTerms (pair : CheckedPair d b l r t)
     (frame : BodyExpr.Frame c.st b Γ c) (scanner : q.toCx = scanCx { c with met := none })
-    (left : expected 999 q n l = .ok ()) (right : expected 999 q n r = .ok ())
-    (children : PairChildren c Γ n d b l r) :
+    (left : expected depth q n l = .ok ()) (right : expected depth q n r = .ok ())
+    (children : PairChildren depth c Γ n d b l r) :
     ∃ σ, lay c.st layDepth t = some σ ∧ NumericRead c l.sp σ ∧ NumericRead c r.sp σ ∧
       ∃ a b, trAt n .empty Γ c σ l = .ok a ∧ trAt n .empty Γ c σ r = .ok b := by
   cases pair with
@@ -107,15 +107,15 @@ theorem rhsPair (kind : Paired op l) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.binary op l r) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.binary op l r) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : PairChildren { c with met := mark } Γ (n - charge c s - 2) (d-6) b l r) :
+    (children : PairChildren depth { c with met := mark } Γ (n - charge c s - 2) (d-6) b l r) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.binary op l r) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
   obtain ⟨caller,_,q,scanner,_,ok⟩ := operandScan mark fresh frame seen
   have form : Both op := kind.elim (fun cmp => .inr (.inl cmp)) (fun ar => .inr (.inr ar.1))
-  obtain ⟨room,left,right⟩ := operands (i := 999) form ok
+  obtain ⟨room,left,right⟩ := operands (i := depth) form ok
   have cost : charge q s = charge c s := by rw [scanner]; rfl
   rw [cost] at room left right
   apply wrap (c := a) skip room
