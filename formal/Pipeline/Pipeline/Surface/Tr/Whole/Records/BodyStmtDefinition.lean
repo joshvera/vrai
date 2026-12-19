@@ -1660,7 +1660,7 @@ theorem tailBlockValue {z v w outer x pos}
         contradiction
       | succ i =>
         obtain ⟨a,u,enter,tailRun,leave⟩ := tailBlockRun body
-        have sub := sites.tailBlock run body enter leave
+        have sub := sites.blockInput run body enter leave .tail rfl
         have flag : a.record = true := by cases enter; exact active
         refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
         intro j m enough _ skip

@@ -2839,6 +2839,34 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     throw <| IO.userError "conditional must peel exactly one block"
   checkTyped (matched nameN) none (.int 11) (start := back)
   IO.println "Checked exactly one peeled block in a constant conditional alternative"
+  let left : SExpr := .mk (.int 1) ⟨2010,2011⟩
+  let middle : SExpr := .mk (.int 2) ⟨2014,2015⟩
+  let right : SExpr := .mk (.int 3) ⟨2018,2019⟩
+  let prior : SExpr := .mk (.binary .add left middle) ⟨2010,2015⟩
+  let sum : SExpr := .mk (.binary .add prior right) ⟨2010,2019⟩
+  let first : SStmt := .let_ (.mk (.path ⟨[⟨"x",2006,2007⟩],⟨2006,2007⟩⟩) ⟨2006,2007⟩)
+    none sum ⟨2002,2020⟩
+  let other : SExpr := .mk (.bool false) ⟨2029,2034⟩
+  let second : SStmt := .let_ (.mk (.path ⟨[⟨"y",2025,2026⟩],⟨2025,2026⟩⟩) ⟨2025,2026⟩)
+    none other ⟨2021,2035⟩
+  let result : SExpr := .mk (.path ⟨[⟨"x",2036,2037⟩],⟨2036,2037⟩⟩) ⟨2036,2037⟩
+  let value : SExpr := .mk (.block (.mk [first,second] result ⟨2000,2039⟩)) ⟨2000,2039⟩
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+    constTys := table.constTys.insert "N" .int
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 value (some .int)).run setup
+    | throw <| IO.userError "constant block with two bindings failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  for x in [left,middle,right,sum,result,value] do
+    unless cx.tyAtRec 0 x.sp == some .int do
+      throw <| IO.userError "the constant block lost an integer recording"
+  unless cx.tyAtRec 0 other.sp == some .bool && (cx.tyAtRec 0 prior.sp).isNone &&
+      (cx.wantAtRec 0 prior.sp).isNone do
+    throw <| IO.userError "the second binding or skipped arithmetic prefix has the wrong recording"
+  checkTyped (matched nameN) none (.int 6) (start := back)
+  IO.println "Checked a constant block with two bindings and an unrecorded arithmetic prefix"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -6126,9 +6154,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.computedValue,
   ``BodyStmt.Paths.ProductDefinition.minus,
   ``BodyStmt.Paths.tailBlockRun,
-  ``BodyStmt.Paths.DefinitionSites.tailBlock,
+  ``BodyStmt.Paths.DefinitionSites.blockInput,
   ``BodyStmt.Paths.tailBlockValue,
-  ``BodyStmt.Paths.DefinitionSites.scopedTail,
+  ``BodyStmt.Paths.DefinitionSites.scopedInput,
   ``BodyStmt.Paths.DefinitionSites.branch,
   ``BodyStmt.Conditional.Recording.prefixVisits,
   ``BodyStmt.Conditional.Recording.scheduled,
@@ -6143,6 +6171,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.Recording.stampRead,
   ``BodyStmt.Paths.ProductDefinition.branch,
   ``BodyStmt.Paths.remainingRows,
+  ``BodyStmt.Paths.DefinitionSites.namedInput,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

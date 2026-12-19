@@ -182,20 +182,89 @@ theorem DefinitionSites.branch {mid z a u x} (sites : DefinitionSites c b z e)
   exact ⟨whole,fun n room => (part n room).1 rfl,fun n room => (part n room).2⟩
 
 open BodyLayout.Conditions in
-/-- A block without bindings still enters a scope. Compose the
-frame for the whole branch with the two scope operations. -/
-theorem DefinitionSites.scopedTail {mid z a u x pos start stop}
+/-- A value loop can finish without a destination during inference.
+Apply the statement frame up to that actual tail check. -/
+private theorem afterInputs {k : Focus} {ss tail w v z}
+    (run : (values d w ss tail).run b = .ok (v,z))
+    (apart : Slots.Apart k.key.span (suffixSites n ss tail)) (start : State k b) :
+    State k z := by
+  induction ss generalizing b with
+  | nil =>
+    simp only [values,List.forIn_nil,pure_bind] at run
+    rw [suffixNil] at apart
+    exact ((Slots.step d).exprAt _ _ (child.expr fun _ => apart) start run).1
+  | cons stmt ss ih =>
+    obtain ⟨_,head,rest⟩ := valuesCons run
+    rw [suffixCons] at apart
+    obtain ⟨front,back⟩ := apart.seq growsStmt growsSuffix
+    exact ih rest back (afterHead (act := false) (stmt := stmt) (d := d)
+      (child.stmt fun _ => front) start head).1
+
+open BodyLayout.Conditions in
+/-- Isolate either the selected initializer or the final tail. A charged
+descendant may be a join stamp or a skipped root with no expression visit. -/
+private theorem inputFrame {ss tail a u z sp}
+    (pos : InputAt tail b z ss a u e)
+    (site : ∀ j, Cost sp (walk j (.expr e)) 1) :
+    (∀ j, Cost sp (suffixSites j ss tail) 1) ∧
+    ∀ j, Room sp (suffixSites j ss tail) 1 →
+      Room sp (walk j (.expr e)) 1 ∧
+      ∀ {k : Focus}, k.key.span = sp → (State k b → State k a) ∧ (State k u → State k z) := by
+  induction pos with
+  | tail =>
+    simp only [suffixNil]
+    exact ⟨site,fun _ room => ⟨room,fun _ => ⟨id,id⟩⟩⟩
+  | next run _ ih =>
+    obtain ⟨cost,frame⟩ := ih site
+    constructor
+    · intro j; rw [suffixCons]; exact Cost.seq growsStmt (cost j)
+    intro j room
+    rw [suffixCons] at room
+    obtain ⟨front,back⟩ := room.split growsStmt (cost j)
+    obtain ⟨inner,keep⟩ := frame j back
+    refine ⟨inner,?_⟩
+    intro k eq
+    rw [← eq] at front
+    obtain ⟨pre,post⟩ := keep (k := k) eq
+    exact ⟨fun h => pre (afterHead (act := false) (child.stmt fun _ => front.none growsStmt)
+      h run).1,post⟩
+  | @head before after b z a ann d w dest p ss rhs pos v result read pat rest =>
+    have grows (j : Nat) := growsOpt (sp := sp) (o := ann) (f := fun x => walk j (.ty x))
+      fun _ => growsVisit
+    constructor
+    · intro j
+      rw [suffixCons,statements]
+      exact Cost.seq (Cost.seq growsVisit (Cost.seq (grows j) (site j))) growsSuffix
+    intro j room
+    rw [suffixCons,statements] at room
+    have pair := Cost.seq (grows j) (site j)
+    obtain ⟨front,back⟩ := room.split (Cost.seq growsVisit pair) growsSuffix
+    obtain ⟨annotation,body⟩ := (front.split growsVisit pair).2.split (grows j) (site j)
+    refine ⟨body,?_⟩
+    intro k eq
+    rw [← eq] at annotation back grows
+    have clear : Good k ann := fun _ i => child.ty fun _ => (annotation.none (grows j)).opt _ i
+    exact ⟨fun h => (optMap clear (fun a ha => (Slots.step d).tyAt a ha) h read).1,
+      fun h => afterInputs rest (back.none growsSuffix) ((Slots.step d).letPatternAt _ _ _ h pat).1⟩
+
+open BodyLayout.Conditions in
+/-- Enter the actual scope, isolate the selected input, and frame the
+remaining bindings and scope exit. The ambient frame may be a branch
+that runs before the first guard in source order. -/
+theorem DefinitionSites.scopedInput {mid z a u x pos start stop ss tail before after}
     (sites : DefinitionSites c b z e) (exit : Finish e mid z) (flag : a.record = b.record)
-    (frame : PartFrame false b mid e a u (.block (.mk [] x pos)))
-    (enter : Check.enter.run a = .ok ((),start)) (leave : Check.leave.run stop = .ok ((),u)) :
-    DefinitionSites c start stop x := by
-  apply sites.under exit (by cases enter; exact flag)
+    (frame : PartFrame false b mid e a u (.block (.mk ss tail pos)))
+    (enter : Check.enter.run a = .ok ((),start)) (leave : Check.leave.run stop = .ok ((),u))
+    (input : InputAt tail start stop ss before after x) (on : before.record = start.record) :
+    DefinitionSites c before after x := by
+  apply sites.under exit (on.trans (by cases enter; exact flag))
   intro y cost
-  have inner : ∀ n, Cost y.sp (walk n (.block (.mk [] x pos))) 1 := by
+  obtain ⟨suffix,cut⟩ := inputFrame input cost
+  have inner : ∀ n, Cost y.sp (walk n (.block (.mk ss tail pos))) 1 := by
     intro n
     cases n with
     | zero => intro _ _ bad; contradiction
-    | succ n => rw [blockSites]; exact cost n
+    | succ n => rw [blockSites]; exact suffix n
   obtain ⟨whole,part⟩ := frame (pos := y.sp) inner
   refine ⟨whole,fun n room => (part n room).1 rfl,?_⟩
   intro n room
@@ -203,25 +272,29 @@ theorem DefinitionSites.scopedTail {mid z a u x pos start stop}
   cases j with
   | zero => obtain ⟨_,_,bad,_⟩ := block; contradiction
   | succ j =>
-    change Room y.sp (walk (j+1) (.block (.mk [] x pos))) 1 at block
+    change Room y.sp (walk (j+1) (.block (.mk ss tail pos))) 1 at block
     rw [blockSites] at block
-    refine ⟨⟨j,block⟩,?_⟩
+    obtain ⟨child,around⟩ := cut j block
+    refine ⟨⟨j,child⟩,?_⟩
     intro k eq
     obtain ⟨pre,post⟩ := keep (k := k) eq
-    exact ⟨fun h => (Safe.enter (pre h) enter).1,fun h => post (Safe.leave h leave).1⟩
+    obtain ⟨front,back⟩ := around (k := k) eq
+    exact ⟨fun h => front (Safe.enter (pre h) enter).1,fun h => post (Safe.leave (back h) leave).1⟩
 
-/-- Scope operations preserve both types and conversion slots. The
-block walk consumes one depth step between the expression and tail. -/
-theorem DefinitionSites.tailBlock {mid z raw v w pos a u}
-    (sites : DefinitionSites c b z (.mk (.block (.mk [] e pos)) s))
-    (run : (Check.exprAt (d+4) (.mk (.block (.mk [] e pos)) s) w).run b = .ok (v,z))
-    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk [] e pos)) s) w).run b = .ok (raw,mid))
-    (enter : Check.enter.run b = .ok ((),a)) (leave : Check.leave.run u = .ok ((),mid)) :
-    DefinitionSites c a u e := by
-  refine sites.scopedTail (pos := pos) (.full ⟨_,.inl run⟩ body) rfl ?_ enter leave
+open BodyLayout.Conditions in
+/-- A standalone value block contributes its enclosing expression site
+in addition to the selected input inside the scope. -/
+theorem DefinitionSites.blockInput {mid z raw v w pos a u ss tail before after}
+    (sites : DefinitionSites c b z (.mk (.block (.mk ss tail pos)) s))
+    (run : (Check.exprAt (d+4) (.mk (.block (.mk ss tail pos)) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk ss tail pos)) s) w).run b = .ok (raw,mid))
+    (enter : Check.enter.run b = .ok ((),a)) (leave : Check.leave.run u = .ok ((),mid))
+    (input : InputAt tail a u ss before after e) (on : before.record = a.record) :
+    DefinitionSites c before after e := by
+  refine sites.scopedInput (pos := pos) (.full ⟨_,.inl run⟩ body) rfl ?_ enter leave input on
   intro sp cost
-  have steps : ∀ n, walk (n+1) (.expr (.mk (.block (.mk [] e pos)) s)) =
-      (do add .expression s; walk n (.block (.mk [] e pos))) := by
+  have steps : ∀ n, walk (n+1) (.expr (.mk (.block (.mk ss tail pos)) s)) =
+      (do add .expression s; walk n (.block (.mk ss tail pos))) := by
     intro n
     rw [BodyLimits.Occurrence.visit]
   constructor
@@ -243,6 +316,49 @@ theorem DefinitionSites.tailBlock {mid z raw v w pos a u}
     rw [eq] at apart
     change (pin sp :: before).count (pin sp) = _ at apart
     simp at apart
+
+open BodyLayout.Conditions in
+private theorem namePosition {tail w ss cx a t k z v}
+    (pos : BodyExpr.NameVisit d tail w c b ss n cx a e t k)
+    (run : (values d w ss tail).run b = .ok (v,z)) :
+    ∃ y u, (Check.exprAt d e t).run a = .ok (y,u) ∧ InputAt tail b z ss a u e := by
+  induction pos with
+  | tailValue =>
+    simp only [values,List.forIn_nil,pure_bind] at run
+    exact ⟨_,_,run,.tail⟩
+  | rhs _ read =>
+    obtain ⟨_,head,rest⟩ := valuesCons run
+    obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := rhsRun head
+    rw [read] at ann
+    cases ann
+    exact ⟨_,_,expr,.head read pat rest⟩
+  | later head _ ih =>
+    obtain ⟨_,first,rest⟩ := valuesCons run
+    rw [head] at first
+    cases first
+    obtain ⟨_,_,expr,sub⟩ := ih rest
+    exact ⟨_,_,expr,.next head sub⟩
+
+/-- Follow a translation position in the actual standalone block.
+Only the checker result at that position supplies the exit state. -/
+theorem DefinitionSites.namedInput {mid z raw v w p start ss tail base cx a t k}
+    (sites : DefinitionSites c b z (.mk (.block (.mk ss tail p)) s))
+    (run : (Check.exprAt (d+4) (.mk (.block (.mk ss tail p)) s) w).run b = .ok (v,z))
+    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk ss tail p)) s) w).run b = .ok (raw,mid))
+    (enter : Check.enter.run b = .ok ((),start))
+    (pos : BodyExpr.NameVisit d tail w base start ss n cx a e t k) :
+    ∃ y u, (Check.exprAt d e t).run a = .ok (y,u) ∧ DefinitionSites c a u e := by
+  have block := body
+  rw [Check.exprBodyAt.eq_def] at block
+  simp only [Expr.k] at block
+  rw [blockRun] at block
+  obtain ⟨_,_,entered,seq,leave⟩ := scopeRun block
+  rw [enter] at entered
+  cases entered
+  obtain ⟨_,_,loop,done⟩ := bindRun seq
+  cases done
+  obtain ⟨_,_,child,input⟩ := namePosition pos loop
+  exact ⟨_,_,child,sites.blockInput run body enter leave input pos.progress.record⟩
 
 end
 

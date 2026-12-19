@@ -377,7 +377,7 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
       cases done
       simp only [values,List.forIn_nil,pure_bind] at tailRun
       have on : start.record = true := by cases enter; exact flag.trans active
-      exact ⟨_,_,_,_,tailRun,on,input.scopedTail exit flag frame enter leave,ty⟩
+      exact ⟨_,_,_,_,tailRun,on,input.scopedInput exit flag frame enter leave .tail rfl,ty⟩
   · obtain ⟨hint,a,u,run,flag,frame⟩ := frames.alt
     exact ⟨a,u,hint,h.final,run,flag.trans active,input.branch exit flag frame,
       (final st layDepth).trans layout⟩

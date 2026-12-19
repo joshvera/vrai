@@ -1550,17 +1550,25 @@ listed evaluations. They make no claim about overflow equivalence.
 layouts respectively.
 
 For a constant block with no statements, `tailBlockRun` recovers the
-entry, tail check and exit at the original hint. `DefinitionSites.tailBlock`
+entry, tail check and exit at the original hint. `DefinitionSites.blockInput`
 protects typed and skipped descendants through both scope operations.
 The translator visits the tail as a value. The controls put the two
 negated products in blocks at thirteen fuel and check the tail `127`
 with a signed byte hint at eight fuel.
 
-The standalone block and a then-block share `DefinitionSites.scopedTail`.
-It transfers a `PartFrame` through entry and exit, preserving the
-recordings of the tail and its descendants. `DefinitionSites.branch`
-does the same for an expression tested or returned by a conditional.
-Both require the frame for the actual checker visit.
+The standalone block and a then-block share `DefinitionSites.scopedInput`.
+It transfers a `PartFrame` through entry, earlier bindings, the selected
+annotation, the binding pattern, later statements and scope exit.
+`DefinitionSites.namedInput` recovers the checker run and the recording
+facts for a `BodyExpr.NameVisit` by constructing the corresponding
+`InputAt` trace. It covers both initializer and tail positions, even
+when the tail has no hint. The gate checks that in
+`{ let x = 1 + 2 + 3; let y = false; x }` the first sum prefix has no
+type or destination, the operands and tail retain their integer types,
+the second binding retains its Boolean type and the result is six.
+This covers recording. General translation of named blocks remains open.
+`DefinitionSites.branch` transfers the frame for an expression tested
+or returned by a conditional.
 
 [BodyStmtDefinitionIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtDefinitionIf.lean)
 derives those frames from `Conditional.Schedule`. After each prefix,
@@ -1594,6 +1602,15 @@ fixed while translation spends fuel on each expected-type wrapper,
 conversion and block. `Paths.conditionalValue` handles any number of
 rows with no statements in the then-blocks and a supported final
 alternative. Blocks with local bindings remain outside this proof.
+
+The expression lane's `IfScan.rowTerm` and `IfChain.translate` at
+`3fb5674b7` require `AtTypeScan` in the callable context and an empty
+conversion slot at each translated row. A constant scan uses the
+declaration source (`some c.st`), and `Joined.stamp` supplies a layout
+if a destination is present. Also, `IfChain.translate` needs
+`Frame.owner` (`within = some c.key`), whereas the committed constant
+has `within = none`. The constant proof shares `IfChain` for syntax
+and uses `visitedValue` and `checkedRow` for those different inputs.
 
 `Peeled.cost` counts the omitted wrapper separately from the visited
 parts and the join stamps, including through nested rows. The selected
