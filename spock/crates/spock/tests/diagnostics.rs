@@ -3,6 +3,9 @@
 use serde_json::{Value, json};
 use std::{fs, process::Command};
 
+#[path = "diagnostics/publication.rs"]
+mod publication;
+
 const LIB: &str = "struct State { x: Int }
 impl State {
  action init() -> State { State { x: 0 } }
