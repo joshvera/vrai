@@ -23,8 +23,11 @@ function waitFor(message: string, condition: () => boolean): Promise<void> {
 }
 
 export async function run(): Promise<void> {
-  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  assert(root && process.env.SPOCK_TEST_WORKSPACE === root, 'need a private test workspace');
+  const root = process.env.SPOCK_TEST_WORKSPACE;
+  assert(root, 'need a private test directory');
+  const standalone = process.env.SPOCK_TEST_MODE === 'standalone';
+  if (standalone) assert(!vscode.workspace.workspaceFolders?.length, 'must run without a workspace folder');
+  else assert.equal(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, root);
   const lib = vscode.Uri.file(join(root, 'lib.spock'));
   const main = vscode.Uri.file(join(root, 'main.spock'));
   const broken = vscode.Uri.file(join(root, 'broken.spock'));
@@ -56,8 +59,13 @@ model m { init = lib::State::init; next = lib::State::stay; invariants = [lib::S
     assert.equal(checks(lib).length, 1);
     const diagnostic = checks(lib)[0];
     assert(!vscode.workspace.textDocuments.some(doc => doc.uri.fsPath === lib.fsPath));
-    await repairDuringCleanup(lib, source.replace('> 0', '>= 0'));
-    assert.equal(checks(lib).length, 0, 'a closed import repaired during cleanup received a stale finding');
+    await repairDuringCleanup(lib, source.replace('> 0', '>= 0'), standalone);
+    await vscode.commands.executeCommand('spock.counterexampleNext');
+    assert.deepEqual(
+      { findings: checks(lib).length, active: vscode.window.activeTextEditor?.document.uri.fsPath },
+      { findings: 0, active: main.fsPath },
+      'repairing a closed import during cleanup must suppress both markers and navigation',
+    );
     writeFileSync(lib.fsPath, source);
     const imported = await vscode.workspace.openTextDocument(lib);
     await vscode.commands.executeCommand('spock.checkModel');
@@ -97,30 +105,35 @@ model m { init = lib::State::init; next = lib::State::stay; invariants = [lib::S
 }
 
 // Hold the real check at its last await, after the publication has been verified.
-// Wait for VS Code to deliver the disk event while the import is still closed.
-async function repairDuringCleanup(lib: vscode.Uri, repaired: string): Promise<void> {
-  const watcher = vscode.workspace.createFileSystemWatcher('**/*.spock');
+// With a folder, also require a real watcher event. Standalone files have no such coverage.
+async function repairDuringCleanup(lib: vscode.Uri, repaired: string, standalone: boolean): Promise<void> {
+  const watcher = standalone ? undefined : vscode.workspace.createFileSystemWatcher('**/*.spock');
   const remove = promises.rm;
-  let delivered = false;
+  let changed = false;
   try {
     promises.rm = async (path, options) => {
       await remove(path, options);
       if (typeof path !== 'string' || !basename(path).startsWith('spock-check-')) return;
+      if (!watcher) {
+        writeFileSync(lib.fsPath, repaired);
+        changed = true;
+        return;
+      }
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('missing change event for the closed import')), 15000);
         watcher.onDidChange(uri => {
           if (uri.fsPath !== lib.fsPath) return;
           clearTimeout(timer);
-          delivered = true;
+          changed = true;
           resolve();
         });
         writeFileSync(lib.fsPath, repaired);
       });
     };
     await vscode.commands.executeCommand('spock.checkModel');
-    assert(delivered, 'the repair must occur before the command returns');
+    assert(changed, 'the repair must occur before the command returns');
   } finally {
     promises.rm = remove;
-    watcher.dispose();
+    watcher?.dispose();
   }
 }

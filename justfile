@@ -207,14 +207,21 @@ diagnostics-vscode:
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     tmp=$(cd "$tmp" && pwd -P)
-    export SPOCK_TEST_WORKSPACE="$tmp/workspace"
-    mkdir -p "$tmp/data/User" "$SPOCK_TEST_WORKSPACE"
-    node -e 'process.stdout.write(JSON.stringify({"spock.server.path":process.env.SPOCK,"spock.experimental.check":true}))' > "$tmp/data/User/settings.json"
-    "${CODE:-code}" --user-data-dir="$tmp/data" --extensions-dir="$tmp/extensions" \
-        --disable-extensions --disable-workspace-trust --skip-welcome --skip-release-notes \
-        --extensionDevelopmentPath="$PWD" --extensionTestsPath="$PWD/out/test/extensionHost.js" \
-        "$SPOCK_TEST_WORKSPACE"
-    grep -Fxq ok "$SPOCK_TEST_WORKSPACE/verified"
+    run_host() {
+        export SPOCK_TEST_MODE="$1"
+        shift
+        local profile="$tmp/$SPOCK_TEST_MODE"
+        export SPOCK_TEST_WORKSPACE="$profile/files"
+        mkdir -p "$profile/data/User" "$SPOCK_TEST_WORKSPACE"
+        node -e 'process.stdout.write(JSON.stringify({"spock.server.path":process.env.SPOCK,"spock.experimental.check":true}))' > "$profile/data/User/settings.json"
+        "${CODE:-code}" --user-data-dir="$profile/data" --extensions-dir="$profile/extensions" \
+            --disable-extensions --disable-workspace-trust --skip-welcome --skip-release-notes \
+            --extensionDevelopmentPath="$PWD" --extensionTestsPath="$PWD/out/test/extensionHost.js" \
+            "$@"
+        grep -Fxq ok "$SPOCK_TEST_WORKSPACE/verified"
+    }
+    run_host folder "$tmp/folder/files"
+    run_host standalone
 
 diagnostics-help:
     #!/usr/bin/env bash
