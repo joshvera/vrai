@@ -360,7 +360,7 @@ theorem binderRecording (source : Thunk (Option St))
       · exact ⟨_,.inl run⟩
     exact step.progressOwner.2
   obtain ⟨name,flags⟩ := Prod.mk.inj modes
-  intro off
+  intro _ off
   refine .inr ⟨here.owner,?_⟩
   change ∀ p, c.st.monoPat.get? (c.key,p) = none
   rw [here.finalState]
