@@ -648,15 +648,6 @@ a failed gate `coverage`, and `--log` printed the engine's raw `LogsReport`. Ver
 `unchecked` or `outside_bounds`, and refused models with branching, past or probability
 properties (exit 150).
 
-With the experimental `--experimental-movers` flag, a reduced match reports
-`search = experimental_movers` and `movers = reduced`. It omits `most` and gives
-`retained_width`, the peak number of states kept along the selected order.
-For example, two independent markers can each go first. The selected order
-keeps one state after the first step even though two are possible. When full
-search supplies the result, the report gives `search = breadth_first`,
-`movers = fallback` and the usual `most`. Without the flag, neither `movers`
-nor `retained_width` appears.
-
 ### Refused inputs (`--strict`)
 
 A driver that offers the system an input the model's state says nothing about, and sees
@@ -854,9 +845,9 @@ two: ok, a behavior matches all 8 states of 2 logs (at most 1 candidate, 11 gene
   are mostly ordered, far fewer: deciding a match is NP-complete in general, and tractable for
   a fixed number of logs (Gibbons and Korach; Lee Zheng Han and Umang Mathur, "Fixed Parameter Tractable
   Linearizability Monitoring", DOI 10.1145/3808315, arXiv 2509.05586: O(c^k·poly(n)), with at
-  most 1 + n·2^(k−1) cuts for k logs). The [experimental reduction](F0002-action-footprints.md#experimental-multi-log-search-384)
-  applies only to restricted logs. In the earlier measurements of matching
-  and rejecting logs (redteam/perf/multilog/README.md), an ideal reduction saves under 3x on
+  most 1 + n·2^(k−1) cuts for k logs). A partial-order reduction, taking only a log's next
+  event when it is independent of every other log's, is not planned: measured on matching
+  and on rejecting logs (redteam/perf/multilog/README.md), an ideal one saves under 3x on
   the one case that takes over a second (Paxos, 5 acceptors, ballots to 6: 14 s rejecting),
   whose cost is the width of a cut, not the interleavings: the same log with each
   acceptor's line showing the ballot it moved to takes 0.04 s. On a rejecting log depth

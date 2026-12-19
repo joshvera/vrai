@@ -2,10 +2,7 @@
 
 use spock_engine::{
     State, Value,
-    trace::{
-        Cut, Difference, LogsReport, Matched, Miss, MoverSearch, Outcome, Part, Report, Unchecked,
-        Why,
-    },
+    trace::{Cut, Difference, LogsReport, Matched, Miss, Outcome, Part, Report, Unchecked, Why},
 };
 use spock_ir::{Place, Program, Seen, Trace};
 use spock_syntax::{Diagnostic, Span};
@@ -404,7 +401,8 @@ impl Run<'_> {
                 vec![format!("the spec takes {action} here only as {}", or_list(&calls))]
             }
             Why::Ops(lists) => {
-                let action = event.action.as_ref().map_or_else(String::new, |(id, _)| name(*id));
+                let action =
+                    event.action.as_ref().map_or_else(|| "next".to_owned(), |(id, _)| name(*id));
                 let lists: Vec<String> = lists
                     .iter()
                     .map(|ops| {
@@ -638,15 +636,12 @@ impl Logs<'_> {
             Outcome::PropertyViolated { name, .. } => format!("step property {name} is violated"),
             Outcome::Error { .. } => format!("error checking {n} logs"),
         };
-        let width = match (report.movers, r.most) {
-            (Some(MoverSearch::Reduced), k) => {
-                format!("peak retained width {} on one order", show::count(k as u64))
-            }
-            (_, 1) => "at most 1 candidate".to_owned(),
-            (_, k) => format!("at most {} candidates", show::count(k as u64)),
+        let most = match r.most {
+            1 => "1 candidate".to_owned(),
+            k => format!("{} candidates", show::count(k as u64)),
         };
         out += &format!(
-            "{model}: {headline} ({width}, {} generated in {})\n",
+            "{model}: {headline} (at most {most}, {} generated in {})\n",
             show::count(r.generated),
             show::seconds(r.elapsed)
         );

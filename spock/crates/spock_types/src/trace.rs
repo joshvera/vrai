@@ -30,9 +30,7 @@
 
 use std::{cell::Cell, fmt::Write as _};
 
-mod abstract_sends;
 mod derived;
-pub use abstract_sends::experimental_abstract_sends;
 
 use spock_ir::{
     ActionId, Event, OpSeen, Program, Seen, Trace, Ty, Type, TypeDefKind, TypeId, Value,
@@ -916,26 +914,11 @@ impl<'p> Reader<'p> {
     }
 
     fn json_line(&self, line: &Line, first: bool) -> R<Event> {
-        self.json_event(line, first, &Self::json_object(line)?)
-    }
-
-    fn json_object(line: &Line) -> R<serde_json::Map<String, serde_json::Value>> {
         let span = line.span();
         let fail = |m: String| Diagnostic::new(span, m);
         let object: serde_json::Map<String, serde_json::Value> = serde_json::from_str(line.text)
             .map_err(|e| fail(format!("expected a JSON object on each line: {e}")))?;
         check_no_duplicate_json_keys(line.text).map_err(fail)?;
-        Ok(object)
-    }
-
-    fn json_event(
-        &self,
-        line: &Line,
-        first: bool,
-        object: &serde_json::Map<String, serde_json::Value>,
-    ) -> R<Event> {
-        let span = line.span();
-        let fail = |m: String| Diagnostic::new(span, m);
         let mapped = object.contains_key("line");
         for key in object.keys() {
             let order = self.ordered && ORDER_KEYS.contains(&key.as_str());

@@ -1,37 +1,26 @@
 //! How big a search of several logs is, and how much an ideal partial-order reduction could
-//! save it (RFD0008 slice 3, F0002). With `--experimental-movers`, measure actual search work
-//! instead of the optimistic bound. See redteam/perf/multilog/README.md for the cases and the decision rule.
+//! save it (RFD0008 slice 3, F0002). A measurement, not an interface: `spock trace` has no
+//! flag for it. See redteam/perf/multilog/README.md for the cases and the decision rule.
 //!
-//! usage: multilog_stats SPEC MODEL [--depth-first|--experimental-movers] NAME=PATH...
+//! usage: multilog_stats SPEC MODEL [--depth-first] NAME=PATH...
 //!
 //! Prints one JSON object: the outcome's kind, the seconds the measured search took (its
 //! time includes the measuring), and the counters of [`spock_engine::trace::Stats`].
 
-use spock_engine::trace::{MoverSearch, Options, Outcome, Search};
+use spock_engine::trace::{Options, Outcome, Search};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage =
-        "usage: multilog_stats SPEC MODEL [--depth-first|--experimental-movers] NAME=PATH...";
+    let usage = "usage: multilog_stats SPEC MODEL [--depth-first] NAME=PATH...";
     let [spec, model, rest @ ..] = &args[..] else {
         eprintln!("{usage}");
         std::process::exit(2);
     };
-    let search = match (
-        rest.iter().any(|a| a == "--depth-first"),
-        rest.iter().any(|a| a == "--experimental-movers"),
-    ) {
-        (true, true) => {
-            eprintln!("{usage}");
-            std::process::exit(2)
-        }
-        (true, false) => Search::Depth,
-        (false, true) => Search::ExperimentalMovers,
-        _ => Search::Breadth,
-    };
+    let search =
+        if rest.iter().any(|a| a == "--depth-first") { Search::Depth } else { Search::Breadth };
     let named: Vec<(&str, &str)> = rest
         .iter()
-        .filter(|a| *a != "--depth-first" && *a != "--experimental-movers")
+        .filter(|a| *a != "--depth-first")
         .map(|a| a.split_once('=').unwrap_or_else(|| panic!("{a}: give a log as NAME=PATH")))
         .collect();
     if named.is_empty() {
@@ -62,28 +51,22 @@ fn main() {
     };
     let stats = report.stats.expect("validate_logs_stats measures");
     let bound = stats.pairs as f64 / stats.reduced_pairs.max(1) as f64;
-    let label = match report.movers {
-        Some(MoverSearch::Reduced) => "experimental_movers",
-        _ if search == Search::Depth => "depth_first",
-        _ => "breadth_first",
-    };
-    let mut output = serde_json::json!({
-        "search": label,
-        "outcome": outcome,
-        "seconds": report.report.elapsed.as_secs_f64(),
-        "stats": stats,
-        "bound": if search == Search::Breadth { Some(bound) } else { None },
-    });
-    if let Some(movers) = report.movers {
-        output["movers"] = serde_json::json!(movers);
-    }
-    println!("{output}");
+    println!(
+        "{}",
+        serde_json::json!({
+            "search": if search == Search::Depth { "depth_first" } else { "breadth_first" },
+            "outcome": outcome,
+            "seconds": report.report.elapsed.as_secs_f64(),
+            "stats": stats,
+            "bound": if search == Search::Breadth { Some(bound) } else { None },
+        })
+    );
 }
 
 /// Four independent workers alternate setting and clearing their own flag.
 /// Pin the actual expanded cuts, not the optimistic second pass or a timing.
 #[test]
-fn experimental_movers_save_cuts_on_independent_logs() {
+fn breadth_first_counts_every_independent_worker_cut() {
     let spec = r#"
 struct State { a: Bool, b: Bool, c: Bool, d: Bool }
 impl State {
@@ -118,21 +101,11 @@ model workers { init = State::init; next = State::next; deadlock = false; }
         .map(|(name, text)| spock_types::LogFile { name, path: name, text })
         .collect();
     let (logs, _) = spock_types::logs(&program, &files, spock_types::Sends::Once).unwrap();
-    let measure = |search| {
-        let result =
-            spock_engine::validate_logs_stats(&program, &logs, &Options::default(), search);
-        assert!(matches!(result.report.outcome, Outcome::Matches { .. }));
-        assert_eq!(result.report.matched, 36);
-        assert_eq!(
-            result.movers,
-            (search == Search::ExperimentalMovers).then_some(MoverSearch::Reduced)
-        );
-        let stats = result.stats.unwrap();
-        (stats.cuts, stats.pairs)
-    };
-    let full = measure(Search::Breadth);
-    let movers = measure(Search::ExperimentalMovers);
-    println!("workers (expanded cuts, pairs): full {full:?}, movers {movers:?}");
-    assert_eq!(full, (9usize.pow(4) - 1, 9usize.pow(4) - 1));
-    assert_eq!(movers, (32, 32));
+    let result =
+        spock_engine::validate_logs_stats(&program, &logs, &Options::default(), Search::Breadth);
+    assert!(matches!(result.report.outcome, Outcome::Matches { .. }));
+    assert_eq!(result.report.matched, 36);
+    let stats = result.stats.unwrap();
+    // Nine positions per worker, excluding the terminal cut.
+    assert_eq!((stats.cuts, stats.pairs), (9usize.pow(4) - 1, 9usize.pow(4) - 1));
 }

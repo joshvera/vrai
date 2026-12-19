@@ -198,8 +198,8 @@ pub fn validate_on(
 
 /// Checks several logs of one run against `program`'s model (RFD0008, slice 3): whether some
 /// behavior of the model matches some interleaving of their events that keeps each log's order
-/// and every edge between them. The experimental mover search can accept one certified
-/// order. Every rejection still comes from a full search.
+/// and every edge between them. Every such interleaving is searched, so a rejection is as exact
+/// as [`validate`]'s.
 pub fn validate_logs(
     program: &spock_ir::Program,
     logs: &spock_ir::Logs,

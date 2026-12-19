@@ -65,8 +65,7 @@ operation marks or reads to the extra checks. Lean Discipline consumes exported 
 and does not infer effects from the shape of a plain field.
 
 The same name cannot bind both kinds in one scope, including through imports. Distinct
-qualified names may coexist. Laws belong to pure `trait` declarations. The `trait-effect`
-lint is advisory and disabled unless lint runs with `--experimental-trait-effect`.
+qualified names may coexist. Laws belong to pure `trait` declarations.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.
 Both sides of `type I = any I;` must resolve to the same interface and arguments.
 Range arguments use closed bounds in expanded model names. For instance, `0..3`
@@ -951,46 +950,31 @@ A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
   ends the log (rev 9). That is the driver's and is unchanged here.
 
 An operation on a per-key instance may say its key, `{"op": "append", "on": 1, "args":
-[1]}`; a line without `on` says nothing of it, and `on` on an operation of a field with
-one instance is an error. Not yet: a line's `state` may still name an interface field
-(rev 9.1 says it should be compared on the other fields only); logs mapped by a `log` action
-(RFD0008 slice 2) and multi-log checks don't read `ops`.
+[1]}`. A line without `on` says nothing of it, and `on` on an operation of a field with
+one instance is an error. A line's `state` may still name an interface field
+(rev 9.1 says it should be compared on the other fields only).
 
-Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
+In a multi-log check (RFD0008 slice 3), the same `init` transition must
+match any `ops` on the first line of each log. Both breadth-first and
+depth-first search check later events' `ops` against their matching steps.
+Mapped log lines (RFD0008 slice 2) reject `ops`.
 
-### Experimental abstract sends ([#385](https://github.com/vrai-lang/vrai/issues/385))
+The `traces` module in `spock_engine/tests/effects.rs` has seven tests.
 
-An adapter may observe one reply for a batch of entries. With
-`--experimental-abstract-sends`, a single JSON trace can name the spec step
-that sends an acknowledgement for each entry. For example, after init,
-this record checks the third send of a three-entry flush.
+### Observing one send in a sequence
+
+An adapter that sees only the third acknowledgement can leave the first two
+messages unobserved while still checking all three sends in order.
 
 ```json
-{"action":"State::flush","abstract_send":{"op":"net.send","count":3,"designated":2,"args":[{"to":7,"index":3}]}}
+{"action":"State::flush","ops":[{"op":"net.send"},{"op":"net.send"},{"op":"net.send","args":[{"to":7,"index":3}]}]}
 ```
 
-The adapter supplies the count and zero-based position. The checker requires
-exactly that many operations on the step, all sends on the named field.
-The engine compares the complete argument list at the designated position
-with the observed message. The other sends occur in the spec and their
-arguments are unobserved. The handler's return value and network delivery
-are outside this comparison. The action, its arguments and any state
-observations still have to match on the same transition.
-
-This form requires a named action after the initial state and a direct,
-non-keyed carrier field. Arguments are integers, booleans, atoms, characters,
-strings or complete flat records of those values. Expansion is limited to
-65,536 argument slots across a trace. The reader rejects ambiguous or
-incomplete messages, a separate `ops` on the same step, mapped log lines
-and a trace with no batch. In a mixed trace, every step after init with
-`ops` or `abstract_send` must name an action other than the model's log
-action. This prevents a stutter or mapping from skipping an operation
-observation. The flag is incompatible with multi-log, depth
-first, streaming, session and strict checks. Without it the standard reader
-rejects `abstract_send`.
-
-`just spock-abstract-sends` compares a small acknowledgement model with an
-independent send sequence on both engine backends.
+The count, carriers, observed message and state must match the same step.
+A stutter performs no operations, so it cannot satisfy a nonempty list
+even when the line omits the action. A model's `log` action cannot check
+`ops` and rejects a list even when the line names that action directly.
+The send-sequence oracle in `spock/tests/trace_ops.rs` checks both backends.
 
 ## 4. Case study: raft-rs `Storage` (rev 2.10)
 
