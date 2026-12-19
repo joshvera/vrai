@@ -336,8 +336,7 @@ M1 settings, warnings as errors for all eight. They took 1.94 s summed
 wall time, largest process peak 347.5 MiB. The 73 additional unmodified
 reference dependencies through `Pipeline.Surface.Tr.Expr` took 55.70 s
 and 1,109.4 MiB. No full Pipeline build, corpus or fuzz run, runtime
-benchmark, Rust change or reviewed-statement change. Independent M2
-review remains open.
+benchmark, Rust change or reviewed-statement change.
 
 ### M2. Held-out specialization and an order-dependent reference failure
 
@@ -402,7 +401,19 @@ wall time and peaked at 350.8 MiB. The new axiom report lists only
 `experimental-row-controls` recipe now includes these cases. M2 including
 the shared provider totals 11 modules, 963 lines, 55 guards, 14 new
 proof declarations, zero edits to earlier proofs and 2.85 s of module
-checks excluding dependencies. Independent review is pending.
+checks excluding dependencies.
+
+**Review.** scalar35 marked `c11ec548f` READY to widen to M3. Three
+follow-up guards in [ProbeControls](../formal/experimental/f0029/ProbeControls.lean)
+retain a known order difference. With a local `None : Int`, the raw
+`let z = if p { None } else { 7 }; z` succeeds at Int in both reference
+modes. The path resolves to the local. M1 returns 19 or 7 for the two
+guard values with `None` bound to 19. The [reference context probe](../formal/Surface/Surface/Check/Expr.lean#L168-L189)
+uses the spelling before lexical lookup, so its visits are 4,2,3,1,5,6.
+M1's projection gives 2,3,4,1,5,6. Requiring agreement failed. The
+test now checks both exact orders and the mismatch. The schedule
+permutation theorem cannot justify using this projection for production
+order or diagnostics. M3 does not depend on that projection.
 
 ### M3. Raw model selection checkpoint
 
