@@ -130,6 +130,32 @@ private theorem protect {ls rs : List Row} {u : St} {names}
       (fun x i => clean x (List.mem_append_left _ i)),
       after path.name (fun x i => clean x (List.mem_append_right _ i))⟩
 
+/-- Transport the precise visit selected by the checker state, including
+the synthetic last input for a spread, into the source occurrence walk. -/
+theorem inputWindow {ls rs first last u}
+    (eq : inputs rows base = ls ++ (name,some e) :: rs)
+    (start : Pass.Progress true b first)
+    (keep : ∀ {names} {k : FocusAt names}, Good k ts → State k b → State k first)
+    (pre : Visits first ls a) (valid : Index.State (Index.extent a) a)
+    (post : Visits u rs last) (finish : Finish p.span last z) :
+    Conditions.Window b z (.expr (.mk (.struct p ts rows base) s)) a u (.expr e) ∧
+      Conditions.PartFrame true b z (.mk (.struct p ts rows base) s) a u (.expr e) := by
+  have frame : ∀ names, Conditions.PartFrame names b z (.mk (.struct p ts rows base) s)
+      a u (.expr e) :=
+    fun _ => protect eq (fun types left h => pre.safeAt left (keep types h))
+      (fun path right h => finish.safeAt path (post.safeAt right h))
+  refine ⟨⟨start.trans pre.progress,(post.progress.trans finish.progress).during,
+    ?_,valid,?_⟩,frame true⟩
+  · intro k off state
+    refine pre.safe ?_ (keep (fun _ _ => .source (fun on => (off on).elim)) state)
+    rintro ⟨_,val⟩ _
+    exact ⟨by cases val <;> trivial,fun _ _ => Or.inr (fun on => (off on).elim)⟩
+  intro y cost
+  obtain ⟨whole,cut⟩ := frame false (pos := y.sp) cost
+  refine ⟨whole,?_,fun n room => (cut n room).2⟩
+  intro parent eq
+  cases eq
+  exact fun n room => (cut n room).1 rfl
 theorem enteredFramed {d w v}
     (body : (Check.exprBodyAt (d+1) (.mk (.struct p ts rows base) s) w).run b = .ok (v,z))
     (initial : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w)
@@ -146,22 +172,8 @@ theorem enteredFramed {d w v}
     obtain ⟨ls,rs,eq⟩ := List.mem_iff_append.mp hit
     rw [eq] at order
     obtain ⟨a,u,_,_,_,pre,run,valid,dest,post⟩ := order.select
-    have frame : ∀ names, Conditions.PartFrame names b z (.mk (.struct p ts rows base) s)
-        a u (.expr e) :=
-      fun _ => protect eq (fun types left h => pre.safeAt left (keep types h))
-        (fun path right h => finish.safeAt path (post.safeAt right h))
-    refine ⟨_,_,_,_,_,⟨start.trans pre.progress,(post.progress.trans finish.progress).during,
-      ?_,valid,?_⟩,run,dest,frame true⟩
-    · intro k off state
-      refine pre.safe ?_ (keep (fun _ _ => .source (fun on => (off on).elim)) state)
-      rintro ⟨_,val⟩ _
-      exact ⟨by cases val <;> trivial,fun _ _ => Or.inr (fun on => (off on).elim)⟩
-    intro y cost
-    obtain ⟨whole,cut⟩ := frame false (pos := y.sp) cost
-    refine ⟨whole,?_,fun n room => (cut n room).2⟩
-    intro parent eq
-    cases eq
-    exact fun n room => (cut n room).1 rfl
+    obtain ⟨window,frame⟩ := inputWindow (s := s) (p := p) eq start keep pre valid post finish
+    exact ⟨_,_,_,_,_,window,run,dest,frame⟩
 
 theorem entered {d w v}
     (body : (Check.exprBodyAt (d+1) (.mk (.struct p ts rows base) s) w).run b = .ok (v,z))

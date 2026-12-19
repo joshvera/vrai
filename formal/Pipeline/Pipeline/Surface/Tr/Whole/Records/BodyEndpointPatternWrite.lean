@@ -206,6 +206,16 @@ private theorem patterns (d : Nat) (le : d ≤ n) (p : Pattern) ty env :
 
 end PatternAlias
 
+/-- The same resolver runs before the fields of a named variant
+and during a path lookup, without the outer pattern check. -/
+theorem Written.constructorLookup {path w result} (hit : Written u t b z) (valid : Valid b)
+    (run : (Check.resolveCtorAt d path w).run b = .ok (result,z)) :
+    ∃ k, k + 2 ≤ d ∧ AliasWrite u t k b := by
+  have atEnd := PatternAlias.resolve (Nat.le_refl (d+1))
+    (PatternAlias.beginFrame valid hit) run
+  obtain ⟨k,le,write⟩ := atEnd.resolve_right fun empty => hit.2 empty.1
+  exact ⟨k,Nat.le_of_succ_le_succ le,write⟩
+
 /-- Every ordinary type slot first populated during pattern checking
 comes from a terminal alias body. The three enclosing calls are the
 pattern check, constructor lookup and named type resolution. -/

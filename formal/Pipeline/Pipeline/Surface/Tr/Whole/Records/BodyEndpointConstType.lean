@@ -63,8 +63,8 @@ theorem Passes.headers (h : Passes st z) :
     StateT.run_bind,h.registerRun,okBind,StateT.run_bind,h.derivedRun,okBind,h.specsRun]
 
 open Index in
-private theorem validStart {row : Check.ConstDef} (ok : Valid s) :
-    Valid (constantStart s k row) := by
+theorem Valid.constantStart {row : Check.ConstDef} (ok : Valid s) :
+    Valid (BoundOrigin.constantStart s k row) := by
   cases ok
   constructor <;> first | assumption | exact Good.fresh | exact Good.none |
     exact Owned.quiet rfl rfl | exact Good.nil
@@ -82,7 +82,7 @@ theorem Passes.constantTypeWriter (h : Passes st z)
   have same := (pre.progress ConstantRows.typeSafe).constants
   have decl := (ConstantRows.scheduledRows h.headers).2.2 key row (by rw [← same]; exact found)
   have valid := pre.index (by intro x name ok; unfold ConstantRows.checkType; checker_index) (ConstantRows.headersValid h.headers)
-  exact ⟨key,by simp [order],row,a,ty,b,decl.2,found,cold,validStart valid,checked,used⟩
+  exact ⟨key,by simp [order],row,a,ty,b,decl.2,found,cold,Valid.constantStart valid,checked,used⟩
 
 theorem Passes.beforeValues (h : Passes st z)
     (used : h.typed.tyAt.get? (u,t.lo,t.hi) ≠ none) :

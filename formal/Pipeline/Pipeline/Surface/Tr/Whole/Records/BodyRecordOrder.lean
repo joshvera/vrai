@@ -44,15 +44,52 @@ def TraceAt (loc : Span) (ts : List TypeExpr) (rows : List Row) (base : Option E
     (∀ {names} {k : FocusAt names}, Good k ts → State k b → State k a) ∧
     Visits a (inputs rows base) u ∧ Finish loc u z
 
+/-- Retain the two effectful checks that can precede the row loop.
+A generic lookup may be followed by the variant fallback. -/
+inductive Header (d : Nat) (ts : List TypeExpr) : St → St → Prop where
+  | same {b a} (eq : a.tyAt = b.tyAt) : Header d ts b a
+  | inst {b a key sp ty} (run : (Check.instGenericAt d key ts sp).run b = .ok (ty,a)) :
+      Header d ts b a
+  | ctor {b a p w result} (run : (Check.resolveCtorAt d p w).run b = .ok (result,a)) :
+      Header d ts b a
+  | seq {b a z} (first : Header d ts b a) (pre : Pass.Progress true b a)
+      (valid : Index.State (Index.extent a) a) (rest : Header d ts a z) : Header d ts b z
+
+/-- The common visit trace forgets fuel and the indexed state at
+shorthand reads. Keep both until a first writer has been selected. -/
+inductive Ordered (d : Nat) : St → List Row → St → Prop where
+  | nil {b} : Ordered d b [] b
+  | short {b a z name ty v rows}
+      (run : (Check.pathExprAt d ⟨[name],name.span⟩ (some ty)).run b = .ok (v,a))
+      (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) (some ty))
+      (rest : Ordered d a rows z) : Ordered d b ((name,none) :: rows) z
+  | value {b a z x w v rows name} (run : (Check.exprAt d x w).run b = .ok (v,a))
+      (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
+      (rest : Ordered d a rows z) : Ordered d b ((name,some x) :: rows) z
+
 variable {b a z : St} {x : Expr} {d : Nat} {w : Option Check.Ty}
   {name : Ident} {rows : List Row} {ts : List TypeExpr} {base : Option Expr}
   {p : _root_.Surface.Path} {s loc : Span} {n : Index.Extent}
 
-private def One (n : Index.Extent) (r : Row) (step : M (ForInStep (List String))) :=
+theorem Ordered.visits (order : Ordered d b rows z) : Visits b rows z := by
+  induction order with
+  | nil => exact .nil
+  | short path valid dest _ rest =>
+    have grow := (Index.step d).pathExprAt _ _ dest (Index.Extent.refl _) valid path
+    exact .short ⟨⟨_,_,_,path⟩,Index.Extent.trail grow.1⟩ rest
+  | value run valid dest _ rest => exact .value run valid dest rest
+
+def Schedule (d : Nat) (loc : Span) (ts : List TypeExpr) (rows : List Row)
+    (base : Option Expr) (b z : St) :=
+  ∃ a u, Header d ts b a ∧ Pass.Progress true b a ∧
+    (∀ {names} {k : FocusAt names}, Good k ts → State k b → State k a) ∧
+    Ordered d a (inputs rows base) u ∧ Finish loc u z ∧ z.tyAt = u.tyAt
+
+private def One (d : Nat) (n : Index.Extent) (r : Row) (step : M (ForInStep (List String))) :=
   ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
     ∀ ⦃out a⦄, step.run b = .ok (out,a) →
       (∃ names, out = .yield names) ∧ n ≤ Index.extent a ∧ Index.State (Index.extent a) a ∧
-      ∀ {ys z}, Visits a ys z → Visits b (r :: ys) z
+      ∀ {ys z}, Ordered d a ys z → Ordered d b (r :: ys) z
 
 private def checkField (d : Nat) (r : Row) (ty : Check.Ty) : M V := do
   match r.2 with
@@ -64,7 +101,7 @@ private def checkField (d : Nat) (r : Row) (ty : Check.Ty) : M V := do
 
 private theorem one {r : Row} {ty : Check.Ty} {names : List String}
     (good : Index.Good n ty) :
-    One n r (checkField d r ty >>= fun _ => pure (.yield names)) := by
+    One d n r (checkField d r ty >>= fun _ => pure (.yield names)) := by
   intro b le valid out a run
   obtain ⟨_,_,first,last⟩ := bindRun run
   cases last
@@ -82,19 +119,18 @@ private theorem one {r : Row} {ty : Check.Ty} {names : List String}
       contradiction
     cases check
     obtain ⟨big,ready,_⟩ := (Index.step d).pathExprAt _ _ (Index.Good.some good) le valid path
-    have grow := (Index.step d).pathExprAt _ _ dest (Index.Extent.refl _) valid path
     exact ⟨⟨_,rfl⟩,big,ready,fun more =>
-      .short ⟨⟨_,_,_,path⟩,Index.Extent.trail grow.1⟩ more⟩
+      .short path valid dest more⟩
   · simp only [checkField] at first
     obtain ⟨big,ready,_⟩ := (Index.step d).exprAt _ _ (Index.Good.some good) le valid first
     exact ⟨⟨_,rfl⟩,big,ready,fun more => .value first valid dest more⟩
 
 private theorem many {f : Row → List String → M (ForInStep (List String))}
-    (step : ∀ r names, One n r (f r names)) {acc out}
+    (step : ∀ r names, One d n r (f r names)) {acc out}
     (run : (forIn rows acc f).run b = .ok (out,a)) (le : n ≤ Index.extent b)
     (valid : Index.State (Index.extent b) b) :
     n ≤ Index.extent a ∧ Index.State (Index.extent a) a ∧
-    ∀ {ys z}, Visits a ys z → Visits b (rows ++ ys) z := by
+    ∀ {ys z}, Ordered d a ys z → Ordered d b (rows ++ ys) z := by
   induction rows generalizing b acc with
   | nil => cases run; exact ⟨le,valid,fun more => more⟩
   | cons r rows ih =>
@@ -105,56 +141,59 @@ private theorem many {f : Row → List String → M (ForInStep (List String))}
     exact ⟨last,ok,fun more => push (next more)⟩
 
 
-private def Covers (loc : Span) (n : Index.Extent) (ts : List TypeExpr) (rows : List Row) (base : Option Expr)
+private def Covers (d : Nat) (loc : Span) (n : Index.Extent) (ts : List TypeExpr) (rows : List Row) (base : Option Expr)
     (f : M V) :=
   ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
-    ∀ ⦃v z⦄, f.run b = .ok (v,z) → TraceAt loc ts rows base b z
+    ∀ ⦃v z⦄, f.run b = .ok (v,z) → Schedule d loc ts rows base b z
 
-private def Tail (loc : Span) (n : Index.Extent) (base : Option Expr) (f : M V) :=
+private def Tail (d : Nat) (loc : Span) (n : Index.Extent) (base : Option Expr) (f : M V) :=
   ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
     ∀ ⦃v z⦄, f.run b = .ok (v,z) →
-      ∃ a, Visits b (inputs [] base) a ∧ Finish loc a z
+      ∃ a, Ordered d b (inputs [] base) a ∧ Finish loc a z ∧ z.tyAt = a.tyAt
 
 private theorem spread {v : V} {ty : Check.Ty} (good : Index.Good n ty) :
-    Tail loc n (some x) (Check.exprAt d x (some ty) >>= fun _ => pure v) := by
+    Tail d loc n (some x) (Check.exprAt d x (some ty) >>= fun _ => pure v) := by
   intro b le valid _ z run
   obtain ⟨_,_,expr,last⟩ := bindRun run
   cases last
-  exact ⟨_,.value expr valid (Index.Good.some (Index.Bound.more le good)) .nil, .refl _, fun _ h => h, .refl _⟩
+  exact ⟨_,.value expr valid (Index.Good.some (Index.Bound.more le good)) .nil,⟨.refl _,fun _ h => h,.refl _⟩,rfl⟩
 
 private theorem done {f : M V} (eff : Pass.Safe f) (safe : ∀ {names} {k : FocusAt names}, k.named loc → Slots.Safe k f)
+    (same : ∀ {s v z}, f.run s = .ok (v,z) → z.tyAt = s.tyAt)
     (index : ∀ m, n ≤ m → Index.Safe m (f >>= fun _ => pure ())) :
-    Tail loc n none f := by
+    Tail d loc n none f := by
   intro b le valid _ z run
   have frame : FrameAt loc b z := ⟨eff.progress run,fun clean h => (safe clean h run).1⟩
-  exact ⟨_,.nil,frame.progress,frame.safe,(finishAt frame valid run (index _ le)).trail⟩
+  exact ⟨_,.nil,⟨frame.progress,frame.safe,(finishAt frame valid run (index _ le)).trail⟩,same run⟩
 
 private theorem fields {f : Row → List String → M (ForInStep (List String))}
-    {g : List String → M V} (step : ∀ r names, One n r (f r names))
-    (tail : ∀ names, Tail loc n base (g names)) :
-    Covers loc n ts rows base (forIn rows [] f >>= g) := by
+    {g : List String → M V} (step : ∀ r names, One d n r (f r names))
+    (tail : ∀ names, Tail d loc n base (g names)) :
+    Covers d loc n ts rows base (forIn rows [] f >>= g) := by
   intro b le valid _ z run
   obtain ⟨names,_,first,last⟩ := bindRun run
   obtain ⟨big,ready,push⟩ := many step first le valid
   obtain ⟨_,more,finish⟩ := tail names big ready last
-  exact ⟨_,_,.refl _,fun _ h => h,push more,finish⟩
+  exact ⟨_,_,.same rfl,.refl _,fun _ h => h,push more,finish⟩
 
 private theorem before {α} [Support α] [Index.Bound α] {p : M α} {g : α → M V}
     (index : Index.Safe n p) (eff : Pass.Safe p)
     (safe : ∀ {names} {k : FocusAt names}, Good k ts → Slots.Safe k p)
-    (next : ∀ x m, n ≤ m → Index.Good m x → Covers loc m ts rows base (g x)) :
-    Covers loc n ts rows base (p >>= g) := by
+    (head : ∀ {s v z}, p.run s = .ok (v,z) → Header d ts s z)
+    (next : ∀ x m, n ≤ m → Index.Good m x → Covers d loc m ts rows base (g x)) :
+    Covers d loc n ts rows base (p >>= g) := by
   intro b le valid v z run
   obtain ⟨val,_,first,last⟩ := bindRun run
   obtain ⟨big,ready,hit⟩ := index le valid first
-  obtain ⟨_,_,pre,keep,more⟩ := next val _ big hit (Index.Extent.refl _) ready last
-  exact ⟨_,_,(eff.progress first).trans pre,fun clean h => keep clean ((safe clean h first).1),more⟩
+  obtain ⟨_,_,route,pre,keep,more⟩ := next val _ big hit (Index.Extent.refl _) ready last
+  exact ⟨_,_,.seq (head first) (eff.progress first) ready route,(eff.progress first).trans pre,
+    fun clean h => keep clean ((safe clean h first).1),more⟩
 
 private theorem lookup {i : Nat} {g : Check.TypeDef → M V}
     (next : ∀ t m, n ≤ m → Index.Good m t →
       (∀ {fs}, t.kind = .struct fs → Index.Good m (Check.Ty.def_ i)) →
-      Covers loc m ts rows base (g t)) :
-    Covers loc n ts rows base (Check.defOf i >>= g) := by
+      Covers d loc m ts rows base (g t)) :
+    Covers d loc n ts rows base (Check.defOf i >>= g) := by
   intro b le valid v z run
   obtain ⟨_,_,hit,last⟩ := bindRun run
   cases hit
@@ -169,23 +208,35 @@ private theorem lookup {i : Nat} {g : Check.TypeDef → M V}
 
 private theorem read {g : St → M V}
     (next : ∀ b, n ≤ Index.extent b → Index.State (Index.extent b) b →
-      Covers loc (Index.extent b) ts rows base (g b)) :
-    Covers loc n ts rows base (get >>= g) :=
+      Covers d loc (Index.extent b) ts rows base (g b)) :
+    Covers d loc n ts rows base (get >>= g) :=
   fun {b} le valid => next b le valid (Index.Extent.refl _) valid
 
 private theorem stopped {α} {msg} {g : α → M V} :
-    Covers loc n ts rows base (Check.err s msg >>= g) := by
+    Covers d loc n ts rows base (Check.err s msg >>= g) := by
   intro b le valid v z run
   obtain ⟨_,_,bad,_⟩ := bindRun run
   contradiction
 
 private theorem skip {α} {x : α} {g : α → M V}
-    (next : Covers loc n ts rows base (g x)) :
-    Covers loc n ts rows base (pure x >>= g) := by rwa [pure_bind]
+    (next : Covers d loc n ts rows base (g x)) :
+    Covers d loc n ts rows base (pure x >>= g) := by rwa [pure_bind]
 
 private theorem branch {q : Prop} [Decidable q] {f g : M V}
-    (yes : q → Covers loc n ts rows base f) (no : ¬ q → Covers loc n ts rows base g) :
-    Covers loc n ts rows base (if q then f else g) := by split <;> solve_by_elim
+    (yes : q → Covers d loc n ts rows base f) (no : ¬ q → Covers d loc n ts rows base g) :
+    Covers d loc n ts rows base (if q then f else g) := by split <;> solve_by_elim
+
+private theorem variants {ty cs} (run : (Check.variantCtors ty).run b = .ok (cs,z)) :
+    Header d ts b z := by
+  apply Header.same
+  cases ty <;> simp only [Check.variantCtors,Check.defOf,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,pure_bind] at run
+  all_goals repeat' first | (cases run; rfl) | split at run
+
+private theorem finishTypes {sp r} (run : (Check.noteRes sp r).run b = .ok ((),z)) :
+    z.tyAt = b.tyAt := by
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+  repeat' first | (cases run; rfl) | split at run
 
 open Lean Meta Elab Tactic in
 local elab "literal_step" : tactic => withMainContext do
@@ -222,23 +273,32 @@ local elab "literal_step" : tactic => withMainContext do
        · intro names
          try dsimp only
          cases ‹Option _root_.Surface.Expr›
-         · refine RecordVisit.done ?_ ?_ ?_
+         · refine RecordVisit.done ?_ ?_ ?_ ?_
            · checker_effect
            · intro _ _ clear; checker_slots
+           · intro b v z run
+             repeat' first
+               | split at run
+               | contradiction
+               | (cases run; rfl)
+               | (obtain ⟨_,_,note,ret⟩ := bindRun run; cases ret; exact finishTypes note)
            · intro m later; try simp only [bind_assoc,pure_bind]
              checker_index
          · first | contradiction | (refine spread ?_; solve_by_elim))))
   | _ => evalTactic (← `(tactic|
-      (refine RecordVisit.before ?_ ?_ ?_ ?_
+      (refine RecordVisit.before ?_ ?_ ?_ ?_ ?_
        · checker_index
        · checker_effect
        · intro _ _ clean; first | exact (Slots.step _).instGenericAt _ _ _ clean | checker_slots
+       · intro b v z run
+         first | exact Header.inst run | exact Header.ctor run | exact variants run
+               | (cases run; exact Header.same rfl)
        intro val m inc good)))
 
 set_option maxHeartbeats 5000000 in
 set_option maxRecDepth 4096 in
 private theorem covers (expect : Index.Good n w) :
-    Covers p.span n ts rows base (Check.structExprAt (d+1) p ts rows base w s) := by
+    Covers d p.span n ts rows base (Check.structExprAt (d+1) p ts rows base w s) := by
   rw [Check.structExprAt.eq_def]
   dsimp only
   have _ih := Index.step d
@@ -247,10 +307,16 @@ private theorem covers (expect : Index.Good n w) :
   repeat' first | literal_step | contradiction
   done
 
+theorem schedule {v} (run : (Check.structExprAt (d+1) p ts rows base w s).run b = .ok (v,z))
+    (valid : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w) :
+    Schedule d p.span ts rows base b z :=
+  covers expect (Index.Extent.refl _) valid run
+
 theorem traceAt {v} (run : (Check.structExprAt (d+1) p ts rows base w s).run b = .ok (v,z))
     (valid : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w) :
-    TraceAt p.span ts rows base b z :=
-  covers expect (Index.Extent.refl _) valid run
+    TraceAt p.span ts rows base b z := by
+  obtain ⟨_,_,_,start,keep,order,finish,_⟩ := schedule run valid expect
+  exact ⟨_,_,start,keep,order.visits,finish⟩
 
 theorem trace {v} (run : (Check.structExprAt (d+1) p ts rows base w s).run b = .ok (v,z))
     (valid : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w) :
