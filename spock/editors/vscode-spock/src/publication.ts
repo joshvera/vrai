@@ -90,12 +90,16 @@ function finding(row: JsonObject, report: Report, item: JsonObject, root: string
   }
   const base = { code, message, state };
   if (claim === null && row.span === null) return { ...base, location: { kind: 'file', module: null } };
-  const parts = report.invariant?.split('::');
-  if (!isObject(claim) || claim.kind !== 'invariant' || typeof claim.module !== 'string' ||
-      !Object.hasOwn(files, claim.module) || claim.member !== parts?.at(-1) || claim.owner !== parts?.at(-2)) {
+  // Lowering leaves entry declarations unqualified and prefixes imports
+  // with their module path. A namesake in another file can have identical bytes.
+  const parts = report.invariant?.split('::') ?? [];
+  const imported = parts.length > 2;
+  const module = imported ? parts.slice(0, -2).join('/') + '.spock' : entry;
+  if (parts.length < 2 || (imported && module === entry) || !Object.hasOwn(files, module) ||
+      !isObject(claim) || claim.kind !== 'invariant' || claim.module !== module ||
+      claim.member !== parts.at(-1) || claim.owner !== parts.at(-2)) {
     return 'a diagnostic does not match the violated invariant';
   }
-  const imported = claim.module !== entry;
   if (imported ? row.span !== null : claim.declaration !== undefined) return 'conflicting declaration location';
   const span = imported ? claim.declaration : row.span;
   if (span === null || span === undefined) return { ...base, location: { kind: 'file', module: claim.module } };
