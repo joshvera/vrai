@@ -197,6 +197,25 @@ diagnostics-corpus:
     )
     python3 -B ci/diagnostics_corpus.py "$tmp/ordinary" spock/target/gate/spock
 
+# Run the installed extension dependencies against a diagnostics-enabled CLI and VS Code.
+diagnostics-vscode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${SPOCK:?set SPOCK to the absolute path of a diagnostics-enabled spock}"
+    cd spock/editors/vscode-spock
+    npm test
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    tmp=$(cd "$tmp" && pwd -P)
+    export SPOCK_TEST_WORKSPACE="$tmp/workspace"
+    mkdir -p "$tmp/data/User" "$SPOCK_TEST_WORKSPACE"
+    node -e 'process.stdout.write(JSON.stringify({"spock.server.path":process.env.SPOCK,"spock.experimental.check":true}))' > "$tmp/data/User/settings.json"
+    "${CODE:-code}" --user-data-dir="$tmp/data" --extensions-dir="$tmp/extensions" \
+        --disable-extensions --disable-workspace-trust --skip-welcome --skip-release-notes \
+        --extensionDevelopmentPath="$PWD" --extensionTestsPath="$PWD/out/test/extensionHost.js" \
+        "$SPOCK_TEST_WORKSPACE"
+    grep -Fxq ok "$SPOCK_TEST_WORKSPACE/verified"
+
 diagnostics-help:
     #!/usr/bin/env bash
     set -euo pipefail

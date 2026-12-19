@@ -228,6 +228,19 @@ jobs:
         run: rustup toolchain install 1.97 --profile minimal
       - name: Compare ordinary reports and verify diagnostics for every model
         run: just diagnostics-corpus
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check imported diagnostics in the VS Code Extension Host
+        run: |
+          npm install --prefix spock/editors/vscode-spock --no-package-lock --ignore-scripts --no-audit --no-fund
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://update.code.visualstudio.com/1.96.4/linux-x64/stable -o code.tar.gz
+          echo "36afc71e07ad0d94ba4f2e4ae173209d39727f33c0adc30f6b55b5599220373f  code.tar.gz" | sha256sum -c -
+          tar -xzf code.tar.gz
+          cd "$GITHUB_WORKSPACE"
+          export CODE="$RUNNER_TEMP/VSCode-linux-x64/code" SPOCK="$PWD/spock/target/gate/spock"
+          xvfb-run -a just diagnostics-vscode
       - name: Exercise atomic publication and solver controls
         if: "!cancelled()"
         run: just diagnostics-publication
