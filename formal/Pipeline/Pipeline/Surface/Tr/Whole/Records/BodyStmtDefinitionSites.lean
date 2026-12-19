@@ -74,16 +74,18 @@ structure DefinitionSites (c : Cx) (b z : St) (e : SExpr) : Prop where
   skipped : ∀ {t}, Skipped e t b z →
     c.tyAtRec c.unit t = none ∧ c.wantAtRec c.unit t = none
 
-theorem DefinitionSites.checked {z x u} (sites : DefinitionSites c b z e)
-    (child : InsideValue b z e x u) : TypeWrite.Survives c u x.sp ∧
-    ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
-      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ := by
-  apply And.right (a := (u.inMono || u.synthetic) = false)
-  apply sites.saved
+theorem AssignmentWrite.inside {z x u} (child : InsideValue b z e x u) :
+    AssignmentWrite b z e x.sp u := by
   refine ⟨child.cost,?_⟩
   intro mode n k start flag room
   obtain ⟨done,node⟩ := child.protect start flag room
   exact ⟨done,node.atNode⟩
+
+theorem DefinitionSites.checked {z x u} (sites : DefinitionSites c b z e)
+    (child : InsideValue b z e x u) : TypeWrite.Survives c u x.sp ∧
+    ∀ {σ}, BodyLimits.site c x.sp = .ok () → BodyExpr.NumericRead c x.sp σ →
+      ∀ dst, c.wantAtRec c.unit x.sp = some dst → lay c.st layDepth dst = some σ := by
+  exact (sites.saved (.inside child)).2
 
 /-- The assignment is outside specialization. A clean conversion therefore
 uses a source and destination from the same table, even in a keyed caller. -/

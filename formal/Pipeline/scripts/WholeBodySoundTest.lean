@@ -2887,7 +2887,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let other : SExpr := .mk (.bool false) ⟨2029,2034⟩
   let second : SStmt := .let_ (.mk (.path ⟨[⟨"y",2025,2026⟩],⟨2025,2026⟩⟩) ⟨2025,2026⟩)
     none other ⟨2021,2035⟩
-  let result : SExpr := .mk (.path ⟨[⟨"x",2036,2037⟩],⟨2036,2037⟩⟩) ⟨2036,2037⟩
+  let result : SExpr := .mk (.path ⟨[⟨"x",2036,2037⟩],⟨2036,2037⟩⟩) ⟨2035,2038⟩
   let value : SExpr := .mk (.block (.mk [first,second] result ⟨2000,2039⟩)) ⟨2000,2039⟩
   let setup := { table with
     consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
@@ -2903,6 +2903,9 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   unless cx.tyAtRec 0 other.sp == some .bool && (cx.tyAtRec 0 prior.sp).isNone &&
       (cx.wantAtRec 0 prior.sp).isNone do
     throw <| IO.userError "the second binding or skipped arithmetic prefix has the wrong recording"
+  unless cx.resAtRec 0 ⟨2036,2037⟩ == some (.local_ "x") &&
+      (cx.resAtRec 0 result.sp).isNone do
+    throw <| IO.userError "the constant local must resolve at the inner path span only"
   checkTyped (matched nameN) none (.int 6) 15 (start := back)
   IO.println "Checked a constant block with two bindings and an unrecorded arithmetic prefix"
   let answer : SExpr := .mk (.int 11) ⟨2036,2038⟩
@@ -6231,6 +6234,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.namePosition,
   ``BodyStmt.Paths.ProductDefinition.branchNames,
   ``BodyStmt.Paths.checkedNames,
+  ``BodyStmt.Paths.AssignmentWrite.inside,
+  ``BodyStmt.Paths.ConstantExit.assignment,
+  ``BodyStmt.Paths.ConstantExit.before,
+  ``BodyStmt.Paths.ConstantExit.block,
+  ``BodyStmt.Paths.inferredLocalRead,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

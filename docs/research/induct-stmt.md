@@ -1566,7 +1566,14 @@ when the tail has no hint. The gate checks that in
 `{ let x = 1 + 2 + 3; let y = false; x }` the first sum prefix has no
 type or destination, the operands and tail retain their integer types,
 the second binding retains its Boolean type and the result is six.
-That local tail read currently has an executable control only.
+The control uses separate path and expression spans for the local
+tail read. `ConstantExit.assignment` carries the ordinary assignment
+through the remaining declarations and jobs, ruling out a specialized
+entry at the same address. `ConstantExit.block` removes the scope
+exit and expression wrappers. `inferredLocalRead` uses the expression
+lane's `NameVisit.exitInterval` for the remaining statements and
+recovers the local resolution and layout given a visible checker
+binding. Deriving visibility and the translated variable is separate.
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
 

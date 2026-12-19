@@ -1,3 +1,5 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtDefinitionIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAtomRows
@@ -2487,6 +2489,75 @@ theorem definitionTerminal {u a z : St} {r : Check.Res} {raw}
   · intro _
     rw [← cur]
     exact free.atWrite write
+
+/-- A name written by a constant has an ordinary recording interval
+to the final state, with no specialized entry at that address. -/
+structure ConstantExit (q : ScanCx) (z : St) : Prop where
+  later : Pass.During z q.st
+  free : NoOverlap q z
+
+theorem ConstantExit.assignment (v : Visit st phase.declared key item e)
+    (selected : BodyLimits.roots st = .ok rs) (state : q.st = st) :
+    ConstantExit q v.after :=
+  ⟨by rw [state]; exact v.later,
+    (declaredNames phase selected state).earlier (v.toDeclared (.here v.run))⟩
+
+theorem ConstantExit.before {z} (endAt : ConstantExit q z) (suffix : Pass.During b z) :
+    ConstantExit q b :=
+  ⟨suffix.trans endAt.later,endAt.free.earlier suffix.resolutions⟩
+
+/-- Drop the scope exit and expression wrappers to reach the end
+of the checked loop, retaining the original input and output states. -/
+theorem ConstantExit.block {ss tail pos w arg y mid z stop}
+    (endAt : ConstantExit q z)
+    (run : (Check.exprAt (d+4) (.mk (.block (.mk ss tail pos)) s) w).run b = .ok (arg,z))
+    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk ss tail pos)) s) w).run b = .ok (y,mid))
+    (leave : Check.leave.run stop = .ok ((),mid)) : ConstantExit q stop := by
+  obtain ⟨_,_,actual,post⟩ := expressionInterval run
+  rw [body] at actual
+  cases actual
+  exact endAt.before (((Pass.Safe.leave.progress (b := true) leave).during).trans post)
+
+/-- A local path writes its resolution in the assignment's ordinary
+table, even when the caller reading the constant has a specialization.
+Use the whole remaining name sequence to reach the no-overlap check. -/
+theorem inferredLocalRead {ss tail w base start cx hint k result stop a arg y}
+    (pos : BodyExpr.NameVisit d tail w base start ss n cx b (.mk (.path p) s) hint k)
+    (loop : (values d w ss tail).run start = .ok (result,stop))
+    (active : start.record = true) (home : start.cur = q.unit)
+    (exitAt : ConstantExit q stop)
+    (run : (Check.exprAt d (.mk (.path p) s) hint).run b = .ok (arg,y))
+    (input : DefinitionSites q b y (.mk (.path p) s))
+    (seg : p.segments = [a]) {t info}
+    (visible : (b.body.scopes.findSome? fun sc => sc.lookup a.text) = some (t,info))
+    (clean : BodyLimits.Failure.resolutionClash q p.span = false) :
+    q.resAtRec q.unit p.span = some (.local_ a.text) ∧
+      lay q.st layDepth arg.ty = lay q.st layDepth t := by
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have rest := (pos.exitInterval loop (.refl _)).after rfl body
+  have off := (input.saved (.inside (.here run))).1
+  obtain ⟨_,inner,last,_⟩ := trace.continuation
+  have mode := (expectedOwner last).trans (innerOwner body inner)
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at body
+    dsimp only [Expr.k] at body
+    obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
+    have plain : (b.inMono || b.synthetic) = false :=
+      (Prod.mk.inj (mode.trans (resOwner note))).2.symm.trans off
+    have write := Pass.ResFrame.ordinary note (pos.progress.record.trans active) plain
+    have unit := pos.progress.cur.trans home
+    constructor
+    · apply PathVisit.selected (c := q) (a := b) _ _ clean
+      · rw [plain,← unit]
+        exact write.later (rest.trans exitAt.later).resolutions
+      · intro _
+        rw [← unit]
+        exact (exitAt.free.earlier rest.resolutions).atWrite write
+    rw [← ty]
+    exact trace.intrinsicLayout.symm
 
 /-- The name slot determines the index. Keep the type's offset even
 when another atom declaration uses the same label. -/
