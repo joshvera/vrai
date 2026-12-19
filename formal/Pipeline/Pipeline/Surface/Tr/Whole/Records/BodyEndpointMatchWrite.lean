@@ -17,9 +17,6 @@ section
 variable {r : St}
 local notation "Tracks" => Keeps (fun s => entries s = entries r)
 
-theorem Safe.variantCtors a : Tracks (Check.variantCtors a) := by
-  unfold Check.variantCtors; early_type_effect
-
 theorem Safe.heads a : Tracks (Check.heads a) := by unfold Check.heads; early_type_effect
 
 theorem Safe.uncoveredAt (n : Nat) ts rows : Tracks (Check.uncoveredAt n ts rows) := by

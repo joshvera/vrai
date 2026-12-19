@@ -19,9 +19,6 @@ local notation "Tracks" => Keeps (fun s => entries s = entries r)
 theorem Safe.derivedField owner name : Tracks (Check.derivedField owner name) := by
   unfold Check.derivedField; early_type_effect
 
-theorem Safe.noteRes sp res : Tracks (Check.noteRes sp res) := by
-  unfold Check.noteRes; early_type_effect
-
 end
 
 private theorem afterReceiver {next : V → M V} {r}
@@ -79,18 +76,6 @@ theorem Written.actionReceiver {call} (hit : Written u t b z) (valid : Valid b)
     (run : (Check.actionCallAt (d+1) (.mk (.method x f args) s)).run b = .ok (some call,z)) :
     ChildWrite u t b z (.mk (.method x f args) s) x ∨ AfterReceiver u t d b z x f args :=
   splitReceiver hit valid (ActionPredicate.methodTrace run valid)
-
-section
-variable {r : St}
-local notation "Tracks" => Keeps (fun s => entries s = entries r)
-
-theorem Safe.defKey?At (n : Nat) ty : Tracks (Check.defKey?At n ty) := by
-  cases n <;> rw [Check.defKey?At.eq_def] <;> dsimp only <;> early_type_effect
-
-theorem Safe.methodKey owner name recv : Tracks (Check.methodKey owner name recv) := by
-  unfold Check.methodKey; early_type_effect
-
-end
 
 /-- The first ordinary type write during lazy method registration.
 Keep the real implementation entry state, after the receiver and
