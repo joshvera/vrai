@@ -1454,6 +1454,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.thenLets,
     ``BodyUse.thenTerm,
     ``BodyUse.checkedIf,
+    ``IfFirst.nextRow,
+    ``blockInferred,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

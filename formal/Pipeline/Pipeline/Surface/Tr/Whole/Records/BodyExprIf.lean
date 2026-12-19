@@ -284,7 +284,7 @@ private theorem joinedFirst {ts : Array (Option V)} {f : Check.Ty}
   exact shape.trans (coerceLayout shape).symm
 
 /-- Nonempty blocks forget literal metadata but preserve the inferred type. -/
-private theorem blockInferred
+theorem blockInferred
     (block : (Check.blockAt d yes w).run b = .ok (v,z)) :
     LayoutEq v.ty (inferred w v) := by
   obtain ⟨ss,tail,p⟩ := yes
@@ -497,5 +497,19 @@ theorem valueChainRun
           | obtain ⟨_,eq⟩ := firstOutput keep.1
             rw [eq]
             rfl
+
+/-- A nonterminal fallback starts with a complete row. The seed’s
+index is relative to the whole chain, including the outer row. -/
+theorem IfFirst.nextRow {test yes other u hint y}
+    (first : IfFirst d b w test yes other u hint y) (more : ¬ FinalElse other) :
+    ∃ next arm rest sp rows sites last a,
+      other = .mk (.if_ next arm (some rest)) sp ∧ IfChain rest rows sites last ∧
+      IfSeed d b w (#[(test,yes)] ++ (#[(next,arm)] ++ rows)) last a hint ∧
+      ∃ x m, (Check.exprAt d test (some .bool)).run a = .ok (x,u) ∧
+        (Check.blockAt d yes hint).run u = .ok (y,m) := by
+  obtain ⟨a,x,m,⟨_,_,_,chain,seed⟩,guard,block⟩ := first
+  cases chain with
+  | last stop => exact False.elim (more stop)
+  | more tail => exact ⟨_,_,_,_,_,_,_,a,rfl,tail,seed,x,m,guard,block⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
