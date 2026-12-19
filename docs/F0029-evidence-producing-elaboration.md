@@ -3378,6 +3378,44 @@ leave these obligations.
   `least_circular_substring.small` and `.medium` need sequence recursion,
   a length-dependent integer map domain and a loop invariant.
 
+### M6 multiple-start protocol (#557)
+
+Freeze the following [corpus](../spock/specs/asynch_interface.spock)
+inputs at `089fee4d3` before changing the generator. All three pass
+`InductionInput` and stop at `InductionBase` with `expected one initial row`.
+
+| Unchanged selection | Starts | Required result |
+| --- | ---: | --- |
+| `asynch_interface.three_data` | 6 | Safe, one generated bit-range check, no declared assertion, progress enabled |
+| [Channel](../spock/specs/channel.spock) `channel.three_data` | 6 | Same obligations with the wrapped record and different send binder |
+| [Consensus](../spock/specs/consensus.spock) `consensus.inductive` | 4 | Safe, declared `State::inv` at occurrence 0, no generated check, progress disabled |
+
+Prove successful selection, checking, typing and loading, true assumptions,
+nonempty fault-free initialization and representation of **every** returned
+start. Check the counts and policies above. Prove all observations,
+step fault freedom, required progress and preservation for arbitrary
+asserted rows, then source and core safety. Include checked subtraction
+under the handshake guards and canonical set cardinality for consensus.
+Only the initializer's own rows may be quoted. No reachable-state
+enumeration, graph certificate, model proof imports, model-specific Lean,
+invariant strengthening on the positives, SMT or native decisions.
+
+**Negative control.** On an isolated copy of `asynch_interface.three_data`
+add `State::initially_zero` returning `self.rdy == 0` as its sole declared
+invariant. Leave all six starts, transitions and the generated check intact.
+The first row must pass. Identify the first later failing row and show
+the generated check succeeds and occurrence 0 returns false without a
+fault. Require a kernel refutation of initialization and a clean one-state
+violation in both semantics. A failed tactic gives no refutation. Also
+check that truncating the proposed positive start list loses exact coverage.
+
+Use the same induction templates, stock kernel, three-axiom allowlist
+and 16 GiB lane guard throughout. Repeat the pilot and signed protocols,
+including their negative outcomes. Keep the finite driver frozen.
+Report guarded time, peak memory, generated and edited proofs, unresolved
+obligations and what can be reused. Apply the existing stopping rule if
+attempts repeat without new evidence.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
