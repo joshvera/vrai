@@ -14,20 +14,104 @@ export const CHECK_SETTING = 'spock.experimental.check';
 export const CHECK_MODEL_SETTING = 'spock.experimental.checkModel';
 export const DEFAULT_TIMEOUT_MS = 300_000;
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+/** JSON with integers kept exact: spock's Int is an i64, which a double cannot hold. */
+type Json = null | boolean | number | bigint | string | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
 
 function isObject(value: Json | undefined): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseJson(text: string): Json | undefined {
-  try {
-    const value: Json = JSON.parse(text);
-    return value;
-  } catch {
-    return undefined;
+/** An integer small enough to be exact as a number (versions, offsets, indexes). */
+function smallInt(value: Json | undefined): number | undefined {
+  if (typeof value === 'bigint') return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined;
+  return undefined;
+}
+
+const NUMBER = /-?\d+(\.\d+)?([eE][+-]?\d+)?/y;
+
+/** Strict JSON parse whose integer literals are bigint. Undefined for anything that is not one JSON document. */
+function parseJson(source: string): Json | undefined {
+  let at = 0;
+  const skip = (): void => {
+    while (at < source.length && ' \t\n\r'.includes(source.charAt(at))) at++;
+  };
+  const string = (): string | undefined => {
+    const start = at;
+    at++;
+    while (at < source.length && source.charAt(at) !== '"') at += source.charAt(at) === '\\' ? 2 : 1;
+    if (at >= source.length) return undefined;
+    at++;
+    try {
+      const parsed: unknown = JSON.parse(source.slice(start, at));
+      return typeof parsed === 'string' ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const value = (depth: number): Json | undefined => {
+    skip();
+    if (depth > 64 || at >= source.length) return undefined;
+    const c = source.charAt(at);
+    if (c === '"') return string();
+    if (c === '[') {
+      at++;
+      const items: Json[] = [];
+      skip();
+      if (source.charAt(at) === ']') return (at++, items);
+      for (;;) {
+        const item = value(depth + 1);
+        if (item === undefined) return undefined;
+        items.push(item);
+        skip();
+        const next = source.charAt(at++);
+        if (next === ']') return items;
+        if (next !== ',') return undefined;
+      }
+    }
+    if (c === '{') {
+      at++;
+      const entries: [string, Json][] = [];
+      skip();
+      if (source.charAt(at) === '}') return (at++, {});
+      for (;;) {
+        skip();
+        if (source.charAt(at) !== '"') return undefined;
+        const key = string();
+        skip();
+        if (key === undefined || source.charAt(at++) !== ':') return undefined;
+        const item = value(depth + 1);
+        if (item === undefined) return undefined;
+        entries.push([key, item]);
+        skip();
+        const next = source.charAt(at++);
+        if (next === '}') return Object.fromEntries(entries);
+        if (next !== ',') return undefined;
+      }
+    }
+    const words: [string, boolean | null][] = [['true', true], ['false', false], ['null', null]];
+    for (const [word, literal] of words) {
+      if (source.startsWith(word, at)) return (at += word.length, literal);
+    }
+    NUMBER.lastIndex = at;
+    const match = NUMBER.exec(source);
+    if (match === null) return undefined;
+    at += match[0].length;
+    return match[1] === undefined && match[2] === undefined ? BigInt(match[0]) : Number(match[0]);
+  };
+  const parsed = value(0);
+  skip();
+  return at === source.length ? parsed : undefined;
+}
+
+function render(value: Json): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'bigint') return value.toString();
+  if (Array.isArray(value)) return `[${value.map(item => (typeof item === 'string' ? JSON.stringify(item) : render(item))).join(',')}]`;
+  if (isObject(value)) {
+    return `{${Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}:${typeof v === 'string' ? JSON.stringify(v) : render(v)}`).join(',')}}`;
   }
+  return JSON.stringify(value);
 }
 
 function text(value: Json | undefined): string | undefined {
@@ -77,7 +161,11 @@ export interface Finding {
 
 /** What the checker said about one model. Never a certification: this is the Rust engine alone. */
 export type ModelResult =
-  | { kind: 'safe'; model: string }
+  /**
+   * A clean report. It carries no source identity (#559), so it cannot be bound to the bytes that were
+   * checked and is never shown as safe.
+   */
+  | { kind: 'unbound'; model: string }
   /** `expected` is the model's own `expect`, which makes the exit code 0 although the model is not safe. */
   | { kind: 'violation'; model: string; expected: boolean; invariant: string; findings: Finding[]; trace: TraceStep[] }
   | { kind: 'error'; model: string | null; message: string }
@@ -100,6 +188,7 @@ export interface CheckOptions {
   /** Asked once the checker exits: whether the document is still the one the run started from. */
   isCurrent?: () => boolean;
   timeoutMs?: number;
+  documentText?: string;
 }
 
 /** The UTF-16 position of byte `offset` in `bytes`, which must be UTF-8 text. */
@@ -111,41 +200,49 @@ export function positionAt(bytes: Buffer, offset: number): Position {
 
 interface Report {
   line: string;
-  model: string;
+  spec: string;
+  model: string | null;
   outcome: string;
   invariant: string | null;
   expectationMatched: boolean;
   unchecked: number;
   message: string | null;
-  trace: Json[] | undefined;
+  trace: Json[];
 }
 
-function parseReport(line: string): Report | undefined {
+/** A report with every field the verdict rests on present and well typed, or why not. */
+function parseReport(line: string): Report | string {
   const json = parseJson(line);
-  if (!isObject(json) || json.version !== 1) return undefined;
-  const outcome = json.outcome;
-  if (!isObject(outcome)) return undefined;
-  const kind = text(outcome.kind);
-  if (kind === undefined) return undefined;
+  if (!isObject(json) || json.version !== 1n) return 'unrecognized report';
+  const { outcome, spec, model, unchecked, trace } = json;
+  const kind = isObject(outcome) ? text(outcome.kind) : undefined;
+  if (!isObject(outcome) || kind === undefined) return 'the report has no outcome';
+  if (typeof spec !== 'string') return 'the report names no spec';
+  if (model !== null && typeof model !== 'string') return 'the report\'s model is malformed';
+  if (typeof json.expectation_matched !== 'boolean' || typeof json.passed !== 'boolean') {
+    return 'the report\'s expectation fields are malformed';
+  }
+  if (!Array.isArray(unchecked) || !Array.isArray(trace)) return 'the report\'s unchecked or trace field is malformed';
+  if (model === null && kind !== 'error') return 'the report names no model';
   return {
     line,
-    model: text(json.model) ?? '',
+    spec,
+    model,
     outcome: kind,
     invariant: text(outcome.name) ?? null,
-    expectationMatched: json.expectation_matched === true,
-    unchecked: Array.isArray(json.unchecked) ? json.unchecked.length : 0,
+    expectationMatched: json.expectation_matched,
+    unchecked: unchecked.length,
     message: text(outcome.message) ?? null,
-    trace: Array.isArray(json.trace) ? json.trace : undefined,
+    trace,
   };
 }
 
 function show(value: Json): string {
-  return typeof value === 'string' ? value : JSON.stringify(value);
+  return render(value);
 }
 
 /** The states of the report's trace, or undefined when the trace is not the shape the checker documents. */
-function parseTrace(raw: Json[] | undefined, findings: Finding[]): TraceStep[] | undefined {
-  if (raw === undefined) return undefined;
+function parseTrace(raw: Json[], findings: Finding[]): TraceStep[] | undefined {
   const steps: TraceStep[] = [];
   for (const [index, entry] of raw.entries()) {
     if (!isObject(entry) || !isObject(entry.state) || !Array.isArray(entry.args)) return undefined;
@@ -175,6 +272,7 @@ interface Diagnostic {
   entryDigest: string | undefined;
   model: string;
   state: number | null;
+  pointer: string | undefined;
   module: string | null;
   span: { file: string; lo: number; hi: number; selected: string } | null;
   reportDigest: string | undefined;
@@ -182,7 +280,7 @@ interface Diagnostic {
 
 function parseDiagnostic(line: string): Diagnostic | undefined {
   const json = parseJson(line);
-  if (!isObject(json) || json.version !== 1) return undefined;
+  if (!isObject(json) || json.version !== 1n) return undefined;
   const source = json.source;
   const model = json.model;
   if (!isObject(source) || !isObject(model)) return undefined;
@@ -200,19 +298,23 @@ function parseDiagnostic(line: string): Diagnostic | undefined {
   if (isObject(span)) {
     const file = text(span.file);
     const selected = text(span.selected);
-    const { lo, hi } = span;
-    if (file === undefined || selected === undefined || typeof lo !== 'number' || typeof hi !== 'number') return undefined;
+    const lo = smallInt(span.lo);
+    const hi = smallInt(span.hi);
+    if (file === undefined || selected === undefined || lo === undefined || hi === undefined) return undefined;
     located = { file, lo, hi, selected };
   } else if (span !== null) {
     return undefined;
   }
+  const state = isObject(detail) && detail.state !== undefined ? smallInt(detail.state) : null;
+  if (state === undefined) return undefined;
   return {
     code,
     message,
     entry,
     entryDigest: isObject(files) ? text(files[entry]) : undefined,
     model: modelName,
-    state: isObject(detail) && typeof detail.state === 'number' ? detail.state : null,
+    state,
+    pointer: isObject(evidence) ? text(evidence.pointer) : undefined,
     module: isObject(claim) ? (text(claim.module) ?? null) : null,
     span: located,
     reportDigest: isObject(evidence) ? text(evidence.sha256) : undefined,
@@ -282,12 +384,19 @@ export async function runCheck(options: CheckOptions): Promise<CheckResult> {
   const entry = basename(options.file);
   const before = await readFile(options.file).catch(() => undefined);
   if (before === undefined) return failed(`${options.file} could not be read`);
+  if (options.documentText !== undefined) {
+    const normalize = (value: string): string => value.replace(/^﻿/, '').replaceAll('\r\n', '\n');
+    if (normalize(before.toString('utf8')) !== normalize(options.documentText)) {
+      return stale('the document is not the file that would be checked');
+    }
+  }
   const entryDigest = sha256(before);
   const dir = await mkdtemp(join(tmpdir(), 'spock-check-'));
   try {
     const diagnostics = join(dir, 'diagnostics.jsonl');
+    const requested = options.model !== undefined && options.model !== '' ? options.model : undefined;
     const args = ['check', '--json', '--no-cache'];
-    if (options.model !== undefined && options.model !== '') args.push('--model', options.model);
+    if (requested !== undefined) args.push('--model', requested);
     args.push('--diagnostics-json', diagnostics, entry);
     const run = await execute(options.spock, args, dirname(options.file), options);
     if (run.aborted) return stale('the run was superseded');
@@ -304,7 +413,11 @@ export async function runCheck(options: CheckOptions): Promise<CheckResult> {
     const reports: Report[] = [];
     for (const line of lines) {
       const report = parseReport(line);
-      if (report === undefined) return failed(`unrecognized checker output: ${run.stderr.trim() || line.slice(0, 200)}`);
+      if (typeof report === 'string') return failed(`${report}: ${run.stderr.trim() || line.slice(0, 200)}`);
+      if (report.spec !== entry) return failed(`the report is for ${report.spec}, not ${entry}`);
+      if (requested !== undefined && report.model !== null && report.model !== requested) {
+        return failed(`the report is for model ${report.model}, not ${requested}`);
+      }
       reports.push(report);
     }
     if (reports.length === 0) {
@@ -327,20 +440,21 @@ export async function runCheck(options: CheckOptions): Promise<CheckResult> {
         return stale('a diagnostic names different file contents');
       }
       if (diagnostic.model !== report.model) return stale('a diagnostic names a different model');
-      if (diagnostic.span !== null && diagnostic.span.file !== entry) return stale('a diagnostic span is in another file');
+      const invalid = invalidity(diagnostic, report, before, entry);
+      if (invalid !== undefined) return failed(invalid);
       owned.set(report, [...(owned.get(report) ?? []), diagnostic]);
     }
 
     const models = reports.map((report): ModelResult => {
       if (report.outcome === 'ok') {
-        return report.unchecked > 0
-          ? { kind: 'other', model: report.model, outcome: 'ok with unchecked claims' }
-          : { kind: 'safe', model: report.model };
+        return report.unchecked > 0 || report.model === null
+          ? { kind: 'other', model: report.model ?? '', outcome: 'ok with unchecked claims' }
+          : { kind: 'unbound', model: report.model };
       }
       if (report.outcome === 'error') {
-        return { kind: 'error', model: report.model || null, message: report.message ?? 'the checker reported an error' };
+        return { kind: 'error', model: report.model, message: report.message ?? 'the checker reported an error' };
       }
-      if (report.outcome === 'invariant') {
+      if (report.outcome === 'invariant' && report.model !== null) {
         const found = owned.get(report) ?? [];
         if (found.length === 0) {
           return { kind: 'error', model: report.model, message: 'invariant violated, but no diagnostic was bound to it' };
@@ -357,10 +471,26 @@ export async function runCheck(options: CheckOptions): Promise<CheckResult> {
           trace,
         };
       }
-      return { kind: 'other', model: report.model, outcome: report.outcome };
+      return { kind: 'other', model: report.model ?? '', outcome: report.outcome };
     });
     return { kind: 'done', models };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** Why a bound diagnostic still cannot be shown, or undefined. The failing state and span are checked, not trusted. */
+function invalidity(diagnostic: Diagnostic, report: Report, bytes: Buffer, entry: string): string | undefined {
+  if (diagnostic.state !== null) {
+    if (diagnostic.state >= report.trace.length) return 'a diagnostic names a state outside the trace';
+    if (diagnostic.pointer !== `/trace/${diagnostic.state}`) return 'a diagnostic\'s state and evidence pointer disagree';
+  }
+  const { span } = diagnostic;
+  if (span === null) return undefined;
+  if (span.file !== entry) return 'a diagnostic span is in another file';
+  if (span.lo > span.hi || span.hi > bytes.length) return 'a diagnostic span is outside the file';
+  if (bytes.subarray(span.lo, span.hi).toString('utf8') !== span.selected) {
+    return 'a diagnostic span does not select the name it reports';
+  }
+  return undefined;
 }

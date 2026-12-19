@@ -62,3 +62,41 @@ export function renderStep(step: TraceStep, total: number): string {
   }
   return lines.join('\n');
 }
+
+/** What is shown for one document: the walks, and the document version they were found at. */
+export interface Shown {
+  readonly version: number;
+  readonly walks: readonly Walk[];
+}
+
+/**
+ * The counterexamples currently shown, per document. A holder that waits (a picker, an async run)
+ * keeps the `Shown` it started from and asks `valid` before acting on it, so an edit or a newer run
+ * in between makes it a no-op.
+ */
+export class Session {
+  private readonly shown = new Map<string, Shown>();
+
+  /** A new run starts: nothing from the previous one stays navigable. */
+  begin(key: string): void {
+    this.shown.delete(key);
+  }
+
+  publish(key: string, version: number, walks: readonly Walk[]): void {
+    this.shown.set(key, { version, walks });
+  }
+
+  invalidate(key: string): void {
+    this.shown.delete(key);
+  }
+
+  /** What is shown for `key`, only if it was found at this document version. */
+  current(key: string, version: number): Shown | undefined {
+    const shown = this.shown.get(key);
+    return shown !== undefined && shown.version === version ? shown : undefined;
+  }
+
+  valid(key: string, lease: Shown, version: number): boolean {
+    return this.shown.get(key) === lease && lease.version === version;
+  }
+}

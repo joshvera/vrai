@@ -47,6 +47,21 @@ function wrapper(after: string): string {
   return path;
 }
 
+/** A spock stand-in whose stdout is the real checker's, rewritten by sed expression `expr`. */
+function filtered(expr: string): string {
+  const path = join(work, `filter${counter++}.sh`);
+  writeFileSync(path, `#!/bin/sh\n"${spock}" "$@" | sed '${expr}'\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+const DIAGNOSTICS_PATH = 'for a in "$@"; do if [ "$p" = --diagnostics-json ]; then d=$a; fi; p=$a; done';
+
+/** A spock stand-in that rewrites the diagnostics file the real checker wrote, with sed expression `expr`. */
+function diagnosticsRewritten(expr: string): string {
+  return wrapper(`${DIAGNOSTICS_PATH}; sed '${expr}' "$d" > "$d.new"; mv "$d.new" "$d"`);
+}
+
 function done(result: CheckResult): ModelResult[] {
   assert.equal(result.kind, 'done', JSON.stringify(result));
   return result.kind === 'done' ? result.models : [];
@@ -91,10 +106,38 @@ describe('a violated invariant', () => {
   });
 });
 
-describe('a passing model', () => {
-  test('is safe, and only that', async () => {
+describe('a clean report', () => {
+  test('is never shown as safe: it carries no source identity (#559)', async () => {
     const dir = fixture({ 'main.spock': BOUNDED + model() });
-    assert.deepEqual(done(await runCheck({ spock, file: join(dir, 'main.spock') })), [{ kind: 'safe', model: 'm' }]);
+    assert.deepEqual(done(await runCheck({ spock, file: join(dir, 'main.spock') })), [{ kind: 'unbound', model: 'm' }]);
+  });
+
+  test('must name the requested spec', async () => {
+    const dir = fixture({ 'main.spock': BOUNDED + model() });
+    const result = await runCheck({ spock: filtered('s/"spec":"main.spock"/"spec":"other.spock"/'), file: join(dir, 'main.spock') });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
+  test('must name the requested model', async () => {
+    const dir = fixture({ 'main.spock': BOUNDED + model() });
+    const result = await runCheck({
+      spock: filtered('s/"model":"m"/"model":"z"/'),
+      file: join(dir, 'main.spock'),
+      model: 'm',
+    });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
+  test('is rejected when a verdict field is malformed', async () => {
+    const dir = fixture({ 'main.spock': BOUNDED + model() });
+    for (const expr of [
+      's/"unchecked":\[\]/"unchecked":null/',
+      's/"expectation_matched":true/"expectation_matched":"yes"/',
+      's/"passed":true/"passed":1/',
+    ]) {
+      const result = await runCheck({ spock: filtered(expr), file: join(dir, 'main.spock') });
+      assert.equal(result.kind, 'failed', `${expr}: ${JSON.stringify(result)}`);
+    }
   });
 });
 
@@ -180,6 +223,72 @@ describe('stale results are rejected', () => {
     );
     const result = await runCheck({ spock: truncated, file: join(dir, 'main.spock') });
     assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+});
+
+describe('the displayed document', () => {
+  test('must hold the bytes that were checked', async () => {
+    const dir = fixture({ 'main.spock': LIB + model() });
+    const shown = await runCheck({ spock, file: join(dir, 'main.spock'), documentText: LIB.replace('x > 0', 'x > 1') + model() });
+    assert.equal(shown.kind, 'stale', JSON.stringify(shown));
+    const same = await runCheck({ spock, file: join(dir, 'main.spock'), documentText: (LIB + model()).replaceAll('\n', '\r\n') });
+    assert.equal(same.kind, 'done', 'line endings alone do not make a document different');
+  });
+});
+
+describe('diagnostics that do not fit the report or the file', () => {
+  const source = LIB + model();
+  const at = (needle: string) => Buffer.byteLength(source.slice(0, source.indexOf(needle)));
+
+  test('a failing state outside the trace is rejected', async () => {
+    const dir = fixture({ 'main.spock': source });
+    const result = await runCheck({ spock: diagnosticsRewritten('s/"detail":{"state":0}/"detail":{"state":7}/'), file: join(dir, 'main.spock') });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
+  test('a failing state that disagrees with the evidence pointer is rejected', async () => {
+    const dir = fixture({ 'main.spock': source });
+    const result = await runCheck({ spock: diagnosticsRewritten('s#"pointer":"/trace/0"#"pointer":"/trace/1"#'), file: join(dir, 'main.spock') });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
+  test('a span that selects other bytes than it names is rejected', async () => {
+    const dir = fixture({ 'main.spock': source });
+    const ok = at('ok(');
+    const fn = at('fn ok');
+    const result = await runCheck({
+      spock: diagnosticsRewritten(`s/"lo":${ok},"hi":${ok + 2}/"lo":${fn},"hi":${fn + 2}/`),
+      file: join(dir, 'main.spock'),
+    });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
+  test('a span outside the file is rejected', async () => {
+    const dir = fixture({ 'main.spock': source });
+    const ok = at('ok(');
+    const result = await runCheck({
+      spock: diagnosticsRewritten(`s/"lo":${ok},"hi":${ok + 2}/"lo":99990,"hi":99992/`),
+      file: join(dir, 'main.spock'),
+    });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+});
+
+describe('integers are exact', () => {
+  test('neighbouring i64 values beyond 2^53 are different states', async () => {
+    const big = `struct State { x: Int }
+impl State {
+ action init() -> State { State { x: 9007199254740992 } }
+ action inc(self) -> State { Self { ..self, x: self.x + 1 } }
+ fn ok(self) -> Bool { self.x == 9007199254740992 }
+}
+`;
+    const dir = fixture({ 'main.spock': big + model() });
+    const [result] = done(await runCheck({ spock, file: join(dir, 'main.spock') }));
+    assert.equal(result.kind, 'violation');
+    if (result.kind !== 'violation') return;
+    assert.deepEqual(result.trace.map(step => step.fields[0].value), ['9007199254740992', '9007199254740993']);
+    assert.deepEqual(result.trace[1].changed, ['x']);
   });
 });
 

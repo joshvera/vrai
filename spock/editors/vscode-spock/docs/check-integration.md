@@ -30,8 +30,13 @@ A result is shown only if every binding holds. Otherwise it is discarded and the
 
 The diagnostics are stored per document URI and cleared on the next edit, so a highlight never outlives the text it points at. Saving a document that was checked reruns the check. With several models, each diagnostic is matched to its own report line by that line's digest.
 
+## Clean verdicts
+
+A clean report (`outcome.kind` `ok`) has no diagnostics and carries no source identity, so none of the bindings above can tie it to the bytes checked (#559). The extension validates it (spec equals the file name, model equals the requested one, `unchecked`, `trace`, `expectation_matched` and `passed` well typed) but reports it as "no violation reported, no source identity", never as safe. A violation is bound by its diagnostic's entry digest. Integers in states are parsed losslessly (i64). A failing state must lie inside the trace and match the evidence pointer, and a span must lie in the file and select exactly the name it reports. The command accepts only `file:` documents, and the document text must equal the bytes read.
+
 ## What is missing
 
+- **Clean-run identity.** The report needs a source digest and invocation id for a clean pass to be shown as safe (#559).
 - **Imports.** `source.files` holds only the entry, `source.graph` is null, and imported-module failures have `span: null`. An edit to an imported file mid-run is undetected. E1 shows those failures on the first line of the file and says in the message that the invariant is declared in the other module and that no verified location exists. This closes with #559 (graph digest) and the evidence contract's `RunIdentity`.
 - **Invocation id.** The diagnostics carry none. Binding rests on the fresh path plus H0 plus the report digest. The evidence contract's per-invocation id would replace the path argument.
 - **Scope and certification (E3).** Neither appears in the report or diagnostics. `docs/evidence-contract.md` on `claude/evidence-report` defines `vrai.certification/1` (`scope`, `outcome`, `identity`), but says the CLI does not consume it yet. E3 is blocked until `spock check` prints it. The extension would then require `identity` to match its own invocation, as `evidence::accept` does, and would show "engine only" for anything lacking an accepted certificate.

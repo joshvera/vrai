@@ -2,7 +2,7 @@
 // declaration. Experimental (spock.experimental.check). The language server is not involved.
 import * as vscode from 'vscode';
 import { CHECK_MODEL_SETTING, CHECK_SETTING, runCheck, type Finding, type ModelResult, type Range, type TraceStep } from './check';
-import { declarationAt, describeAction, renderStep, Walk } from './counterexample';
+import { declarationAt, describeAction, renderStep, Session, type Shown, Walk } from './counterexample';
 import { resolveServer, SERVER_PATH_SETTING } from './server';
 
 export const CHECK_COMMAND = 'spock.checkModel';
@@ -33,7 +33,7 @@ function diagnosticFor(document: vscode.TextDocument, result: Extract<ModelResul
     diagnostic.code = found.code;
     return diagnostic;
   }
-  const where = found.location.module === null ? 'another file' : found.location.module;
+  const where = found.location.module === null ? 'a module the checker did not name' : found.location.module;
   const first = document.lineAt(0).range;
   const diagnostic = new vscode.Diagnostic(
     first,
@@ -49,8 +49,8 @@ function summary(models: ModelResult[]): string {
   return models
     .map(result => {
       switch (result.kind) {
-        case 'safe':
-          return `${result.model}: no violation found (engine only, not certified)`;
+        case 'unbound':
+          return `${result.model}: no violation reported, but the report carries no source identity (#559), so this is not shown as safe`;
         case 'violation':
           return `${result.model}: ${result.invariant} violated${result.expected ? ' (expected)' : ''}`;
         case 'error':
@@ -65,10 +65,14 @@ function summary(models: ModelResult[]): string {
 export function registerCheck(context: vscode.ExtensionContext, channel: vscode.OutputChannel): void {
   const collection = vscode.languages.createDiagnosticCollection('spock-check');
   const tracked = new Map<string, Tracked>();
-  // Counterexamples of the result shown for each document. Dropped with the diagnostics.
-  const walks = new Map<string, Walk[]>();
+  const session = new Session();
 
-  const present = async (document: vscode.TextDocument, walk: Walk, move: (walk: Walk) => TraceStep | undefined) => {
+  /** Reveals a step if the document, the run and the walk are still the ones the user chose from. */
+  const present = (document: vscode.TextDocument, lease: Shown, walk: Walk, move: (walk: Walk) => TraceStep | undefined): void => {
+    if (!session.valid(document.uri.toString(), lease, document.version)) {
+      vscode.window.setStatusBarMessage('Spock: the counterexample is out of date, run Check model again', 5000);
+      return;
+    }
     const step = move(walk);
     if (step === undefined) {
       void vscode.window.showInformationMessage(`Spock: ${walk.model} has no recorded states.`);
@@ -86,22 +90,22 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     }
   };
 
-  const walkFor = async (document: vscode.TextDocument): Promise<Walk | undefined> => {
-    const available = walks.get(document.uri.toString()) ?? [];
-    if (available.length === 0) {
+  const walkFor = async (document: vscode.TextDocument): Promise<{ lease: Shown; walk: Walk } | undefined> => {
+    const lease = session.current(document.uri.toString(), document.version);
+    if (lease === undefined || lease.walks.length === 0) {
       void vscode.window.showInformationMessage('Spock: there is no current counterexample. Run Check model first.');
       return undefined;
     }
-    if (available.length === 1) return available[0];
-    const pick = await vscode.window.showQuickPick(available.map(w => ({ label: w.model, walk: w })), { placeHolder: 'Model' });
-    return pick?.walk;
+    if (lease.walks.length === 1) return { lease, walk: lease.walks[0] };
+    const pick = await vscode.window.showQuickPick(lease.walks.map(w => ({ label: w.model, walk: w })), { placeHolder: 'Model' });
+    return pick === undefined ? undefined : { lease, walk: pick.walk };
   };
 
   const withWalk = (move: (walk: Walk) => TraceStep | undefined) => async (): Promise<void> => {
     const document = vscode.window.activeTextEditor?.document;
     if (document === undefined) return;
-    const walk = await walkFor(document);
-    if (walk !== undefined) await present(document, walk, move);
+    const chosen = await walkFor(document);
+    if (chosen !== undefined) present(document, chosen.lease, chosen.walk, move);
   };
 
   const invalidate = (document: vscode.TextDocument): void => {
@@ -109,11 +113,14 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     entry?.controller?.abort();
     if (entry) entry.controller = undefined;
     collection.delete(document.uri);
-    walks.delete(document.uri.toString());
+    session.invalidate(document.uri.toString());
   };
 
   const run = async (document: vscode.TextDocument): Promise<void> => {
     const key = document.uri.toString();
+    if (document.uri.scheme !== 'file') return;
+    // Nothing from the previous run stays navigable once a replacement starts.
+    session.begin(key);
     tracked.get(key)?.controller?.abort();
     const controller = new AbortController();
     tracked.set(key, { controller });
@@ -129,6 +136,7 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     const result = await runCheck({
       spock: server.launch.command,
       file: document.uri.fsPath,
+      documentText: document.getText(),
       model,
       signal: controller.signal,
       isCurrent: () => !document.isDirty && document.version === version,
@@ -150,8 +158,9 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
           model.kind === 'violation' ? model.findings.map(found => diagnosticFor(document, model, found)) : [],
         );
         collection.set(document.uri, diagnostics);
-        walks.set(
+        session.publish(
           key,
+          version,
           result.models.flatMap(m => (m.kind === 'violation' && m.trace.length > 0 ? [new Walk(m.model, m.trace)] : [])),
         );
         const text = `Spock: ${summary(result.models)}`;
@@ -173,6 +182,10 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
         void vscode.window.showInformationMessage('Spock: open a .spock file to check.');
         return;
       }
+      if (document.uri.scheme !== 'file') {
+        void vscode.window.showInformationMessage('Spock: only files on disk can be checked, not other documents such as a git revision.');
+        return;
+      }
       if (document.isDirty || document.isUntitled) {
         void vscode.window.showInformationMessage('Spock: save the file first. The checker reads it from disk.');
         return;
@@ -184,8 +197,9 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     vscode.commands.registerCommand(SHOW_COMMAND, async () => {
       const document = vscode.window.activeTextEditor?.document;
       if (document === undefined) return;
-      const walk = await walkFor(document);
-      if (walk === undefined) return;
+      const chosen = await walkFor(document);
+      if (chosen === undefined) return;
+      const { lease, walk } = chosen;
       const items = walk.steps.map(step => ({
         label: `${step.index}: ${describeAction(step)}`,
         description: step.changed.join(', '),
@@ -193,14 +207,15 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
         index: step.index,
       }));
       const pick = await vscode.window.showQuickPick(items, { placeHolder: `Counterexample states of ${walk.model}` });
-      if (pick !== undefined) await present(document, walk, w => w.jump(pick.index));
+      // The picker was open across an await: present() revalidates document, run and walk.
+      if (pick !== undefined) present(document, lease, walk, w => w.jump(pick.index));
     }),
     // An edit makes any shown or running result stale. Saving a checked file reruns it.
     vscode.workspace.onDidChangeTextDocument(event => {
       if (event.contentChanges.length > 0 && tracked.has(event.document.uri.toString())) invalidate(event.document);
     }),
     vscode.workspace.onDidSaveTextDocument(document => {
-      if (enabled() && tracked.has(document.uri.toString())) void run(document);
+      if (enabled() && document.uri.scheme === 'file' && tracked.has(document.uri.toString())) void run(document);
     }),
     vscode.workspace.onDidCloseTextDocument(document => {
       invalidate(document);

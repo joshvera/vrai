@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { runCheck, type TraceStep } from '../check';
-import { declarationAt, describeAction, renderStep, Walk } from '../counterexample';
+import { declarationAt, describeAction, renderStep, Session, Walk } from '../counterexample';
 
 const work = mkdtempSync(join(tmpdir(), 'spock-cex-test-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -102,5 +102,38 @@ describe('walking', () => {
     const walk = new Walk('m', []);
     assert.equal(walk.current(), undefined);
     assert.equal(walk.next(), undefined);
+  });
+});
+
+describe('the session of shown counterexamples', () => {
+  const walks = [new Walk('m', [])];
+
+  test('starting a run drops the previous counterexample', () => {
+    const session = new Session();
+    session.publish('doc', 3, walks);
+    assert.ok(session.current('doc', 3));
+    session.begin('doc');
+    assert.equal(session.current('doc', 3), undefined);
+  });
+
+  test('a counterexample is current only at the document version it was found at', () => {
+    const session = new Session();
+    session.publish('doc', 3, walks);
+    assert.equal(session.current('doc', 4), undefined);
+  });
+
+  test('a lease taken before an edit or a rerun is no longer valid after it', () => {
+    const session = new Session();
+    session.publish('doc', 3, walks);
+    const lease = session.current('doc', 3);
+    assert.ok(lease);
+    assert.equal(session.valid('doc', lease, 3), true);
+    assert.equal(session.valid('doc', lease, 4), false, 'edited while a picker was open');
+    session.publish('doc', 3, walks);
+    assert.equal(session.valid('doc', lease, 3), false, 'a newer run replaced it');
+    const newer = session.current('doc', 3);
+    assert.ok(newer);
+    session.invalidate('doc');
+    assert.equal(session.valid('doc', newer, 3), false);
   });
 });
