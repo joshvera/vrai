@@ -243,6 +243,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked named constructor writes across units with and without a cached alias' "$log"
     grep -Fxq 'Checked generic instantiation, registration and arguments across action probes and cache hits' "$log"
     grep -Fxq 'Checked declaration and argument writes on cold and cached ordinary and generic paths' "$log"
+    grep -Fxq 'Checked non-value rejections and guarded match writes in inferred and expected order' "$log"
     grep -Fxq 'Checked direct action arguments and ordered enabled and steps_to writes' "$log"
     grep -Fxq 'Checked ordered binder writes in set, sequence, both map forms and all four quantifiers' "$log"
     grep -Fxq 'Checked tuple, set, sequence and map writes in inferred and supplied literal order' "$log"
@@ -299,7 +300,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shared endpoint names in nested callable and constant annotations' "$log"
     grep -Fxq 'Checked nested alias and variant bounds and detected an injected dangling constructor' "$log"
     grep -Fxq 'Checked inherited constructor rows through specialized argument allocation and ordinary fallback' "$log"
-    grep -Fxq 'Verified 1444 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 1451 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

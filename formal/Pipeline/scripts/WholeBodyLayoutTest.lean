@@ -2780,6 +2780,41 @@ open _root_.Surface in
   unless bad.span == head.sp && bad.msg.contains "takes fields" do
     throw <| IO.userError s!"unexpected bare constructor rejection: {bad.msg}"
   IO.println "Checked declaration and argument writes on cold and cached ordinary and generic paths"
+  let cond := _root_.Surface.Expr.mk (.bool true) ⟨1008,1012⟩
+  let block := _root_.Surface.Block.mk [] (num 1015) ⟨1014,1017⟩
+  for (kind,reason) in ([
+      (.hole,"isn't a value"), (.try_ (num 1015),"unsupported try"),
+      (.within 1 block,"temporal property"), (.closure [] cond,"predicate"),
+      (.lambda .pipe [] none cond,"unsupported closure"), (.any [] (.block block),"chooses between"),
+      (.random ⟨"i",1003,1004⟩ (num 1006) block,"terminal step"),
+      (.if_ cond block none,"needs an `else`")] : List (_root_.Surface.ExprKind × String)) do
+    let x := _root_.Surface.Expr.mk kind ⟨1000,1018⟩
+    let .error bad := (Check.exprBodyAt 60 x none).run start
+      | throw <| IO.userError s!"expected non-value rejection for {reason}"
+    unless bad.span == x.sp && bad.msg.contains reason do
+      throw <| IO.userError s!"wrong non-value diagnostic for {reason}: {bad.msg}"
+  let guard := _root_.Surface.Expr.mk (.binary .eq (sum 1030) (num 1037)) ⟨1030,1038⟩
+  let empty := _root_.Surface.Expr.mk (.seq []) ⟨1040,1042⟩
+  let seed := _root_.Surface.Expr.mk (.seq [sum 1051]) ⟨1050,1057⟩
+  let guarded := _root_.Surface.Expr.mk (.guardedMatch (sum 1020) [
+    (.mk (.mk .wild ⟨1027,1028⟩) empty ⟨1027,1042⟩,some guard),
+    (.mk (.mk .wild ⟨1045,1046⟩) seed ⟨1045,1057⟩,none)]) ⟨1019,1058⟩
+  for infer in [true,false] do
+    let want := if infer then none else some (Check.Ty.seq .int)
+    let (_,st) ← IO.ofExcept ((Check.exprBodyAt 60 guarded want).run start |>.mapError (·.msg))
+    let order := st.typed.toList.filterMap fun (_,sp,_) =>
+      if [guard.sp,empty.sp,seed.sp].contains sp then some sp.lo else none
+    unless order == (if infer then [1050,1030,1040] else [1030,1040,1050]) &&
+        (slot st guarded).isNone && slot st guard == some .bool &&
+        [1020,1030,1051].all (fun i => slot st (sum i) == some .int &&
+          (st.tyAt.get? (0,i,i+3)).isNone) do
+      throw <| IO.userError s!"wrong guarded match writes (inference={infer}): {order}"
+  let action := {start with body := {start.body with ctx := .action}}
+  let .error bad := (Check.exprBodyAt 60 guarded none).run action
+    | throw <| IO.userError "action accepted a guarded value match"
+  unless bad.span == guarded.sp && bad.msg.contains "unsupported action match guards" do
+    throw <| IO.userError s!"wrong action guard diagnostic: {bad.msg}"
+  IO.println "Checked non-value rejections and guarded match writes in inferred and expected order"
   let invoke (name : String) (i : Nat) (args : List _root_.Surface.Arg) (whole : Span) :=
     let pos : Span := ⟨i,i+name.length⟩
     _root_.Surface.Expr.mk (.call (.mk (.path ⟨[⟨name,pos.lo,pos.hi⟩],pos⟩) pos) args) whole
@@ -4324,6 +4359,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``StatementSlot.Position.smaller, ``Early.Written.binary,
     ``Early.ChildWrite.finish, ``Early.Written.binaryValue,
     ``Early.ScalarLeaf.unchanged, ``Early.Written.scalar, ``Early.Written.pathInputs,
+    ``ValueArms.inferRun, ``ValueRecording.callBodyForm, ``Early.Written.guardedInputs,
+    ``Early.BodyWrite.child, ``Early.Written.bodyWrite, ``Early.Written.firstWrite,
+    ``Early.declarationFirstWrite,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

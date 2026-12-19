@@ -12,29 +12,30 @@ variable {c : ScanCx} {d : Nat} {xs ls rs : List Arm} {b a u z : St} {row : Arm}
     {t : Check.Ty} {want : Option Check.Ty} {x e : Expr} {s : Span} {v : V} {k : Focus}
     {order : List Nat}
 
-private theorem probe {is : List Nat} {found}
-    (run : (is.findM? (infer (plain xs))).run b = .ok (found,z)) :
-    z = b := by
+theorem inferRun {rows : Inputs} {is : List Nat} {found}
+    (run : (is.findM? (infer rows)).run b = .ok (found,z)) :
+    z = b ∧ ∀ i, found = some i → i ∈ is := by
   induction is generalizing b with
-  | nil => cases run; rfl
+  | nil => cases run; exact ⟨rfl,by intro _ bad; contradiction⟩
   | cons i is ih =>
     rw [List.findM?] at run
     obtain ⟨_,a,head,rest⟩ := bindRun run
     unfold infer at head
-    cases eq : (plain xs)[i]!.1 with
+    cases eq : rows[i]!.1 with
     | mk q e sp =>
       rw [eq] at head
       obtain ⟨_,_,check,last⟩ := bindRun head
       cases last
       cases BodyExpr.contextState check
       split at rest
-      · cases rest; rfl
-      exact ih rest
+      · cases rest; exact ⟨rfl,by intro _ h; cases h; exact List.mem_cons_self⟩
+      obtain ⟨eq,mem⟩ := ih rest
+      exact ⟨eq,fun j h => List.mem_cons_of_mem _ (mem j h)⟩
 
 theorem Schedule.unchanged (plan : Schedule xs b want z order) : z = b := by
   cases plan with
   | expected => rfl
-  | unseeded run | seed run => exact probe run
+  | unseeded run | seed run => exact (inferRun run).1
 
 theorem Schedule.intervalAt (plan : Schedule xs b want z order) :
     Pass.Progress true b z ∧ ∀ {names : Bool} {k : FocusAt names}, State k b → State k z := by

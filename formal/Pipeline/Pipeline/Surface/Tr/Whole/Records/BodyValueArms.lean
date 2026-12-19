@@ -14,7 +14,7 @@ variable {c : BodyLimits.ScanCx} {d : Nat} {xs : List Arm} {b z : St}
   {t : Check.Ty} {want : Option Check.Ty} {x : Expr} {s : Span} {v : V}
 
 abbrev Inputs := List (Arm × Option Expr)
-private abbrev Acc := Option Check.Ty × Option Check.Ty × List (Nat × IPat × V)
+abbrev Acc := Option Check.Ty × Option Check.Ty × List (Nat × IPat × V)
 
 def plain (xs : List Arm) : Inputs := xs.map (·,none)
 
@@ -22,7 +22,7 @@ def infer (arms : Inputs) (i : Nat) : M Bool := do
   let .mk _ body _ := arms[i]!.1
   return !(← Check.needsContext body)
 
-private def loop (d : Nat) (t : Check.Ty) (arms : Inputs) (order : List Nat) (a : Acc) : M Acc :=
+def loop (d : Nat) (t : Check.Ty) (arms : Inputs) (order : List Nat) (a : Acc) : M Acc :=
   forIn order a fun i acc => do
     let (.mk pat body _,guardExpr) := arms[i]!
     let (pv,bvv) ← Check.scope do
