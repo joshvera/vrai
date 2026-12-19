@@ -200,9 +200,9 @@ impl Answer {
                     describe_assumed(describe_proof(report, unchecked, expect), assumed);
                 if let Some(result) = nonvacuity {
                     proof.push_str(match nonvacuity_failure(result) {
-                        None => "; experimental nonvacuity passed",
-                        Some(Verdict::Mismatch) => "; experimental nonvacuity failed",
-                        _ => "; experimental nonvacuity incomplete",
+                        None => "; nonvacuity passed",
+                        Some(Verdict::Mismatch) => "; nonvacuity failed",
+                        _ => "; nonvacuity incomplete",
                     });
                 }
                 match &report.liveness {

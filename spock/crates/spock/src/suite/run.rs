@@ -52,7 +52,7 @@ pub(crate) struct ProofSettings {
     pub(crate) solver: Solver,
     pub(crate) timeout: Duration,
     pub(crate) check_vacuity: bool,
-    pub(crate) experimental_nonvacuity: bool,
+    pub(crate) require_nonvacuity: bool,
     pub(crate) dump_smt: bool,
     /// How many steps from `init` to look for each CTI's pre-state; 0 doesn't look.
     pub(crate) triage_depth: usize,
@@ -66,7 +66,7 @@ impl Default for ProofSettings {
             solver: defaults.solver,
             timeout: defaults.timeout,
             check_vacuity: defaults.check_vacuity,
-            experimental_nonvacuity: false,
+            require_nonvacuity: false,
             dump_smt: false,
             triage_depth: 0,
         }
@@ -445,7 +445,7 @@ fn prove(
     let unchecked = spock_report::prove_unchecked(&loaded.program, &report);
     let assumed = spock_report::smt_assumed(&loaded.program);
     // Keep this independent of the SMT cache and any claimed ranking.
-    let nonvacuity = settings.experimental_nonvacuity.then(|| {
+    let nonvacuity = settings.require_nonvacuity.then(|| {
         Box::new(spock_engine::nonvacuity::check(&loaded.program, workers.get(), 100_000))
     });
     let Loaded { program, expect, .. } = loaded;

@@ -1,4 +1,4 @@
-//! Experimental finite-state diagnostics for prove (F0017). No result from
+//! Finite-state non-vacuity policy for prove (F0017). No result from
 //! a partial graph, and no transfer to the engine's unconstrained enabledness.
 use super::*;
 use serde::Serialize;

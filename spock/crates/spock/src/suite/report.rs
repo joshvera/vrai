@@ -294,7 +294,7 @@ fn actual_text(case: &Case, run: &CaseRun) -> String {
 fn append_nonvacuity(text: &mut String, result: &spock_engine::nonvacuity::Analysis) {
     use spock_engine::nonvacuity::{Activation, Analysis};
     use std::fmt::Write as _;
-    text.push_str("\nexperimental nonvacuity: ");
+    text.push_str("\nnonvacuity: ");
     match result {
         Analysis::Unknown { reason } => {
             let _ = writeln!(text, "unknown ({reason})");

@@ -647,9 +647,13 @@ the baseline. Repeat cold after integration changes including initialization cha
 this replay, source graph comparison or negative controls. Neither CI nor the author's
 run discharges independent replay.
 
-### Experimental finite non-vacuity diagnostic
+### Finite non-vacuity policy
 
-With `--local --experimental-nonvacuity`, `spock prove` separately explores the concrete
+Pass `--local --require-nonvacuity` to `spock prove` to require this policy.
+It is off by default because some specifications intentionally exclude triggers.
+The earlier `--experimental-nonvacuity` spelling remains an alias.
+
+In addition to the SMT proof, the checker explores the concrete
 constrained machine, even without rankings. It asks whether **every** reachable state
 admits a suffix satisfying all fairness clauses together. A changing fair action counts
 as enabled only if its target and step pass the constraints, even if the action is
@@ -696,4 +700,4 @@ separately. It does not rerun SMT.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
-- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. The experimental finite check above leaves independent certification and non-enumerable models open.
+- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. The finite non-vacuity policy above leaves independent certification and non-enumerable models open.

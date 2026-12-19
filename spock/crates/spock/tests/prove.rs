@@ -622,7 +622,21 @@ model misranked {
 }
 
 #[test]
-fn experimental_nonvacuity_can_reject_a_successful_proof() {
+fn nonvacuity_is_an_explicit_local_policy() {
+    let help = spock().args(["prove", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    assert!(text.contains("--require-nonvacuity"), "{text}");
+    assert!(!text.contains("--experimental-nonvacuity"), "{text}");
+    for flag in ["--require-nonvacuity", "--experimental-nonvacuity"] {
+        let out = spock().args(["prove", flag, "example.spock"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--local"), "{out:?}");
+    }
+}
+
+#[test]
+fn nonvacuity_can_reject_a_successful_proof() {
     if !has_z3() {
         return;
     }
@@ -667,7 +681,9 @@ model no_trigger { ..base; properties = [State::history_only, State::bounded_onl
             .output()
             .unwrap()
     };
-    let flag = "--experimental-nonvacuity";
+    let flag = "--require-nonvacuity";
+    let legacy = run("vacuous", &["--experimental-nonvacuity", "--ignore-expect"]);
+    assert_eq!(legacy.status.code(), Some(10), "{legacy:?}");
     // History and branching-time lowering move implications out of the linear tree.
     // Neither may disappear just because the invariant proved and the machine is closed.
     for model in ["history_case", "bounded_case", "helper_case"] {
