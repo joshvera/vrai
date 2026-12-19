@@ -1728,18 +1728,51 @@ carry its unit and the interval back to the assignment exit.
 on the two lists already exposed by `splitItems`. No extra traversal
 of the conditional or its arms is needed.
 
-The local-read extension added three proof obligations, all discharged.
+The local-read extension discharged three semantic obligations.
+It establishes visibility at each binding prefix, recovers the
+scheduled arm's unit and exit interval, and transports that evidence
+through the tuple and projection. The proof edits are more extensive.
 
-| Obligation | Existing proofs changed | Evidence used |
+Count named statement theorems once per range, including signature
+changes. Exclude data declarations, test witnesses, moves without
+edits and the imported expression provider. From the standalone
+block at `1923b6103` through the complete projection at `1de3fabd3`,
+**15 existing proofs changed and 6 were introduced**.
+
+| Commit | Existing proofs edited at that step | New proofs |
 | --- | --- | --- |
-| Resolve a local only in the prefix that binds it | `inferredSequence`, `inferredTerm`, `inferredBlockValue` | `PrefixInput`, `LocalBindings` and `NameVisit` |
-| Recover the unit and exit interval of the scheduled arm | `Interval` constructors, `Seen.frame`, `children`, `checkedNames`, `checkedThen`, `checkedRow`, `conditionalValue` | `Joined`, `closePass` and the `scopedArm` callback |
-| Carry that evidence through the enclosing projection | `DefinitionSites.tuple`, `ProductDefinition.ready`, `ScopedDefinition.ready`, `definitionChild` | The actual item and projection checks, including their suffix intervals |
+| `2eddf32c4` | `Interval.nil`, `Interval.append`, `Interval.one`, `Seen.frame`, `children`, `stampRead`, `joined`, `checkedNames`, `checkedThen`, `checkedRow`, `Paths.remainingRows`, `conditionalValue` | None |
+| `7cb194009` | `checkedNames`, `checkedThen`, `checkedRow`, `Paths.remainingRows`, `conditionalValue`, `ProductDefinition.ready`, `ScopedDefinition.term` | `closedArm`, `scopedArm`, `ScopedDefinition.ready` |
+| `1de3fabd3` | `DefinitionSites.tuple`, `ProductDefinition.ready`, `ScopedDefinition.ready`, `ScopedDefinition.term` | `projectReady`, `tupleReady`, `ScopedDefinition.atExpected` |
 
-The extension introduced no new row traversal, schedule inversion,
-fuel induction or outstanding premise. The callable migration in
-`0d1d69394` is separate from the local-read extension. Both use the
-unchanged expression provider. The statement proof still requires
+In particular, `7cb194009` changed `Paths.remainingRows` to take
+`ArmTerms` and split the existing `ScopedDefinition.term` into
+`ready` and `term`. Both changes preceded the callable migration.
+The new data declaration was `ArmTerms`. The edited declarations
+were `Interval`, `Framed`, `CheckedBlock`, `Children`, `Joined`
+and `ScopedDefinition`.
+
+Including the earlier prefix and standalone work from `08668cd28`
+through `1de3fabd3` gives **18 existing proofs edited and 10 new**.
+`2cc0f87a4` edited `inferredTerm`, `inferredSequence`, `checkedNames`,
+`inferredBlockValue` and `ProductDefinition.ready`, adding `closedNames`,
+`checkedLoop` and `scopedNames`. `5f645f40c` replaced the recursion in
+`Paths.remainingRows` with the shared application. `1923b6103` edited
+`definitionChild` and added `ScopedDefinition.term`, which therefore
+counts as new over the longer range.
+
+In `0d1d69394`, the **rename** to `Paths.assignmentArms` changed only
+the name and its use in `conditionalValue`. The separate callable
+migration edited `Retained.read`, `translateRow` and `rhsIf`, retired
+`Conditional.remaining`, `row` and `alternative`, and introduced
+`callableArms` and `RowChildren.terms`. Finally `1aab549bc` edited
+`ScopedDefinition.atExpected` and `definitionChild` and simplified
+`DefinitionWork`. Across the review range `2eddf32c4..1aab549bc`
+there were **12 existing proofs edited** (one later renamed),
+**8 new proofs** and **3 retired proofs**.
+
+The extension added no row traversal, schedule inversion, fuel
+induction or outstanding premise. The statement proof still requires
 child translations outside the supported constant forms.
 
 `intervalValue` translates range constants with recursive
