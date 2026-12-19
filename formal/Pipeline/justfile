@@ -375,7 +375,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested map constants under two duplicate-key guards' "$log"
     grep -Fxq 'Checked both equal-layout tuple projections in a constant and rejected the missing component' "$log"
     grep -Fxq 'Checked map and sequence constant indexing and rejected an Int key for a Boolean map' "$log"
-    grep -Fxq 'Checked both operand orders and inferred byte widths in constant comparisons' "$log"
+    grep -Fxq 'Checked equal and unequal byte comparisons with either operand inferred' "$log"
     grep -Fxq 'Checked intrinsic sibling type preservation across a conflicting conversion replay' "$log"
     grep -Fxq 'Checked equality and subset ordering on constant sets in both inference orders' "$log"
     grep -Fxq 'Checked constant subtraction, union, intersection and concatenation with typed operands' "$log"

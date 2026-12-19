@@ -2492,12 +2492,13 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     | throw <| IO.userError "indexed a Boolean-keyed map with an Int"
   IO.println "Checked map and sequence constant indexing and rejected an Int key for a Boolean map"
   -- The unsuffixed literal borrows the width of the other operand.
-  -- Swap the values as well as the checking order to distinguish the results.
-  for inferredLeft in [true,false] do
-    let l : SExpr := .mk (if inferredLeft then .int 2 else .bitVec "3u8") ⟨1880,1883⟩
-    let r : SExpr := .mk (if inferredLeft then .bitVec "3u8" else .int 2) ⟨1886,1889⟩
-    for (op,answer) in [(_root_.Surface.BinaryOp.lt,inferredLeft),(.le,inferredLeft),
-        (.eq,false),(.ne,true)] do
+  -- Equal operands distinguish strict from non-strict ordering in both directions.
+  for (inferredLeft,equal) in [(true,false),(false,false),(true,true),(false,true)] do
+    let num := if equal then ExprKind.int 3 else .int 2
+    let l : SExpr := .mk (if inferredLeft then num else .bitVec "3u8") ⟨1880,1883⟩
+    let r : SExpr := .mk (if inferredLeft then .bitVec "3u8" else num) ⟨1886,1889⟩
+    for (op,answer) in [(_root_.Surface.BinaryOp.lt,inferredLeft && !equal),
+        (.le,inferredLeft || equal),(.eq,equal),(.ne,!equal)] do
       let value : SExpr := .mk (.binary op l r) ⟨1880,1889⟩
       let setup := { table with
         consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
@@ -2511,7 +2512,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         unless cx.tyAtRec 0 operand.sp == some (.bv false 8) do
           throw <| IO.userError "comparison operand lost its inferred unsigned byte width"
       checkTyped (matched nameN) none (.bool answer) 9 (start := back)
-  IO.println "Checked both operand orders and inferred byte widths in constant comparisons"
+  IO.println "Checked equal and unequal byte comparisons with either operand inferred"
   -- A wrapper omitted by pairRhsAt would register a coercion.
   -- Seed a conflicting entry to distinguish its history from the real one.
   let probeSpan : Span := ⟨1950,1955⟩
