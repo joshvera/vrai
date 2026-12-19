@@ -1472,6 +1472,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``FinalCheck.framed,
     ``IfScan.nested,
     ``IfScan.rowTerm,
+    ``RowTail.chain,
+    ``LaterBranches.snoc,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

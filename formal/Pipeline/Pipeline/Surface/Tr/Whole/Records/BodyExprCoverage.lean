@@ -1348,6 +1348,33 @@ theorem FinalCheck.framed {ty y Γ σ} (check : FinalCheck d b a ty last u z y)
   | early run _ => exact ⟨_,_,_,initial,run,result,.inl ⟨rfl,rfl,rfl,rfl⟩⟩
   | current run => exact ⟨_,_,_,current,run,result,.inr ⟨rfl,rfl,rfl⟩⟩
 
+/-- Source prefix of a flattened conditional, before peeling any
+terminal wrapper. Keep the spans as well as the rows so repeated
+guards can be addressed by position. -/
+inductive RowTail (root : SExpr) :
+    List BodyLayout.Conditions.Row → List Span → SExpr → Prop where
+  | here : RowTail root [] [] root
+  | next {pre spans test arm rest pos}
+      (prev : RowTail root pre spans (.mk (.if_ test arm (some rest)) pos)) :
+      RowTail root (pre ++ [(test,arm)]) (spans ++ [pos]) rest
+
+theorem RowTail.chain {root pre spans}
+    (path : RowTail root pre spans other) (suffix : IfChain other rows sites last) :
+    BodyLayout.Conditions.Chain root (pre ++ rows.toList) (spans ++ sites.toList)
+      (ifElse last) := by
+  induction path generalizing rows sites with
+  | here => exact suffix.shared
+  | next prev ih => simpa using ih (.more suffix)
+
+theorem LaterBranches.snoc {ty pre start mid post test arm x}
+    (before : LaterBranches d b a ty pre start u)
+    (guard : (Check.exprAt d test (some .bool)).run u = .ok (x,mid))
+    (branch : BranchCheck d b a ty arm mid post) :
+    LaterBranches d b a ty (pre ++ [(test,arm)]) start post := by
+  induction before with
+  | nil => exact .cons guard branch .nil
+  | cons g h _ ih => exact .cons g h (ih guard)
+
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
 
