@@ -9,9 +9,9 @@ open _root_.Surface.Check (St V)
 
 variable {b a m z : St} {u d : Nat} {t : Span} {e : Expr} {w : Option Check.Ty} {v raw : V}
 
-private theorem insertion {ty : Check.Ty} (hit : Written u t a z)
-    (write : z.tyAt = a.tyAt.insert (a.cur,e.sp.lo,e.sp.hi) ty) :
-    a.cur = u ∧ e.sp = t := by
+theorem Written.insertion {sp : Span} {ty : Check.Ty} (hit : Written u t a z)
+    (write : z.tyAt = a.tyAt.insert (a.cur,sp.lo,sp.hi) ty) :
+    a.cur = u ∧ sp = t := by
   have used := hit.2
   rw [write,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at used
   split at used
@@ -42,7 +42,7 @@ theorem Written.stamp (hit : Written u t a m)
         | cases inner
     all_goals try exact (hit.changed rfl).elim
     all_goals
-      obtain ⟨rfl,rfl⟩ := insertion (e := e) (ty := raw.ty) hit rfl
+      obtain ⟨rfl,rfl⟩ := Written.insertion (sp := e.sp) (ty := raw.ty) hit rfl
       exact ⟨rfl,rfl,rfl,rfl,by simp [Std.HashMap.get?_eq_getElem?]⟩
 
 /-- The activity hypothesis is derived at the preceding intrinsic check.
@@ -65,7 +65,7 @@ theorem Written.notExpected (hit : Written u t m z)
       repeat' first | cases final | split at final
     all_goals try exact hit.changed rfl
     all_goals
-      obtain ⟨rfl,rfl⟩ := insertion (e := e) (ty := .nat) hit rfl
+      obtain ⟨rfl,rfl⟩ := Written.insertion (sp := e.sp) (ty := .nat) hit rfl
       have on : m.record = true := by
         have off : ¬ (!m.record) = true := by assumption
         simpa using off

@@ -2460,6 +2460,51 @@ theorem stableNatEndpoint {c key e d b z v}
 
 open _root_.Surface in
 #eval show IO Unit from do
+  let start : Check.St := { units := #[default], model := default, record := true }
+  let slot (st : Check.St) (x : _root_.Surface.Expr) := st.tyAt.get? (0,x.sp.lo,x.sp.hi)
+  let num (i : Nat) := _root_.Surface.Expr.mk (.int 1) ⟨i,i+1⟩
+  let sum (i : Nat) :=
+    let left := _root_.Surface.Expr.mk (.binary .add (num i) (num (i+2))) ⟨i,i+3⟩
+    _root_.Surface.Expr.mk (.binary .add left (num (i+4))) ⟨i,i+5⟩
+  -- A range annotation runs before the initializer. The later
+  -- initializer has its own scope and the outer tail runs last.
+  let ann := _root_.Surface.TypeExpr.mk (.range (num 12) (sum 16) true) ⟨12,21⟩
+  let first := _root_.Surface.Stmt.let_ (.mk .wild ⟨9,10⟩) (some ann) (sum 24) ⟨5,30⟩
+  let inner := _root_.Surface.Stmt.let_ (.mk .wild ⟨42,43⟩) none (sum 46) ⟨38,52⟩
+  let rhs := _root_.Surface.Expr.mk (.block (.mk [inner] (sum 54) ⟨37,60⟩)) ⟨37,60⟩
+  let second := _root_.Surface.Stmt.let_ (.mk .wild ⟨34,35⟩) none rhs ⟨31,61⟩
+  let block := _root_.Surface.Expr.mk (.block (.mk [first,second] (sum 62) ⟨4,68⟩)) ⟨4,68⟩
+  let (_,body) ← IO.ofExcept ((Check.exprBodyAt 60 block (some .int)).run start |>.mapError (·.msg))
+  unless (slot body block).isNone && slot body rhs == some .int && slot body (num 12) == some .int do
+    throw <| IO.userError "block scope lost the inner visit or stamped its own wrapper"
+  for i in [16,24,46,54,62] do
+    unless [i,i+2,i+4].all (fun j => slot body (num j) == some .int) &&
+        slot body (sum i) == some .int && (body.tyAt.get? (0,i,i+3)).isNone do
+      throw <| IO.userError s!"wrong operand or skipped prefix in block at {i}"
+  -- With no expected type, the nonempty sequence supplies the seed.
+  -- Move it between the first row, the later row and the peeled else.
+  for seed in [0,1,2] do
+    let row (j i : Nat) := _root_.Surface.Expr.mk
+      (.seq (if j == seed then [sum (i+1)] else [])) ⟨i,i+7⟩
+    let g := _root_.Surface.Expr.mk (.bool true) ⟨73,77⟩
+    let h := _root_.Surface.Expr.mk (.bool false) ⟨96,101⟩
+    let yes := _root_.Surface.Block.mk [] (row 0 79) ⟨78,87⟩
+    let later := _root_.Surface.Block.mk [] (row 1 103) ⟨102,111⟩
+    let last := _root_.Surface.Expr.mk (.block (.mk [] (row 2 114) ⟨113,122⟩)) ⟨113,122⟩
+    let nested := _root_.Surface.Expr.mk (.if_ h later (some last)) ⟨93,122⟩
+    let root := _root_.Surface.Expr.mk (.if_ g yes (some nested)) ⟨70,122⟩
+    let (_,out) ← IO.ofExcept ((Check.exprBodyAt 60 root none).run start |>.mapError (·.msg))
+    unless [g,h].all (fun x => slot out x == some .bool) &&
+        [row 0 79,row 1 103,row 2 114,nested].all (fun x => slot out x == some (.seq .int)) &&
+        (slot out root).isNone && (slot out last).isNone do
+      throw <| IO.userError s!"incorrect guard, branch or final stamp with seed {seed}"
+    let i := [80,104,115][seed]!
+    unless slot out (sum i) == some .int && (out.tyAt.get? (0,i,i+3)).isNone do
+      throw <| IO.userError s!"missing seed or spurious arithmetic prefix at {i}"
+  IO.println "Checked operand writes in scoped lets, inference seeds and nested conditional stamps"
+
+open _root_.Surface in
+#eval show IO Unit from do
   let a := _root_.Surface.Expr.mk (.int 64) ⟨10,12⟩
   let b := _root_.Surface.Expr.mk (.int 9) ⟨15,16⟩
   let c := _root_.Surface.Expr.mk (.int 3) ⟨19,20⟩
@@ -3714,6 +3759,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyExpr.contextState, ``Early.ChildWrite.under, ``Early.Written.pair,
     ``Early.Written.defaultPair, ``Early.Written.spine, ``Early.Written.typedChain,
     ``Early.Written.arithmetic,
+    ``Conditions.nextWindow, ``Conditions.finalWindow, ``Conditions.inputWindow,
+    ``Early.Safe.defOf, ``Early.Safe.showTy, ``Early.Safe.showQ, ``Early.Safe.bind,
+    ``Early.Safe.structFields, ``Early.Safe.structPattern, ``Early.Safe.letPattern,
+    ``Early.Written.input, ``Early.Written.sequence, ``Early.Written.scoped, ``Early.Written.block,
+    ``Early.Written.insertion, ``Early.Written.visits, ``Early.Written.closing, ``Early.Written.conditional,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
