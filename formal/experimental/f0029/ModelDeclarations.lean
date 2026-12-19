@@ -82,7 +82,7 @@ def environment (h : Frame.Input) (items : List Item) (s : StructItem) : Except 
     | _ => none
   let types := items.filterMap fun | .type t => some t.name.text | _ => none
   let cs := items.filterMap fun | .const c => some c.name.text | _ => none
-  unless distinct (["Int","Bool","Nat","Set","Map","Option","Self",s.name.text] ++ types) &&
+  unless distinct (["Int","Bool","Nat","Set","Seq","Map","Option","Self",s.name.text] ++ types) &&
     distinct (s.fields.map (·.name.text)) && !s.fields.isEmpty &&
     atoms == h.domains.map (·.name.text) && h.domains.all (fun d => !d.labels.isEmpty) &&
     distinct cs && distinct (h.given.map (·.id.text)) &&

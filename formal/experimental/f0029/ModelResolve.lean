@@ -83,7 +83,8 @@ def Layout.inCallable (l : Layout) (ps : List Param) : Layout :=
   {l with scalarParams := ps.filter fun | .mk _ t _ => (Raw.Provider.scalar t).isSome}
 
 def Layout.shadow (l : Layout) (xs : List String) : Layout :=
-  {l with scalarParams := l.scalarParams.filter fun | .mk x _ _ => !xs.contains x.text}
+  {l with hints := l.hints.filter (fun (x,_) => !xs.contains x),
+          scalarParams := l.scalarParams.filter fun | .mk x _ _ => !xs.contains x.text}
 
 def Layout.scalarNames (l : Layout) : List String :=
   l.scalarParams.map fun | .mk x _ _ => x.text
@@ -111,6 +112,7 @@ def column (l : Layout) : TypeExpr → Option Shape
   | .mk (.tuple [x,y]) _ => do return .pair (← column l x) (← column l y)
   | .mk (.range ..) _ => some .int
   | .mk (.path ⟨[m],_⟩ [v]) _ => do
+    if m.text == "Seq" then return .seq (← column l v)
     if m.text == "Option" then return .sum .bool (← column l v)
     guard (m.text == "Set")
     return .set (← column l v)
@@ -158,7 +160,7 @@ def binder (l : Layout) : Binder → Option (String × Term)
   | _ => none
 
 def element : Option Shape → Option Shape
-  | some (.set v) | some (.map _ v) | some (.sum .bool v) => some v
+  | some (.set v) | some (.seq v) | some (.map _ v) | some (.sum .bool v) => some v
   | _ => none
 
 def hint (l : Layout) : Expr → Option Shape
@@ -167,7 +169,8 @@ def hint (l : Layout) : Expr → Option Shape
   | .mk (.binary .union a _) _ | .mk (.binary .intersect a _) _
   | .mk (.binary .sub a _) _ => hint l a
   | .mk (.index e _) _ => element (hint l e)
-  | .mk (.method e m _) _ => if m.text == "update" then hint l e else none
+  | .mk (.call (.mk (.path ⟨[f],_⟩) _) _) _ => (l.functions.find? (·.key == f.text)).map Function.result
+  | .mk (.method e m _) _ => if m.text == "update" || m.text == "push" then hint l e else none
   | .mk (.path ⟨[x],_⟩) _ => l.hints.lookup x.text <|> (l.constants.find? (·.key == x.text)).map Function.result
   | _ => none
 
@@ -293,7 +296,11 @@ def iterations (visit : Reader) (l : Layout) (receiver : Bool) (locals : List St
         some ([x.text,y.text], ⟨key,vals,[(x.text,.left (.name key)),(y.text,.right (.name key))]⟩)
       | _ => none
     guard (keys.all (variableName l) && distinct (keys ++ bound))
+    let hs := match d,keys with
+      | .in_ e,[x] => (element (hint here e)).toList.map (x,·)
+      | _,_ => []
     here := here.shadow keys
+    here := {here with hints := hs ++ here.hints}
     bound := keys ++ bound
     iters := iter :: iters
   return (here,bound ++ locals,iters.reverse)
@@ -316,7 +323,9 @@ def localBindings (visit : Reader) (l : Layout) (receiver : Bool) (locals : List
     let v ← visit ctx receiver names none rhs
     bound := (x.text,v) :: bound
     names := x.text :: names
+    let hs := (hint ctx rhs).toList.map (x.text,·)
     ctx := ctx.shadow [x.text]
+    ctx := {ctx with hints := hs ++ ctx.hints}
   return (ctx,names,bound.reverse)
 
 def actuals (expression : Reader) (l : Layout) (receiver : Bool) (xs : List String) :
@@ -355,6 +364,9 @@ def visit : Nat → Reader
   | fuel + 1 => fun l receiver locals want input =>
     let expression := visit fuel
     match input with
+    | .mk (.seq []) sp => do
+      guard (want == some (.seq .int))
+      return .piece (.emptyInts sp)
     | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _)
     | e@(.mk (.seq _) _) => do
       guard (shared l locals e)
@@ -421,9 +433,19 @@ def visit : Nat → Reader
       | .implies => return .implies a b
       | _ => none
     | .mk (.index t k) _ => do
-      return .index (← expression l receiver locals none t) (← expression l receiver locals none k)
+      let v ← expression l receiver locals none t
+      if let some (.seq _) := hint l t then return .atIndex v (← expression l receiver locals (some .int) k)
+      return .index v (← expression l receiver locals none k)
+    | .mk (.method t m [.mk none e]) _ => do
+      guard (m.text == "push")
+      let v ← expression l receiver locals none t
+      return .append v (.seqOne (← expression l receiver locals (element (hint l t)) e))
     | .mk (.method t m []) _ => do
       let v ← expression l receiver locals none t
+      if let some (.seq _) := hint l t then
+        if m.text == "is_empty" then return .eq (.size v) (.int 0)
+        guard (m.text == "len")
+        return .size v
       if m.text == "is_empty" then return .eq (.card v) (.int 0)
       if m.text == "subsets" then return .power v
       if m.text == "keys" then return .keys v
@@ -724,6 +746,13 @@ def invariant (l : Layout) (depth : Nat) (e : Term) : TypeExpr → Option (Optio
     let x := "#field." ++ toString depth
     let pred ← invariant l (depth+1) (.name x) t
     if id.text == "Set" then return pred.map (Term.all x e)
+    if id.text == "Seq" then
+      -- Match Tr.seqElems, including the empty interval at length zero.
+      let s := "#seq." ++ toString depth
+      let i := "#pos." ++ toString depth
+      let elems := Term.bind s e (.collectSet i (.range (.int 1) (.size (.name s))) (.flag true)
+        (.atIndex (.name s) (.sub (.name i) (.int 1))))
+      return pred.map (Term.all x elems)
     guard (id.text == "Option")
     return pred.map (Term.casesOnSum e "#unused" (.flag true) x)
   | .mk (.path ⟨[id],_⟩ [k,v]) _ => do
@@ -812,7 +841,7 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
     | tail => ([],tail)
   let .impl ⟨[],[],none,[],owner,[],fs,_⟩ :: more := rest | none
   guard (owner.text == stateName && more.all fun | .model _ => true | _ => false)
-  guard (distinct ([a.text,stateName,"Self","Bool","Int","Map","Set"] ++
+  guard (distinct ([a.text,stateName,"Self","Bool","Int","Map","Set","Seq"] ++
     ["Option","Nat"] ++ (family.map Family.owner).toList ++ moreDomains.map Prod.fst ++ types.map Prod.fst ++ (outer.map Prod.snd).toList))
   let l : Layout := {atom := a.text, variants := types, owner := stateName, outer := outer,
                      tags := tags, fields := fields.map (·.name.text), more := moreDomains, family := family}

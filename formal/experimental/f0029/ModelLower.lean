@@ -49,6 +49,10 @@ def ValueIn.emit (n : Nat) : ValueIn Φ Γ e t → Expr
   | .lt a b => .lt (a.emit n) (b.emit n)
   | .add a b => .add (a.emit n) (b.emit n)
   | .index a b => .mapIdx (a.emit n) (b.emit n)
+  | .seqOne a => .seqSingle (a.emit n)
+  | .append a b => .seqAppend (a.emit n) (b.emit n)
+  | .size a => .seqLen (a.emit n)
+  | .atIndex a b => .seqIdx (a.emit n) (b.emit n)
   | .update a b c => .mapUpdate (a.emit n) (b.emit n) (c.emit n)
   | .len a => .setCard (.mapDom (a.emit n))
   | .atomAt i => .atomLit i
@@ -113,6 +117,10 @@ theorem ValueIn.typed (v : ValueIn Φ Γ e t) : HasTypeM Φ.core Γ.core (v.emit
   | lt _ _ l r => exact .lt l r
   | add _ _ l r => exact .add l r
   | index _ _ a b => exact .mapIdx a b
+  | seqOne _ a => exact .seqSingle a
+  | append _ _ a b => exact .seqAppend a b
+  | size _ a => exact .seqLen a
+  | atIndex _ _ a b => exact .seqIdx a b
   | update _ _ _ a b c => exact .mapUpdate a b c
   | len _ a => exact .setCard (.mapDom a)
   | atomAt => exact .atomLit
@@ -261,6 +269,23 @@ theorem ValueIn.preserves (v : ValueIn Φ Γ e t) (δ : FnEnv) :
     | err => rfl
     | ok x => cases x <;> try rfl
               simp only [canon_idem]
+  | @atIndex _ _ s _ i _ _ hs hi =>
+    simp only [emit, evalM, hs, hi, Term.evalIn]
+    cases s.evalIn n δ ρ with
+    | err => rfl
+    | ok a =>
+      cases a <;> try rfl
+      rename_i xs
+      cases i.evalIn n δ ρ with
+      | err => rfl
+      | ok b =>
+        cases b <;> try rfl
+        rename_i z
+        by_cases neg : z < 0
+        · simp [neg, Int.not_le.mpr neg]
+        · by_cases inside : z.toNat < xs.length
+          · simp [neg,Int.le_of_not_gt neg,inside]
+          · simp [neg,inside]
   | recursive _ _ _ _ _ _ b e =>
     simp only [emit, evalM, Term.evalIn, e, b, runCalls_eq]
     rfl

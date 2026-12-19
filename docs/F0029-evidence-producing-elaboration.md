@@ -2105,6 +2105,86 @@ integration, cohort replay and differential, snapshot and Bakery
 leaves. I reused the raw exports and the existing production library
 build. I did not rebuild Rust, the full Pipeline or every old certificate.
 
+### M4 follow-up. Sequence evidence and `queens.four`
+
+**22/26 full verdicts**, seventeen safe and five clean violations.
+Four cohort requests are still refused. FIFO stops at the constrained
+model frame, B-tree at `get_value` and both least circular substring
+sizes at `rotation`. The [refusal checks](../formal/experimental/f0029/CohortRefusals.lean)
+also keep the incomplete EWD840 graph negative. At `e2eb3f9dc` the
+production checker and translator accepted Queens but the evidence
+frontend stopped at the `todo` field.
+
+[Sequence evidence](../formal/experimental/f0029/ModelEvidence.lean)
+now carries the element type. The [resolver](../formal/experimental/f0029/ModelResolve.lean)
+propagates function results and scoped binder hints, discarding a
+shadowed hint. Contextual `[]` at an integer sequence uses the M1
+producer with its original span. Unhinted empty sequences still need
+a seed. This does not add arbitrary sequence literals. The checker types
+singleton, append, length and zero-based indexing. The [source evaluator](../formal/experimental/f0029/ModelSource.lean)
+uses optional lookup after ruling out negative indices. [Lowering](../formal/experimental/f0029/ModelLower.lean)
+proves agreement with the core's explicit lower and upper checks.
+The generated type predicate traverses every sequence in both sets,
+enumerating positions from 1 through the length and indexing at one
+less, as in production `Tr.seqElems`.
+
+The [raw model](../formal/experimental/f0029/QueensInput.lean) checks
+the positive-size assumption and generates one range predicate before
+the three requested invariants. Deadlock checking is off. The
+[kernel replay](../formal/experimental/f0029/QueensReplay.lean)
+extends the empty placement to `[2,4,1,3]` in four moves. Every
+action and observation on the path is fault-free. All predicates
+hold on every earlier state. At the endpoint the generated predicate,
+`type_invariant` and `invariant` hold and only `no_solutions` fails
+(request 2, core index 3). The existing violation theorem refutes
+source and core safety. [Controls](../formal/experimental/f0029/QueensControls.lean)
+reject a fabricated final board, a wrong replay index and a Boolean
+push into a column sequence. They check the two valid indices of a
+pair of elements and both neighboring errors. Interior values 0 and
+5 separately fail the nested range check in `todo` and `sols`.
+
+[Production comparison](../formal/experimental/f0029/QueensCompare.lean)
+matched initialization, policy, the malformed push refusal, both range
+probes and the good and forged traces. Separate searches agreed on all
+785 states, 2,969 ordered successor occurrences, fault bits and all
+four observations. Exactly 343 states violated `no_solutions`. These
+counts are executable observations. The kernel verdict needs only
+the exhibited path. The census uses the initial layer for this case.
+Current and pinned runs each matched 23 selections including the
+out-of-cohort `die_harder`, with four cohort refusals. Production
+accepted 274/294 and 186/264 respectively in each mode. The 200
+general and 64 focused fuzz inputs had no model-fragment hits.
+
+**Proof cost.** Seven new named theorems and five existing proof
+bodies edited since `e2eb3f9dc`. Three edits extend the M1 site cases
+(`Site.includes`, `Site.core_result`, `Piece.preserves`), two extend
+`ValueIn.typed` and `ValueIn.preserves`. The existing completeness
+induction covers all four new terms without an edit. The statement
+of `first_refusals` changes, with its proof unchanged. No reviewed
+statement or production code changed.
+
+**Verification.** I syntax-checked the rendered
+[`experimental-queens`](../formal/experimental/f0029/justfile)
+recipe and ran the leaves via `delivery-v2/lane_lean.py`, Lean 4.37.0,
+`-j1 -M16384` and warnings as errors. Ten axiom reports use at most
+`propext`, `Classical.choice` and `Quot.sound`.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `QueensInput` | 1.27 | 855.9 |
+| `QueensReplay` | 22.44 | 10465.9 |
+| `QueensControls` | 5.09 | 3172.4 |
+| `QueensCompare` | 16.04 | 573.0 |
+
+The four modules took 44.85 s summed. The 31 frontend and dependency
+leaves took 28.83 s summed, peaking at 898.8 MiB. Fifteen more integration,
+cohort and Chameneos regressions took 51.69 s, peaking at 1,742.7 MiB.
+The census took 169.71 s. A superseded Chameneos comparison from
+development reached the 900 s CPU guard. The 26.15 s result above
+uses the pushed traversal with model arguments shared across rows.
+I reused the raw exports and production libraries. I did not rebuild
+Rust, every earlier certificate or the full Pipeline.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

@@ -25,10 +25,9 @@ set_option maxHeartbeats 32000000
 theorem first_refusals :
     refused fifo "three_messages" .frame = true ∧
     refused {ewd840 with files := ewd840.files.take 1} "json" .declarations = true ∧
-    refused least_circular_substring "small" (.column "b") = true ∧
-    refused least_circular_substring "medium" (.column "b") = true ∧
-    refused queens "four" (.column "todo") = true ∧
-    refused btree "mc" (.column "to_split") = true := by
+    refused least_circular_substring "small" (.function "rotation") = true ∧
+    refused least_circular_substring "medium" (.function "rotation") = true ∧
+    refused btree "mc" (.action "get_value") = true := by
   decide +kernel
 
 #print axioms first_refusals

@@ -86,7 +86,7 @@ structure Decision where
 def decision {s : Site} : Piece Γ s t → List Decision
   | .raw _ _ c =>
     match s with
-    | .inline _ | .argument _ => []
+    | .inline _ | .emptyInts _ | .argument _ => []
     | .instanceBody d =>
       let a := Raw.Account.account c
       let k := d.key

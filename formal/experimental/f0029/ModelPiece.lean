@@ -14,12 +14,12 @@ def Context.core (Γ : Context) : TyEnv := fun x => (Γ x).map Shape.core
 def Context.raw (Γ : Context) : Raw.Env := fun x => (Γ x).bind Shape.scalar?
 
 def Site.scope (Γ : Context) : Site → Raw.Env
-  | .inline _ => Γ.raw
+  | .inline _ | .emptyInts _ => Γ.raw
   | .argument a => a.env
   | .instanceBody d => d.context.env
 
 def Site.result : Site → Raw.Ty → Shape
-  | .inline _, t => ofRaw t
+  | .inline _, t | .emptyInts _, t => ofRaw t
   | .argument a, _ => ofScalar a.dst
   | .instanceBody d, _ => ofScalar d.context.dst
 
@@ -29,7 +29,7 @@ def supplied (Γ : Context) (ps : List Surface.Param) := ps.all fun
   | .mk x ty _ => Γ x.text == (Raw.Provider.scalar ty).map ofScalar
 
 def Site.ready (Γ : Context) : Site → Bool
-  | .inline _ => true
+  | .inline _ | .emptyInts _ => true
   | .argument a => supplied Γ a.params
   | .instanceBody d => supplied Γ d.context.body.params
 
@@ -53,7 +53,7 @@ theorem Site.includes (s : Site) (h : s.ready Γ = true) (x : String) (k : Kind)
     (hit : Raw.locals (s.scope Γ) x = some k) : Γ.core x = some (layout k) := by
   obtain ⟨a,found,rfl⟩ := Option.map_eq_some_iff.mp hit
   cases s with
-  | inline =>
+  | inline | emptyInts =>
     obtain ⟨t,ht,eq⟩ := Option.bind_eq_some_iff.mp found
     rw [Context.core,ht]
     cases t <;> try contradiction
@@ -146,7 +146,7 @@ theorem other_origin (h : other Γ s = some (x,t)) :
 theorem Site.core_result (s : Site) (v : Raw.Checked env s.hint s.raw t) :
     (s.result t).core = Slice.coreType t.shape := by
   cases s with
-  | inline => cases t with
+  | inline | emptyInts => cases t with
     | scalar k => exact core_scalar k
     | seqInt => rfl
   | argument a =>
@@ -174,7 +174,7 @@ theorem Piece.preserves (p : Piece Γ s t) :
   | raw _ _ c =>
     rw [emit, c.in_model]
     cases s with
-    | argument | instanceBody => rfl
+    | argument | instanceBody | emptyInts => rfl
     | inline => exact c.unhinted rfl _ _ _
 
 #print axioms piece_iff

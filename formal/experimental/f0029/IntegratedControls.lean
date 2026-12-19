@@ -75,7 +75,7 @@ def laterSeed : Bool := Id.run do
     (.mk (.block (.mk [] last default)) default) default default
   let some v := expression l false ["b"] none e | return false
   let Γ := Context.extend (fun _ => none) "b" .bool
-  let some c := Machine.expect .seqInt (infer Γ v) | return false
+  let some c := Machine.expect (.seq .int) (infer Γ v) | return false
   let run := fun x => TypedTLA.evalM cfg .empty (fun _ => some (.bool x)) (c.emit 1)
   return run true == .ok (.seq []) && run false == .ok (.seq [.int 1])
 

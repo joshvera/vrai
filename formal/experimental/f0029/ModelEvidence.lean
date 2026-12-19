@@ -37,6 +37,10 @@ inductive ValueIn : Signatures → Context → Term → Shape → Type where
   | lt : ValueIn Φ Γ a .int → ValueIn Φ Γ b .int → ValueIn Φ Γ (.lt a b) .bool
   | add : ValueIn Φ Γ a .int → ValueIn Φ Γ b .int → ValueIn Φ Γ (.add a b) .int
   | index : ValueIn Φ Γ a (.map k t) → ValueIn Φ Γ b k → ValueIn Φ Γ (.index a b) t
+  | seqOne : ValueIn Φ Γ a t → ValueIn Φ Γ (.seqOne a) (.seq t)
+  | append : ValueIn Φ Γ a (.seq t) → ValueIn Φ Γ b (.seq t) → ValueIn Φ Γ (.append a b) (.seq t)
+  | size : ValueIn Φ Γ s (.seq t) → ValueIn Φ Γ (.size s) .int
+  | atIndex : ValueIn Φ Γ s (.seq t) → ValueIn Φ Γ i .int → ValueIn Φ Γ (.atIndex s i) t
   | update : ValueIn Φ Γ a (.map k t) → ValueIn Φ Γ b k → ValueIn Φ Γ c t →
       ValueIn Φ Γ (.update a b c) (.map k t)
   | len : ValueIn Φ Γ a (.map k t) → ValueIn Φ Γ (.len a) .int
@@ -149,6 +153,18 @@ def inferIn (Φ : Signatures) (Γ : Context) : (e : Term) → Result Φ Γ e
   | .index a b => do
     let ⟨.map k _, v⟩ ← inferIn Φ Γ a | none
     return ⟨_, .index v (← expect k (inferIn Φ Γ b))⟩
+  | .seqOne e => do
+    let ⟨_,v⟩ ← inferIn Φ Γ e
+    return ⟨_, .seqOne v⟩
+  | .append a b => do
+    let ⟨.seq t,v⟩ ← inferIn Φ Γ a | none
+    return ⟨_, .append v (← expect (.seq t) (inferIn Φ Γ b))⟩
+  | .size s => do
+    let ⟨.seq _,v⟩ ← inferIn Φ Γ s | none
+    return ⟨_, .size v⟩
+  | .atIndex s i => do
+    let ⟨.seq _,v⟩ ← inferIn Φ Γ s | none
+    return ⟨_, .atIndex v (← expect .int (inferIn Φ Γ i))⟩
   | .update a b c => do
     let ⟨.map k t, v⟩ ← inferIn Φ Γ a | none
     return ⟨_, .update v (← expect k (inferIn Φ Γ b)) (← expect t (inferIn Φ Γ c))⟩

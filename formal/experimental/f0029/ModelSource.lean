@@ -11,7 +11,8 @@ open TypedTLA
 /-- Source types keep the identity of each declaration. Only lowering
 forgets names. The distinguished atom domain is the first binding. -/
 inductive Shape where
-  | bool | int | nat | atom | seqInt
+  | bool | int | nat | atom
+  | seq (element : Shape)
   | named (key : String) (repr : Shape)
   | pair (left right : Shape)
   | sum (left right : Shape)
@@ -22,7 +23,7 @@ inductive Shape where
 def Shape.core : Shape → Ty
   | .bool => .bool
   | .int | .nat => .int
-  | .seqInt => .seq .int
+  | .seq t => .seq t.core
   | .atom => .atom
   | .named _ t => t.core
   | .pair t u => .pair t.core u.core
@@ -37,7 +38,7 @@ def ofScalar : Raw.Scalar → Shape
 
 def ofRaw : Raw.Ty → Shape
   | .scalar k => ofScalar k
-  | .seqInt => .seqInt
+  | .seqInt => .seq .int
 
 def Shape.scalar? : Shape → Option Raw.Scalar
   | .int => some .int
@@ -64,20 +65,24 @@ structure Argument where
 
 inductive Site where
   | inline (e : Surface.Expr)
+  | emptyInts (sp : Surface.Span)
   | argument (actual : Argument)
   | instanceBody (target : Target)
 
 def Site.raw : Site → Surface.Expr
   | .inline e => e
+  | .emptyInts sp => .mk (.seq []) sp
   | .argument a => a.value
   | .instanceBody t => t.context.body.value
 
 def Site.hint : Site → Option Raw.Ty
   | .inline _ => none
+  | .emptyInts _ => some .seqInt
   | .argument a => some (.scalar a.dst)
   | .instanceBody t => some (.scalar t.context.dst)
 
 def Site.eval (ρ : ValEnv) : Site → EvalRes
+  | .emptyInts _ => .ok (.seq [])
   | .inline e => Raw.observeRaw (fun _ => false) false ρ e
   | .argument a => Raw.observeRaw (Raw.naturals a.env) (Raw.natHint (some (.scalar a.dst))) ρ a.value
   | .instanceBody t =>
@@ -111,6 +116,10 @@ inductive Term where
   | lt (x y : Term)
   | add (x y : Term)
   | index (table key : Term)
+  | seqOne (e : Term)
+  | append (a b : Term)
+  | size (s : Term)
+  | atIndex (s i : Term)
   | update (table key value : Term)
   | len (table : Term)
   | atomAt (i : Nat)
@@ -265,6 +274,25 @@ def Term.evalIn (n : Nat) (δ : Calls) (ρ : ValEnv) : Term → EvalRes
   | .index a b =>
     match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.map m), .ok k => match mapLookup m k with | some v => .ok v | none => .err
+    | _, _ => .err
+  | .seqOne e =>
+    match e.evalIn n δ ρ with
+    | .ok v => .ok (.seq [v])
+    | .err => .err
+  | .append a b =>
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
+    | .ok (.seq xs), .ok (.seq ys) => .ok (.seq (xs ++ ys))
+    | _, _ => .err
+  | .size s =>
+    match s.evalIn n δ ρ with
+    | .ok (.seq xs) => .ok (.int xs.length)
+    | _ => .err
+  | .atIndex s i =>
+    match s.evalIn n δ ρ, i.evalIn n δ ρ with
+    | .ok (.seq xs), .ok (.int k) =>
+      if k < 0 then .err else match xs[k.toNat]? with
+        | some v => .ok v
+        | none => .err
     | _, _ => .err
   | .update a b c =>
     match a.evalIn n δ ρ, b.evalIn n δ ρ, c.evalIn n δ ρ with
