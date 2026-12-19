@@ -143,3 +143,16 @@ experimental-rust delivery out:
     git -C "$root" archive HEAD spock | tar -x -C "$out"
     git -C "$out" apply "$root/spock/bench/f0029.patch"
     python3 -B "$delivery/cargo_guard.py" "$out/spock" -- test -p spock_types --locked --release --lib f0029_probe -- --nocapture
+
+# M1 uses the original Surface syntax and the unpatched reference in controls.
+# Supply the absolute lane runner path and an empty absolute scratch directory.
+experimental-foundation runner out: (experimental-elaboration runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in Slice SliceProof Raw Producer Production ProducerControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done

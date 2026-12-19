@@ -64,7 +64,7 @@ premises at the new boundary, or review its replacement if it changes.
 | C1 · `model`, `model.Init`, `model.Next`, `model.Holds`, `model.NotDead`, `model.Global`, `model.Local`, `model.Safe`, `safe_default`, `tt.reachable`, `tt.evalAction` | Retain the core definitions and results. Show that the new model supplies the same initial states, transitions, deadlock policy, predicates and default interpretation. |
 | C1 · `InitC`, `InitOk`, `GlobalC`, `SafeC`, `LocalC`, `Quiet`, `Rep`, `rep_sound`, `refuteB_sound` | Retain the constrained, representation and refutation results. Recheck initial admission, constrained states and replay against B's output. |
 
-**C4 changes require human review before adoption.** A previous signature
+**Obtain human review before changing C4.** A previous signature
 does not transfer to a redefined meaning under the same name. Recheck the
 packet, declarations, transitive meaning and manifest hashes. Only a
 human can renew an affected signature, including C1 if changed. Audit
@@ -90,6 +90,97 @@ coverage and negative controls, compilation time, peak memory and
 remaining trusted assumptions. Give the exact revision, checks and
 skips. Separate theorem evidence, observed executions and estimates.
 An unmeasured cost stays unmeasured. Review proof milestones independently.
+
+### M1. Production from raw expressions
+
+**The two client obligations in 3b are discharged for this grammar.**
+[Raw](../formal/experimental/f0029/Raw.lean) defines the independent
+`Reads Γ w e t i` relation on actual `Surface.Expr` trees. It gives a
+source interpretation `i` at exact Surface fragment type `t` under
+lexical scope `Γ` and optional expectation `w`. Source evaluation uses
+`Input.eval` without calling checking, evidence projections or lowering.
+The scalar compatibility and sibling-type rules are shared definitions.
+The source characterization of subtrees needing context is inductive.
+
+[Producer](../formal/experimental/f0029/Producer.lean) checks raw nodes
+directly. `Checked Γ w e t` indexes children by the actual occurrence,
+expectation and scope. It retains the distinction between literal retyping,
+dynamic checking and no conversion, both mixed join directions, and which
+arm supplied context. Lookup equations and compatibility proofs erase.
+`lower` projects the tree to 3b's `Plan` and emits TypedTLA directly.
+There is no source comparison or lookup in a final span table. The old
+checker is used only by tests. The experimental entry point `compile`
+computes a structural depth before checking. This costs another traversal.
+
+[Production](../formal/experimental/f0029/Production.lean) proves the following
+for arbitrary expressions, expectations and open lexical environments.
+
+* `Reads.complete` constructs evidence at every depth at least `depth e`.
+  `produce_iff` gives both directions at that bound with the same source
+  interpretation. `Reads.unique` fixes both type and interpretation.
+  `compile_iff` equates executable success at a type with existence of
+  a derivation. No success, evidence match or fuel proof from the caller.
+* `Checked.origin` and `Checked.scoped` supply the original raw derivation
+  and lexical lookup agreement. `compiled` turns success into an actual
+  source witness, core typing and an iff on evaluation results for every
+  runtime environment, faults included. It uses `Plan.typed` and
+  `Plan.preserves` unchanged. Integer agreement here concerns checked
+  64-bit literals, including the bounded unary spelling, with no general
+  arithmetic result.
+
+| Added form | New obligations |
+|---|---|
+| Int, Nat and Bool | Separate signed literals from unary magnitudes below 2⁶³. Reject both spellings of a negative Nat even in a dead arm. Distinguish retyping zero and dynamically checking negated zero. |
+| Single-name paths, empty blocks and single unannotated scalar lets, recursively nested | Resolve the nearest lexical binding, check the RHS before extending, commute type erasure with extension and restore the incoming scope for siblings. |
+| Value conditionals with empty then statement lists and a mandatory else | Check both arms and Boolean guard, join Nat with Int in either orientation, retain absence and narrowing, and justify the child maximum plus one. |
+| Empty and singleton integer-literal sequences | Establish context from a later arm or final else and preserve lexical emission order. The first implementation missed wrapped and nested empty subtrees. Both failing controls now pass with `needs_iff` and `delayed_iff` and changes to two new proof bodies, `Order.hints` and `arms_complete`. |
+
+**Observed controls.** [ProducerControls](../formal/experimental/f0029/ProducerControls.lean)
+has 28 executable guards, including 14 evaluation outcomes, a bound of
+three versus two for shadowing, unbound and mistyped dead arms, and a
+strict unused binding that faults. Two theorems exclude dropping the
+required Int-to-Nat check and inserting a spurious one on a Nat read.
+
+For 28 focused inputs (16 successes, 12 rejections), acceptance and
+result type agree with the unpatched reference in both modes with
+distinct expression keys and in plain mode with identical keys. With
+identical keys and recording enabled, 10 of 28 differ. Each is a plain
+success where recording diagnoses two types at one span. The tests
+assert those exact cases and diagnostics. Two additional controls
+deliberately expose plain successes outside M1. The reference accepts
+an empty sequence expected at Bool and unary negation of the magnitude
+2⁶³ expected at no particular type. M1 refuses both.
+
+**Boundary.** This is a new B producer for a fragment. The old checker
+copy and its 3b premises are unchanged. The local environment is input,
+not derived from graph declarations. M1 uses recursive suffixes, checks
+the guard before scheduling arms and does not reproduce the flat
+checker's complete visit order or diagnostics. It proves neither full
+reference equivalence nor `SiteConflict`. There is no model refusal
+classification in an expression returning `none`. M2 must derive owner,
+specialization, provider scope, layout and production fuel, test an unseen
+probe or specialization and share the result across both callers.
+No whole-model, corpus or fuzz coverage is added. No Rust execution
+change or runtime speed claim. Independent challenge is pending.
+
+**Measurement and reproduction.** Use
+[`experimental-foundation`](../formal/experimental/f0029/justfile) with
+the absolute delivery-v2 lane runner and an empty absolute scratch
+directory. I syntax-checked the dry run and ran its 26 module checks
+individually through `lane_lean.py` on stock Lean 4.37.0, one thread,
+16 GiB cap, in a fresh directory. The final six compiled with warnings
+as errors. The unmodified reference Expr emitted unused-variable warnings.
+Guard receipts total 37.68 s wall time with a largest process peak of
+588.2 MiB. For the four new modules alone the corresponding numbers are
+3.82 s and 332.4 MiB. These are compilation measurements.
+
+The four modules add 666 Lean lines including controls, 12 proof
+declarations and two negative theorems. Zero earlier proof edits.
+All 14 axiom reports use only `propext`, `Classical.choice` and
+`Quot.sound` or a subset. Trust remains in the Lean kernel, the choice
+of source rules and, for executions, the compiler and runtime. Parsing
+and export precede the theorem. No SMT, Mathlib, full Pipeline build,
+hosted differential, Rust checks or benchmark in M1.
 
 ### Historical findings and review
 
