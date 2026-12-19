@@ -1305,6 +1305,20 @@ theorem IfFirst.flattened {y}
   exact ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,rfl,chain,seed,⟨_,guard⟩,block,by simpa using later,
     final,close⟩
 
+/-- A reused seed installs no local bindings at this iteration.
+A fresh branch exits its own scope before the next guard. -/
+theorem BranchCheck.transport {ty Γ} (branch : BranchCheck d b a ty yes u z)
+    (frame : Frame st u Γ c) : Frame st z Γ c := by
+  cases branch with
+  | early => exact frame
+  | current run => exact frame.transport (blockPreserves run)
+
+theorem LaterBranches.transport {ty Γ rest} (later : LaterBranches d b a ty rest u z)
+    (frame : Frame st u Γ c) : Frame st z Γ c := by
+  induction later with
+  | nil => exact frame
+  | cons guard branch _ ih => exact ih (branch.transport (frame.transport (exprPreserves guard)))
+
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
 
