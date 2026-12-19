@@ -151,6 +151,7 @@ def CoversAt (loc : Span) (n : Index.Extent) (args : List Arg) (p : M α) :=
 The call form rules out a constructor search at a method and a built-in
 implementation search at a named call. -/
 inductive Call where
+  | direct
   | method (depth : Nat)
   | named (depth : Nat)
   | generic (depth : Nat)

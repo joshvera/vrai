@@ -2755,6 +2755,45 @@ open _root_.Surface in
         (tagged.tyAt.get? (0,i,i+3)).isNone) do
     throw <| IO.userError "generic variant lost a declaration, type argument or payload write"
   IO.println "Checked generic instantiation, registration and arguments across action probes and cache hits"
+  let invoke (name : String) (i : Nat) (args : List _root_.Surface.Arg) (whole : Span) :=
+    let pos : Span := ⟨i,i+name.length⟩
+    _root_.Surface.Expr.mk (.call (.mk (.path ⟨[⟨name,pos.lo,pos.hi⟩],pos⟩) pos) args) whole
+  let step := invoke "move" 730 [.mk none (sum 736)] ⟨730,742⟩
+  let calls := {start with
+    within := some "caller"
+    callables := (start.callables.insert "move" (.action [.int] .bool)).insert "dest" (.fn [.int] .bool)}
+  let pureMove := {calls with callables := calls.callables.insert "move" (.fn [.int] .bool)}
+  let (none,miss) ← IO.ofExcept ((Check.actionCallAt 60 step).run pureMove |>.mapError (·.msg))
+    | throw <| IO.userError "direct probe selected a pure function"
+  unless miss.tyAt.isEmpty && miss.resAt.isEmpty && miss.refs.isEmpty do
+    throw <| IO.userError "negative direct probe entered its arguments"
+  let (some act,exit) ← IO.ofExcept ((Check.actionCallAt 60 step).run calls |>.mapError (·.msg))
+    | throw <| IO.userError "direct probe missed the action"
+  unless act.key == "move" && act.state == .bool && exit.refs.isEmpty &&
+      exit.resAt.get? (0,730,734) == some (.fn "move") && (slot exit step).isNone &&
+      slot exit (sum 736) == some .int && (exit.tyAt.get? (0,736,739)).isNone do
+    throw <| IO.userError "direct action probe lost an argument or stamped the call"
+  -- Reuse the action's argument span in the last target. Both visits
+  -- write Int, so only the ordered history exposes the second visit.
+  for target in [none,some 752,some 736] do
+    let dest := invoke "dest" 746 [.mk none (sum (target.getD 752))] ⟨746,758⟩
+    let pred := if target.isSome then invoke "steps_to" 720 [.mk none step,.mk none dest] ⟨720,759⟩
+      else invoke "enabled" 720 [.mk none step] ⟨720,743⟩
+    let (v,st) ← IO.ofExcept ((Check.exprBodyAt 62 pred none).run calls |>.mapError (·.msg))
+    let roots := st.typed.toList.filterMap fun (_,sp,_) =>
+      if sp.hi == sp.lo + 5 then some sp.lo else none
+    unless v.ty == .bool && roots == [736] ++ target.toList &&
+        st.refs.get? "caller" == some (if target.isSome then ["dest","move"] else ["move"]) &&
+        (slot st step).isNone && (slot st pred).isNone && slot st dest == target.map (fun _ => .bool) &&
+        st.resAt.get? (0,730,734) == some (.fn "move") &&
+        (st.tyAt.get? (0,736,739)).isNone && (st.tyAt.get? (0,752,755)).isNone do
+      throw <| IO.userError s!"action predicate lost probe or target order at {target}"
+  let wrong := invoke "steps_to" 720 [.mk none step,.mk none (sum 752)] ⟨720,759⟩
+  let .error err := (Check.exprBodyAt 62 wrong none).run calls
+    | throw <| IO.userError "steps_to accepted an Int target for a Bool action"
+  unless err.span.lo == 752 && err.span.hi == 757 && err.msg.contains "Bool" && err.msg.contains "Int" do
+    throw <| IO.userError s!"steps_to failed outside the target check: {err.msg}"
+  IO.println "Checked direct action arguments and ordered enabled and steps_to writes"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4041,6 +4080,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Arguments.genericSchedule, ``ActionPredicate.specializedSchedule,
     ``Early.Written.instantiated, ``Early.Written.genericSchedule,
     ``Early.Written.genericInputs, ``Early.Written.genericProbe,
+    ``ActionPredicate.directSchedule, ``ActionPredicate.enabledWindow, ``ActionPredicate.stepsWindows,
+    ``Early.Written.directProbe, ``Early.Written.probeUnder,
+    ``Early.Written.enabledInputs, ``Early.Written.stepsInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

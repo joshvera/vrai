@@ -102,16 +102,51 @@ theorem callBody
   | zero => rw [Check.callExprAt] at body; contradiction
   | succ => exact ⟨_,body⟩
 
+/-- Keep the concrete probe exit so clients can compare the tables
+on either side of the final reference update. -/
+theorem enabledWindow {id key} (valid : Index.State (Index.extent b) b)
+    (last : (Check.addRef key).run a = .ok ((),z)) :
+    Conditions.Window b z (.expr (.mk (.call (.mk (.path p) sp) [.mk id x]) s)) b a (.expr x) := by
+  have fin := Arguments.frame (Pass.Safe.addRef _) (fun {_} => Slots.Safe.addRef _) last
+  exact Arguments.window (ls := []) (rs := [])
+    (head := fun m => walk m (.expr (.mk (.path p) sp)))
+    (fun _ => walkArgs) (fun _ => growsVisit) rfl valid (.refl _) fin.progress
+    (fun _ _ h => h) (fun _ => fin.safe)
+
+/-- The target starts at the action exit with the state type selected
+by that probe. Neither the order nor the expected type is chosen anew. -/
+theorem stepsWindows {id other tv} (initial : Index.State (Index.extent b) b)
+    (probe : (Check.actionCallAt d x).run b = .ok (some call,a))
+    (target : (Check.exprAt d y (some call.state)).run a = .ok (tv,u))
+    (last : (Check.addRef call.key).run u = .ok ((),z)) :
+    let root := Conditions.Part.expr (.mk (.call (.mk (.path p) sp) [.mk id x,.mk other y]) s)
+    Conditions.Window b z root b a (.expr x) ∧
+    Conditions.Window b z root a u (.expr y) ∧ Index.Good (Index.extent a) (some call.state) := by
+  dsimp only
+  have fin := Arguments.frame (Pass.Safe.addRef _) (fun {_} => Slots.Safe.addRef _) last
+  have pre := ((Pass.step d).actionCallAt _).progress (b := true) probe
+  obtain ⟨_,valid,good⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) initial probe
+  have dest := Index.Good.some (Index.Good.result (Index.Good.unsome good))
+  have post := interval target dest
+  refine ⟨?_,?_,dest⟩
+  · refine Arguments.window (ls := []) (rs := [y])
+      (head := fun m => walk m (.expr (.mk (.path p) sp)))
+      (fun _ => walkArgs) (fun _ => growsVisit) rfl initial (.refl _)
+      (post.progress.trans fin.progress) (fun _ _ h => h) ?_
+    intro k clean h
+    exact fin.safe (post.safe (clean y List.mem_cons_self) h)
+  refine Arguments.window (ls := [x]) (rs := [])
+    (head := fun m => walk m (.expr (.mk (.path p) sp)))
+    (fun _ => walkArgs) (fun _ => growsVisit) rfl valid pre fin.progress ?_ (fun _ => fin.safe)
+  intro k m _ clean h
+  exact ((Slots.step d).actionCallAt x (clean x List.mem_cons_self) h probe).1
+
 theorem first (name : Check.pathText p = "enabled") (valid : Index.State (Index.extent b) b)
     (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z)) :
     ∃ id x, args = [.mk id x] ∧ Probed b z (.mk (.call (.mk (.path p) sp) args) s) x := by
   obtain ⟨_,run⟩ := callBody body
   obtain ⟨id,x,_,_,rfl,probe,last⟩ := enabled name run
-  have fin := Arguments.frame (Pass.Safe.addRef _) (fun {_} => Slots.Safe.addRef _) last
-  exact ⟨_,_,rfl,_,_,_,probe, Arguments.window (ls := []) (rs := [])
-    (head := fun m => walk m (.expr (.mk (.path p) sp)))
-    (fun _ => walkArgs) (fun _ => growsVisit) rfl valid (.refl _) fin.progress
-    (fun _ _ h => h) (fun _ => fin.safe)⟩
+  exact ⟨_,_,rfl,_,_,_,probe,enabledWindow valid last⟩
 
 theorem both (name : Check.pathText p = "steps_to") (initial : Index.State (Index.extent b) b)
     (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z)) :
@@ -120,25 +155,9 @@ theorem both (name : Check.pathText p = "steps_to") (initial : Index.State (Inde
       Conditions.Entered b z (.expr (.mk (.call (.mk (.path p) sp) args) s)) y := by
   obtain ⟨d,run⟩ := callBody body
   obtain ⟨id,x,other,y,_,_,_,_,rfl,probe,target,last⟩ := steps name run
-  have fin := Arguments.frame (Pass.Safe.addRef _) (fun {_} => Slots.Safe.addRef _) last
-  have pre := ((Pass.step d).actionCallAt _).progress (b := true) probe
-  obtain ⟨_,valid,good⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) initial probe
-  have dest := Index.Good.some (Index.Good.result (Index.Good.unsome good))
-  have post := interval target dest
-  refine ⟨_,_,_,_,rfl,?_,?_⟩
-  · refine ⟨_,_,_,probe, Arguments.window (ls := []) (rs := [y])
-      (head := fun m => walk m (.expr (.mk (.path p) sp)))
-      (fun _ => walkArgs) (fun _ => growsVisit) rfl initial (.refl _)
-      (post.progress.trans fin.progress) (fun _ _ h => h) ?_⟩
-    intro k clean h
-    exact fin.safe (post.safe (clean y List.mem_cons_self) h)
-  refine ⟨_,_,_,_,_,?_,target,dest⟩
-  refine Arguments.window (ls := [x]) (rs := [])
-    (head := fun m => walk m (.expr (.mk (.path p) sp)))
-    (fun _ => walkArgs) (fun _ => growsVisit) rfl valid pre fin.progress ?_ (fun _ => fin.safe)
-  intro k m _ clean h
-  exact ((Slots.step d).actionCallAt x (clean x List.mem_cons_self) h probe).1
-
+  obtain ⟨left,right,dest⟩ := stepsWindows (p := p) (sp := sp) (s := s)
+    (id := id) (other := other) initial probe target last
+  exact ⟨_,_,_,_,rfl,⟨_,_,_,probe,left⟩,_,_,_,_,_,right,target,dest⟩
 
 variable {i j n : Nat} {leaf : Child} {err : BodyLimits.Problem}
 
