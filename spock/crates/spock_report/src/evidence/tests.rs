@@ -1004,3 +1004,14 @@ fn a_certified_replay_promotes_only_the_engine_violation_it_replayed() {
     assert_eq!(record.claims[0].engine, ClaimStatus::Refuted);
     assert_eq!(record.claims[1].engine, ClaimStatus::Established);
 }
+
+#[test]
+fn duplicate_binding_names_do_not_decode() {
+    let json = serde_json::to_string(&identity("one_proc")).unwrap();
+    assert!(json.contains(r#""N":"2""#), "{json}");
+    let duplicated = json.replace(r#""N":"2""#, r#""N":"3","N":"2""#);
+    assert!(serde_json::from_str::<RunIdentity>(&duplicated).is_err(), "{duplicated}");
+    let mut setup = serde_json::to_value(&identity("one_proc").certification).unwrap();
+    setup["assumptions"] = serde_json::json!(["compiled evaluation", "compiled evaluation"]);
+    assert!(serde_json::from_value::<CertificationSetup>(setup).is_err());
+}

@@ -182,6 +182,54 @@ macro_rules! string_conversions {
 
 string_conversions!(Digest, Name, Text, EntryPath, QualifiedName);
 
+/// A map from input that names a key twice is malformed, not last-one-wins.
+fn unique_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    K: Deserialize<'de> + Ord,
+    V: Deserialize<'de>,
+{
+    struct Unique<K, V>(std::marker::PhantomData<(K, V)>);
+
+    impl<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<K, V> {
+        type Value = BTreeMap<K, V>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a map with distinct keys")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if out.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate key"));
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_map(Unique(std::marker::PhantomData))
+}
+
+/// A set from input that lists a member twice is malformed, not silently collapsed.
+fn unique_set<'de, D, T>(deserializer: D) -> Result<BTreeSet<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Ord,
+{
+    let items = Vec::<T>::deserialize(deserializer)?;
+    let count = items.len();
+    let set: BTreeSet<T> = items.into_iter().collect();
+    if set.len() != count {
+        return Err(serde::de::Error::custom("duplicate member"));
+    }
+    Ok(set)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Run identity
 // ---------------------------------------------------------------------------------------------
@@ -191,6 +239,7 @@ string_conversions!(Digest, Name, Text, EntryPath, QualifiedName);
 #[serde(deny_unknown_fields)]
 pub struct ModelBinding {
     pub model: Name,
+    #[serde(deserialize_with = "unique_map")]
     pub bindings: BTreeMap<Name, Text>,
 }
 
@@ -208,7 +257,10 @@ pub struct ModelKey {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExecutionProfile {
     Standard,
-    UpstreamCompatible { capabilities: BTreeSet<Name> },
+    UpstreamCompatible {
+        #[serde(deserialize_with = "unique_set")]
+        capabilities: BTreeSet<Name>,
+    },
 }
 
 /// The tools whose revisions decide an answer.
@@ -228,6 +280,7 @@ pub struct ToolIdentity {
 pub struct CertificationSetup {
     pub toolchain: Text,
     pub strategy: Text,
+    #[serde(deserialize_with = "unique_set")]
     pub assumptions: BTreeSet<Text>,
 }
 
@@ -798,6 +851,7 @@ impl AcceptedReplay {
 #[serde(deny_unknown_fields)]
 pub struct FirstRefusal {
     pub reason: Text,
+    #[serde(deserialize_with = "unique_set")]
     pub affected: BTreeSet<RequestKey>,
 }
 
