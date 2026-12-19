@@ -115,6 +115,43 @@ describe('a violated invariant', () => {
     assert.deepEqual(done(await runCheck({ spock, file })), [{ kind: 'clean', model: 'm' }]);
   });
 
+  test('rejects a qualified invariant redirected to an identical local declaration', async () => {
+    const prefix = 'use lib;\n';
+    const dir = fixture({
+      'lib.spock': LIB,
+      'main.spock': prefix + LIB + model().replaceAll('State::', 'lib::State::'),
+    });
+    const redirect = alteredPublication(`
+      const row = JSON.parse(data);
+      const span = row.claim.declaration;
+      row.claim.module = 'main.spock';
+      row.span = { ...span, file: 'main.spock', line: span.line + 1,
+        lo: span.lo + ${Buffer.byteLength(prefix)}, hi: span.hi + ${Buffer.byteLength(prefix)} };
+      delete row.claim.declaration;
+      data = JSON.stringify(row) + '\\n';
+    `);
+    const result = await runCheck({ spock: redirect, file: join(dir, 'main.spock') });
+    assert.equal(result.kind, 'failed', JSON.stringify(result.kind === 'done' && result.models));
+  });
+
+  test('requires the whole module path even for two identical imported declarations', async () => {
+    const dir = fixture({
+      'main.spock': 'use pkg::lib;\nuse other;\n' + model().replaceAll('State::', 'lib::State::'),
+      'other.spock': LIB,
+    });
+    mkdirSync(join(dir, 'pkg'));
+    writeFileSync(join(dir, 'pkg/lib.spock'), LIB);
+    const file = join(dir, 'main.spock');
+    const [result] = done(await runCheck({ spock, file }));
+    assert(result.kind === 'violation' && result.invariant === 'pkg::lib::State::ok');
+    const redirect = alteredPublication(`
+      const row = JSON.parse(data);
+      row.claim.module = row.claim.declaration.file = 'other.spock';
+      data = JSON.stringify(row) + '\\n';
+    `);
+    assert.equal((await runCheck({ spock: redirect, file })).kind, 'failed');
+  });
+
   test('resolves imports from the enclosing spec root and rejects crossed declaration metadata', async () => {
     const dir = fixture({});
     mkdirSync(join(dir, 'spec/sub'), { recursive: true });
