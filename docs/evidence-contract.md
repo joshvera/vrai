@@ -59,7 +59,22 @@ The CLI reads three separate dimensions from the report:
 
 A certificate whose `outcome` is complete still exits 15 when the engine run was not complete (a budget stop or an unchecked claim). An engine violation of anything other than the replayed request, including a mandatory obligation such as deadlock, contradicts the certificate and exits 150. Legacy invocations keep their existing exits and never call `strict`.
 
-Run `just evidence-test` for the unit tests and doctests. No CI job runs them yet.
+Run `just evidence-test` for the unit tests, doctests and strict CLI controls. The spock workflow's test step runs the same commands.
+
+## Strict CLI consumption
+
+`spock check --experimental-certified-run --experimental-require-certification FILE --model M [--root DIR]` (feature `experimental-certified-run`) is the strict consumer. Without the second flag the legacy collector runs unchanged and still exits with the search's exit.
+
+1. The CLI computes the expected identity itself before it reads anything the collector prints: the selection and root (the collector's policy), the source graph digest from the files its own lowering reads, the settings digest, the SHA-256 of each pinned tool, and a fresh 256-bit invocation id from `/dev/urandom`. It builds the request inventory from its own lowering.
+2. The collector runs in `--emit-artifact RUN` mode with that invocation id. It searches and packages the evidence but does not run the checker.
+3. The CLI runs `certified-check` itself on the exact artifact bytes, with a 600 s limit, and records the verdict with `CheckerVerdict::from_process` over the digest of those bytes. No verdict is read from a file, a flag or stdin.
+4. The candidate (outcome, identity, coverage, receipt) is decoded from the same bytes, and `accept` binds it to the CLI's identity and inventory. `requested` must equal `observed`. Tool pins arrive only as a digest and match only when it equals the digest of the CLI's own pins.
+5. The CLI re-reads the source graph and re-pins the tools afterwards. A change is a rejection (150).
+6. A model with a non-default `expect` is unsupported (15) and the checker is not run.
+
+It prints one JSON object: `verdict`, `exit`, `invocation`, `files` (the source graph, relative to the root), `evidence` (`vrai.evidence-report/1`), `engine` (the search's exit and public report) and `error`.
+
+Not yet bound: binding values (a strict run selects no bindings, and the artifact's `bindings` digest is not checked independently), and the `graph` digest's import edges (the CLI binds the file contents through `sources`). Controls run against process doubles for the checker. The real Lean checker runs only in `formal/experimental/certified`'s `gate`.
 
 ## Identity
 

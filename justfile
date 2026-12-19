@@ -621,12 +621,14 @@ experimental-spec-isolation-controls:
 experimental-spec-controls:
     python3 -B ci/spec_freeze_controls.py
 
-# Legacy guard coverage and the experimental refusal baseline (#418).
-# The experimental evidence contract (docs/evidence-contract.md): unit tests and the doctests
-# that pin accepted certificates as never deserializable. No CI job runs it yet.
+# The experimental evidence contract (docs/evidence-contract.md): unit tests, the doctests
+# that pin accepted certificates as never deserializable, and the strict CLI controls. The
+# spock workflow's test step runs the same commands.
 evidence-test:
     cd spock && cargo +1.97 test --locked -p spock_report --features experimental-evidence
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --bin spock --test certified_strict certified
 
+# Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:
     cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
 
