@@ -180,7 +180,7 @@ struct HistoryArgs {
     clap::ArgGroup::new("diagnostic_output")
         .args(["diagnostics", "diagnostics_json"])
         .multiple(true)
-        .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic"])
+        .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic", "contract_feasibility"])
 )))]
 struct CheckArgs {
     #[command(flatten)]
@@ -628,7 +628,7 @@ fn check(args: CheckArgs) -> ExitCode {
         return suite::inspect(args.suite, args.symbolic);
     }
 
-    match cloud_cmd::resolve_target(args.cloud) {
+    match args.suite.resolve_target(args.cloud) {
         Ok(cloud_cmd::Target::Cloud(cfg)) => {
             if args.max_memory.is_some() {
                 return check_target_error(args.suite.json);

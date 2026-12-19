@@ -132,6 +132,10 @@ highest and other failures chosen deterministically in discovery order.
 
 ### Experimental diagnostics publication (#559)
 
+Both renderers require local suite execution. Contract feasibility rejects
+them during argument parsing. An explicit or saved cloud target rejects
+them before collecting files. Use `--local` to override a saved default.
+
 With `experimental-diagnostics`, a suite asked for `--diagnostics-json FILE`
 finishes the ordinary reports and grading first. It stages the complete findings
 in the destination directory and publishes the new file without replacing an

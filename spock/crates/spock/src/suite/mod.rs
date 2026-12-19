@@ -41,11 +41,11 @@ pub(crate) struct SuiteArgs {
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
     #[cfg(feature = "experimental-diagnostics")]
-    /// Experimental. Explain invariant failures and proof overflow bounds on stderr.
+    /// Experimental. Local only. Explain invariant failures and proof overflow bounds on stderr.
     #[arg(long)]
     pub(crate) diagnostics: bool,
     #[cfg(feature = "experimental-diagnostics")]
-    /// Experimental. Atomically publish JSON Lines to a new file. The stderr receipt
+    /// Experimental. Local only. Atomically publish JSON Lines to a new file. The stderr receipt
     /// records the suite exit. Publication failure exits 150.
     #[arg(long, value_name = "FILE")]
     pub(crate) diagnostics_json: Option<PathBuf>,
@@ -65,6 +65,24 @@ pub(crate) struct SuiteArgs {
     /// Otherwise use the containing spec root, else entry directory.
     #[arg(long, value_name = "DIR")]
     pub(crate) root: Option<PathBuf>,
+}
+
+impl SuiteArgs {
+    pub(crate) fn resolve_target(
+        &self,
+        args: crate::cloud_cmd::CloudTargetArgs,
+    ) -> Result<crate::cloud_cmd::Target, String> {
+        let target = crate::cloud_cmd::resolve_target(args)?;
+        // Neither cloud request carries the renderers. Check the resolved
+        // target so a saved default cannot silently discard them either.
+        #[cfg(feature = "experimental-diagnostics")]
+        if matches!(target, crate::cloud_cmd::Target::Cloud(_))
+            && (self.diagnostics || self.diagnostics_json.is_some())
+        {
+            return Err("diagnostics require local execution. Use --local".into());
+        }
+        Ok(target)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
