@@ -51,7 +51,9 @@ macro "prove_subset " prior:ident sub:ident : tactic => `(tactic| (
      try (apply Or.elim hv; all_goals intro member)
      all_goals first
      | (subst v; decide +kernel)
-     | solve_by_elim -constructor [Or.inl])))
+     | solve_by_elim -constructor [Or.inl]
+     -- Leave the residual goal for Lean to print when no disjunct works.
+     | skip)))
 
 run_cmd do
   let (code,count) ← Lean.ofExcept (Columns.actions false checked)

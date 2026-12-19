@@ -1231,3 +1231,11 @@ experimental-driver-install runner modules dump cli out:
 
 experimental-driver-test out:
     python3 -B driver_cases.py {{quote(out)}}/spock
+
+# Test only. The external guard is doubled in a disposable installation.
+experimental-driver-transport out:
+    python3 -B driver_transport.py {{quote(out)}}
+
+# Local smoke comparison, separate from hosted paired performance gates.
+experimental-driver-perf baseline ordinary feature:
+    python3 -B driver_perf.py {{quote(baseline)}} {{quote(ordinary)}} {{quote(feature)}}

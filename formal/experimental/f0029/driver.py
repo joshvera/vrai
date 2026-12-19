@@ -117,6 +117,7 @@ def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = F
                 and "error: unsolved goals" in diagnostic):
             # Rust's Text requires a single line. Retain the first actual goal.
             goal = diagnostic.split("error: unsolved goals", 1)[1].split("\n'F0029.", 1)[0]
+            goal = goal.split("\n" + name + ":", 1)[0]
             detail = " ".join(goal.split())
             if len(detail) > 800:
                 detail = detail[:380] + " ... " + detail[-400:]

@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from finite_cases import SPECS, variants
-from induction_control import control, parametric_control
+from induction_control import control, later_start, message_controls, parametric_control, table_controls
 from signed_cases import fixtures
 
 
@@ -143,7 +143,50 @@ def induction_cases(cli: Path, out: Path) -> None:
         check(cli, source, "three_rms", 150, "--family", "RM", "--witness", str(path))
 
 
+def regressions(cli: Path, out: Path) -> None:
+    variants(out)
+    for model, source, count in [
+        ("three_data", SPECS / "channel.spock", 12),
+        ("three_data", SPECS / "asynch_interface.spock", 12),
+        ("five", SPECS / "simple.spock", 723),
+        ("five", out / "smaller.spock", 51),
+        ("three_data", out / "domain.spock", 8),
+    ]:
+        result = check(cli, source, model, 0)
+        assert len(result["artifact"]["evidence"]["closure"]["states"]) == count
+    for model, source, slot in [
+        ("three_disks", "hanoi.spock", 1),
+        ("three_each", "missionaries_and_cannibals.spock", 0),
+    ]:
+        result = check(cli, SPECS / source, model, 1)
+        assert result["evidence"]["conclusion"]["slot"] == slot
+    cap = check(cli, SPECS / "kvstore.spock", "three_keys", 15)
+    assert "1024" in cap["evidence"]["conclusion"]["obligation"]
+
+    fixtures(SPECS / "lost_update.spock", out)
+    table_controls(SPECS / "simple.spock", out)
+    message_controls(SPECS / "nbacc_ray97.spock", out)
+    later_start(SPECS / "asynch_interface.spock", out / "later.spock")
+    for model, source in [
+        ("three_data", SPECS / "channel.spock"),
+        ("five", SPECS / "simple.spock"),
+        ("eight", SPECS / "simple_regular.spock"),
+        ("two", out / "receipt.spock"),
+    ]:
+        result = check(cli, source, model, 0, strategy="inductive")
+        assert result["evidence"]["method"] == "induction"
+    for model, source, phase in [
+        ("three_data", "later.spock", "initialization"),
+        ("five", "missing.spock", "InductionSafety"),
+        ("one_proc", "overflow.spock", "InductionSafety"),
+        ("two", "unsent.spock", "InductionAdvance"),
+    ]:
+        result = check(cli, out / source, model, 15, strategy="inductive")
+        assert phase in result["evidence"]["conclusion"]["obligation"]
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(dir="/private/tmp") as root:
         finite_cases(Path(sys.argv[1]).resolve(), Path(root))
         induction_cases(Path(sys.argv[1]).resolve(), Path(root))
+        regressions(Path(sys.argv[1]).resolve(), Path(root))

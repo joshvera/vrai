@@ -177,6 +177,71 @@ rule. The normalized open safety goal passed the text check. Guarded
 Rust tests passed 76 report tests, six CLI controls and 11 strict units.
 These component checks retain the checkpoint 3 integration caveat.
 
+### Checkpoint 6. Wider checks and operational handoff
+
+The experimental entry point is feature gated. Use the pilot
+[justfile](../../formal/experimental/f0029/justfile) recipes in this order.
+
+1. Start with a fresh `experimental-induction-modules` tree. Add
+   `experimental-driver-modules` using the absolute fleet lane runner.
+2. Build `spock-cli` (binary `spock`) and `spock_types` (example
+   `surface_ast_dump`) separately, both with `experimental-certified-run`.
+   Use `experimental-driver-install` with the runner, module directory,
+   exporter, CLI and a new private output directory. Record the bundle
+   digest. Only a trusted install may supply the checker.
+3. Run `experimental-driver-transport` and `experimental-driver-test`
+   with the installation directory. The former substitutes the guard
+   only in a disposable copy. The latter requires a host allowed to
+   acquire the fleet guard lock from a child process. Do not substitute
+   transport tests for the latter gate.
+
+**Direct guarded regressions.** The new [development cases](../../formal/experimental/f0029/driver_cases.py)
+exercise the shared path. The additional component runs below used
+the CLI-selected input and stock kernel, one pass each. A fresh
+feature-built exporter reproduced all 34 sampled input graphs from
+checkpoints 3 to 6. The M4b holdout was already known at G1.
+
+| Family | Observations |
+|---|---|
+| Closure | Channel and Asynch Interface 12 each, Simple 723, changed constant 51, changed domain 8. Simple used 54.98 s including proposal and peaked at 3,831,611,392 bytes. |
+| Replay | Hanoi eight states, river crossing 12, frozen `head_on` six. The latter refutes occurrence 1 at slot 2 with the generated check at slot 0. |
+| Budget | The 2,641-state request store stopped at 1,024 unique states. No closure claim. |
+| Induction | Multiple starts (Channel), integer-indexed tables (Simple and Regular) and message receipts succeeded. Regular took 25.34 s, peak 1,567,703,040 bytes. |
+| Open | A later bad initial row, a missing index, signed overflow and an unsent message left initialization, safety, safety and preservation open respectively. |
+
+The unsent-message proposal originally produced a generic tactic failure.
+One added fallback in `prove_subset` leaves the residual goal for Lean
+to print. The same proposal still failed the kernel check and now named
+the obligation. The receipt positive rechecked. No theorem statement or
+proof body changed. Six captured open goals survived single-line reporting
+and were rejected as verifier failures when presented in that phase.
+
+**Transport.** Ten CLI cases passed with the guard double, including
+two success paths, an open goal and seven evidence errors. The latter
+cover partial input delivery, a guard stop, missing output, wrong goal,
+nonzero exit despite output, source drift and template drift. These are
+process checks only. With the real nested guard this sandbox refused
+the slot lock and the CLI returned 150. The installed end-to-end run
+and a fresh independent protocol for the product test remain open.
+
+**Ordinary Rust.** `experimental-driver-perf` used guarded Rust 1.97
+debug builds of the pre-driver tree at `69f8bd3f5`, ordinary G1 and
+feature-enabled G1 at `2251289cd`, without requesting certification.
+One warm-up per binary and model preceded 18 measured runs per pair,
+balanced across all six orders. All 108 uncached checks agreed on the
+verdict, distinct and generated counts and depth. Median engine / wall
+times in milliseconds follow. These are local smoke measurements.
+Hosted paired performance remains the graduation gate.
+
+| Model | Pre-driver | Ordinary G1 | Feature on, option absent |
+|---|---:|---:|---:|
+| Simple | 19.701 / 28.912 | 19.695 / 29.160 | 19.656 / 29.175 |
+| Request store | 24.682 / 34.409 | 24.775 / 34.595 | 24.937 / 34.591 |
+
+The shared Cargo cache printed stale or unknown version labels. The
+comparison used the build inputs and private binary copies. Proof
+identities hash the executable bytes independently of the label.
+
 ## One request
 
 Under the `experimental-certified-run` feature, extend `spock check`

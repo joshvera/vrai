@@ -113,6 +113,12 @@ measurements are guarded component checks. The fleet installation
 test still needs a host with permission to launch the nested guard.
 The legacy strict path and the frozen M4b driver are unchanged.
 
+**G1 checkpoints 5 and 6.** [Family replay and wider checks](research/f0029-unified-driver.md#checkpoint-5-family-replay)
+cover the mutant at N = 2, rejection of the same edge on the original,
+the finite and induction regression groups, process failures and a
+108-run ordinary Rust comparison. These checks leave the nested fleet
+run, independent product input and checkpoint reviews open.
+
 ### Technical gates and measurements
 
 | Milestone | Acceptance criterion | Measurement specific to this milestone |
