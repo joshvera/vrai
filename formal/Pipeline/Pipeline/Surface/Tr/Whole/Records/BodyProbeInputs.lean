@@ -13,15 +13,16 @@ namespace ActionPredicate
 variable {c : ScanCx} {d : Nat} {s sp : Span} {args : List Arg}
   {b a u z : St} {p : _root_.Surface.Path} {e : Expr} {id : Option Ident}
 
-private theorem checkedArgs {vs ps label loc r}
+private theorem checkedArgs {vs ps label loc r} {kind : Arguments.Call}
+    (pre : FrameAt loc a b) (setup : Setup kind a b)
     (valid : Index.State (Index.extent b) b)
     (types : Index.Good (Index.extent b) ps)
     (run : (Check.callArgsAt d args ps label s).run b = .ok (vs,u))
-    (note : (Check.noteRes loc r).run u = .ok ((),z)) : TraceAt loc args b z := by
+    (note : (Check.noteRes loc r).run u = .ok ((),z)) : Schedule kind loc args a z := by
   have ord := order run valid types
-  refine ⟨_,_,.refl _,valid,ord,
+  refine ⟨_,_,pre,valid,ord,
     finishAt (frameAt (Pass.Safe.noteRes _ _) (fun clear => Slots.Safe.noteRes _ _ clear) note)
-      (ord.indices valid) note ?_⟩
+      (ord.indices valid) note ?_,setup,Early.Safe.noteRes (r := u) _ _ rfl note⟩
   checker_index
 
 
@@ -47,7 +48,7 @@ theorem directTrace {call}
     cases ret
     have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) initial lookup).2.1
     exact back (frameAt (Pass.Safe.qualify _) (fun _ => Slots.Safe.qualify _) lookup)
-      (checkedArgs valid (by checker_index) inputs note)
+      (checkedArgs (kind := .named d) (.refl _) (.quiet rfl) valid (by checker_index) inputs note).trace
 
 theorem direct {call}
     (run : (Check.actionCallAt d (.mk (.call (.mk (.path p) sp) args) s)).run b = .ok (some call,z))
@@ -62,40 +63,60 @@ theorem direct {call}
   rw [← walks]
   rfl
 
+/-- A failed generic action lookup may check both the type arguments
+and an implementation signature. Its value argument list is empty. -/
+theorem specializedSchedule {ts mem call}
+    (run : (Check.actionCallAt (d+1) (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s)).run b =
+      .ok (call,z)) (initial : Index.State (Index.extent b) b) :
+    (call = none ∧ z.tyAt = b.tyAt) ∨
+      GenericSchedule d p ts sp (if call.isSome then args else []) b z := by
+  rw [Check.actionCallAt.eq_def] at run
+  dsimp only [Expr.k,Expr.sp] at run
+  obtain ⟨key,h,lookup,rest⟩ := bindRun run
+  obtain ⟨_,_,read,rest⟩ := bindRun rest
+  cases read
+  split at rest
+  case isFalse =>
+    cases rest
+    exact .inl ⟨rfl,Early.Safe.qualify (r := b) _ rfl lookup⟩
+  obtain ⟨ty,a,inst,rest⟩ := bindRun rest
+  have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) initial lookup).2.1
+  obtain ⟨_,ready,good⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid inst
+  refine .inr ⟨a,⟨key,h,ty,lookup,inst⟩,?_⟩
+  split at rest
+  case h_2 =>
+    cases rest
+    exact ⟨_,_,.refl _,ready,.nil,.here ready,.quiet rfl,rfl⟩
+  obtain ⟨⟨⟩,j,ensure,rest⟩ := bindRun rest
+  obtain ⟨_,k,row,rest⟩ := bindRun rest
+  obtain ⟨_,_,read,rest⟩ := bindRun rest
+  cases read
+  have ok := ((Index.step d).ensureMonoAt _ (by checker_index) (Index.Extent.refl _) ready ensure).2.1
+  have next := (Index.Safe.defOf _ (Index.Extent.refl _) ok row).2.1
+  have pre := frameAt (loc := p.span) ((Pass.step d).ensureMonoAt _)
+    (fun _ => (Slots.step d).ensureMonoAt _) ensure
+  have before := pre.trans (frameAt (Pass.Safe.defOf _) (fun _ => Slots.Safe.defOf _) row)
+  have setup : Setup (.generic d) a k :=
+    .seq (.ensure (.inr rfl) (by checker_index) ensure) pre.progress ok
+      (.quiet (Early.Safe.defOf (r := j) _ rfl row))
+  split at rest
+  case h_2 =>
+    cases rest
+    exact ⟨_,_,before,next,.nil,.here next,setup,rfl⟩
+  obtain ⟨_,_,inputs,post⟩ := bindRun rest
+  obtain ⟨_,_,note,ret⟩ := bindRun post
+  cases ret
+  exact checkedArgs before setup next (by checker_index) inputs note
+
 theorem specializedTrace {ts mem call}
     (run : (Check.actionCallAt d (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s)).run b = .ok (some call,z))
     (initial : Index.State (Index.extent b) b) : PreparedAt p.span ts args b z := by
   cases d with
   | zero => rw [Check.actionCallAt] at run; contradiction
   | succ d =>
-    rw [Check.actionCallAt.eq_def] at run
-    dsimp only [Expr.k,Expr.sp] at run
-    obtain ⟨_,_,lookup,rest⟩ := bindRun run
-    obtain ⟨_,_,read,rest⟩ := bindRun rest
-    cases read
-    split at rest <;> try solve | cases rest
-    obtain ⟨_,_,inst,rest⟩ := bindRun rest
-    have pre := (Pass.Safe.qualify _).progress (b := true) lookup
-    have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) initial lookup).2.1
-    obtain ⟨_,ready,good⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid inst
-    split at rest <;> try solve | cases rest
-    obtain ⟨_,_,ensure,rest⟩ := bindRun rest
-    obtain ⟨_,_,row,rest⟩ := bindRun rest
-    obtain ⟨_,_,read,rest⟩ := bindRun rest
-    cases read
-    split at rest <;> try solve | cases rest
-    obtain ⟨_,_,inputs,post⟩ := bindRun rest
-    obtain ⟨_,_,note,ret⟩ := bindRun post
-    cases ret
-    have h := ((Index.step d).ensureMonoAt _ (by checker_index) (Index.Extent.refl _) ready ensure).2.1
-    have next := (Index.Safe.defOf _ (Index.Extent.refl _) h row).2.1
-    have setup := (frameAt (loc := p.span) ((Pass.step d).ensureMonoAt _)
-      (fun _ => (Slots.step d).ensureMonoAt _) ensure).trans
-      (frameAt (Pass.Safe.defOf _) (fun _ => Slots.Safe.defOf _) row)
-    refine ⟨_,pre.trans (((Pass.step d).instGenericAt _ _ _).progress inst),?_,
-      back setup (checkedArgs next (by checker_index) inputs note)⟩
-    intro names k good state
-    exact ((Slots.step d).instGenericAt _ _ _ good (Slots.Safe.qualify p state lookup).1 inst).1
+    rcases specializedSchedule run initial with ⟨bad,_⟩ | schedule
+    · contradiction
+    exact schedule.prepared initial
 
 theorem specialized {ts mem call}
     (run : (Check.actionCallAt d (.mk (.call (.mk (.genericPath p ts (some mem)) sp) args) s)).run b = .ok (some call,z))
@@ -215,7 +236,8 @@ theorem methodTrace {call}
   obtain ⟨_,ready,typed⟩ := (Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid recv
   obtain ⟨before,carry⟩ := methodSetup (f := f) defn init lookup
   have ok := (carry ready typed).2.2
-  exact ⟨_,_,recv,back before (checkedArgs ok (by checker_index) inputs note)⟩
+  exact ⟨_,_,recv,back before
+    (checkedArgs (kind := .method d) (.refl _) (.quiet rfl) ok (by checker_index) inputs note).trace⟩
 
 theorem method {call}
     (run : (Check.actionCallAt d (.mk (.method x f args) s)).run b = .ok (some call,z))
