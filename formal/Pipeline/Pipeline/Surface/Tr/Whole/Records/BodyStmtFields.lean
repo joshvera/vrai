@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFieldRun
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
 
@@ -213,7 +214,7 @@ theorem storedTerm {owner name fs fd}
     {ρ : Ty} (layout : lay c.st layDepth (.def_ owner) = some ρ)
     (child : ∃ t, trAt n .empty Γ c ρ x = .ok t) :
     ∃ t, tr (n+1) .empty Γ c (.mk (.field x f) s) = .ok ⟨σ,t⟩ := by
-  obtain ⟨ts,i,τ,rfl,mapped,index,hit,field⟩ := storedLayout (c := c) visible decl layout first
+  obtain ⟨ts,τ,i,rfl,mapped,index,hit,field⟩ := BodyExpr.storedLayout (c := c) visible decl layout first
   cases Option.some.inj (field.symm.trans result)
   obtain ⟨t,term⟩ := child
   have check : c.checkTy x.sp = .ok (.def_ owner) := by
@@ -258,7 +259,7 @@ theorem derivedTerm {owner name fs key ρ} {recv : Tm .empty Γ ρ}
     (child : tr n .empty Γ c x = .ok ⟨ρ,recv⟩)
     (call : ∃ t, inlineFn n .empty Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨σ,t⟩) :
     ∃ t, tr (n+1) .empty Γ c (.mk (.field x f) s) = .ok ⟨σ,t⟩ := by
-  obtain ⟨_,mapped⟩ := derivedLayout (c := c) visible decl layout
+  obtain ⟨_,_,mapped⟩ := BodyExpr.recordTuple (c := c) visible decl layout
   have index := missingIndex absent
   have check : c.checkTy x.sp = .ok (.def_ owner) := by
     simp [Cx.checkTy,read,pure,Except.pure]
@@ -296,7 +297,7 @@ the derived resolution write, then through the field's type wrappers. -/
 theorem receiver {m mid raw owner fs} {y : SExpr} {post}
     (run : (Check.exprAt (d+3) (.mk (.field x f) s) w).run b = .ok (v,z))
     (body : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (raw,mid))
-    (kind : Selection m owner fs f raw mid)
+    (kind : BodyExpr.FieldEnd m owner fs f raw.ty mid)
     (child : BodyLayout.InsideValue b m x y post) :
     BodyLayout.InsideValue b z (.mk (.field x f) s) y post := by
   refine RhsSlots.insideFirst (rest := fun _ => add .resolution f.span) run body
@@ -328,7 +329,7 @@ theorem rhsField (fresh : c.met = none)
   cases i with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ i =>
-    obtain ⟨base,m,owner,fs,child,ty,decl,kind⟩ := fieldRun body
+    obtain ⟨base,m,owner,fs,child,ty,decl,kind⟩ := BodyExpr.fieldRun body
     specialize children child ty decl
     have history := tables.body run body
     have keep := slots trivial (receiver run body kind (.here child))

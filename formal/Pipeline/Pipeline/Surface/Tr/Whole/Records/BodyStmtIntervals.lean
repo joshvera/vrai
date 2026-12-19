@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWant
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFieldRun
+import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtUnary
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 
@@ -125,7 +126,7 @@ theorem OperandBody.carries {accept : SExpr → Prop} {d x w b m v}
         exact child lt x sep hit
     | field x =>
       have sep := (Good.takeExprKind_field sep).1
-      obtain ⟨_,_,_,_,hit,_,_,kind⟩ := Fields.fieldRun run
+      obtain ⟨_,_,_,_,hit,_,_,kind⟩ := BodyExpr.fieldRun run
       cases kind with
       | stored _ _ eq => subst m; exact child lt x sep hit
       | derived _ _ write => exact Carries.trans (child lt x sep hit) (note write)

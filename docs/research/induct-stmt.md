@@ -2419,9 +2419,28 @@ ordinary write when the join is ordinary. The mixed-table control shows
 why the latter is separate. A specialized slot can hide an ordinary
 conflict and return a different type. Children supply recursive terms
 and absence of conversions at skipped wrappers.
-`Fields.fieldRun` distinguishes stored and derived fields after checking
-the receiver. `storedLayout` matches the first stored field to its tuple
-position. `storedScan` uses the rejection of inherited resolutions to
+
+Field projection has one provider. At statement `08668cd28` and
+expression `fd2011adf`, `BodyExprProjection` is identical (blob
+`e96119a86`). Whole-bodies `a875f065c` has tuple projections but
+lacks the field inversion and record layouts. Both consumers import
+`BodyExprProjection` directly.
+
+* `Fields.rhsField` and the field case of `BodyStmtIntervals` use
+  `BodyExpr.fieldRun` on the successful field body. It gives one
+  receiver check, its struct declaration and `FieldEnd` for the
+  result type. A stored hit preserves the state. Only a miss can
+  resolve a getter and record its key. The interval proof consumes
+  that state transition without requiring a tuple layout.
+* Given visibility, the declaration and the receiver layout,
+  `BodyExpr.storedLayout` adds the first stored index, slot and
+  field layout on a hit. Its witnesses are types, field type, index
+  in that order. The derived case uses `BodyExpr.recordTuple` for
+  the same mapped types and `Fields.missingIndex` for the miss.
+
+These applications add no checker or layout obligations and change
+no expression proofs. The statement gate audits the providers directly.
+`storedScan` uses the rejection of inherited resolutions to
 recover the receiver scan. The gate checks a stored field with a derived
 namesake, a fabricated resolution and the derived fallback.
 `StmtReached.rhsCaches` splits the committed suffix at the initializer
