@@ -1582,6 +1582,8 @@ including any recorded conversion. The two controls read the first
 integer across a Boolean binding of a different name, then read the
 Boolean when it shadows the integer. Wiring these reads into the
 block induction remains separate.
+
+Resume after the #440 abstraction audit at `08668cd28` by carrying `LocalBindings` through `inferredSequence` for initializer and tail reads.
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
 
