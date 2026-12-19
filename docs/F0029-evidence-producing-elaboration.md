@@ -3631,6 +3631,76 @@ substitution. State-dependent indices, growing maps and general payload
 variants remain open. No full Pipeline build or repository-wide axiom
 audit ran.
 
+### M6 cost of table preservation (#557)
+
+Fleet reviewer scalar35 reported READY at `d558d5aa5` and identified
+repeated whole-row simplification. **First try giving each input field
+a local name in the preservation proof.** A scratch comparison below
+isolates the cost of accessing those fields. The reviewed generator
+is unchanged.
+
+**Compare the same phases.** Preservation took 3.56 s for Simple and
+126.88 s for Regular. The respective end-to-end Lean totals were 8.01
+and 134.57 s. [Return generation](../formal/experimental/f0029/InductionSteps.lean#L60-L69)
+rebuilds the entire postcondition after each update. The number of
+returns rises from 11 to 25, including one stutter in each. The
+[columns](../formal/experimental/f0029/InductionColumns.lean#L140-L144)
+form a right-nested product of 15 or 24 fields. Reading the last
+field takes 14 or 23 successive `.2` projections. The printed projection
+paths alone grow quadratically in row width per full row.
+
+At each return [`prove_invariant`](../formal/experimental/f0029/InductionAdvance.lean#L23-L37)
+simplifies the entire precondition and goal together, including the
+unchanged indices. Regular adds per-register membership bounds over
+symbolic sets, nonemptiness both directly and inside `inv`, and a
+third action. Its read introduces one arbitrary member. There is no
+branch per possible value. On process 0 the main `simp_all` took
+5.238 s and 4.552 s on the two writes and 4.858 s on the read.
+The draw alone cannot explain this cost.
+
+**Isolated measurements.** For the same arbitrary input row and
+hypotheses, check the generated `AllResults` proof for process 0,
+excluding the stutter. Time just the first `simp_all` in each invariant
+goal and sum across actions. The middle two rows change only the
+Surface constant N in scratch copies. Times are single observations.
+
+| Input | Actions | Nested projections | Named fields |
+| --- | ---: | ---: | ---: |
+| Simple, N = 5 | 2 | 0.494 s | 0.127 s |
+| Simple, N = 8 | 2 | 3.936 s | 0.304 s |
+| Regular, N = 5 | 3 | 1.705 s | 0.331 s |
+| Regular, N = 8 | 3 | 14.648 s | 0.840 s |
+
+In a separate first-write diagnostic at N = 8, Regular's elaborator
+reported 7,179,272 `Prod.snd` reductions with projections and 144,187
+with named fields. The busiest local simplification rule still matched
+successfully 29 times in both runs. The kernel reported 828 and 875
+such reductions respectively. The cost is concentrated in elaboration.
+Including field decomposition and the rest of the process-0 proof,
+Regular used 16.90 versus 2.26 CPU seconds. All twelve scratch proofs
+(timing pairs and first-write diagnostic pairs) passed the existing
+axiom audit under the pinned lane guard. These measurements exclude
+the other processes and establish no new model verdict or whole-model
+speedup.
+
+**Cheapest change to test.** After `change inv` at each return, use
+the row arity to destructure the input product once with `rcases`
+before calling the existing tactic. A product has one constructor,
+so this introduces no value alternatives. Doing it here keeps `x`
+available to the generated post-row expressions. Keep the interpreter
+equations, bounds, observations and error checks intact. Measure full
+preservation CPU, wall time and peak RSS for both originals. Require
+the same 18 outcomes, four corrupted-witness rejections and axiom checks.
+
+If simplification across unchanged columns still dominates, investigate
+scalar35's shared preservation lemma. For a fixed domain and pointwise
+predicate, take the old universal proof, equality of the relevant
+entries outside the written indices and a proof at each written index.
+Reuse the old proof everywhere else. This can cover bounds,
+nonemptiness and the local counter/register implication. The global
+all-Done implication and existential witness still need a separate
+argument, especially on the last read.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
