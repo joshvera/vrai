@@ -59,6 +59,13 @@ theorem Cut.later {qs m} (cut : Cut b ps u p a m) (post : Interval u qs z) :
   obtain ⟨ls,rs,rfl,pre,rest⟩ := cut
   exact ⟨ls,rs ++ qs,by simp,pre,rest.append post⟩
 
+private theorem sumPerm {xs ys : List Nat} (h : xs.Perm ys) : xs.sum = ys.sum := by
+  induction h with
+  | nil => rfl
+  | cons _ _ ih => simp [ih]
+  | swap => simp only [List.sum_cons]; omega
+  | trans _ _ ih jh => exact ih.trans jh
+
 theorem Cut.frame {m endState} (cut : Cut b ps u p a m)
     (chain : Chain root rows.toList (root.sp :: sites.toList) last)
     (order : (parts rows.toList ++ [Part.expr last]).Perm ps)
@@ -66,13 +73,7 @@ theorem Cut.frame {m endState} (cut : Cut b ps u p a m)
   obtain ⟨ls,rs,rfl,pre,post⟩ := cut
   intro sp cost
   have hit := countPositive (p := p) (sp := sp) cost
-  have sum {xs ys : List Nat} (h : xs.Perm ys) : xs.sum = ys.sum := by
-    induction h with
-    | nil => rfl
-    | cons _ _ ih => simp [ih]
-    | swap => simp only [List.sum_cons]; omega
-    | trans _ _ ih jh => exact ih.trans jh
-  have total := sum (order.map (count sp))
+  have total := sumPerm (order.map (count sp))
   rw [List.map_append (l₁ := ls),List.sum_append,List.map_cons,List.sum_cons] at total
   refine ⟨fun n x y run => ?_,?_⟩
   · change x.count (pin sp) + 1 ≤ y.count (pin sp)
@@ -281,7 +282,8 @@ theorem Seen.frame (seen : Seen d b ps u p w v)
   exact ⟨a,m,run,left.flag,frame⟩
 
 structure Frames (d : Nat) (b z : St) (root : SExpr) (rows : Array Row) (last : SExpr)
-    (out : Acc) (final : V) : Prop where
+    (sites : Array Span) (out : Acc) (final : V) : Prop where
+  path : ∃ ps u, (parts rows.toList ++ [Part.expr last]).Perm ps ∧ Interval b ps u ∧ Closing sites u z
   test : ∀ j, j < rows.size → ∃ x, Framed d b z root (.expr rows[j]!.1) (some .bool) x
   block : ∀ j, j < rows.size → ∀ y, out.2.2[j]! = some y →
     ∃ hint, Framed d b z root (.block rows[j]!.2) hint y
@@ -291,7 +293,7 @@ structure Frames (d : Nat) (b z : St) (root : SExpr) (rows : Array Row) (last : 
 Otherwise it follows the last test and block. -/
 theorem scheduled (h : Schedule d b rows sites last w v z)
     (chain : Chain root rows.toList (root.sp :: sites.toList) last) :
-    Frames d b z root rows last h.out h.final := by
+    Frames d b z root rows last sites h.out h.final := by
   obtain ⟨prior,out,loopEnd,pre,before,hint,final,after,joinStart,alt,join⟩ := h
   obtain ⟨ps,log⟩ := prefixVisits pre
   have order := log.order
@@ -301,6 +303,7 @@ theorem scheduled (h : Schedule d b rows sites last w v z)
     have right : Interval loopEnd [.expr last] _ := Interval.one (d := d) run
     simp only [pending,List.flatMap_nil,List.append_nil,Option.isNone_none,↓reduceIte] at order
     constructor
+    · exact ⟨_,_,order,log.path.append right,closing⟩
     · intro j lt
       obtain ⟨_,seen⟩ := log.test j lt (by simp)
       exact ⟨_,(seen.later right).frame chain order closing⟩
@@ -312,6 +315,7 @@ theorem scheduled (h : Schedule d b rows sites last w v z)
     simp only [pending,List.flatMap_nil,List.append_nil,Option.isNone_some,
       Bool.false_eq_true,↓reduceIte] at order
     constructor
+    · exact ⟨_,_,order,log.path,closing⟩
     · intro j lt
       obtain ⟨_,seen⟩ := log.test j lt (by simp)
       exact ⟨_,seen.frame chain order closing⟩
@@ -437,5 +441,106 @@ theorem single {test yes no s pos mid}
     simpa using congrArg List.toArray eq
   subst rows
   exact ⟨parts.test 0 (by simp),parts.block 0 (by simp) yes pos rfl,parts.alt⟩
+/-- The last alternative can lose one empty wrapper. The span of
+that wrapper is still a distinct source occurrence. -/
+inductive Peeled : SExpr → Span → Prop where
+  | last {x pos sp} : Peeled (.mk (.block (.mk [] x pos)) sp) sp
+  | more {test yes no s sp} : Peeled no sp →
+      Peeled (.mk (.if_ test yes (some no)) s) sp
+
+local notation "walk" => BodyLimits.Occurrence.visit
+
+private theorem stampCost {s sp : Span} :
+    Cost sp (BodyLimits.Occurrence.add .expression s) (stamp sp [s]) := by
+  unfold stamp
+  split
+  · rename_i mem
+    obtain rfl := List.mem_singleton.mp mem
+    intro x y run
+    cases run
+    change x.count (pin sp) + 1 ≤ (pin sp :: x).count (pin sp)
+    simp
+  · exact growsAdd
+
+/-- Unlike Chain.cost this charges for a peeled span in addition to
+the visited parts and the conditional stamps. A collision with any
+of them would exceed the selected occurrence budget. -/
+theorem Peeled.cost {rs spans sp} (peeled : Peeled root sp)
+    (chain : Chain root rs spans last) (n : Nat) :
+    Cost sp (walk n (.expr root))
+      (1 + stamp sp spans + ((parts rs ++ [Part.expr last]).map (count sp)).sum) := by
+  induction peeled generalizing rs spans n with
+  | @last x pos sp =>
+    cases chain
+    simp only [stamp,List.not_mem_nil,↓reduceIte,parts,List.flatMap_nil,List.nil_append,
+      List.map_cons,List.map_nil,List.sum_cons,List.sum_nil,Nat.add_zero]
+    cases n with
+    | zero => intro _ _ h; contradiction
+    | succ n =>
+      rw [BodyLimits.Occurrence.visit]
+      dsimp only [finish,Expr.k]
+      apply Cost.seq
+      · simpa [stamp] using (stampCost (sp := sp) (s := sp))
+      cases n with
+      | zero => intro _ _ h; contradiction
+      | succ n =>
+        rw [blockSites,← Nat.zero_add (count sp (.expr x))]
+        exact Cost.seq (growsList fun _ => growsStmt) (countCost (p := .expr x))
+  | @more test yes no s sp _ ih =>
+    cases chain with
+    | last final => exact (final _ _ _ rfl).elim
+    | @more _ _ _ _ rs spans _ tail =>
+      cases n with
+      | zero => intro _ _ h; contradiction
+      | succ n =>
+        have tests := countCost (p := .expr test) (m := n) (sp := sp)
+        have block := countCost (p := .block yes) (m := n) (sp := sp)
+        have all := (stampCost (s := s) (sp := sp)).seq (tests.seq (block.seq (ih tail n)))
+        rw [BodyLimits.Occurrence.visit]
+        dsimp only
+        have le : stamp sp (s :: spans) ≤ stamp sp [s] + stamp sp spans := by
+          unfold stamp
+          split
+          · rename_i mem
+            rcases List.mem_cons.mp mem with rfl | h
+            · rw [ite_eq_left List.mem_cons_self]; omega
+            · rw [ite_eq_left h]; omega
+          · exact Nat.zero_le _
+        intro a b run
+        specialize all a b run
+        simp only [parts,List.flatMap_cons,List.cons_append,List.nil_append,List.map_cons,List.sum_cons] at all ⊢
+        omega
+
+theorem Peeled.skipped {mid sp} (peeled : Peeled root sp)
+    (h : Schedule d b rows sites last w v mid)
+    (chain : Chain root rows.toList (root.sp :: sites.toList) last)
+    (exit : Finish root mid z) : BodyLayout.Skipped root sp b z := by
+  obtain ⟨ps,u,order,log,_,_,_,_,closeRun⟩ := (scheduled h chain).path
+  have total := sumPerm (order.map (count sp))
+  constructor
+  · intro n x y hit
+    have := peeled.cost chain n x y hit
+    omega
+  intro k n eq room start
+  have bound := Room.bound room (peeled.cost chain n)
+  have apart : sp ∉ root.sp :: sites.toList := by
+    intro mem
+    rw [stamp,ite_eq_left mem] at bound
+    omega
+  have zero : (ps.map (count k.key.span)).sum = 0 := by rw [eq]; omega
+  have good : Good k sites := by
+    intro s mem _ clash
+    exact apart (.tail _ ((clash.trans eq) ▸ mem))
+  apply exit.keep _ (closeSafe good (log.safe zero start) closeRun).1
+  exact fun _ clash => apart (List.mem_cons.mpr (.inl (clash.trans eq).symm))
+
+theorem peeledAbsent {test yes no s mid sp}
+    (run : (Check.exprBodyAt (d+2) (.mk (.if_ test yes (some no)) s) w).run b = .ok (v,mid))
+    (input : DefinitionSites q b z (.mk (.if_ test yes (some no)) s))
+    (exit : Finish (.mk (.if_ test yes (some no)) s) mid z)
+    (peeled : Peeled no sp) :
+    q.toCx.tyAtRec q.toCx.unit sp = none ∧ q.toCx.wantAtRec q.toCx.unit sp = none := by
+  obtain ⟨rows,sites,last,chain,⟨h⟩⟩ := fromBody run
+  exact input.skipped ((Peeled.more peeled).skipped h chain exit)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional.Recording

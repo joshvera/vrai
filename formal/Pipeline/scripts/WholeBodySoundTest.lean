@@ -2792,7 +2792,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let no : SExpr := .mk (.int 7) ⟨1953,1954⟩
     let value : SExpr := .mk (.if_ test (.mk [] yes ⟨1942,1947⟩) (some no)) ⟨1933,1954⟩
     have _covered : BodyStmt.Paths.ProductDefinition value :=
-      .conditional (by intros; intro h; cases h) rfl
+      .conditional (by intros; intro h; cases h)
         (.scalar .literal) (.scalar .integer) (.scalar .integer)
     let setup := { table with
       consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
@@ -2803,6 +2803,28 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
     checkTyped (matched nameN) none (.int (if choose then 3 else 7)) (start := back)
   IO.println "Checked both outcomes of a constant conditional with an ordinary alternative"
+  -- Only the outer wrapper is skipped. The inner block has its own check.
+  let answer : SExpr := .mk (.int 11) ⟨1980,1982⟩
+  let inner : SExpr := .mk (.block (.mk [] answer ⟨1978,1984⟩)) ⟨1978,1984⟩
+  let outer : SExpr := .mk (.block (.mk [] inner ⟨1976,1986⟩)) ⟨1976,1986⟩
+  let choice : SExpr := .mk (.if_ (.mk (.bool false) ⟨1960,1965⟩)
+    (.mk [] (.mk (.int 5) ⟨1968,1969⟩) ⟨1966,1971⟩) (some outer)) ⟨1957,1986⟩
+  have _covered : BodyStmt.Paths.ProductDefinition choice :=
+    .conditional (by intros; intro h; cases h)
+      (.scalar .literal) (.scalar .integer) (.tailBlock (.scalar .integer))
+  let setup := { table with
+    consts := table.consts.insert "N" ⟨default,0,some choice,0,false⟩
+    constTys := table.constTys.insert "N" .int
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 32 choice (some .int)).run setup
+    | throw <| IO.userError "wrapped conditional constant failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  unless (cx.tyAtRec 0 outer.sp).isNone && (cx.wantAtRec 0 outer.sp).isNone &&
+      cx.tyAtRec 0 inner.sp == some .int && cx.tyAtRec 0 answer.sp == some .int do
+    throw <| IO.userError "conditional must peel exactly one block"
+  checkTyped (matched nameN) none (.int 11) (start := back)
+  IO.println "Checked exactly one peeled block in a constant conditional alternative"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -6079,6 +6101,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.Recording.hintedLayout,
   ``BodyStmt.Conditional.Recording.single,
   ``BodyStmt.Paths.singleValue,
+  ``BodyStmt.Conditional.Recording.Peeled.cost,
+  ``BodyStmt.Conditional.Recording.peeledAbsent,
+  ``BodyStmt.Paths.lastAlternative,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -713,8 +713,7 @@ inductive ProductDefinition : SExpr → Prop where
   | computed {x : SExpr} {pos} : (∀ i, x.k ≠ .int i) → (∀ text, x.k ≠ .bitVec text) →
       ProductDefinition x → ProductDefinition (.mk (.unary .neg x) pos)
   | conditional {test yes no : SExpr} {pos s} : (∀ c t o, no.k ≠ .if_ c t o) →
-      BodyLayout.Conditions.finish no = no →
-      ProductDefinition test → ProductDefinition yes → ProductDefinition no →
+      ProductDefinition test → ProductDefinition yes → ProductDefinition (BodyLayout.Conditions.finish no) →
       ProductDefinition (.mk (.if_ test (.mk [] yes pos) (some no)) s)
   | tailBlock {x pos outer} : ProductDefinition x →
       ProductDefinition (.mk (.block (.mk [] x pos)) outer)
@@ -1678,9 +1677,52 @@ private theorem checkedRow {outer test yes no pos j}
     exact ⟨_,rfl⟩
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
+/-- The scanner and translator see the original alternative. Only the
+checker peels a single empty block, leaving that span without a conversion. -/
+theorem lastAlternative {outer}
+    (same : q.toCx = scanCx { c with met := outer })
+    (absent : ∀ {sp}, Peeled e sp → q.toCx.wantAtRec q.toCx.unit sp = none)
+    (h : Checked q d c.st (Conditions.finish e) σ)
+    (ready : LeafReady q c Γ d (Conditions.finish e))
+    (scan : expected depth q n e = .ok ()) :
+    ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  unfold Conditions.finish at h ready
+  split at h
+  · rename_i x pos eq
+    obtain ⟨k,s⟩ := e
+    change k = _ at eq
+    subst k
+    change LeafReady q c Γ d x at ready
+    have free := absent .last
+    have plain : c.wantAtRec c.unit s = none := by rw [same] at free; exact free
+    have zero : charge q s = 0 := by simp [charge,free]
+    have room := Binary.expectedRoom scan
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      rw [expectedSucc,Conditional.indirect .block] at scan
+      cases depth with
+      | zero => contradiction
+      | succ depth =>
+        have block : visit depth q (valueBudget q n s) (.block false (.mk [] x pos)) = .ok () :=
+          BranchChild.passes (d := depth) .block scan
+        have paid := (valueSite scan).2
+        cases n with
+        | zero => contradiction
+        | succ n =>
+          rw [valueBudget,zero,Nat.sub_zero,Nat.add_sub_cancel] at block
+          obtain ⟨_,term⟩ := checkedTail h ready block (Nat.le_refl n)
+          have value := valueBlock pos s plain term
+          simp [trAt.eq_def,value,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
+  · rename_i ordinary
+    split at ready
+    · exact (ordinary _ _ (by assumption)).elim
+    obtain ⟨_,_,_,_,hit,flag,sub,ly⟩ := h
+    exact ready.term hit flag sub same scan ly
+
+open BodyLayout BodyLimits.Failure Conditional.Recording in
 theorem singleValue {z v w outer test yes pos} {no : SExpr}
     (final : ∀ c t o, no.k ≠ .if_ c t o)
-    (plain : Conditions.finish no = no)
     (run : (Check.exprAt d (.mk (.if_ test (.mk [] yes pos) (some no)) s) w).run b = .ok (v,z))
     (active : b.record = true)
     (sites : DefinitionSites q b z (.mk (.if_ test (.mk [] yes pos) (some no)) s))
@@ -1689,7 +1731,7 @@ theorem singleValue {z v w outer test yes pos} {no : SExpr}
     (layout : lay c.st layDepth v.ty = some σ)
     (cond : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i test)
     (body : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i yes)
-    (alt : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i no) :
+    (alt : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i (Conditions.finish no)) :
     ∃ t, tr n .empty Γ c (.mk (.if_ test (.mk [] yes pos) (some no)) s) = .ok ⟨σ,t⟩ := by
   cases depth with
   | zero => contradiction
@@ -1712,7 +1754,6 @@ theorem singleValue {z v w outer test yes pos} {no : SExpr}
       | succ i =>
         obtain ⟨l,t,r⟩ := single check final active sites (.full ⟨_,.inl run⟩ check)
           (trace.intrinsicLayout.trans layout)
-        rw [plain] at r
         refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
         intro j m enough _ skip
         change n - charge c s ≤ j at enough
@@ -1721,8 +1762,8 @@ theorem singleValue {z v w outer test yes pos} {no : SExpr}
         have bound := operandBudget (c := c) same enough
         rw [show j = j-1+1 by omega]
         refine checkedRow (c := cx) same pass typed skip bound l t (cond same) (body same) ?_
-        obtain ⟨_,_,_,_,hit,flag,sub,ly⟩ := r
-        exact fun scan => (alt (a := cx) same).term hit flag sub same scan ly
+        refine lastAlternative (c := cx) same ?_ r (alt same)
+        exact fun peeled => (peeledAbsent check sites (.full ⟨_,.inl run⟩ check) peeled).2
 
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -1735,9 +1776,9 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | scalar leaf =>
     exact BodyExpr.readyOfValue (by cases leaf <;> simp [Expr.k])
       (leaf.value run active sites same pass layout)
-  | conditional final plain test yes no it iy ino =>
+  | conditional final test yes no it iy ino =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
-    exact singleValue final plain run active sites same pass layout
+    exact singleValue final run active sites same pass layout
       (fun eq => ⟨test,fun check flag sub seen ty => it check flag sub eq seen ty⟩)
       (fun eq => ⟨yes,fun check flag sub seen ty => iy check flag sub eq seen ty⟩)
       (fun eq => ⟨no,fun check flag sub seen ty => ino check flag sub eq seen ty⟩)

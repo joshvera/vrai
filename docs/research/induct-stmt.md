@@ -1571,13 +1571,22 @@ still runs. `Recording.scheduled` uses the original source counts to
 protect each visit through its neighbors and the closing writes.
 `Recording.children` supplies both the recording and the checked
 layout for each test, each then-block with no bindings, and the
-final expression. For a single row with an ordinary alternative,
+final expression. For a single row,
 `Recording.single` recovers all three checks. `Paths.singleValue`
 uses the recursive constant proofs at the test and alternative
 budgets and charges the extra block step on the true branch.
 `Recording.hintedLayout` rules out a bit-vector result in a probe
 with an integer hint. The gate evaluates both outcomes with distinct
-branches. Peeled alternatives and chained rows still need translation.
+branches. Chained rows still need translation.
+
+`Peeled.cost` counts the omitted wrapper separately from the visited
+parts and the join stamps, including through nested rows. The selected
+occurrence budget leaves no other write at that span. `peeledAbsent`
+therefore recovers both empty slots. `Paths.lastAlternative` uses the
+absence of a conversion to restore the translator's block wrapper.
+With two empty blocks the control requires the inner block and its
+tail to be recorded, the outer slots to stay empty, and the match to
+evaluate to the inner value.
 
 The constant controls check a direct hint and two projections that
 require inference from a later block or the final alternative. They
