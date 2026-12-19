@@ -225,6 +225,30 @@ in-call observations stop the run. Success requires the whole sequence
 and the normal session finish. The caller still owns package validation,
 complete observations and reset evidence.
 
+### Experimental recordings
+
+[#562](https://github.com/vrai-lang/vrai/issues/562) saves such a failure as a
+file. `spock_trace::recording::Recording` (format `spock-recording/1`) holds
+the spec path, the model, where the inputs came from (a sampled seed or a
+directed schedule), the inputs, and the failure: class, step and the checked
+trace. Only conformance failures are recorded. Reading refuses another
+version, unknown fields, and a step or trace length that disagrees with the
+inputs. `Recording::replay` reports `reproduced` only for the same class,
+step and byte-identical trace. Every input conforming is `passed`, and
+anything else, an adapter error included, is `differs`. `replay_command` is
+the same as a command for an adapter's own binary, so each replay runs in a
+fresh process.
+
+The first adapter drives tikv/raft-rs (the conformance testbed's vendor at
+`b33e1041`) in [research/implementation-replay/raftrs](../research/implementation-replay/raftrs),
+outside the spock workspace. Its recording of raft-rs #35 (a removed node
+campaigns) reproduces in fresh processes.
+
+A recording does not yet bind the spec's bytes, the build, or an input
+count or order digest kept apart from the caller. Reset stays the adapter's
+responsibility. Those controls, the repair, and a second adapter are the
+rest of #562.
+
 ## 5. Specify what would qualify a backend replacement
 
 **Decided (Josh, 2026-12-12)**

@@ -27,6 +27,7 @@
 
 use std::{collections::BTreeMap, fmt, ops::Range, path::Path};
 
+use serde::{Deserialize, Serialize};
 pub use serde_json::Value;
 use serde_json::json;
 use spock_engine::{
@@ -38,7 +39,8 @@ use spock_ir::{Event, Program};
 use crate::check::{Coverage, CoverageSuite, Rejected, check_str, resolve_spec_path};
 
 /// One input: an action's name and its arguments after `self`, as a trace line writes them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Input {
     pub action: String,
     pub args: Value,
@@ -62,7 +64,7 @@ pub enum Applied {
 }
 
 /// A failure of the adapter, not of the system: the run stops.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DriverError {
     /// The adapter or its harness broke.
     Broken(String),
@@ -377,7 +379,7 @@ pub struct DriveReport {
 }
 
 /// Why a drive failed, in the turmoil runner's terms, and the refusal check it lacks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Failure {
     /// The spec doesn't load, or its model can't be driven.
     Spec,

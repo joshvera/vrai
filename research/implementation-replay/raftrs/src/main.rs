@@ -1,0 +1,50 @@
+//! `raftrs-replay record SCHEDULE OUT`: drive raft-rs with a schedule and save the conformance
+//! failure it leads to as a recording.
+//!
+//! `raftrs-replay replay FILE`: replay a recording against fresh raft-rs nodes in this process,
+//! print the verdict and exit 0 (reproduced), 1 (passed), 2 (differs) or 3 (unreadable).
+
+use std::process::ExitCode;
+
+use raftrs_replay::{MODEL, RaftRsAdapter, SPEC, Schedule};
+use spock_trace::recording::{Recording, UNREADABLE, replay_command};
+
+fn record(schedule: &str, out: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(schedule).map_err(|e| format!("{schedule}: {e}"))?;
+    let schedule = Schedule::from_json(&text)?;
+    let inputs = schedule.inputs()?;
+    let recording = Recording::capture(SPEC, Some(MODEL), &schedule.source, &inputs, || {
+        RaftRsAdapter::start(&inputs)
+    })
+    .map_err(|e| e.to_string())?;
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(out);
+    let mut file = file.map_err(|e| format!("{out}: {e}"))?;
+    std::io::Write::write_all(&mut file, recording.to_json().as_bytes())
+        .map_err(|e| format!("{out}: {e}"))?;
+    println!(
+        "recorded {:?} at step {} in {out}",
+        recording.failed().failure,
+        recording.failed().step
+    );
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("record") => {
+            let [_, schedule, out] = args.as_slice() else {
+                eprintln!("usage: raftrs-replay record SCHEDULE OUT");
+                return ExitCode::from(UNREADABLE);
+            };
+            match record(schedule, out) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(why) => {
+                    eprintln!("{why}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ => replay_command(&args, RaftRsAdapter::start),
+    }
+}

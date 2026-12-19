@@ -1,0 +1,44 @@
+# Experimental implementation replay (#562, F0024): tikv/raft-rs #35, recorded and replayed.
+# Run from this directory. Local evidence only: the driver and its vendored raft-rs come from
+# the conformance testbed at a pinned commit, exported into ./testbed and never committed.
+
+testbed_rev := "b33e1041c49f869f5f81548f271d5c97cc4f01bb"
+testbed_tree := "b2f97165c8050fa0de73d224d48a6291817dc782"
+
+default:
+    @just --list
+
+# Export the pinned testbed into ./testbed, checking its commit and tree.
+testbed repo=(home_directory() / "github/conformance-testbed"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export GIT_NO_REPLACE_OBJECTS=1
+    if [[ -e testbed ]]; then echo "testbed/ exists: remove it to export again" >&2; exit 1; fi
+    test "$(git -C {{quote(repo)}} rev-parse '{{testbed_rev}}^{commit}')" = {{testbed_rev}}
+    test "$(git -C {{quote(repo)}} rev-parse '{{testbed_rev}}^{tree}')" = {{testbed_tree}}
+    mkdir testbed
+    git -C {{quote(repo)}} archive {{testbed_rev}} | tar -x -C testbed
+    echo {{testbed_rev}} > testbed/REVISION
+
+# The ported spec is the testbed's, byte for byte.
+spec-pin repo=(home_directory() / "github/conformance-testbed"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export GIT_NO_REPLACE_OBJECTS=1
+    for f in raftrs raftrs_commit; do
+        git -C {{quote(repo)}} show {{testbed_rev}}:specs/raftrs/$f.spock | cmp - spec/$f.spock
+    done
+    echo "spec matches {{testbed_rev}}"
+
+# Every adapter test: the walk conforms, #35 diverges, and the recording replays in fresh processes.
+test:
+    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 test --locked --offline -p raftrs-replay
+
+# Drive raft-rs with a schedule and save the failure. OUT must not exist.
+record schedule="fixtures/removed_campaign.schedule.json" out="recordings/removed_campaign.json":
+    cargo +1.97 build --locked --offline -p raftrs-replay
+    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
+
+# Replay a recording in a fresh process: exit 0 reproduced, 1 passed, 2 differs, 3 unreadable.
+replay file="recordings/removed_campaign.json":
+    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay -- replay {{quote(file)}}

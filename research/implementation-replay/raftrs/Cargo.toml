@@ -1,0 +1,21 @@
+[package]
+name = "raftrs-replay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Experimental implementation replay: tikv/raft-rs, driven from the raftrs model."
+
+# A workspace of its own, so the core spock crates never depend on the testbed.
+[workspace]
+# The testbed export is a workspace of its own.
+exclude = ["testbed"]
+
+[[bin]]
+name = "raftrs-replay"
+path = "src/main.rs"
+
+[dependencies]
+raftrs-driver = { path = "testbed/crates/drivers/raftrs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+spock_trace = { path = "../../../spock/crates/spock_trace" }
