@@ -2095,4 +2095,34 @@ theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ
         (by simp; omega) (by simp; omega) row.tail ?_⟩
       exact fun q mem => read q (by simp [mem])
 
+/-- The first scanned site of each unmarked suffix is precisely its
+nested write, even when guards repeat. -/
+theorem IfChain.nestedSites {root rows sites last walk}
+    (chain : IfChain root rows sites last) (scan : AtTypeScan walk c n root)
+    (plain : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none) :
+    ∀ p ∈ sites.toList, BodyLimits.site c p = .ok () := by
+  induction chain generalizing walk n with
+  | last => simp
+  | @more test arm no pos rest ps last tail ih =>
+    have row := (IfScan.nested scan (plain pos (by simp))).2.2
+    simp only [Array.toList_append,List.cons_append,List.nil_append,List.mem_cons]
+    intro p mem
+    rcases mem with rfl | later
+    · exact VisitScan.expectedSlot scan
+    exact ih row.tail (fun q mem => plain q (by simp [mem])) p later
+
+theorem IfChain.reads {root rows sites last walk first vs alt y σ}
+    (chain : IfChain root rows sites last) (scan : AtTypeScan walk c n root)
+    (close : (BodyLayout.Conditions.close sites first vs alt).run b = .ok (y,z))
+    (record : z.record = true) (unit : z.cur = c.unit) (owner : z.within = some c.key)
+    (unmet : c.met = none) (layout : Front.lay c.st Front.layDepth y.ty = some σ)
+    (plain : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none)
+    (keep : ∀ p ∈ sites.toList, Conditional.Retained c z p) :
+    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ := by
+  intro p mem
+  refine ⟨plain p mem,(keep p mem).read (Conditional.closeWrites close record mem)
+    unit owner ?_ layout⟩
+  rw [VisitScan.normalSite,← unmet]
+  exact chain.nestedSites scan plain p mem
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

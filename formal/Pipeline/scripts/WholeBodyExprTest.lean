@@ -1475,6 +1475,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``RowTail.chain,
     ``LaterBranches.snoc,
     ``IfChain.translate,
+    ``IfChain.nestedSites,
+    ``IfChain.reads,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
