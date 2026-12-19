@@ -1132,6 +1132,47 @@ theorem IfChain.resume (chain : IfChain other rows sites last)
   obtain ⟨_,_,_,run,_,head,single⟩ := chain.prepared seed body
   exact ⟨_,_,_,run,head,single⟩
 
+variable {i : Nat} {vs : Array (Option V)} {prior : Option V}
+
+/-- The loop only overwrites the slot at the cursor. If there was
+no hint yet, a later prefilled slot would contradict its seed hint. -/
+theorem SeedSlots.filled (slots : SeedSlots d b a rows last hint vs prior i) (y : V) :
+    SeedSlots d b a rows last (some (inferred hint y)) (vs.set! i (some y)) prior (i+1) := by
+  refine ⟨by simp [slots.size],?_,?_⟩
+  · intro j x later bound hit
+    have lt : j < vs.size := by rwa [slots.size]
+    rw [Array.set!_eq_setIfInBounds,getElem!_pos _ _ (by simpa using lt),
+      Array.getElem_setIfInBounds_ne lt (by omega)] at hit
+    obtain ⟨run,eq⟩ := slots.branch j x (by omega) bound (by rwa [getElem!_pos vs j lt])
+    exact ⟨run,by rw [eq]; rfl⟩
+  intro x hit
+  obtain ⟨run,eq⟩ := slots.final x hit
+  exact ⟨run,by rw [eq]; rfl⟩
+
+theorem SeedSlots.skipped (slots : SeedSlots d b a rows last hint vs prior i) :
+    SeedSlots d b a rows last hint vs prior (i+1) :=
+  ⟨slots.size,fun j x later => slots.branch j x (by omega),slots.final⟩
+
+/-- The branch ran either during the initial seed search or just
+after its guard. Reuse leaves the current checker state unchanged. -/
+inductive BranchCheck (d : Nat) (b a : St) (ty : Check.Ty) (yes : _root_.Surface.Block) :
+    St → St → Prop where
+  | early {u y} (run : (Check.blockAt d yes none).run b = .ok (y,a))
+      (hint : ty = Check.siblingTy y.ty) : BranchCheck d b a ty yes u u
+  | current {u y z} (run : (Check.blockAt d yes (some ty)).run u = .ok (y,z)) :
+      BranchCheck d b a ty yes u z
+
+theorem BranchCheck.checked {ty} (branch : BranchCheck d b a ty yes u z) :
+    ∃ start stop want y, (Check.blockAt d yes want).run start = .ok (y,stop) ∧
+      LayoutEq y.ty ty ∧
+      ((start = b ∧ stop = a ∧ want = none ∧ u = z) ∨
+       (start = u ∧ stop = z ∧ want = some ty)) := by
+  cases branch with
+  | early run eq =>
+    subst ty
+    exact ⟨_,_,_,_,run,fun _ _ => siblingLayout.symm,.inl ⟨rfl,rfl,rfl,rfl⟩⟩
+  | current run => exact ⟨_,_,_,_,run,blockInferred run,.inr ⟨rfl,rfl,rfl⟩⟩
+
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {k : Focus}
 
