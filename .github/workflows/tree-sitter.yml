@@ -120,6 +120,9 @@ jobs:
           curl -fsSL --retry 3 https://update.code.visualstudio.com/1.96.4/linux-x64/stable -o code.tar.gz
           echo "36afc71e07ad0d94ba4f2e4ae173209d39727f33c0adc30f6b55b5599220373f  code.tar.gz" | sha256sum -c -
           tar -xzf code.tar.gz
+          # The tarball lacks the sandbox helper permissions set by the Debian package.
+          sudo chown root:root VSCode-linux-x64/chrome-sandbox
+          sudo chmod 4755 VSCode-linux-x64/chrome-sandbox
           cd "$GITHUB_WORKSPACE"
           export CODE="$RUNNER_TEMP/VSCode-linux-x64/code" SPOCK="$PWD/spock/target/debug/spock"
           xvfb-run -a just diagnostics-vscode

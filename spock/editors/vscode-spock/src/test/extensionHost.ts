@@ -62,7 +62,7 @@ model m { init = lib::State::init; next = lib::State::stay; invariants = [lib::S
     await vscode.commands.executeCommand('spock.counterexampleNext');
     const editor = vscode.window.activeTextEditor;
     assert.equal(editor?.document.uri.fsPath, lib.fsPath);
-    assert.equal(editor?.selection.isEqual(diagnostic.range), true);
+    assert(editor && diagnostic.range.isEqual(editor.selection), 'navigation must select the imported declaration');
 
     const edit = new vscode.WorkspaceEdit();
     edit.insert(lib, imported.positionAt(source.indexOf('> 0') + 1), '=');
