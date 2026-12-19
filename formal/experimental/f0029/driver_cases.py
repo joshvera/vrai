@@ -174,16 +174,9 @@ def regressions(cli: Path, out: Path) -> None:
     expect(family["evidence"]["conclusion"]["status"], "unsupported")
     contains(family["evidence"]["conclusion"]["reason"], "sole atom carrier")
     indicator = Path(__file__).resolve().parent / "fixtures" / "indicator.spock"
-    check(cli, indicator, "boolean", 0, strategy="inductive")
-    for model, ref, advice in [
-        ("direct", "invariant 1 (State::below)", "explicit equality cases"),
-        ("comparison", "invariant 1 (State::below)", "explicit equality cases"),
-    ]:
-        refused = check(cli, indicator, model, 15, strategy="inductive")
-        reason = refused["evidence"]["conclusion"]["reason"]
-        contains(reason, ref)
-        contains(reason, advice)
-    check(cli, indicator, "explicit", 0, strategy="inductive")
+    for model in ("boolean", "direct", "comparison", "explicit"):
+        answer = check(cli, indicator, model, 0, strategy="inductive")
+        expect(answer["evidence"]["method"], "induction")
     for model, source in [
         ("three_data", SPECS / "channel.spock"),
         ("five", SPECS / "simple.spock"),

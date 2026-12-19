@@ -48,6 +48,8 @@ inductive Cell where
   | elt (key : Key)
   | value (s : String)
   | flag (b : String)
+  | number (z : String)
+  | arithmetic (z : String)
   | predicate (r p : String)
   | range (keys : List Key)
   | choice (p : String) (a b : Cell)
@@ -61,11 +63,12 @@ partial def Cell.raw : Cell → String
   | .elt k => k.raw
   | .value s | .tag s _ => s
   | .flag b => app "Val.bool" b
+  | .number z => app "Val.int" z
   | .range ks => app "Val.set" (list (ks.map Key.raw))
   | .card xs => "(Val.int (canonSet " ++ xs ++ ").length)"
   | .choice p a b => "(if " ++ p ++ " then " ++ a.raw ++ " else " ++ b.raw ++ ")"
   -- Only return generation may bind the result after proving success.
-  | .checked _ => "missingColumn"
+  | .checked _ | .arithmetic _ => "missingColumn"
   | .predicate _ p => app "Val.bool" (app "decide" p)
 
 partial def Cell.fields : Cell → List String
@@ -73,7 +76,8 @@ partial def Cell.fields : Cell → List String
   | .table vs => vs.flatMap fun kv => kv.2.fields
   | .set xs _ | .symbolicSet xs => [xs]
   | .choice p (.set a _) (.set b _) => ["(if " ++ p ++ " then " ++ a ++ " else " ++ b ++ ")"]
-  | .flag b => [b]
+  | .flag b | .number b => [b]
+  | .elt (.int z) => ["(" ++ toString z ++ ")"]
   | .elt (.flag b) => [toString b]
   | .predicate _ p => [app "decide" p]
   | a => [a.raw]
@@ -130,6 +134,7 @@ partial def skeleton (s : Schema) : Shape → Option Val → Build Cell
   | .set .int, _ | .set (.named _ (.sum ..)), _ => return .symbolicSet ""
   | .set k, _ => return .set "" (← s.count k)
   | .bool, _ => return .flag ""
+  | .int, _ => return .number ""
   | .seq .., _ => throw "sequence column"
   | _, _ => return .value ""
 
@@ -138,6 +143,7 @@ partial def types : Cell → List String
   | .table vs => vs.flatMap fun kv => types kv.2
   | .set .. | .symbolicSet .. => ["List Val"]
   | .flag _ => ["Bool"]
+  | .number _ => ["Int"]
   | _ => ["Val"]
 
 partial def fill (v : Cell) : StateM (List String) Cell := do
@@ -150,6 +156,7 @@ partial def fill (v : Cell) : StateM (List String) Cell := do
     if let .set _ n := v then return .set x n
     if let .symbolicSet _ := v then return .symbolicSet x
     if let .flag _ := v then return .flag x
+    if let .number _ := v then return .number x
     if let .tag _ ts := v then return .tag x ts
     return .value x
 
@@ -195,13 +202,19 @@ def integer (p : Site) : Build String := do
   let .ok (.int k) := p.eval (fun _ => none) | throw "expected closed integer"
   return "(" ++ toString k ++ ")"
 
+def Cell.integerTerm : Cell → Build String
+  | .number z => return z
+  | .elt (.int z) => return "(" ++ toString z ++ ")"
+  | .card xs => return "((canonSet " ++ xs ++ ").length : Int)"
+  | _ => throw comparisonLimit
+
 partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .piece (.inline (.mk (.path ⟨[x],_⟩) _)) =>
     (match (ρ.lookup x.text) with | some v => .ok v | none => .error "unbound variable")
   | .piece p => do
     match p.eval (fun _ => none) with
     | .ok (.bool b) => return .flag (toString b)
-    | .ok (.int i) => return .value (app "Val.int" ("(" ++ toString i ++ ")"))
+    | .ok (.int i) => return .number ("(" ++ toString i ++ ")")
     | _ => throw "open scalar"
   | .brand _ a | .ascribe _ a | .unbrand _ a => symbolic n ρ a
   | .inl _ a => return .value (app "Val.inl" (← symbolic n ρ a).raw)
@@ -234,12 +247,16 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     return v
   | .len a => do
     let .table vs ← symbolic n ρ a | throw "length of non-total map"
-    return .value (app "Val.int" (toString vs.length))
+    return .number (toString vs.length)
   | .add a (.piece p) => do
-    let .value v ← symbolic n ρ a | throw "expected scalar read"
+    let u ← symbolic n ρ a
+    if let .number z := u then return .arithmetic (prop z "+" (← integer p))
+    let .value v := u | throw "expected scalar read"
     return .checked (app "addLiteral" v (← integer p))
   | .sub (.piece p) a => do
-    let .value v ← symbolic n ρ a | throw "expected scalar read"
+    let u ← symbolic n ρ a
+    if let .number z := u then return .arithmetic (prop (← integer p) "-" z)
+    let .value v := u | throw "expected scalar read"
     return .checked (app "subFrom" (← integer p) v)
   | .index a k => do
     let .table vs ← symbolic n ρ a | throw "expected total map"
@@ -279,8 +296,10 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     if let .card xs := u then
       if v.raw == app "Val.int" "(0)" then return .predicate (boolR p) (prop xs "=" "[]")
     return primitive p
-  | .member a (.range (.piece lo) (.piece hi)) => do
-    let xs := app "makeRangeSet" (← integer lo) (← integer hi)
+  | .member a (.range lo hi) => do
+    let .ok (.int l) := fixed n ρ lo | throw "expected closed lower bound"
+    let .ok (.int h) := fixed n ρ hi | throw "expected closed upper bound"
+    let xs := app "makeRangeSet" ("(" ++ toString l ++ ")") ("(" ++ toString h ++ ")")
     return primitive (prop (← symbolic n ρ a).raw "∈" xs)
   | .member a b => do
     let v ← symbolic n ρ a
@@ -288,10 +307,11 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     if let .elt key := v then
       if let .range ks := d then return primitive (if ks.contains key then "True" else "False")
     return primitive (prop v.raw "∈" (← d.items))
-  | .lt (.piece p) a => do
-    let .card xs ← symbolic n ρ a | throw comparisonLimit
-    return primitive (prop (← integer p) "<" ("((canonSet " ++ xs ++ ").length : Int)"))
-  | .lt .. => throw comparisonLimit
+  | t@(.lt a b) => do
+    if let .ok (.bool v) := fixed n ρ t then return .flag (toString v)
+    let x ← (← symbolic n ρ a).integerTerm
+    let y ← (← symbolic n ρ b).integerTerm
+    return primitive (prop x "<" y)
   | .negate a => do
     let (r,p) ← (← symbolic n ρ a).test
     return .predicate (app "notR" r) ("(¬ " ++ p ++ ")")

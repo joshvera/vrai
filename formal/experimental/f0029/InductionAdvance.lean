@@ -12,7 +12,7 @@ macro "prove_domain " hh:ident : tactic => `(tactic| (
   all_goals first
   | assumption
   | solve | simp
-  | solve | (revert $hh; simp only [and_imp]; intros; simp [*])
+  | solve | (revert $hh; simp only [and_imp]; intros; simp [*] <;> simp [fits])
   | (refine ⟨?_, trivial⟩
      intro j hj
      first
@@ -24,11 +24,12 @@ macro "prove_invariant" : tactic => `(tactic| (
   simp only [inv,mem_canonSet,List.mem_append,List.mem_singleton, List.mem_filter, decide_eq_true_eq,
     forall_and, and_imp, _root_.and_true] at *
   -- A return that resets a flag can close the entire goal above.
-  all_goals simp_all [addLiteral, Raw.literal, canon_single]
+  all_goals simp_all [addLiteral, Raw.literal, canon_single, int_mem_range]
   repeat' apply And.intro
   all_goals
     first
     | decide +kernel
+    | omega
     | (apply subBound; · assumption
        · solve_by_elim -constructor [And.left, And.right]
        decide +kernel)

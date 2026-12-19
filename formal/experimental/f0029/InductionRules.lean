@@ -186,6 +186,42 @@ def drawAfter (c : Checked g n) (path : List Bool) (picks : List Val) (v u : Val
   drawBody c.source.size (Source.bind v) path picks u c.source.plan.next
 
 
+/-- Prove the linear interpretation against the source range, including
+empty ranges. No expansion into one disjunct per possible integer. -/
+theorem int_mem_range (i lo hi : Int) :
+    Val.int i ∈ makeRangeSet lo hi ↔ lo ≤ i ∧ i ≤ hi := by
+  unfold makeRangeSet
+  split
+  · simp; omega
+  rw [mem_canonSet, List.mem_map]
+  simp only [List.mem_range, Val.int.injEq]
+  constructor
+  · rintro ⟨j,h,e⟩
+    omega
+  · intro h
+    exact ⟨(i - lo).toNat, by omega, by omega⟩
+
+def fits (z : Int) : Prop := -9223372036854775808 ≤ z ∧ z ≤ 9223372036854775807
+
+theorem literal_ok {z : Int} (h : fits z) : Raw.literal z = .ok (.int z) :=
+  ite_eq_left h
+
+/-- A value drawn from a symbolic set has no assumed tag. Recover its
+payload from the generated range assertion and membership in that set. -/
+theorem typed_draw {v : Val} {xs : List Val} {lo hi : Int} (mem : v ∈ xs)
+    (bound : ∀ y ∈ xs, y ∈ makeRangeSet lo hi)
+    (lower : fits lo) (upper : fits hi) : ∃ i, v = Val.int i ∧ fits i := by
+  have h := bound v mem
+  unfold makeRangeSet at h
+  split at h
+  · simp at h
+  rw [mem_canonSet, List.mem_map] at h
+  obtain ⟨i,hi',rfl⟩ := h
+  rw [List.mem_range] at hi'
+  refine ⟨_,rfl,?_⟩
+  unfold fits at *
+  omega
+
 /-- The sum is an evaluation result until the branch establishes a
 successful checked addition. A non-integer read faults as in Term.evalIn. -/
 def addLiteral (v : Val) (k : Int) : EvalRes :=

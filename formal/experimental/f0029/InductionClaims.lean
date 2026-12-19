@@ -12,7 +12,9 @@ partial def bounds : Cell → List String
   | .pair a b => bounds a ++ bounds b
   | .table vs => vs.flatMap fun (_,v) => match v with
     | .tag x ts => [prop x "∈" (list ts)]
+    | .number x => [app "fits" x]
     | _ => []
+  | .number x => [app "fits" x]
   | .set v n => ["(∀ i ∈ " ++ v ++ ", i ∈ (" ++ carrier n ++ " : List Val))"]
   | _ => []
 
@@ -33,10 +35,16 @@ partial def unpack : Cell → Val → Build (List String)
     return (← (xs.zip kvs).mapM fun ((k,a),(j,v)) => do
       unless k.val == j do throw "inconsistent initial table key"
       unpack a v).flatten
+  | .number _, .int i => return ["(" ++ toString i ++ ")"]
+  | .number _, _ => throw "expected integer initial field"
   | .flag _, .bool b => return [toString b]
   | .flag _, _ => throw "expected Boolean initial field"
   | .set .., .set xs | .symbolicSet _, .set xs => return [list (← xs.mapM literal)]
   | _, v => return [← literal v]
+
+-- Corrupt initial tags cannot be projected into a seemingly valid row.
+#guard (unpack (.number "") (.bool false)).toOption.isNone
+#guard (unpack (.flag "") (.int 0)).toOption.isNone
 
 def signature (row : Cell) : Code :=
   ["abbrev Row := " ++ String.intercalate " × " (types row),
@@ -117,7 +125,7 @@ def claims (c : Checked g name) (row : Cell) : Build Code := do
      "def startRows : List Row := " ++ list rows,
      "theorem base : Initialization checked cols.rep := by\n" ++
        "  apply cols.initialization startRows initialized (by kernel_rfl)\n" ++
-       "  change ∀ x ∈ startRows, dom x\n  simp [dom, startRows]"]
+       "  change ∀ x ∈ startRows, dom x\n  simp [dom, fits, startRows]"]
 
 open Lean Elab Command in
 def elaborate (code : Code) : CommandElabM Unit := do

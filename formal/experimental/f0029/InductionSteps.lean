@@ -5,6 +5,7 @@ open Machine TypedTLA
 
 partial def resultTerm : Cell → String
   | .checked r | .predicate r _ => r
+  | .arithmetic z => app "Raw.literal" z
   | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
   | .pair a b => app "pairR" (resultTerm a) (resultTerm b)
   | .table vs =>
@@ -15,10 +16,28 @@ partial def resultTerm : Cell → String
 
 /-- Bind each fallible expression only in the proof of its enabled return.
 The step equation still contains the original, possibly failing evaluation. -/
-partial def discharge : Cell → StateM Code Cell
-  | .pair a b => return .pair (← discharge a) (← discharge b)
-  | .table vs => return .table (← vs.mapM fun (k,v) => do pure (k, ← discharge v))
-  | .checked r => do
+partial def discharge : Cell → Cell → StateM Code Cell
+  | .pair l r, .pair a b => return .pair (← discharge l a) (← discharge r b)
+  | .table xs, .table vs => return .table (← vs.mapM fun (k,v) => do
+      pure (k, ← discharge ((xs.lookup k).getD v) v))
+  | .number _, .value v => do
+    let i := toString (← get).length
+    let z := "integer" ++ i
+    modify (· ++ ["obtain ⟨" ++ z ++ ", rfl, within" ++ i ++ "⟩ : ∃ i, " ++ v ++
+      " = Val.int i ∧ fits i := by\n    revert p\n    simp only [inv, and_imp]\n" ++
+      "    intros\n    apply typed_draw drawnMem\n    · assumption\n" ++
+      "    all_goals simp [fits]"])
+    return .number z
+  | _, .arithmetic z => do
+    -- Only bind the mathematical result after proving that the source
+    -- operation succeeds for every enabled input, including its endpoints.
+    let eq := "within" ++ toString (← get).length
+    modify (· ++ ["have " ++ eq ++ " : fits " ++ z ++ " := by\n" ++
+      "    simp only [fits, dom, inv, int_mem_range, Val.int.injEq, " ++
+      "decide_eq_true_eq, Bool.and_eq_true] at *\n    first | omega | simp_all <;> try omega",
+      "rw [literal_ok " ++ eq ++ "]"])
+    return .number z
+  | _, .checked r => do
     let i := toString (← get).length
     let name := "result" ++ i
     let eq := "success" ++ i
@@ -29,7 +48,7 @@ partial def discharge : Cell → StateM Code Cell
       "    | simp_all [inv, addLiteral, Raw.literal]",
       "rw [" ++ eq ++ "]"])
     return .value name
-  | v => return v
+  | _, v => return v
 
 structure TreeProof where
   raw : String
@@ -74,7 +93,7 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
   match act with
   | .give e =>
     let post ← symbolic n ρ e
-    let (result,checks) := (discharge post).run []
+    let (result,checks) := (discharge row post).run []
     let next := tuple result.fields
     let prep := if checks.isEmpty then [] else checks ++ ["try simp only [pairR_ok, pushOk, finishOk]"]
     return ⟨app "retR" (resultTerm post),prep ++
