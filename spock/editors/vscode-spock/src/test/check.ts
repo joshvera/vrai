@@ -59,7 +59,7 @@ const DIAGNOSTICS_PATH = 'for a in "$@"; do if [ "$p" = --diagnostics-json ]; th
 
 /** A spock stand-in that rewrites the diagnostics file the real checker wrote, with sed expression `expr`. */
 function diagnosticsRewritten(expr: string): string {
-  return wrapper(`${DIAGNOSTICS_PATH}; sed '${expr}' "$d" > "$d.new"; mv "$d.new" "$d"`);
+  return alteredPublication(`data = spawnSync('sed', [${JSON.stringify(expr)}], {input: data, encoding: 'utf8'}).stdout`);
 }
 
 function done(result: CheckResult): ModelResult[] {
@@ -224,9 +224,7 @@ describe('stale results are rejected', () => {
 
   test('when the report was altered after the digest was taken', async () => {
     const dir = violating();
-    const tampered = join(work, 'tamper.sh');
-    writeFileSync(tampered, `#!/bin/sh\n"${spock}" "$@" | sed 's/"generated":/"generated":9/'\n`);
-    chmodSync(tampered, 0o755);
+    const tampered = alteredPublication(`child.stdout = child.stdout.replace('"generated":', '"generated":9')`);
     const result = await runCheck({ spock: tampered, file: join(dir, 'main.spock') });
     assert.equal(result.kind, 'stale', JSON.stringify(result));
   });
@@ -242,7 +240,7 @@ describe('stale results are rejected', () => {
     );
     chmodSync(planted, 0o755);
     const result = await runCheck({ spock: planted, file: join(dir, 'main.spock') });
-    assert.equal(result.kind, 'stale', JSON.stringify(result));
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
   });
 
   test('when the diagnostics file is truncated', async () => {
@@ -381,6 +379,22 @@ process.exitCode = child.status;
 }
 
 describe('publication identity', () => {
+  test('an unsupported failure with an empty stream cannot clear as clean', async () => {
+    const source = LIB.replace('Self { ..self, x: self.x + 1 }', 'require false; self');
+    const dir = fixture({ 'main.spock': source + model().replace('invariants = [State::ok];', '') });
+    const [result] = done(await runCheck({ spock, file: join(dir, 'main.spock') }));
+    assert.deepEqual(result, { kind: 'other', model: 'm', outcome: 'unsupported (deadlock)' });
+  });
+
+  test('publication failure at an unwritable destination cannot look clean', async () => {
+    const dir = fixture({ 'main.spock': BOUNDED + model() });
+    const script = join(dir, 'blocked.sh');
+    writeFileSync(script, `#!/bin/sh\n${DIAGNOSTICS_PATH}; mkdir "$d"; exec "${spock}" "$@"\n`);
+    chmodSync(script, 0o755);
+    const result = await runCheck({ spock: script, file: join(dir, 'main.spock') });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
   for (const [label, mutation] of Object.entries({
     'another invocation': 'receipt.invocation = "0".repeat(64)',
     'another destination': 'receipt.path += ".old"',
