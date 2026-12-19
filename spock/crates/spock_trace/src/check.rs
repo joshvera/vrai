@@ -361,11 +361,19 @@ pub struct Rejected {
     /// The line, from 1, that no behavior explains, or that has an error.
     pub line: Option<u32>,
     message: String,
+    /// The check could not decide: the spec or trace didn't load, or the check stopped with
+    /// an error. Not a verdict on the run.
+    error: bool,
 }
 
 impl Rejected {
     fn error(message: String) -> Rejected {
-        Rejected { line: None, message }
+        Rejected { line: None, message, error: true }
+    }
+
+    /// Whether the check stopped without a verdict on the trace (see [`Rejected`]'s `error`).
+    pub(crate) fn is_error(&self) -> bool {
+        self.error
     }
 }
 
@@ -725,10 +733,12 @@ fn check_loaded(
         Rejected {
             line: line.map(|n| n as u32),
             message: spock_report::diagnostics(&errors, trace_label, text, false),
+            error: true,
         }
     })?;
     let report = spock_engine::validate(program, &read, &Options::default());
     let file = TraceFile { path: trace_label, text, trace: &read };
+    let error = matches!(report.outcome, Outcome::Error { .. });
     let line = match &report.outcome {
         Outcome::Matches { behavior } => {
             let mut actions = BTreeSet::new();
@@ -761,7 +771,8 @@ fn check_loaded(
         | Outcome::Diverges { at, .. } => Some(file.line(*at)),
         Outcome::Error { at, .. } => at.map(|at| file.line(at)),
     };
-    Err(Rejected { line, message: spock_report::trace(sources, &file, &report, unchecked) })
+    let message = spock_report::trace(sources, &file, &report, unchecked);
+    Err(Rejected { line, message, error })
 }
 
 /// Lists every leaf field path on `State`, expanding nested structs as `p.a`, `p.b`

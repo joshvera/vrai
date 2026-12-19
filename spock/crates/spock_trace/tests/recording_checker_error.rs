@@ -4,8 +4,9 @@
 #![cfg(feature = "check")]
 
 use serde_json::{Value, json};
+use spock_trace::Coverage;
 use spock_trace::drive::{Adapter, Applied, Drive, DriverError, Failure, Input};
-use spock_trace::recording::{Captured, Recording, Verdict};
+use spock_trace::recording::{Captured, Origin, Recording, Verdict};
 
 const SPEC: &str = "tests/drive/divides.spock";
 
@@ -62,4 +63,50 @@ fn a_recording_that_calls_a_checker_error_conformance_never_reproduces() {
     let Verdict::Differs { got, .. } = verdict else { panic!("{verdict:?}") };
     assert_eq!(got.failure, Failure::Spec);
     assert_eq!(got.step, 2);
+}
+
+/// Two processes' counter (`tests/counter.spock`), incremented by `a` once.
+struct Incremented(bool);
+
+impl Adapter for Incremented {
+    fn inputs(&self) -> Vec<Input> {
+        vec![Input { action: "State::incr".into(), args: json!(["a"]) }]
+    }
+
+    fn apply(&mut self, _: &Input) -> Result<Applied, DriverError> {
+        self.0 = true;
+        Ok(Applied::Took)
+    }
+
+    fn observe(&self) -> Result<Value, DriverError> {
+        Ok(if self.0 { json!({"x": 1, "done": ["a"]}) } else { json!({"x": 0, "done": []}) })
+    }
+}
+
+/// #562 R1 review: the coverage recheck reloads the spec. A reload that fails is a checker
+/// error, not a conformance failure of a run that conformed, and is never recorded as one.
+#[test]
+fn a_coverage_recheck_that_cannot_reload_the_spec_is_not_conformance() {
+    let dir = std::env::temp_dir().join(format!("spock-cover-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = dir.join("counter.spock");
+    let gone = dir.join("counter.spock.gone");
+    std::fs::copy("tests/counter.spock", &spec).unwrap();
+    let spec_path = spec.to_str().unwrap().to_string();
+    let failed = Drive::new(&spec_path, Some("two"))
+        .steps(1)
+        .seeds(0..1)
+        .coverage(Coverage::default())
+        .run(|| {
+            // The drive loaded the spec already: only the recheck reads it again.
+            std::fs::rename(&spec, &gone).map_err(|e| DriverError::Broken(e.to_string()))?;
+            Ok(Incremented(false))
+        })
+        .unwrap_err();
+    std::fs::rename(&gone, &spec).unwrap();
+    assert_eq!(failed.failure, Failure::Spec, "{failed}");
+    assert!(failed.message.contains("can't read"), "{}", failed.message);
+    let made = Recording::of(&spec_path, Some("two"), Origin::Sampled { seed: 0 }, &failed);
+    assert!(made.is_err(), "{made:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

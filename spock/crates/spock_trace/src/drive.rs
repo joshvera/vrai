@@ -611,6 +611,11 @@ impl Run<'_, '_> {
                 suite.record(&matched);
                 Ok(())
             }
+            // A recheck that could not decide (the spec no longer loads, the state limit)
+            // says nothing about the system.
+            Err(rejected) if rejected.is_error() => {
+                Err(self.fail(self.drive.steps, Failure::Spec, rejected.to_string()))
+            }
             Err(rejected) => {
                 let message = rejected.to_string();
                 Err(self.fail(self.drive.steps, Failure::Conformance, message))
