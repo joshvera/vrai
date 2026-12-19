@@ -1499,6 +1499,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``blockWantVacant,
     ``IfRows.assemble,
     ``IfRows.translate,
+    ``JoinSuffix.before,
+    ``JoinSuffix.vacant,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

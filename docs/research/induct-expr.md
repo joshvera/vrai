@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 591
+# F0019 expression induction, #440 checkpoint 592
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 592, branchJoin, committed suffix preservation
+
+Pilot 3 of 30. Generalized `blockWantVacant` to both owner
+choices via `BodyStmt.Want.boundary`. `JoinSuffix.before` consumes
+a checked head and `JoinSuffix.vacant` obtains the actual suffix
+and scope exit from the selected callable. The designated statement
+still needs its local occurrence cost and preservation proof. No
+new admissions. Ten named obligations remain.
 
 ### Checkpoint 591, branchJoin, callable row translation
 

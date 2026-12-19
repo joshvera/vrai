@@ -2388,42 +2388,98 @@ theorem blockWantVacant {g model} {h : History g model st} {i : Nat} {q : BodyHi
     (inside : let k := focus (Mode.ofState q.start) s
       Room s (bodySites q.item) 1 → ∀ finish,
         (checkBlock q.sig q.item).run q.start = .ok ((),finish) →
-        Carries (wantPolicy k.key) (Active k) q.start finish) :
-    BodyQuant.wantSlot (focus (Mode.ofState q.start) s).key st = none := by
+        Carries (wantPolicy k.key) (Active k) q.start finish)
+    (owner : Option String) (which : owner = none ∨ owner = some q.key) :
+    BodyQuant.wantSlot ⟨q.start.cur,owner,s,none,none⟩ st = none := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp atBlock.position
   have mem := List.mem_of_getElem? pos
   obtain ⟨p⟩ := phases h
   have row := lines p (Pass.unique (roots_distinctDeclarations selected)) mem
   have room := sourceRoom (roots_spanInjective selected) row.unit row.source s
   rw [← (row.block _ hit).2.1] at room
+  rw [(Registry.blockMode hit).1]
+  let r : Address := ⟨home v.job,owner,s,none,none⟩
   let m := localMode v.job q.key
-  let k := focus m s
-  have owner : m.owner = none ∨ m.owner = some q.key := by
-    unfold m Mode.owner
-    rw [modeKey]
-    split <;> simp
-  have indexed : Slots.generated v.job = true → m.owner = some q.key := fun gen => monoOwner gen
-  have rules := BodyQuant.wantRules k.key
-  have gaps : Gaps (wantPolicy k.key) (Active (quiet k.key)) p := by
-    apply rules.selected p selected rfl
-    intro off
-    have direct : Slots.generated v.job = false := by
-      apply Bool.eq_false_iff.mpr
-      intro gen
-      exact Option.some_ne_none _ ((indexed gen).symm.trans off)
-    simpa only [k,focus,m,modeUnit] using (chosenFacts row hit cost).2 direct
-  have addr : k.key = ⟨home v.job,m.owner,s,none,none⟩ := by
-    simp only [k,focus,m,modeUnit]
-  obtain ⟨start,pre,_,call,post⟩ := gaps.block rules.passive rules.named rules.blocks
-    selected mem hit cost addr owner indexed
-  have same : Mode.ofState q.start = m := start.mode
-  rw [same] at inside
-  obtain ⟨finish,mid⟩ := inside room _ call start
-  have interval : CommittedInterval (wantPolicy k.key) h.source st := .seq pre (.seq mid (post finish))
-  rw [same,BodyQuant.wantFrame interval]
+  have rules := BodyQuant.wantRules r
+  obtain ⟨start,pre,finish,call,post⟩ :=
+    Want.boundary (r := r) p selected mem hit cost (by simp [r]) which rules
+  have middle : Want.Across ⟨r,m⟩ q.start finish := by
+    by_cases live : m.owner = owner
+    · have same : Mode.ofState q.start = m := start.mode
+      rw [same] at inside
+      have key : focus m s = ⟨r,m⟩ := by
+        unfold focus r
+        rw [live,show m.cur = home v.job from modeUnit _ _]
+      rw [key] at inside
+      exact inside room _ call
+    · intro active
+      exact rules.blocks (j := v.job) (q := q) active (.inl fun on => (live on.2).elim) call
+  obtain ⟨done,mid⟩ := middle start
+  have interval : Want.Interval r h.source st := .seq pre (.seq mid (post done))
+  rw [BodyQuant.wantFrame interval]
   have init := recordingStartOfStable (w := h) (resolvedInputStability h)
   have plain : h.source.wantAt = ∅ := by rw [init]; rfl
   have mono : h.source.monoWant = ∅ := by rw [init]; rfl
-  cases own : k.key.owner <;> simp [BodyQuant.wantSlot,own,plain,mono]
+  cases owner <;> simp [BodyQuant.wantSlot,r,plain,mono]
+
+/-- The designated occurrence is inside this suffix, with its actual
+checker depth and starting state. The declaration supplies the run. -/
+structure JoinSuffix (s : Span) (act : Bool) (d : Nat) (b : St)
+    (xs : List SStmt) (tail : SExpr) : Prop where
+  cost : Cost s (suffixSites (checkDepth-1) xs tail) 1
+  keep : ∀ {mode : Slots.Mode} {z out ret}, d = checkDepth-1 →
+    Suffixes d ret tail z act out b xs → Room s (suffixSites (checkDepth-1) xs tail) 1 →
+    Want.Across (focus mode s) b z
+
+theorem JoinSuffix.before {act : Bool} {stmt a xs tail}
+    (head : (if act then Check.stepStmtAt d stmt else BodyStmt.binding d stmt).run b = .ok ((),a))
+    (later : JoinSuffix s act d a xs tail) :
+    JoinSuffix s act d b (stmt :: xs) tail := by
+  constructor
+  · rw [suffixCons]; exact Cost.seq growsStmt later.cost
+  intro mode z out ret depth trace room
+  rw [suffixCons] at room
+  obtain ⟨first,rest⟩ := room.split growsStmt later.cost
+  cases trace with
+  | cons run _ more =>
+    rw [head] at run
+    cases run
+    exact ((Want.localRules (focus mode s)).head (by rw [depth]; decide)
+      (child.stmt (d := checkDepth-1) fun _ => first.none growsStmt) head).trans
+        (later.keep depth more rest)
+
+theorem JoinSuffix.vacant {g model tail act xs Γ}
+    (history : History g model st) (selected : roots st = .ok rs)
+    (path : StmtPath rs tail act d b xs n Γ c) (keep : JoinSuffix s act d b xs tail) :
+    c.wantAtRec c.unit s = none := by
+  induction path with
+  | suffix _ head move ih =>
+    have same := moveCaller move
+    have key := congrArg Cx.key same
+    have unit := congrArg Cx.unit same
+    have state := congrArg Cx.st same
+    simp only [caller] at key unit state
+    rw [Cx.wantAtRec,state,key,unit]
+    exact ih (keep.before head)
+  | root entry body =>
+    obtain ⟨_,q,visit,item,action,root,enter,state,unit,key⟩ :=
+      RhsSlots.selectedEntry history selected entry
+    rw [← item] at body
+    rw [← action] at keep
+    have cost : Cost s (bodySites q.item) 1 := by
+      rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
+      exact keep.cost
+    have clear := blockWantVacant selected visit cost (by
+      intro k room finish call
+      rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
+      obtain ⟨_,_,trace,leave⟩ :=
+        ordinarySuffixRun (plainAt visit) (ordinaryRoot root) body enter call
+      exact (Walks.enter (wantPassive k.key) enter).trans
+        ((keep.keep rfl trace room).trans (Walks.leave (wantPassive k.key) leave)))
+    have plain := clear none (.inl rfl)
+    have mono := clear (some q.key) (.inr rfl)
+    simp only [BodyQuant.wantSlot] at plain mono
+    rw [Cx.wantAtRec,state,key,unit,plain,mono]
+    rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
