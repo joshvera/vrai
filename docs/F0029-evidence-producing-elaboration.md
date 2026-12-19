@@ -577,8 +577,11 @@ syntax checks and invoked Lean modules directly through the lane runner
 on 4.37.0, one job, 16 GiB cap, warnings fatal for the experiment.
 The additional production dependency `Tr.Model` reports an existing
 unused variable warning at line 47. No Rust changes, full Pipeline build,
-CI, public exposure or reviewed statement changes. Independent M3
-challenge pending.
+CI, public exposure or reviewed statement changes. An independent in-session reviewer found the bounded M3 proofs
+ready at `90c10548b` after reading the stock audit and controls. Their
+own guarded rerun was blocked before Lean started. They flagged the
+separate #550 recipe below. No human sign-off or scalar35 verdict for
+M3 is implied.
 
 ### Corpus reachability of [#550](https://github.com/vrai-lang/vrai/issues/550)
 
@@ -609,6 +612,16 @@ lane runner, a completed `experimental-row-controls` directory, the
 path. I ran its checks individually through the guarded runner, checked
 the dry-run shell syntax, reproduced the exact source instrumentation
 from the recipe and ran the summary on both logs. No production edits.
+
+**Evidence correction after review.** At `90c10548b` the summary could
+accept an empty log under `PYTHONOPTIMIZE=2` or a log stripped of all
+writes under ordinary Python. I reproduced both failures. The recipe now
+requires the exact visits, both summaries and actual writes in each
+known-positive corpus, with explicit failures and built-in negative
+controls. I ran the revised summary over the original logs and nine
+corruptions per corpus under optimization levels 0 and 2. All four intact
+runs reproduced the table, all 36 damaged runs failed. The dry-run shell
+syntax passed. No new Lean run was needed for this parser change.
 
 ### Historical findings and review
 

@@ -281,7 +281,7 @@ experimental-suffix runner modules dump out:
     mkdir "$out"
     cp -R "$modules" "$out/original"
     mkdir "$out/pin"
-    git -C "$root" archive 8fa28feb63178f2a4ad68dd500343afe10a7ba20 spock/specs spock/examples | tar -xf - -C "$out/pin"
+    git --no-replace-objects -C "$root" archive 8fa28feb63178f2a4ad68dd500343afe10a7ba20 spock/specs spock/examples | tar -xf - -C "$out/pin"
     for tree in "$root" "$out/pin"; do
         family=corpus
         if [[ "$tree" != "$root" ]]; then family=pinned; fi
@@ -302,7 +302,8 @@ experimental-suffix runner modules dump out:
     p = Path('probe/Surface/Check/Expr.lean')
     s = p.read_text()
     anchor = '        for sp in nested do\n'
-    assert s.count(anchor) == 1
+    if s.count(anchor) != 1:
+        raise SystemExit('expected one flattened suffix loop')
     p.write_text(s.replace(anchor, anchor + '''          let st ← get
               dbg_trace s!"F550WRITE {st.inMono} {st.synthetic} {st.cur} {sp.lo} {sp.hi} {reprStr st.within} {reprStr outTy}"
     '''))
@@ -339,22 +340,53 @@ experimental-suffix runner modules dump out:
     ids = [g['entry'] + ' ' + m for g in rows for m in g['models']]
     pin = Path(root, 'research/translation-gaps/inventory.jsonl')
     pinned = {json.loads(l)['model'] for l in pin.read_text().splitlines()[1:]}
-    assert len(ids) == len(set(ids)) and pinned <= set(ids)
-    if family == 'pinned':
-        assert set(ids) == pinned
-    checked, writes, special = [], [], []
-    for line in Path(f'probe-{family}.log').read_text().splitlines():
-        if line.startswith('F550MODEL '):
-            _, mode, identity = line.split(' ', 2)
-            checked.append((mode, identity))
-        elif line.startswith('F550WRITE '):
-            assert mode == 'true'
-            writes.append(identity)
-            if not line.startswith('F550WRITE false false '):
-                special.append((identity, line))
-        elif 'accepted=' in line:
+    if not pinned or len(ids) != len(set(ids)) or not pinned <= set(ids):
+        raise SystemExit('missing or repeated model in input')
+    if family == 'pinned' and set(ids) != pinned:
+        raise SystemExit('archived models differ from the pinned inventory')
+    def summarize(lines):
+        checked, writes, special, summaries = [], [], [], []
+        mode = None
+        for line in lines:
+            if line.startswith('F550MODEL '):
+                _, mode, identity = line.split(' ', 2)
+                checked.append((mode, identity))
+            elif line.startswith('F550WRITE '):
+                if mode != 'true':
+                    raise ValueError('suffix write outside recording')
+                parts = line.split(maxsplit=6)
+                if (len(parts) != 7 or any(flag not in ('true', 'false') for flag in parts[1:3])
+                        or not all(n.isdecimal() for n in parts[3:6])):
+                    raise ValueError('malformed suffix write')
+                writes.append(identity)
+                if not line.startswith('F550WRITE false false '):
+                    special.append((identity, line))
+            elif line.startswith(f'{family}.jsonl record='):
+                if not line.endswith(f' total={len(ids)}') or mode not in ('false', 'true'):
+                    raise ValueError('unexpected summary or model count')
+                summaries.append((line.split()[1], len(checked)))
+                mode = None
+        if checked != [(m, i) for m in ('false','true') for i in ids]:
+            raise ValueError('missing, reordered or extra checker visits')
+        if summaries != [('record=false', len(ids)), ('record=true', 2 * len(ids))]:
+            raise ValueError('missing or misplaced scan summary')
+        if not writes:
+            raise ValueError('no suffix write observed in a known positive corpus')
+        return writes, special
+
+    lines = Path(f'probe-{family}.log').read_text().splitlines()
+    writes, special = summarize(lines)
+    headers = [l for l in lines if l.startswith('F550MODEL ')]
+    for bad in ([], headers, [l for l in lines if not l.startswith('F550WRITE ')],
+                lines[1:], [headers[0], *lines], lines[:len(ids)]):
+        try:
+            summarize(bad)
+        except ValueError:
+            continue
+        raise SystemExit('incomplete or duplicate suffix observations passed validation')
+    for line in lines:
+        if line.startswith(f'{family}.jsonl record='):
             print(line)
-    assert checked == [(mode, i) for mode in ('false','true') for i in ids]
     print(f'{family}: {len(rows)} files, {len(ids)} models, {len(writes)} writes in {len(set(writes))} models, {len(special)} specialized or synthetic writes')
     for hit in special:
         print(hit)
