@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 595
+# F0019 expression induction, #440 checkpoint 596
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 596, branchJoin, callable suffix at direct statement boundaries
+
+Pilot 7 of 30. `BodyUse.boundaryRows` takes the reached body,
+direct statement position, first branch, scan and child translations.
+It derives the checker schedule, type reads and vacancy of all nested
+joins, then calls `IfChain.translate` and therefore the shared
+`IfRows.translate`. `IfRowChildren` groups the existing two callback
+types without changing the provider. No new obligations. Ten remain.
+The `Boundary` input comes from `RootSite.boundary` or a direct
+statement visit. For an indirect visit `VisitPath.anchored` lifts
+type slots, but does not by itself lift the conversion interval.
+A child inside an enclosing expression still needs that transport.
 
 ### Checkpoint 595, branchJoin, every direct statement boundary
 

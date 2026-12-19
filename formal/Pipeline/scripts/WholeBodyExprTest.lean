@@ -1508,6 +1508,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IfChain.tailVacant,
     ``JoinOperand.guard,
     ``Boundary.joinVacant,
+    ``BodyUse.boundaryRows,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

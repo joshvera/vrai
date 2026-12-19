@@ -2000,6 +2000,27 @@ theorem BodyUse.checkedIf {Φ Γ τ test yes other raw mid result u hint y walk 
   have budget : PathBudget rs cx := (VisitScan.scans here.selected here.scan cx).budgetAt
   exact ⟨TypeHistory.layouts history here.selected budget,step eq smaller enter pos path⟩
 
+/-- Only translations of the row children and the final alternative
+are left once the callable execution has been replayed. -/
+structure IfRowChildren (st : St) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (σ : Ty) (d walk n : Nat) (root last : SExpr) (b a : St) (ty : Check.Ty)
+    (start finish z : St) (alt : V) : Prop where
+  row : ∀ {pre spans test ss tail p no pos rest ps u mid post x i k},
+      RowTail root pre spans (.mk (.if_ test (.mk ss tail p) (some no)) pos) →
+      IfChain no rest ps last → LaterBranches d b a ty pre start u →
+      Frame st u Γ c → (Check.exprAt d test (some .bool)).run u = .ok (x,mid) →
+      Frame st mid Γ c → BranchCheck d b a ty (.mk ss tail p) mid post →
+      LaterBranches d b a ty rest.toList post finish →
+      i = walk - pre.length - 1 → k = n - 2 * pre.length - 2 →
+      IfScan i c k test (.mk ss tail p) no →
+      (∃ t, trAt k Φ Γ c .bool test = .ok t) ∧
+      (∃ t, trBlockAt k Φ Γ c σ ss tail = .ok t)
+  terminal : ∀ {pre spans i k}, RowTail root pre spans last → FinalElse last →
+      LaterBranches d b a ty pre start finish → Frame st finish Γ c →
+      FinalCheck d b a ty last finish z alt →
+      i = walk - pre.length → k = n - 2 * pre.length →
+      AtTypeScan i c k last → ∃ t, trAt k Φ Γ c σ last = .ok t
+
 /-- The callable cursor advances with the checker schedule. The shared
 translator supplies each row's actual scan, including the site check. -/
 theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ σ}
@@ -2010,21 +2031,7 @@ theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ
     (scan : AtTypeScan walk c n root)
     (reads : ∀ p ∈ sites.toList, BodyLimits.site c p = .ok () →
       c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ)
-    (children : ∀ {pre spans test ss tail p no pos rest ps u mid post x i k},
-      RowTail root pre spans (.mk (.if_ test (.mk ss tail p) (some no)) pos) →
-      IfChain no rest ps last → LaterBranches d b a ty pre start u →
-      Frame st u Γ c → (Check.exprAt d test (some .bool)).run u = .ok (x,mid) →
-      Frame st mid Γ c → BranchCheck d b a ty (.mk ss tail p) mid post →
-      LaterBranches d b a ty rest.toList post finish →
-      i = walk - pre.length - 1 → k = n - 2 * pre.length - 2 →
-      IfScan i c k test (.mk ss tail p) no →
-      (∃ t, trAt k Φ Γ c .bool test = .ok t) ∧
-      (∃ t, trBlockAt k Φ Γ c σ ss tail = .ok t))
-    (terminal : ∀ {pre spans i k}, RowTail root pre spans last → FinalElse last →
-      LaterBranches d b a ty pre start finish → Frame st finish Γ c →
-      FinalCheck d b a ty last finish z alt →
-      i = walk - pre.length → k = n - 2 * pre.length →
-      AtTypeScan i c k last → ∃ t, trAt k Φ Γ c σ last = .ok t) :
+    (terms : IfRowChildren st Φ Γ c σ d walk n root last b a ty start finish z alt) :
     ∃ t, trAt n Φ Γ c σ root = .ok t := by
   obtain ⟨q,same,job,atType,_⟩ := BodyRecords.contextOf c
   let P : IfRows.Evidence := fun cx i k other rest ps =>
@@ -2054,7 +2061,7 @@ theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ
       have row : IfScan i cx (BodyLayout.valueBudget q j pos) test (.mk ss x p) no :=
         ⟨ScanTrace.atTypeRoom ((atType _ _ _).mp testScan),(atType _ _ _).mp testScan,
           (job _ _ _).mp yesScan,(atType _ _ _).mp noScan⟩
-      obtain ⟨testTerm,armTerm⟩ := children path tail before frame guard mid branch more
+      obtain ⟨testTerm,armTerm⟩ := terms.row path tail before frame guard mid branch more
         (by omega) (by omega) row
       refine ⟨?_,?_,testTerm,armTerm,rfl,fun p mem => read p (.tail _ mem),_,_,_,
         .next path,before.snoc guard branch,more,by simp; omega,by simp; omega⟩
@@ -2075,7 +2082,7 @@ theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ
         contradiction
   · rintro cx i j stop ⟨rfl,_,_,_,_,path,before,after,depth,fuel⟩ seen
     cases after
-    exact terminal path stop before (before.transport entry) final depth fuel ((atType _ _ _).mp seen)
+    exact terms.terminal path stop before (before.transport entry) final depth fuel ((atType _ _ _).mp seen)
 
 section JoinWrites
 local instance : LawfulBEq Check.TypeSite where
@@ -2608,5 +2615,37 @@ theorem Boundary.joinVacant {g model test arm other rows sites last}
     | guard path =>
       exact fun _ mem => JoinSuffix.vacant history selected path ((chain.operand mem).guard none)
     | returned _ ordinary _ => exact False.elim ordinary
+
+/-- Replay a flattened conditional directly at its statement boundary.
+The closing writes supply layout reads at the same sites for which
+the containing statement execution rules out conversions. -/
+theorem BodyUse.boundaryRows {test arm other raw mid result Φ Γ σ u hint y walk}
+    (here : BodyUse rs (d+2) b (.mk (.if_ test arm (some other)) s)
+      w raw mid result z (n+1) Φ Γ c σ)
+    (pos : Boundary rs c (d+4) b (.mk (.if_ test arm (some other)) s) w)
+    (first : IfFirst d b w test arm other u hint y)
+    (scan : IfScan walk c n test arm other)
+    (terms : ∀ {a x m rows sites last post stop alt},
+      IfChain other rows sites last →
+      IfSeed d b w (#[(test,arm)] ++ rows) last a hint →
+      (Check.exprAt d test (some .bool)).run a = .ok (x,u) →
+      (Check.blockAt d arm hint).run u = .ok (y,m) →
+      LaterBranches d b a (inferred hint y) rows.toList m post →
+      FinalCheck d b a (inferred hint y) last post stop alt →
+      IfRowChildren st Φ Γ c σ d walk n other last b a (inferred hint y) m post stop alt) :
+    ∃ t, trAt n Φ Γ c σ other = .ok t := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  have initial := here.toFrame.transport first.preserves
+  obtain ⟨_,_,_,⟨_,_,_,chain,seed⟩,guard,block⟩ := first
+  have body := here.finish.body
+  obtain ⟨_,_,_,_,_,later,final,_⟩ := chain.replay seed guard block body
+  have layout : Front.lay c.st Front.layDepth raw.ty = some σ := by
+    rw [here.finalState]
+    exact (here.finish.layout _ _).symm.trans here.layout
+  have reads := here.path.joinReads here.selected body chain seed guard block layout
+    (pos.joinVacant h here.selected chain)
+  exact chain.translate later final (initial.transport (blockPreserves block)) scan.tail reads
+    (terms chain seed guard block later final)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
