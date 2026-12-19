@@ -3,7 +3,7 @@
 
 use crate::evidence::{
     ClaimStatus, CoverageError, Digest, EXIT_CERTIFIED, EXIT_INCOMPLETE, EXIT_VIOLATION,
-    EvidenceError, ExecutionProfile, Mandatory, ModelKey, OmissionReason, Rejection, Request,
+    EvidenceError, ExecutionProfile, Mandatory, ModelKey, Name, OmissionReason, Rejection, Request,
     RequestInventory, RequestKey, Resolution, RunIdentity, Text, UnknownReason, UnsupportedReason,
     bind_identity, exact_safety_cover, reject, requested_keys,
 };
@@ -28,10 +28,11 @@ pub enum Scope {
     SurfaceAndCore,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Domain {
     Instance,
+    PositiveAtoms { carrier: Name },
 }
 
 /// Which proof established the result, independently of how it was proposed.
@@ -242,6 +243,7 @@ pub fn assess(
             )));
         }
         if run.tools.checker.is_none()
+            || candidate.domain != Domain::Instance
             || run.profile != ExecutionProfile::Standard
             || !run.model.binding.bindings.is_empty()
             || !matches!(strategy, Some("finite" | "replay"))
@@ -280,7 +282,14 @@ pub fn assess(
         .iter()
         .map(|request| Row {
             subject: request.clone(),
-            status: status(&candidate.conclusion, Some(&request.key)),
+            status: match &request.resolution {
+                Resolution::Resolved => status(&candidate.conclusion, Some(&request.key)),
+                Resolution::Unresolved { reason } => {
+                    ClaimStatus::Unsupported(UnsupportedReason::Unresolved {
+                        detail: reason.clone(),
+                    })
+                }
+            },
         })
         .collect();
     let mandatory = inventory
@@ -288,6 +297,20 @@ pub fn assess(
         .iter()
         .map(|&subject| Row { subject, status: status(&candidate.conclusion, None) })
         .collect();
+    // Preserve the actual open obligations on resolved rows. A missing
+    // prerequisite takes precedence in the summary unless failure was proved.
+    let mut conclusion = candidate.conclusion;
+    if matches!(conclusion, Conclusion::Inconclusive { .. }) {
+        for request in inventory.requests() {
+            if let Resolution::Unresolved { reason } = &request.resolution {
+                conclusion = Conclusion::Unsupported {
+                    reason: reason.clone(),
+                    affected: vec![request.key.clone()],
+                };
+                break;
+            }
+        }
+    }
     Ok(Report {
         schema: "vrai.evidence-report/2",
         policy: candidate.policy,
@@ -298,7 +321,7 @@ pub fn assess(
         verifier: method.map(|_| "stock_lean_kernel"),
         method,
         receipt,
-        conclusion: candidate.conclusion,
+        conclusion,
         claims,
         mandatory,
     })

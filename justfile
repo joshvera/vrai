@@ -628,6 +628,7 @@ evidence-test:
     cd spock && cargo +1.97 test --locked -p spock_report --features experimental-evidence
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --test certified_strict
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --test proof_only
 
 # Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:

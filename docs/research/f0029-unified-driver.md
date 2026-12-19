@@ -52,6 +52,27 @@ Nine default-feature report tests passed separately. The strict
 integration tests use process doubles. The real Lean gate and ordinary
 Rust performance comparison remain open.
 
+### Checkpoint 2. CLI request and process boundary
+
+The [opt-in CLI](../../spock/crates/spock/src/certified_strict/proof.rs)
+selects a strategy before any search. It keeps the strict switches
+mutually exclusive with proof-only, limits the accepted options, and
+binds the locally lowered program, Surface export, transitive graph,
+requests, selection, settings, witness and tool pins. Only a second
+process receives the verification packet. The CLI checks its exit and
+stdout and repeats the local load, export and pin checks. This checkpoint
+has no bundled verifier yet. An absent installation exits 150. Induction
+and family proofs are still refused.
+
+At `6d25c518f` scalar35 found that an unresolved sibling lost its
+reason. Both controls reproduced the old behavior, reporting an open
+obligation or an unchecked sibling. The row now retains the resolution
+error. It takes precedence over an open obligation in the summary while
+a checked counterexample still settles failure. The guarded single-crate
+checks from `evidence-test` passed 73 report tests, six proof-only CLI
+tests and 11 strict units (53 unrelated units filtered). The strict
+integration suite was not repeated at this checkpoint.
+
 ## One request
 
 Under the `experimental-certified-run` feature, extend `spock check`

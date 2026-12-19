@@ -301,3 +301,49 @@ fn wire_cannot_change_policy_version_domain_scope_or_assert_its_own_verdict() {
         assert!(serde_json::from_value::<Candidate>(record).is_err(), "{field}");
     }
 }
+
+fn unresolved_sibling() -> (RunIdentity, RequestInventory, Candidate) {
+    let (run, inventory, candidate) = fixture();
+    let mut requests = inventory.requests().to_vec();
+    requests[1].resolution =
+        crate::evidence::Resolution::Unresolved { reason: text("missing specialization") };
+    let inventory = RequestInventory::new(run.model.clone(), requests, mandatory()).unwrap();
+    (run, inventory, candidate)
+}
+
+#[test]
+fn unresolved_request_precedes_an_open_obligation() {
+    let (run, inventory, mut candidate) = unresolved_sibling();
+    candidate.conclusion = Conclusion::Inconclusive { obligation: text("state cap") };
+    let report = assess(&run, &inventory, candidate, Process::NotRun).unwrap();
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["claims"][1]["why"]["reason"], "unresolved");
+    assert_eq!(json["claims"][1]["why"]["detail"], "missing specialization");
+    assert_eq!(json["claims"][0]["status"], "unknown");
+    assert_eq!(
+        report.conclusion(),
+        &Conclusion::Unsupported {
+            reason: text("missing specialization"),
+            affected: vec![inventory.requests()[1].key.clone()],
+        }
+    );
+}
+
+#[test]
+fn a_verified_counterexample_keeps_the_unresolved_sibling_visible() {
+    let (run, inventory, mut candidate) = unresolved_sibling();
+    candidate.conclusion = Conclusion::Violation {
+        key: Box::new(inventory.requests()[0].key.clone()),
+        origin: run.model.clone(),
+        trace: digest('d'),
+        slot: 0,
+    };
+    let report =
+        verify(&run, &inventory, candidate.clone(), &output(&inventory, &candidate)).unwrap();
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(report.exit_code(), EXIT_VIOLATION);
+    assert_eq!(json["claims"][0]["status"], "refuted");
+    assert_eq!(json["claims"][1]["status"], "unsupported");
+    assert_eq!(json["claims"][1]["why"]["reason"], "unresolved");
+    assert_eq!(json["claims"][1]["why"]["detail"], "missing specialization");
+}

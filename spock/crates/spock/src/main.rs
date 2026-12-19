@@ -187,6 +187,19 @@ struct HistoryArgs {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
+    /// Experimental proof_only certification with the stock Lean kernel. No Rust search.
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="auto",
+        conflicts_with="experimental_certified_run")]
+    experimental_certify: Option<certified_strict::proof::Strategy>,
+    /// Experimental. Replay a previously returned proof_only counterexample.
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long, requires = "experimental_certify", value_name = "FILE")]
+    witness: Option<PathBuf>,
+    /// Experimental. Request safety for every positive size of this atom carrier.
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long, requires = "experimental_certify", value_name = "CARRIER")]
+    family: Option<String>,
     /// Experimental: check one local file and model, then certify the actual result with Lean.
     #[cfg(feature = "experimental-certified-run")]
     #[arg(long)]
@@ -572,6 +585,10 @@ fn certified_run() -> ExitCode {
 }
 
 fn check(args: CheckArgs) -> ExitCode {
+    #[cfg(feature = "experimental-certified-run")]
+    if let Some(strategy) = args.experimental_certify {
+        return certified_strict::proof::run(&args, strategy);
+    }
     #[cfg(feature = "experimental-certified-run")]
     if args.experimental_certified_run {
         if args.experimental_require_certification {
