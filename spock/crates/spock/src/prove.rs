@@ -62,7 +62,7 @@ pub struct ProveArgs {
 }
 
 pub fn run(args: ProveArgs) -> ExitCode {
-    match crate::cloud_cmd::resolve_target(args.cloud) {
+    match args.suite.resolve_target(args.cloud) {
         Ok(crate::cloud_cmd::Target::Cloud(cfg)) => {
             return crate::cloud_cmd::execute_prove(
                 &cfg,
