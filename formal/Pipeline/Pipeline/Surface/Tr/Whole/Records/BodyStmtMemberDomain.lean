@@ -57,6 +57,43 @@ def BitChild (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (start : St) (r : S
       start (x::xs) (BodyExpr.setWant hint) (n-1)
   | _ => EntryChild c Γ n d start r hint depth
 
+/-- The fixed-width set shortcut visits each element at its own
+position. A caller supplies the element translations for that exact
+checker schedule, including any contextual seed. -/
+theorem bitLiteral {sign width x xs pos}
+    (run : (Check.exprAt d (.mk (.set (x::xs)) pos) hint).run start = .ok (y,u))
+    (layout : lay c.st layDepth y.ty = some (.set (.bv sign width)))
+    (scan : (Right.literal pos x xs).run depth q n = .ok ())
+    (items : ∀ {i ty raw mid}, d = i+4 →
+      (Check.exprBodyAt (i+2) (.mk (.set (x::xs)) pos) hint).run start = .ok (raw,mid) →
+      BodyExpr.Schedule i (x::xs) start ty mid (BodyExpr.setWant hint) →
+      (x::xs).length < n-1 →
+      (∀ {a j}, (a,j) ∈ (x::xs).zipIdx → expected depth q (n-1-1-j) a = .ok ()) →
+      lay c.st layDepth ty = some (.bv sign width) →
+      ∃ ts, trListAt (n-1) .empty Γ c (.bv sign width) (x::xs) = .ok ts) :
+    ∃ a, trAt n .empty Γ c (.set (.bv sign width)) (.mk (.set (x::xs)) pos) = .ok a := by
+  rw [Right.run] at scan
+  obtain ⟨_,_,done⟩ := splitRun (splitRun scan).choose_spec.2
+  have room : (x::xs).length < n-1 := Nat.lt_of_not_ge fun h =>
+    (CollectionLiteral.Issue.spent (a := .values .set (x::xs)) h).excludes done
+  obtain ⟨j,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  cases j with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ j =>
+    obtain ⟨_,_,rfl,ty,schedule⟩ := BodyExpr.setRun body
+    rw [ty] at intrinsic
+    obtain ⟨_,eq,elem⟩ := BodyExpr.setLayout intrinsic
+    cases eq
+    obtain ⟨_,terms⟩ := items rfl body schedule room
+      (fun mem => (CollectionLiteral.Entry.item mem).checked done) elem
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      rw [Nat.add_sub_cancel] at terms
+      simp [trAt.eq_def,terms,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
+
 theorem bitTerm {sign width} (frame : BodyExpr.Frame c.st start Γ c)
     (run : (Check.exprAt d r hint).run start = .ok (y,u))
     (layout : lay c.st layDepth y.ty = some (.set (.bv sign width)))
@@ -69,32 +106,14 @@ theorem bitTerm {sign width} (frame : BodyExpr.Frame c.st start Γ c)
     obtain ⟨k,pos⟩ := r
     change k = _ at shape
     subst k
-    change (Right.literal pos x xs).run depth q n = .ok () at scan
-    rw [Right.run] at scan
-    obtain ⟨_,_,done⟩ := splitRun (splitRun scan).choose_spec.2
-    have room : (x::xs).length < n-1 := Nat.lt_of_not_ge fun h =>
-      (CollectionLiteral.Issue.spent (a := .values .set (x::xs)) h).excludes done
-    obtain ⟨j,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-    have body := trace.body
-    have intrinsic := trace.intrinsicLayout.trans layout
-    cases j with
-    | zero => rw [Check.exprBodyAt] at body; contradiction
-    | succ j =>
-      obtain ⟨_,_,rfl,ty,schedule⟩ := BodyExpr.setRun body
-      rw [ty] at intrinsic
-      obtain ⟨_,eq,elem⟩ := BodyExpr.setLayout intrinsic
-      cases eq
-      have base : BodyExpr.Frame c.st start Γ { c with met := none } :=
-        ⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,
-          frame.recording,frame.ordinary⟩
-      obtain ⟨_,terms⟩ := listTerms schedule base room scanner
-        (fun mem => (CollectionLiteral.Entry.item mem).checked done) elem child
-      change trListAt (n-1) .empty Γ c (.bv sign width) (x::xs) = .ok _ at terms
-      cases n with
-      | zero => contradiction
-      | succ n =>
-        rw [Nat.add_sub_cancel] at terms
-        simp [trAt.eq_def,terms,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
+    refine bitLiteral (depth := depth) (q := q) run layout scan ?_
+    intro i ty raw mid eq _ schedule room seen elem
+    subst d
+    have base : BodyExpr.Frame c.st start Γ { c with met := none } :=
+      ⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,
+        frame.recording,frame.ordinary⟩
+    obtain ⟨ts,terms⟩ := listTerms schedule base room scanner seen elem child
+    exact ⟨ts,terms⟩
   · rename_i no
     unfold BitScan at scan
     split at scan
@@ -192,6 +211,7 @@ def DomainChildren (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r
         (Check.exprAt d r hint).run start = .ok (y,u) →
         ScanCx.toCx q = scanCx { c with met := none } → visit depth q n (.value r) = .ok () →
         lay c.st layDepth y.ty = some (.set σ) → ∃ a, tr n .empty Γ c r = .ok ⟨.set σ,a⟩
+
 /-- Dispatch from the two recorded operand layouts. The checker
 intervals for a statement and for a constant assignment supply the
 terms differently, but select the same ordinary or fixed-width call. -/
@@ -242,7 +262,6 @@ theorem assemble {outer} (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
     · simp only [hit,lhs,rhs]
       exact ⟨_,rfl⟩
     · exact indirect
-
 
 theorem domainTerms (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
     (run : ProbeRun d b l r z) (frame : BodyExpr.Frame c.st b Γ c)

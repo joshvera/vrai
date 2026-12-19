@@ -2685,6 +2685,45 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         | throw <| IO.userError "the intrinsic byte probe also passed an integer check"
     checkTyped (matched nameN) none (.bool answer) (start := back)
   IO.println "Checked constant membership recordings for contextual, known and literal sets"
+  let top : SExpr := .mk (.bitVec "10u8") ⟨1860,1864⟩
+  let delta : SExpr := .mk (.int 3) ⟨1867,1868⟩
+  let prior : SExpr := .mk (.binary .sub top delta) ⟨1860,1868⟩
+  let two : SExpr := .mk (.int 2) ⟨1871,1872⟩
+  let probe : SExpr := .mk (.binary .sub prior two) ⟨1860,1872⟩
+  let first : SExpr := .mk (.int 4) ⟨1878,1879⟩
+  for found in [true,false] do
+    let last : SExpr := .mk (.int (if found then 5 else 6)) ⟨1881,1882⟩
+    let domain : SExpr := .mk (.set [first,last]) ⟨1877,1883⟩
+    let value : SExpr := .mk (.binary .in_ probe domain) ⟨1860,1883⟩
+    have _covered : BodyStmt.Paths.ProductDefinition value := by
+      refine .memberSet (by intro _ _ _ bad; cases bad) (.typed .sub ?_ (.scalar .integer))
+        (.values (seq := false) (x := first) (xs := [last]) ?_)
+      · intro x leaf
+        dsimp only [prior,top] at leaf
+        cases leaf with
+        | first stop => exact (stop.resolve_left (by decide) rfl).elim
+        | right => exact .scalar .integer
+        | left _ previous =>
+          cases previous with
+          | first => exact .scalar .digits
+      · intro x mem
+        simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+        rcases mem with rfl | rfl <;> exact .scalar .integer
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .bool
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+      | throw <| IO.userError "computed byte probe failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless (cx.tyAtRec 0 prior.sp).isNone && (cx.wantAtRec 0 prior.sp).isNone do
+      throw <| IO.userError "the intrinsic byte probe recorded its skipped prefix"
+    for x in [top,delta,two,probe,first,last] do
+      unless cx.tyAtRec 0 x.sp == some byte do
+        throw <| IO.userError "the intrinsic probe or a set element lost its byte width"
+    checkTyped (matched nameN) none (.bool found) (start := back)
+  IO.println "Checked computed byte probes and direct set elements in constant membership"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5946,6 +5985,13 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.rangeTerms,
   ``BodyStmt.Paths.membershipValue,
   ``BodyStmt.Paths.DefinitionSites.member,
+  ``BodyStmt.Binary.Member.assemble,
+  ``BodyStmt.Binary.Member.bitLiteral,
+  ``BodyStmt.Paths.ProductDefinition.fullProbe,
+  ``BodyStmt.Paths.ProbeSite.term,
+  ``BodyStmt.Paths.bitDomain,
+  ``BodyStmt.Paths.setTerms,
+  ``BodyStmt.Paths.ProductDefinition.memberSet,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -729,6 +729,10 @@ inductive ProductDefinition : SExpr → Prop where
   | chain {op l r pos} : ((op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op) →
       BodyExpr.sameLeft op l = true → (∀ x, Want.ChainLeaf op l x → ProductDefinition x) →
       ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
+  | membership {l r : SExpr} {pos} : (∀ lo hi inc, r.k ≠ .range lo hi inc) →
+      ProductDefinition l →
+      (∀ x, x = r ∨ (∃ xs, r.k = .set xs ∧ x ∈ xs) → ProductDefinition x) →
+      ProductDefinition (.mk (.binary .in_ l r) pos)
   | memberRange {l lo hi inc pos span} : ProductDefinition l → ProductDefinition lo →
       ProductDefinition hi → ProductDefinition (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) span)
   | typed {op l r pos} : BodyLayout.Operand.Chain.Typed op →
@@ -745,6 +749,27 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.map xs) pos)
   | values {seq x xs pos} : (∀ y ∈ x::xs, ProductDefinition y) →
       ProductDefinition (.mk (listShape seq (x::xs)) pos)
+
+/-- A single proof for the domain supplies all potential scanner
+children, including the elements of a direct set literal. -/
+theorem ProductDefinition.memberSet {l r : SExpr}
+    (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
+    (probe : ProductDefinition l) (domain : ProductDefinition r) :
+    ProductDefinition (.mk (.binary .in_ l r) s) := by
+  refine .membership ordinary probe ?_
+  rintro x (rfl | ⟨xs,shape,mem⟩)
+  · exact domain
+  cases domain with
+  | @values seq _ _ _ items =>
+    cases seq <;> simp only [Expr.k,listShape,Bool.false_eq_true,↓reduceIte] at shape
+    · cases shape
+      exact items x mem
+    · contradiction
+  | empty h =>
+    cases h <;> cases shape
+    contradiction
+  | scalar h => cases h <;> cases shape
+  | _ => cases shape
 
 private theorem probeBinary {op : _root_.Surface.BinaryOp} {l r : SExpr} :
     Check.binaryAt d op l r (some .int) s = Check.binaryAt d op l r none s := by
@@ -799,7 +824,7 @@ private theorem ProductDefinition.probeBody {v z} (form : ProductDefinition e)
     rw [Check.exprBodyAt.eq_def] at run ⊢
     simp only [Expr.k] at run ⊢
     exact run
-  | logical | chain | typed | comparison | paired | memberRange =>
+  | logical | chain | typed | comparison | paired | memberRange | membership =>
     rw [Check.exprBodyAt.eq_def] at run ⊢
     simp only [Expr.k,probeBinary] at run
     exact run
@@ -847,7 +872,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange =>
+    | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -910,6 +935,60 @@ theorem ProbeSite.term {p m outer} (site : ProbeSite q d b e p m)
     exact child.term run flag sub same scan ((ly _ _).trans layout)
   have run := (child (i := d+1)).1.fullProbe bits inner
   exact child.term run active sites same scan layout
+
+open BodyLayout BodyLayout.ValueOperands Binary.Member in
+/-- The bit-vector set visit can bypass the domain root. Read a
+nonempty literal's elements from its actual checking schedule. -/
+theorem bitDomain {outer z y w sign width}
+    (run : (Check.exprAt d e w).run b = .ok (y,z)) (active : b.record = true)
+    (sites : DefinitionSites q b z e) (same : q.toCx = scanCx { c with met := outer })
+    (scan : BitScan depth q n e)
+    (layout : lay c.st layDepth y.ty = some (.set (.bv sign width)))
+    (domain : LeafReady q c Γ d e)
+    (items : ∀ {xs}, e.k = .set xs → ∀ x ∈ xs, ∀ {i}, LeafReady q c Γ i x) :
+    ∃ a, trAt n .empty Γ c (.set (.bv sign width)) e = .ok a := by
+  unfold BitScan at scan
+  split at scan
+  · rename_i x xs shape
+    obtain ⟨k,pos⟩ := e
+    change k = _ at shape
+    subst k
+    refine bitLiteral (depth := depth) (q := q) run layout scan ?_
+    intro i ty raw mid eq body schedule room seen elem
+    subst d
+    apply BodyExpr.listAtOfIndices room
+    intro j hit
+    have lt := List.mem_range.mp hit
+    have row : ((x::xs)[j]!,j) ∈ (x::xs).zipIdx := by
+      apply List.mem_zipIdx_iff_getElem?.mpr
+      rw [getElem!_pos _ j lt,List.getElem?_eq_getElem lt]
+    have mem : (x::xs)[j]! ∈ x::xs := by rw [getElem!_pos _ j lt]; exact List.getElem_mem _
+    obtain ⟨_,_,_,_,check,ly,flag,sub⟩ :=
+      DefinitionSites.collection sites ⟨_,.inl run⟩ body .set schedule mem
+    exact (items rfl _ mem).term check (flag.trans active) sub same (seen row) ((ly _ _).trans elem)
+  · exact domain.term run active sites same scan layout
+
+open BodyLayout BodyLayout.ValueOperands Binary.Member in
+theorem setTerms {outer mid z l r}
+    (ordinary : ∀ lo hi inc, r.k ≠ .range lo hi inc)
+    (sites : DefinitionSites q b z (.mk (.binary .in_ l r) s))
+    (exit : Finish (.mk (.binary .in_ l r) s) mid z) (active : b.record = true)
+    (run : BodyQuant.ProbeRun d b l r mid)
+    (same : q.toCx = scanCx { c with met := outer })
+    (left : expected depth q n l = .ok ())
+    (ok : (MemberVisit.right q l r).run depth q n = .ok ())
+    (probe : ∀ {i}, LeafReady q c Γ i l) (domain : LeafReady q c Γ d r)
+    (items : ∀ {xs}, r.k = .set xs → ∀ x ∈ xs, ∀ {i}, LeafReady q c Γ i x) :
+    ∃ a, trBinary (n+1) .empty Γ c .in_ l r = .ok ⟨.bool,a⟩ := by
+  obtain ⟨_,_,_,_,_,_,_,order⟩ := run
+  obtain ⟨slot,ls,rs⟩ := DefinitionSites.member sites exit active order
+  have saved := (rs.checked (.here order.right)).1
+  have flag := order.rightRecord active
+  rw [same] at slot saved
+  refine assemble ordinary order active saved same ok
+    (fun ty => ls.term active same left ty probe) ?_ ?_
+  · exact fun _ scan ty => (domain.2 order.right flag rs scan ty).1
+  · exact fun _ scan => ⟨slot,fun ty => bitDomain order.right flag rs same scan ty domain items⟩
 
 open BodyLayout BodyLayout.ValueOperands MemberVisit in
 /-- Membership in a range checks the domain before the probe.
@@ -1422,6 +1501,15 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
           ⟨rf,fun check flag sub seen ty => ir check flag sub same seen ty⟩
         exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
           (combineChain mode ly ⟨rl,_,Fuel.atType cost lt⟩ ⟨rr,_,Fuel.atType cost rt⟩)
+  | membership ordinary probe domain ip ir =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    refine membershipValue run active sites same pass layout ?_
+    intro a i mid j k exit probes eq left right
+    have child x h {u} : LeafReady q a Γ u x :=
+      ⟨domain x h,fun check flag sub seen ty => ir x h check flag sub eq seen ty⟩
+    exact setTerms ordinary sites exit active probes eq left right
+      ⟨probe,fun check flag sub seen ty => ip check flag sub eq seen ty⟩
+      (child _ (.inl rfl)) (fun shape x mem => child x (.inr ⟨_,shape,mem⟩))
   | memberRange probe low high ip il ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     refine membershipValue run active sites same pass layout ?_

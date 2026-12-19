@@ -1717,6 +1717,14 @@ check both literal paths, an empty set that needs the probe type and
 a byte set that supplies the type of an unsuffixed probe. The byte
 probe against a literal set also fails a full integer check.
 
+The `memberSet` proof uses the recursive domain proof for both a
+whole-set visit and direct visits to literal elements. For a fixed-width
+probe, `fullProbe` removes the integer hint and recovers the same value
+and exit state. This uses the syntax of `ProductDefinition`. It makes
+no claim about arbitrary expressions checked under a different hint.
+The controls put `10u8 - 3 - 2` in `{4, 5}` and `{4, 6}` and check
+the skipped prefix and the widths of both elements.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple
