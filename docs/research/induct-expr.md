@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 538
+# F0019 expression induction, #440 checkpoint 539
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 539, nestedBlock, classify the destination before descending into the initializer
+
+`VisitScan.initializerSite` extracts the layout check even for an
+immediate operand. Given annotation agreement and the committed slot,
+`NameReads.route` selects the direct or Nat destination cost and proves
+the required layout equality by compatibility. Recovering these inputs
+before the recursive visit remains open. The expression gate verifies
+1,519 reports. Eleven named obligations remain.
 
 ### Checkpoint 538, nestedBlock, recover declaration and conversion scans for every initializer
 

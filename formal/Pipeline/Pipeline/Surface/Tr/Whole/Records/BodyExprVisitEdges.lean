@@ -1341,4 +1341,66 @@ theorem VisitScan.initializerReads {ss tail p}
     obtain ⟨_,ok,_⟩ := splitRun rhs
     exact ⟨c,ok⟩
 
+/-- Recover the site before selecting a visit. An immediate operand
+still pays for its type check even if the scanner skipped the value. -/
+theorem VisitScan.initializerSite {q : ScanCx} {i p ann e ss tail}
+    (fresh : c.met = none) (same : q.toCx = scanCx { c with met := none })
+    (walk : Failure.suffix i q n false (.let_ p ann e s :: ss) tail = .ok ()) :
+    BodyLimits.site c e.sp = .ok () := by
+  obtain ⟨⟨w,_,rhs,_⟩,_⟩ := VisitScan.bindingHead walk
+  have ok : BodyLimits.site q e.sp = .ok () := by
+    have value (pass : Failure.visit i q (n-2) (.value e) = .ok ()) :
+        BodyLimits.site q e.sp = .ok () := by
+      cases i with
+      | zero => contradiction
+      | succ => exact (Failure.valueSite pass).1
+    cases w with
+    | none => exact value rhs
+    | some t =>
+      unfold Failure.rhs at rhs
+      simp only at rhs
+      split at rhs
+      · exact BodyStmt.expectedSite (BodyRecords.destinationExpected rhs)
+      · exact value rhs
+  have eq : scanCx { c with met := none } = scanCx c := by simp [scanCx,caller,fresh]
+  rw [same,eq,VisitScan.normalSite] at ok
+  exact ok
+
+/-- Determine the translation cost from the replayed hint and
+the committed slot, before requesting the recursive value visit. -/
+theorem NameReads.route {p e ann ss raw} {v : V}
+    (reads : NameReads c (.let_ p ann e s :: ss))
+    (replay : BodyStmt.Replay c ann e w)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (read : c.checkTy e.sp = .ok raw)
+    (compat : Check.compatible raw v.ty = true)
+    (seen : BodyLimits.site c e.sp = .ok ()) :
+    ∃ extra, NameRoute c e ann extra := by
+  obtain _ | te := ann
+  · exact ⟨_,.direct (by intro te t h; contradiction)⟩
+  obtain ⟨t,_,hit,_⟩ := reads (List.mem_cons_self ..)
+  by_cases nat : mentionsNat t = true
+  case neg =>
+    refine ⟨_,.direct ?_⟩
+    intro other t' same found
+    cases same
+    unfold PlainReplay at hit found
+    cases Option.some.inj (hit.symm.trans found)
+    exact Bool.eq_false_iff.mpr nat
+  have eq := BodyStmt.replayRead (c := c) hit
+  simp only [BodyStmt.Replay,Option.mapM_some,eq] at replay
+  change Except.ok (ε := String) (some t) = .ok w at replay
+  cases replay
+  obtain ⟨_,_,_,rfl,trace⟩ := traceExpr run
+  have slot : c.tyAtRec c.unit e.sp = some raw := by
+    unfold Cx.checkTy at read
+    split at read <;> try contradiction
+    cases read
+    assumption
+  obtain ⟨τ,lay⟩ := siteLayout seen slot
+  have dest : Front.lay c.st Front.layDepth t = some τ := by
+    rw [← trace.expectedLayout,← compatibleLayout compat,lay]
+  exact ⟨_,.destination hit nat dest
+    (by unfold RecordedLayout; rw [slot]; exact lay)⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

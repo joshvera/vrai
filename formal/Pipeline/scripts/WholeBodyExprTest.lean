@@ -1374,6 +1374,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Frame.nestedPattern,
     ``NameChildren.terminal,
     ``VisitScan.initializerReads,
+    ``VisitScan.initializerSite,
+    ``NameReads.route,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
