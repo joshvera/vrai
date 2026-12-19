@@ -324,7 +324,7 @@ costs above are observations under ordinary nonconflicting keys, fresh
 translation contexts and small chains. No general theorem covers the
 reference recursion or loop limits, diagnostic order, or `SiteConflict`.
 
-**Measurements.** From `f75e0cb5f`, the eight added Lean modules total
+**Measurements.** From `f75e0cb5f` through `c77d87c58`, the eight added Lean modules total
 714 lines, 37 guards (15 callable, 11 constant, 8 row and 3 probe)
 and 13 proof declarations (6 shared, 1 callable, 2 constant and
 4 projection). Zero edits to earlier proofs. All 13 axiom reports
@@ -338,6 +338,71 @@ reference dependencies through `Pipeline.Surface.Tr.Expr` took 55.70 s
 and 1,109.4 MiB. No full Pipeline build, corpus or fuzz run, runtime
 benchmark, Rust change or reviewed-statement change. Independent M2
 review remains open.
+
+### M2. Held-out specialization and an order-dependent reference failure
+
+[Specialization](../formal/experimental/f0029/Specialization.lean)
+adds one selector for an inherent `impl<T> Box<T>` with an associated
+function returning `T`. The request supplies a raw type argument.
+Substitute it at bare occurrences of the binder in the formals and
+result. Use the existing `provide`, `provide_iff` and `provided` for
+checking, lowering, acceptance, typing and preservation. The one new
+obligation, `specialization_origin`, relates the owner, binder, member,
+instantiated scope, destination and exact body to the source. The second
+case below required generalizing that new proof from concrete formals
+to substituted formals. Zero edits to any proof or producer at
+`c77d87c58`. No adapter for conditionals.
+
+[SpecializationControls](../formal/experimental/f0029/SpecializationControls.lean)
+give the unmodified reference the same raw struct and impl items. Starting
+with two units and explicit requests, `declareTypes`, `declareCallables`,
+`instGeneric`, `ensureMono` and `drainPending` build the instance identities,
+signatures, substitutions and checked bodies. For Nat and Int versions of
+the deeper conditional, the reference keys the root types, path resolutions
+and conversion by instance. Only the Nat instance converts site 6.
+The minimum observed block translation budgets are 10 and 9 respectively.
+The selected −1 faults for Nat and survives for Int, in either queue order.
+Moving the one conversion to the other key flips both outcomes.
+
+**A shared suffix can break translation.** The [flattening loop](../formal/Surface/Surface/Check/Expr.lean#L2133-L2143)
+writes the suffix to ordinary `tyAt` even inside an instance. Neither
+instance has that suffix in `monoTy`. The [translator lookup](../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L85-L93)
+therefore sees the last writer. Nat and Int share a layout, masking the
+difference in the first case. [LayoutControls](../formal/experimental/f0029/LayoutControls.lean)
+use `if p { x } else if q { y } else { z }` with all three values of type
+`T`. Bool and Int need different layouts. Plain and recording checks
+succeed in both orders, with neither `monoClash` nor `resClash` set.
+At fuel 1,000 the first instance fails with
+`translator: a block has the wrong type`.
+
+| Queue | Ordinary suffix at unit 1, span [4,5) | Bool result | Int result |
+|---|---|---|---|
+| Bool then Int | Int | Translation error | −1 |
+| Int then Bool | Bool | true | Translation error |
+
+In each run inserting **only** the missing keyed suffix of the first
+instance into a copy of the state restores both results. Corrupting a
+root type breaks translation. Inserting a spurious fallback narrowing
+changes −1 to a fault. B keeps the two suffixes separate and produces
+true and −1 directly, without repairs or a historical table.
+
+This is a declaration-level compatibility difference to resolve before
+M5. Keep it as a regression. A translation error on its own cannot
+justify an F0028 refusal. Establish reachability and the applicable
+source classification before claiming an end-to-end verdict difference.
+These tests supply the units, requested instances and translator locals.
+They do not establish parsing, graph loading, call-site inference,
+general substitution, dispatch, whole-model acceptance or Rust behavior.
+Production and the reviewed claims remain unchanged.
+
+**Increment.** Three more modules, 249 Lean lines, 18 guards, one new
+proof. The guarded checks with warnings as errors took 0.90 s summed
+wall time and peaked at 350.8 MiB. The new axiom report lists only
+`propext`, `Classical.choice` and `Quot.sound`. The same
+`experimental-row-controls` recipe now includes these cases. M2 including
+the shared provider totals 11 modules, 963 lines, 55 guards, 14 new
+proof declarations, zero edits to earlier proofs and 2.85 s of module
+checks excluding dependencies. Independent review is pending.
 
 ### Historical findings and review
 

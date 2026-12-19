@@ -199,6 +199,6 @@ experimental-row-controls runner out: (experimental-consumers runner out)
         mkdir -p "$(dirname "$out/$module.olean")"
         (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
     done
-    for module in RowAccount RowControls ProbeControls; do
+    for module in RowAccount RowControls ProbeControls Specialization SpecializationControls LayoutControls; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
