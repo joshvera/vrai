@@ -1,7 +1,7 @@
 // Run in an isolated VS Code Extension Host with the real language server and checker.
 import { strict as assert } from 'node:assert';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { promises, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 
 function waitFor(message: string, condition: () => boolean): Promise<void> {
@@ -42,7 +42,6 @@ model m { init = lib::State::init; next = lib::State::stay; invariants = [lib::S
 `);
   writeFileSync(broken.fsPath, 'this is not spock\n');
   const entry = await vscode.workspace.openTextDocument(main);
-  const imported = await vscode.workspace.openTextDocument(lib);
   const error = await vscode.workspace.openTextDocument(broken);
   await vscode.window.showTextDocument(entry, { preview: false });
   const diagnostics = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri);
@@ -56,6 +55,13 @@ model m { init = lib::State::init; next = lib::State::stay; invariants = [lib::S
     assert.equal(checks(main).length, 0, 'a local namesake must never receive an imported finding');
     assert.equal(checks(lib).length, 1);
     const diagnostic = checks(lib)[0];
+    assert(!vscode.workspace.textDocuments.some(doc => doc.uri.fsPath === lib.fsPath));
+    await repairDuringCleanup(lib, source.replace('> 0', '>= 0'));
+    assert.equal(checks(lib).length, 0, 'a closed import repaired during cleanup received a stale finding');
+    writeFileSync(lib.fsPath, source);
+    const imported = await vscode.workspace.openTextDocument(lib);
+    await vscode.commands.executeCommand('spock.checkModel');
+    assert.equal(checks(lib).length, 1);
     assert.equal(diagnostic.code, 'check.invariant_false');
     assert.equal(imported.getText(diagnostic.range), 'ok');
     assert.equal(diagnostic.range.start.line, 4);
@@ -87,5 +93,34 @@ model m { init = lib::State::init; next = lib::State::stay; invariants = [lib::S
     writeFileSync(join(root, 'verified'), 'ok\n');
   } finally {
     other.dispose();
+  }
+}
+
+// Hold the real check at its last await, after the publication has been verified.
+// Wait for VS Code to deliver the disk event while the import is still closed.
+async function repairDuringCleanup(lib: vscode.Uri, repaired: string): Promise<void> {
+  const watcher = vscode.workspace.createFileSystemWatcher('**/*.spock');
+  const remove = promises.rm;
+  let delivered = false;
+  try {
+    promises.rm = async (path, options) => {
+      await remove(path, options);
+      if (typeof path !== 'string' || !basename(path).startsWith('spock-check-')) return;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('missing change event for the closed import')), 15000);
+        watcher.onDidChange(uri => {
+          if (uri.fsPath !== lib.fsPath) return;
+          clearTimeout(timer);
+          delivered = true;
+          resolve();
+        });
+        writeFileSync(lib.fsPath, repaired);
+      });
+    };
+    await vscode.commands.executeCommand('spock.checkModel');
+    assert(delivered, 'the repair must occur before the command returns');
+  } finally {
+    promises.rm = remove;
+    watcher.dispose();
   }
 }
