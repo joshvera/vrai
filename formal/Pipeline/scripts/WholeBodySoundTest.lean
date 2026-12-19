@@ -2584,15 +2584,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let ab : SExpr := .mk (.binary .sub lbyte rbyte) ⟨1880,1893⟩
   let dec : SExpr := .mk (.int 1) ⟨1896,1897⟩
   have _typedPrefix : BodyStmt.Paths.ProductDefinition (.mk (.binary .sub ab dec) ⟨1880,1897⟩) := by
-    refine .typed .sub ?_ (.scalar .integer)
-    intro x leaf
-    dsimp only [ab,lbyte] at leaf
-    cases leaf with
-    | first stop => exact (stop.resolve_left (by decide) rfl).elim
-    | right => exact .scalar .digits
-    | left _ prior =>
-      cases prior with
-      | first => exact .scalar .digits
+    exact .binary (.binary (.scalar .digits) (.scalar .digits)) (.scalar .integer)
   for (op,ty,answer) in
       [(_root_.Surface.BinaryOp.sub,Check.Ty.int,TypedTLA.Val.int 7),
        (.sub,.bv false 8,u8 7),(.union,.bv false 8,u8 15),
@@ -2696,16 +2688,8 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let domain : SExpr := .mk (.set [first,last]) ⟨1877,1883⟩
     let value : SExpr := .mk (.binary .in_ probe domain) ⟨1860,1883⟩
     have _covered : BodyStmt.Paths.ProductDefinition value := by
-      refine .memberSet (by intro _ _ _ bad; cases bad) (.typed .sub ?_ (.scalar .integer))
+      refine .binary (.binary (.binary (.scalar .digits) (.scalar .integer)) (.scalar .integer))
         (.values (seq := false) (x := first) (xs := [last]) ?_)
-      · intro x leaf
-        dsimp only [prior,top] at leaf
-        cases leaf with
-        | first stop => exact (stop.resolve_left (by decide) rfl).elim
-        | right => exact .scalar .integer
-        | left _ previous =>
-          cases previous with
-          | first => exact .scalar .digits
       · intro x mem
         simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
         rcases mem with rfl | rfl <;> exact .scalar .integer
@@ -2806,16 +2790,8 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let lastDiv : SExpr := .mk (.binary .div six third) ⟨1892,1899⟩
   let quotient : SExpr := .mk (.binary .div firstDiv lastDiv) ⟨1880,1900⟩
   have _covered : BodyStmt.Paths.ProductDefinition quotient := by
-    refine .chain (.inr .div) rfl ?_
-      (.paired (.inr ⟨.div,by intro h; cases h⟩) (.scalar .digits) (.scalar .integer))
-    intro x leaf
-    dsimp only [firstDiv,dividend] at leaf
-    cases leaf with
-    | first stop => exact (stop.resolve_left (by decide) rfl).elim
-    | right => exact .scalar .integer
-    | left _ prior =>
-      cases prior with
-      | first => exact .scalar .digits
+    exact .binary (.binary (.scalar .digits) (.scalar .integer))
+      (.binary (.scalar .digits) (.scalar .integer))
   let byte := Check.Ty.bv false 8
   let setup := { table with
     consts := table.consts.insert "N" ⟨default,0,some quotient,0,false⟩
@@ -5992,6 +5968,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.bitDomain,
   ``BodyStmt.Paths.setTerms,
   ``BodyStmt.Paths.ProductDefinition.memberSet,
+  ``BodyStmt.Paths.ProductDefinition.binary,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

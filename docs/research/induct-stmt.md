@@ -1725,6 +1725,12 @@ no claim about arbitrary expressions checked under a different hint.
 The controls put `10u8 - 3 - 2` in `{4, 5}` and `{4, 6}` and check
 the skipped prefix and the widths of both elements.
 
+`ProductDefinition.binary` covers every surface binary operator given
+proofs for the two source operands. It recovers the flattened leaves
+from the left operand and the direct membership visits from the right.
+The specialized range-membership constructor also accepts computed
+endpoints beyond the scalar bounds of standalone ranges.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple

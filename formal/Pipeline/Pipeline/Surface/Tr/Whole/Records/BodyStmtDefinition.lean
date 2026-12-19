@@ -771,6 +771,75 @@ theorem ProductDefinition.memberSet {l r : SExpr}
   | scalar h => cases h <;> cases shape
   | _ => cases shape
 
+/-- A flattened walk can reuse the syntax proofs for the original
+operands. Membership itself never forms a flattened chain. -/
+private theorem ProductDefinition.chainLeaf {op x}
+    (form : ProductDefinition e) (other : op ≠ .in_) (leaf : Want.ChainLeaf op e x) :
+    ProductDefinition x := by
+  induction leaf with
+  | first => exact form
+  | @left l r s x _ prior ih =>
+    generalize eq : _root_.Surface.Expr.mk (.binary op l r) s = node at form
+    cases form <;> try cases eq
+    case values seq _ _ _ _ => cases seq <;> cases eq
+    case empty.refl h => cases h
+    case scalar.refl h => cases h
+    all_goals first | contradiction | apply ih; assumption | solve_by_elim
+  | @right l r s _ =>
+    generalize eq : _root_.Surface.Expr.mk (.binary op l r) s = node at form
+    cases form <;> try cases eq
+    case values seq _ _ _ _ => cases seq <;> cases eq
+    case empty.refl h => cases h
+    case scalar.refl h => cases h
+    all_goals first | contradiction | assumption
+
+/-- All surface binary operators preserve the supported constant
+grammar. The caller supplies just the two source operands, including
+for flattened chains and the specialized membership scans. -/
+theorem ProductDefinition.binary {op : _root_.Surface.BinaryOp} {l r}
+    (left : ProductDefinition l) (right : ProductDefinition r) :
+    ProductDefinition (.mk (.binary op l r) s) := by
+  by_cases pair : BodyExpr.Paired op l
+  · exact .paired pair left right
+  by_cases imp : op = .implies
+  · exact .logical (.inr (.inr imp)) (.inl imp) left right
+  by_cases chain : BodyExpr.Logical op ∨ BodyExpr.Arithmetic op
+  · have kind : (op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op := by
+      rcases chain with logic | arith
+      · rcases logic with h | h | rfl
+        · exact .inl (.inl h)
+        · exact .inl (.inr h)
+        · contradiction
+      · exact .inr arith
+    have other : op ≠ .in_ := by
+      rintro rfl
+      rcases kind with (h | h) | h <;> cases h
+    by_cases repeated : BodyExpr.sameLeft op l = true
+    · exact .chain kind repeated (fun _ => left.chainLeaf other) right
+    rcases chain with logic | arith
+    · exact .logical logic (.inr repeated) left right
+    exact (pair (.inr ⟨arith,repeated⟩)).elim
+  by_cases eq : Binary.Equality op
+  · exact .comparison (.inl eq) left right
+  by_cases le : op = .le
+  · exact .comparison (.inr le) left right
+  by_cases typed : BodyLayout.Operand.Chain.Typed op
+  · have other : op ≠ .in_ := by cases typed <;> decide
+    exact .typed typed (fun _ => left.chainLeaf other) right
+  cases Binary.Member.onlyRemaining pair chain eq le typed
+  by_cases range : ∃ lo hi inc, r.k = .range lo hi inc
+  · obtain ⟨k,pos⟩ := r
+    obtain ⟨lo,hi,inc,h⟩ := range
+    change k = _ at h
+    subst k
+    generalize he : _root_.Surface.Expr.mk (.range lo hi inc) pos = node at right
+    cases right <;> try cases he
+    case values seq _ _ _ _ => cases seq <;> cases he
+    case empty.refl h => cases h
+    case scalar.refl h => cases h
+    case interval.refl lo hi => exact .memberRange left (.scalar lo) (.scalar hi)
+  exact .memberSet (fun lo hi inc h => range ⟨lo,hi,inc,h⟩) left right
+
 private theorem probeBinary {op : _root_.Surface.BinaryOp} {l r : SExpr} :
     Check.binaryAt d op l r (some .int) s = Check.binaryAt d op l r none s := by
   cases d with
