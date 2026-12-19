@@ -1,0 +1,25 @@
+default:
+    @just --list
+
+# Supply the absolute lane runner path and an empty absolute scratch directory.
+experimental-elaboration runner out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    mkdir "$out/TypedTLA"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    check_module() {
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$1.olean" "$1.lean"
+    }
+    (
+        cd ../../TypedTLA
+        for module in Syntax Order Eval Inductive Actions Mode; do
+            check_module "TypedTLA/$module"
+        done
+    )
+    for module in Source Elaboration Base Controls; do
+        check_module "$module"
+    done

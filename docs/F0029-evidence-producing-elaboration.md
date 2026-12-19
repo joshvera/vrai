@@ -203,3 +203,54 @@ coverage and unchanged Rust performance is credible. Otherwise resume
 the parked proofs. A validator wins only with a costed completeness
 route. A smaller theorem, fewer lines or a successful corpus run alone
 cannot settle this decision.
+
+## Experiment 1. An executable source-to-core proof
+
+[Source](../formal/experimental/f0029/Source.lean) defines the fragment
+directly, before checking. It has named locals and shadowing, strict lets,
+checked signed integer literals, Booleans, a two-Int Window record,
+named projections, a fixed unary `positive(x)` helper and equal-type
+conditional joins. `Valid` checks both arms. `observe` evaluates just the
+chosen one, without a typing derivation. It distinguishes a value from a
+fault, without identifying fault causes. This is a small raw grammar,
+not a parser, the full Surface AST or a proof about `Check.checkModel`.
+
+[Elaboration](../formal/experimental/f0029/Elaboration.lean) returns
+a kind and a derivation indexed by context and the exact input. A field
+choice is executable data. The lookup equality for a lexical name is a
+proof. Both slots have the same type, so swapping them would survive
+target typing. [Emission](../formal/experimental/f0029/Base.lean) uses
+the resolved choice, constructs actual TypedTLA pairs and projections
+and inlines the call under a fresh lexical scope for its parameter.
+
+* `endToEnd` takes only `Valid Γ e t`. It constructs a successful
+  `translate` result with `TypedTLA.HasType` and equality of
+  `TypedTLA.evalM` in checked64 mode to the encoded source outcome
+  for every value environment. The fragment has no recursive calls.
+* `accepted` proves source validity, typing and the same equality for
+  **every** returned term. Neither theorem assumes a translated child.
+  `lift_put` serves both type and value environments.
+* [Controls](../formal/experimental/f0029/Controls.lean) distinguish
+  rejection from a fault. They exercise both slots, shadowing, a leaking
+  arm, ill-typed dead code, bad names and arguments, overflow in used,
+  unused and skipped positions and the signed minimum. `mutation` proves
+  that a typed implementation using `≤` violates agreement at zero.
+
+**Reuse check.** At the three parked revisions above,
+`Pipeline.Surface.Tr.Preservation.BodyBuilder` has the same
+[`Builder.complete` and `preserves`](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/BodyBuilder.lean#L252-L277)
+(blob `d96c2a54f`). They need a recorded `Body` or successful build
+plus `Layout`. The expression and statement branches share
+[`BodyExpr.IfRows.translate`](https://github.com/vrai-lang/vrai/blob/e2c395894/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprIfRows.lean#L85)
+over a scanned chain and row callbacks. Neither yields the missing
+source-only elaboration theorem. All three have `BodyExpr.localRead`
+in `BodyExpr`, over recorded paths. Here lexical lookup is direct.
+Reuse TypedTLA's syntax, typing and evaluation unchanged.
+
+**Reproduction.** The isolated [experimental-elaboration recipe](../formal/experimental/f0029/justfile)
+takes the absolute lane runner and an empty scratch directory. The base
+was checked module by module in that order with the pinned 4.37.0 runner,
+six TypedTLA dependencies and four experiment modules. The 11 executable
+examples and guard mutation passed. The three transitive axiom reports
+listed only `propext`, `Classical.choice` and `Quot.sound`. These are
+local theorem checks. No corpus, production frontend or Rust claim follows.
