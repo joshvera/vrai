@@ -1,5 +1,7 @@
 # F0019 expression induction, #440 checkpoint 589
 
+Resume after the abstraction audit at cp589 (`0a2ebe776`) by connecting `blockWantVacant` to statement boundaries via `BodyStmt.Want`, then discharge the unmarked-span premise of `branchJoin`.
+
 ## Accepted interface change, unmarked nested Nat returns
 
 Whole-bodies `7efd5f379` added the return conversion check to ordinary
