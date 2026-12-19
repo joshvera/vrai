@@ -174,6 +174,10 @@ triage-progress:
     done
     exit "$status"
 
+# F0017: compare finite non-vacuity outcomes with the F0023 inventory.
+nonvacuity-corpus:
+    cd spock && cargo +1.97 run --locked --profile gate -p spock_engine --example nonvacuity_corpus
+
 spock-cli-lint:
     cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
 

@@ -1,4 +1,4 @@
-//! Experimental finite-state diagnostics for prove (F0017). No result from
+//! Finite-state non-vacuity policy for prove (F0017). No result from
 //! a partial graph, and no transfer to the engine's unconstrained enabledness.
 use super::*;
 use serde::Serialize;
@@ -41,11 +41,62 @@ pub enum Activation {
     Unsupported,
 }
 
+/// Coverage concerns the antecedents alone. The occurrence rows explain
+/// which witnesses are missing, including per-binding and mixed outcomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Coverage {
+    NoApplicableTrigger,
+    Witnessed,
+    MissingWitness,
+    Unsupported,
+    Inconclusive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Policy {
+    Passed,
+    Failed,
+    Inconclusive,
+}
+
 impl Analysis {
-    /// Require a fair extension at every state and a fair hit for each trigger.
+    pub fn coverage(&self) -> Coverage {
+        let Self::Complete { triggers, .. } = self else { return Coverage::Inconclusive };
+        if triggers.is_empty() {
+            return Coverage::NoApplicableTrigger;
+        }
+        let mut result = Coverage::Witnessed;
+        for trigger in triggers {
+            match trigger.status {
+                Activation::Witnessed => {}
+                Activation::Unsupported => result = Coverage::Unsupported,
+                Activation::Unreachable | Activation::Trapped | Activation::EmptyDomain => {
+                    return Coverage::MissingWitness;
+                }
+            }
+        }
+        result
+    }
+
+    /// A definite failure of either obligation takes precedence over an
+    /// unsupported context. Only positive evidence can establish success.
+    pub fn policy(&self) -> Policy {
+        if matches!(self, Self::Complete { machine_closed: false, .. }) {
+            return Policy::Failed;
+        }
+        match self.coverage() {
+            Coverage::Witnessed => Policy::Passed,
+            Coverage::MissingWitness => Policy::Failed,
+            Coverage::NoApplicableTrigger | Coverage::Unsupported | Coverage::Inconclusive => {
+                Policy::Inconclusive
+            }
+        }
+    }
+
     pub fn passes(&self) -> bool {
-        matches!(self, Self::Complete { machine_closed: true, triggers, .. }
-            if triggers.iter().all(|t| t.status == Activation::Witnessed))
+        self.policy() == Policy::Passed
     }
 }
 
@@ -65,6 +116,29 @@ pub fn check(program: &Program, workers: usize, max_distinct: u64) -> Analysis {
         other => format!("search stopped before closure: {other:?}"),
     };
     Analysis::Unknown { reason }
+}
+
+/// A dependent domain can be empty for just one outer assignment. Keep
+/// that prefix even if other assignments have full tuples.
+fn instances(
+    binders: &[(spock_ir::LocalId, spock_ir::FnId)],
+    words: &mut [Word],
+    bound: usize,
+    env: &mut live::Env,
+    rows: &mut Vec<(usize, Vec<Word>)>,
+) -> Result<(), Error> {
+    if let Some(&(local, domain)) = binders.get(bound) {
+        let values = live::domain(env, domain, words)?;
+        if !values.is_empty() {
+            for value in values {
+                words[local.index()] = value;
+                instances(binders, words, bound + 1, env, rows)?;
+            }
+            return Ok(());
+        }
+    }
+    rows.push((bound, words.to_vec()));
+    Ok(())
 }
 
 impl Search<'_, '_> {
@@ -100,18 +174,14 @@ impl Search<'_, '_> {
             };
             let mut all = Vec::new();
             let mut args = vec![Word::FALSE; p.locals.len()];
-            self.temporal_plan(first, |env| {
-                live::combinations(&t.binders, &mut args, env, &mut all)
-            })?;
-            if all.is_empty() {
-                triggers.push(row(Activation::EmptyDomain, None, vec![], None));
-            }
+            self.temporal_plan(first, |env| instances(&t.binders, &mut args, 0, env, &mut all))?;
             let param = &shared.compiled.params[&f];
             let count = if t.initial { initial.len() } else { ids.len() };
-            for (instance, words) in all.into_iter().enumerate() {
+            for (instance, (bound, words)) in all.into_iter().enumerate() {
                 let bindings = t
                     .binders
                     .iter()
+                    .take(bound)
                     .map(|(x, _)| {
                         let local = &p.locals[x.index()];
                         (
@@ -120,6 +190,10 @@ impl Search<'_, '_> {
                         )
                     })
                     .collect();
+                if bound < t.binders.len() {
+                    triggers.push(row(Activation::EmptyDomain, None, bindings, None));
+                    continue;
+                }
                 let mut trapped = None;
                 let mut hit = None;
                 for (s, &id) in ids[..count].iter().enumerate() {

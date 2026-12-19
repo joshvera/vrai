@@ -50,9 +50,15 @@ pub struct ProveArgs {
     /// Skip checking assumptions for satisfiability and init for nonemptiness.
     #[arg(long)]
     no_vacuity: bool,
-    /// Experimental: require machine closure and fair antecedent witnesses (--local, 100000 states).
-    #[arg(long, requires = "local", conflicts_with = "no_vacuity")]
-    experimental_nonvacuity: bool,
+    /// Require machine closure and a fair witness for every antecedent.
+    /// No applicable trigger is inconclusive. Requires --local, with a 100000-state budget.
+    #[arg(
+        long,
+        alias = "experimental-nonvacuity",
+        requires = "local",
+        conflicts_with = "no_vacuity"
+    )]
+    require_nonvacuity: bool,
     /// Print the SMT-LIB2 transcript for failed or unknown obligations.
     #[arg(long, hide = true)]
     dump_smt: bool,
@@ -88,7 +94,7 @@ pub fn run(args: ProveArgs) -> ExitCode {
         solver: args.solver.into(),
         timeout: Duration::from_secs(args.timeout),
         check_vacuity: !args.no_vacuity,
-        experimental_nonvacuity: args.experimental_nonvacuity,
+        require_nonvacuity: args.require_nonvacuity,
         dump_smt: args.dump_smt,
         triage_depth: args.triage_depth,
     };

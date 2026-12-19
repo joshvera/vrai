@@ -13,8 +13,14 @@ pub(crate) struct Trigger {
 
 pub(crate) fn nonvacuity(program: &Program, random: bool) -> Result<Lowered<'_>, Error> {
     let m = &program.model;
-    if m.assumptions_only || random || m.view.is_some() || !m.symmetry.is_empty() {
-        return Err(Error::new("nonvacuity requires a concrete, unquotiented transition system"));
+    if m.assumptions_only {
+        return Err(Error::new("nonvacuity does not support stateless models"));
+    }
+    if random {
+        return Err(Error::new("nonvacuity does not support random transitions"));
+    }
+    if m.view.is_some() || !m.symmetry.is_empty() {
+        return Err(Error::new("nonvacuity does not support view or symmetry reductions"));
     }
     let mut lowered = program.clone();
     // Deadlock is a separate obligation. Implicit stuttering remains available.
@@ -37,6 +43,17 @@ pub(crate) fn nonvacuity(program: &Program, random: bool) -> Result<Lowered<'_>,
                     continue;
                 }
                 Temporal::All(x, domain, body) => {
+                    // A domain has no temporal position rule of its own.
+                    // Keep checking the body for each concrete binding.
+                    if expression_implication(program, domain.expr()) {
+                        live.triggers.push(Trigger {
+                            property,
+                            path: format!("{path}.all.domain"),
+                            initial: false,
+                            binders: Vec::new(),
+                            predicate: None,
+                        });
+                    }
                     let mut next = binders;
                     next.push((*x, template.domain(domain)));
                     stack.push((body, format!("{path}.all"), initial, next));
@@ -51,7 +68,7 @@ pub(crate) fn nonvacuity(program: &Program, random: bool) -> Result<Lowered<'_>,
                         antecedent = Some(p.as_ref());
                     }
                 }
-                _ if !contains_trigger(part) => continue,
+                _ if !contains_trigger(program, part) => continue,
                 _ => {}
             }
             let predicate = antecedent.map(|a| {
@@ -71,7 +88,7 @@ pub(crate) fn nonvacuity(program: &Program, random: bool) -> Result<Lowered<'_>,
             // A nested occurrence under a response or another trigger does
             // not inherit the outer position rule.
             if let Temporal::Implies(a, b) | Temporal::LeadsTo(a, b) = part
-                && (contains_trigger(a) || contains_trigger(b))
+                && (contains_trigger(program, a) || contains_trigger(program, b))
             {
                 live.triggers.push(Trigger {
                     property,
@@ -96,30 +113,69 @@ pub(crate) fn nonvacuity(program: &Program, random: bool) -> Result<Lowered<'_>,
     })
 }
 
-fn contains_trigger(t: &Temporal) -> bool {
+fn contains_trigger(program: &Program, t: &Temporal) -> bool {
     match t {
         Temporal::Implies(..) | Temporal::LeadsTo(..) => true,
-        Temporal::And(ps) | Temporal::Or(ps) => ps.iter().any(contains_trigger),
-        Temporal::Always(p)
-        | Temporal::Eventually(p)
-        | Temporal::Not(p)
-        | Temporal::All(_, _, p)
-        | Temporal::Any(_, _, p) => contains_trigger(p),
+        Temporal::And(ps) | Temporal::Or(ps) => ps.iter().any(|p| contains_trigger(program, p)),
+        Temporal::Always(p) | Temporal::Eventually(p) | Temporal::Not(p) => {
+            contains_trigger(program, p)
+        }
+        Temporal::All(_, domain, p) | Temporal::Any(_, domain, p) => {
+            expression_implication(program, domain.expr()) || contains_trigger(program, p)
+        }
         // These closed subtrees have their own implication nodes. Detect them
         // so the caller emits Unsupported instead of silently dropping them.
-        Temporal::Past(p) => p.nodes().any(|(node, _)| matches!(node, PastFormula::Implies(..))),
-        Temporal::Branch(p) => branch_contains_trigger(p),
-        Temporal::State(..) | Temporal::Step(..) | Temporal::Probability(..) => false,
+        Temporal::Past(p) => p.nodes().any(|(node, _)| match node {
+            PastFormula::Implies(..) => true,
+            PastFormula::State(f) => helper_implication(program, *f, &[]),
+            _ => false,
+        }),
+        Temporal::Branch(p) => branch_contains_trigger(program, p),
+        Temporal::State(f, args) | Temporal::Step(f, args) => helper_implication(program, *f, args),
+        Temporal::Probability(..) => false,
     }
 }
 
-fn branch_contains_trigger(p: &BranchFormula) -> bool {
+fn branch_contains_trigger(program: &Program, p: &BranchFormula) -> bool {
     use BranchFormula::*;
     match p {
         // Bounded leads_to lowers to an implication under a path quantifier.
         Implies(..) => true,
-        Not(q) | Paths(_, q) => branch_contains_trigger(q),
-        And(a, b) | Or(a, b) => branch_contains_trigger(a) || branch_contains_trigger(b),
-        State(_) => false,
+        Not(q) | Paths(_, q) => branch_contains_trigger(program, q),
+        And(a, b) | Or(a, b) => {
+            branch_contains_trigger(program, a) || branch_contains_trigger(program, b)
+        }
+        State(f) => helper_implication(program, *f, &[]),
     }
+}
+
+/// A Boolean helper can hide an implication even beside a supported
+/// temporal trigger. Detect it without guessing its evaluation context.
+fn helper_implication(program: &Program, f: FnId, args: &[Expr]) -> bool {
+    expression_implication(program, args.iter().chain([&program.fns[f.index()].body]))
+}
+
+fn expression_implication<'a>(
+    program: &Program,
+    roots: impl IntoIterator<Item = &'a Expr>,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut found = false;
+    let mut scan = |expr: &Expr, calls: &mut Vec<FnId>| {
+        expr.visit(&mut |e| match e.kind {
+            ExprKind::Binary(BinOp::Implies, ..) => found = true,
+            ExprKind::Call(callee, _) => calls.push(callee),
+            _ => {}
+        });
+    };
+    for root in roots {
+        scan(root, &mut pending);
+    }
+    while let Some(id) = pending.pop() {
+        if seen.insert(id) {
+            scan(&program.fns[id.index()].body, &mut pending);
+        }
+    }
+    found
 }

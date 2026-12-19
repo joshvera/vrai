@@ -647,9 +647,13 @@ the baseline. Repeat cold after integration changes including initialization cha
 this replay, source graph comparison or negative controls. Neither CI nor the author's
 run discharges independent replay.
 
-### Experimental finite non-vacuity diagnostic
+### Finite non-vacuity policy
 
-With `--local --experimental-nonvacuity`, `spock prove` separately explores the concrete
+Pass `--local --require-nonvacuity` to `spock prove` to require this policy.
+It is off by default because some specifications intentionally exclude triggers.
+The earlier `--experimental-nonvacuity` spelling remains an alias.
+
+In addition to the SMT proof, the checker explores the concrete
 constrained machine, even without rankings. It asks whether **every** reachable state
 admits a suffix satisfying all fairness clauses together. A changing fair action counts
 as enabled only if its target and step pass the constraints, even if the action is
@@ -663,8 +667,22 @@ reachable only on trapped prefixes, per occurrence and universal binding. It che
 state antecedents through conjunctions and universal quantifiers. An empty family
 does not pass. The diagnostic reports implications in history and branching-time
 formulas (including bounded `leads_to`) as unsupported. The same applies to nested
-contexts without a position rule and step or future triggers. This scan does not
-inspect implications inside ordinary Boolean functions.
+contexts without a position rule and step or future triggers. An implication
+inside a Boolean helper is unsupported, even beside a witnessed trigger.
+This includes implications in a quantifier's domain expression or any helper
+it calls. For a supported universal quantifier, each witness in the body
+still appears in its own row.
+An empty inner domain records the outer bindings that made it empty.
+
+The opt-in policy requires closure, at least one applicable antecedent and
+a fair witness for every occurrence and binding. JSON reports `machine_closed`
+separately from `coverage`. The latter distinguishes `no_applicable_trigger`,
+`witnessed`, `missing_witness`, `unsupported` and `inconclusive`. Per-occurrence
+rows distinguish unreachable, trapped and empty-domain cases. The combined
+`policy` is `passed`, `failed` or `inconclusive`. A blocked prefix or a definite
+missing witness fails the policy. Closure alone with no trigger is inconclusive.
+Random, stateless, view-reduced and symmetry-reduced models remain excluded.
+A search stop or evaluation error discards partial results.
 
 The JSON `nonvacuity` field is independent of the SMT `outcome` and `unchecked` list.
 A definite failure rejects the run even under `--ignore-expect` (raw exit 10 after
@@ -674,8 +692,15 @@ The diagnostic requires NV0 and cannot be combined with `--no-vacuity`. These ar
 engine observations. A witnessed antecedent establishes neither the response nor
 a replayable Lean certificate.
 
+The hosted `just nonvacuity-corpus` check runs the finite policy over the F0023
+inventory. It reports complete fairness analyses out of 104 fairness models and
+counts a declared temporal request as active if at least one concrete antecedent
+instance was checked. Generated refinement children do not inflate the 155
+requests. The report lists concrete loader refusals and incomplete searches
+separately. It does not rerun SMT.
+
 ## Shortcuts
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
-- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. The experimental finite check above leaves independent certification and non-enumerable models open.
+- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. The finite non-vacuity policy above leaves independent certification and non-enumerable models open.

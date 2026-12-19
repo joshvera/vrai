@@ -294,7 +294,7 @@ fn actual_text(case: &Case, run: &CaseRun) -> String {
 fn append_nonvacuity(text: &mut String, result: &spock_engine::nonvacuity::Analysis) {
     use spock_engine::nonvacuity::{Activation, Analysis};
     use std::fmt::Write as _;
-    text.push_str("\nexperimental nonvacuity: ");
+    text.push_str("\nnonvacuity: ");
     match result {
         Analysis::Unknown { reason } => {
             let _ = writeln!(text, "unknown ({reason})");
@@ -305,6 +305,9 @@ fn append_nonvacuity(text: &mut String, result: &spock_engine::nonvacuity::Analy
                 text,
                 "machine {label} ({fair_states}/{states} states have a fair continuation)"
             );
+            if triggers.is_empty() {
+                text.push_str("  no applicable trigger, antecedent coverage inconclusive\n");
+            }
             for t in triggers {
                 let label = match t.status {
                     Activation::Witnessed => "antecedent witnessed",
