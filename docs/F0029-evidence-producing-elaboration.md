@@ -404,6 +404,41 @@ the shared provider totals 11 modules, 963 lines, 55 guards, 14 new
 proof declarations, zero edits to earlier proofs and 2.85 s of module
 checks excluding dependencies. Independent review is pending.
 
+### M3. Raw model selection checkpoint
+
+For [#548](https://github.com/vrai-lang/vrai/issues/548), start at
+[the exported graph](../formal/Pipeline/Pipeline/Surface/GenG/LostUpdate.lean).
+[Frame](../formal/experimental/f0029/Frame.lean) accepts a single entry
+file containing a unique model of the requested name, without inheritance,
+with an atom binding, init, next, an invariant sequence and an explicit
+deadlock policy in that order. It ignores exporter verdicts. Six new
+proofs cover references, lists, reconstruction of every entry and span,
+selection, production and retention at each original request index.
+`produce_iff` characterizes exactly this frame syntax. It says nothing
+yet about declarations, atom validity or body semantics. The unsupported
+branch is not a proved F0028 refusal.
+
+[Three controls](../formal/experimental/f0029/FrameControls.lean)
+cover both raw models, duplicates, missing and extra entries, absent
+and ambiguous model names, wrong entry path, false metadata and the
+swapped actions. The latter reports `next` at index 1 with its original
+span. No prior proof edits. The two new modules compiled through the
+guard in 0.72 s combined with a peak of 286.3 MiB. All six axiom reports
+use only the three standard axioms or a subset. The
+[`experimental-frame` recipe](../formal/experimental/f0029/justfile)
+uses the M1 arguments. Its dry run passed syntax checking. I checked
+the modules individually against stock Lean 4.37.0.
+
+**Continuation.** From `Frame.Checked`, derive signatures and layouts
+from the source declarations, check every action and predicate, and
+lower those same bodies. Prove agreement with independent source
+semantics. Apply the general safety and replay results to the produced
+model. Require a fault-free trace where both processes read zero and
+the retained invariant is false. Neither existing hand-built core
+models nor verdicts from the old checker establish this connection.
+The [#550](https://github.com/vrai-lang/vrai/issues/550) corpus check is
+separate. No end-to-end verdict is claimed at this checkpoint.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
