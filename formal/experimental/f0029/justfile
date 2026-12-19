@@ -591,6 +591,25 @@ experimental-bakery-initial runner modules:
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
     python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/BakeryCompare.olean" -DwarningAsError=true BakeryCompare.lean
 
+# Reuse experimental-cohort. IR.Values supplies canonical set membership lemmas.
+experimental-bosco runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir -p "$modules/SpockIR" "$modules/Pipeline/IR"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../SpockIR && build SpockIR/Syntax && build SpockIR/Value && build SpockIR/Order)
+    (cd ../../Pipeline && build Pipeline/IR/Values && build Pipeline/SymEval)
+    for module in SourceBool BoscoStep BoscoPolicy BoscoClosure BoscoSafety BoscoControls BoscoCompare; do
+        build "$module"
+    done
+
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
     #!/usr/bin/env bash

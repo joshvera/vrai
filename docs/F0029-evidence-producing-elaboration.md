@@ -1689,6 +1689,75 @@ was reused.
 The separate Life comparison has unchanged inputs and was not
 repeated. No Rust, full Pipeline or full cohort rebuild.
 
+### M4 follow-up. A full verdict for `bosco.four`
+
+**17/26 full verdicts**, thirteen safe and four replayed violations. The
+snapshot store and Bakery remain partial. Seven selections are refused.
+No language or semantics changes.
+
+[The proof](../formal/experimental/f0029/BoscoSafety.lean) covers all eight
+initial vote patterns of the three correct processes. The parameters are
+`N = 4`, `T = 1`, `F = 1`. All three assumptions, initialization, generated
+bounds, four requested agreement properties, step error freedom and
+deadlock freedom hold in the resolved source and core. No termination or
+fairness claim follows.
+
+* [The step equations](../formal/experimental/f0029/BoscoStep.lean) check
+  the process and delivery choices, then the exact ordered outcomes of
+  all branches, against the resolved action by kernel conversion. Each
+  branch's guards are extracted in order. Evaluating them with just the
+  acting process's local fields suffices for all three process positions.
+* [The local check](../formal/experimental/f0029/BoscoPolicy.lean)
+  retains the initial votes throughout the induction. Each correct sender
+  can echo only its original vote. Process 4 may send both echoes. This
+  gives five possible messages per vote pattern. The kernel checks eight
+  vote patterns, eight local phases and 32 inbox subsets, or 2,048 cases.
+  A one-step decision requires unanimity of the correct votes. Under
+  unanimity the opposite proposal to the underlying consensus is excluded.
+* [Closure](../formal/experimental/f0029/BoscoClosure.lean) shows that
+  every delivery from a reachable state produces an inbox covered by that
+  check and that each enabled outcome preserves the invariant. Empty
+  delivery and the unchanged-state alternative supply a successor. These
+  proofs do not require counting the reachable global states.
+
+[The negative control](../formal/experimental/f0029/BoscoControls.lean)
+changes only the zero decision guard from four echoes to two. The
+threshold declarations and their assumption stay intact. With initial
+votes 0, 1, 1, process 1 decides zero and process 2 proposes one. A clean
+five-step kernel replay refutes safety at `lemma4_0`, raw request 2 and
+core index 3. The unmodified model rejects this trace. A positive replay
+on the original includes both faulty echoes in one delivery and a zero
+decision following unanimous correct votes.
+
+The [executable comparison](../formal/experimental/f0029/BoscoCompare.lean)
+matched the original type, policy, assumptions and ordered initialization.
+It compared ordered successors, faults and predicates at each start and
+on 6,144 synthetic receivers (the 2,048 local views at each process,
+with full inboxes for the other two). It also checked both traces,
+including the changed translation's failed index. No assumption that
+these synthetic configurations are reachable enters the proof.
+
+**Verification.** [`experimental-bosco`](../formal/experimental/f0029/justfile)
+reuses `experimental-cohort`. I syntax-checked the rendered script and
+ran the affected modules directly through `delivery-v2/lane_lean.py` on
+Lean 4.37.0, `-j1 -M16384` and warnings as errors. The existing
+`Pipeline.SymEval` and `SourceBool` outputs were reused. The three
+`SpockIR` dependencies and `Pipeline.IR.Values` for canonical sets
+took 3.87 s together. The six new leaves add 35 theorems and two guards
+without editing existing proof bodies. All eleven axiom reports list only
+`propext`, `Classical.choice` and `Quot.sound`.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `BoscoStep` | 5.14 | 2,435.9 |
+| `BoscoPolicy` | 34.55 | 3,797.7 |
+| `BoscoClosure` | 4.20 | 1,934.2 |
+| `BoscoSafety` | 5.57 | 2,000.9 |
+| `BoscoControls` | 25.53 | 5,785.7 |
+| `BoscoCompare` | 25.19 | 962.9 |
+
+No Rust, full Pipeline or full cohort rebuild in this batch.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
