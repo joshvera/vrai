@@ -47,6 +47,10 @@ fn a_failing_input_swapped_for_another_is_unreadable() {
     assert!(message.is_object(), "{message}");
     assert_eq!(value["inputs"][56]["action"], "State::campaign_removed");
     value["inputs"][56] = json!({ "action": "State::drop", "args": [message] });
+    // Recomputed, so only the check this test is about can refuse it.
+    value["inputs_digest"] = serde_json::json!(spock_trace::recording::inputs_digest(
+        &serde_json::from_value::<Vec<spock_trace::drive::Input>>(value["inputs"].clone()).unwrap()
+    ));
     let (code, stdout, stderr) = replay(&write("swapped.json", &value));
     assert_eq!(code, Some(3), "stdout {stdout}, stderr {stderr}");
     assert!(stderr.contains("invalid recording"), "{stderr}");

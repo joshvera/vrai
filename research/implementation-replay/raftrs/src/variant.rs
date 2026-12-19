@@ -13,15 +13,21 @@ pub enum Variant {
 }
 
 /// SHA-256 of the exported `vendor/raft-rs/src/raft.rs` at the pinned testbed revision.
-const UNPATCHED: &str = "57be97661f1fd1cfea17d6e01e5d8db0fd29a2f3d02060b19e54ec27e5a042fb";
+pub const UNPATCHED: &str = "57be97661f1fd1cfea17d6e01e5d8db0fd29a2f3d02060b19e54ec27e5a042fb";
 /// SHA-256 of the same file with the repair applied.
-const FIXED: &str = "1f9b05b99bcf176603a476d5f64cbd2d03352fc8585a9b224a135d250c65e504";
+pub const FIXED: &str = "1f9b05b99bcf176603a476d5f64cbd2d03352fc8585a9b224a135d250c65e504";
+
+/// Every source digest this adapter supports.
+pub const SOURCES: [&str; 2] = [UNPATCHED, FIXED];
+
+/// SHA-256 of `source`, in lower-case hex.
+pub fn digest(source: &str) -> String {
+    Sha256::digest(source.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// The variant `source` is, or `None` for a source this adapter does not support.
 pub fn of(source: &str) -> Option<Variant> {
-    let digest: String =
-        Sha256::digest(source.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    match digest.as_str() {
+    match digest(source).as_str() {
         UNPATCHED => Some(Variant::Unpatched),
         FIXED => Some(Variant::Fixed),
         _ => None,

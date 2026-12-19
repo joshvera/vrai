@@ -47,6 +47,31 @@ pub const STEPS: &[&str] = &[
 ];
 /// Whether this build's raft-rs carries the repair: `build.rs` reads the exported source.
 pub const FIXED: bool = cfg!(raftrs_fixed);
+/// The conformance testbed revision the driver and raft-rs are exported from.
+pub const TESTBED: &str = "b33e1041c49f869f5f81548f271d5c97cc4f01bb";
+
+/// This build as a recording binds it: the adapter crate, its version and the testbed it
+/// drives, and the digest of the raft-rs source it compiled.
+pub fn build() -> spock_trace::recording::Build {
+    spock_trace::recording::Build {
+        adapter: format!(
+            "{} {} testbed {TESTBED}",
+            env!("CARGO_PKG_NAME"),
+            env!("CARGO_PKG_VERSION")
+        ),
+        source: env!("RAFTRS_SOURCE_DIGEST").to_string(),
+    }
+}
+
+/// What this binary replays against, for [`spock_trace::recording::replay_command`].
+pub fn replaying() -> spock_trace::recording::Replaying<'static> {
+    spock_trace::recording::Replaying {
+        spec: SPEC,
+        model: Some(MODEL),
+        build: build(),
+        sources: &variant::SOURCES,
+    }
+}
 /// The driver reads this to seed its own faults. Replay refuses to start with it set.
 pub const FAULT_ENV: &str = "RAFTRS_FAULT";
 

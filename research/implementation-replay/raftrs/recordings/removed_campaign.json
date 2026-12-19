@@ -1,12 +1,18 @@
 {
-  "format": "spock-recording/1",
+  "format": "spock-recording/2",
   "spec": "spec/raftrs.spock",
   "model": "wide_removed",
+  "spec_digest": "012eef35d4040741c223966a4a8d7b55253b8293e7dd2c1b923a380d588dc73a",
+  "build": {
+    "adapter": "raftrs-replay 0.1.0 testbed b33e1041c49f869f5f81548f271d5c97cc4f01bb",
+    "source": "57be97661f1fd1cfea17d6e01e5d8db0fd29a2f3d02060b19e54ec27e5a042fb"
+  },
   "origin": {
     "directed": {
       "source": "the first 56 inputs of `spock walk spec/raftrs.spock --model wide_removed --seed 6 --steps 80 --weight propose_cc=8 --weight deliver=12 --weight campaign=2 --weight ready=4` (spock 0.18.0 at 74b3a6fcc), which leave n1 no member, then State::campaign_removed(n1)"
     }
   },
+  "inputs_digest": "d9008cf7834a6398eb26081e601693e2b4621269c5f6535de824e6567175636d",
   "inputs": [
     {
       "action": "State::tick",

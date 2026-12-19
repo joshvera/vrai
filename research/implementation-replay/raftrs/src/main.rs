@@ -8,17 +8,18 @@
 
 use std::process::ExitCode;
 
-use raftrs_replay::{FIXED, MODEL, RaftRsAdapter, SPEC, Schedule};
+use raftrs_replay::{FIXED, MODEL, RaftRsAdapter, SPEC, Schedule, build, replaying};
 use spock_trace::recording::{Recording, UNREADABLE, replay_command};
 
 fn record(schedule: &str, out: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(schedule).map_err(|e| format!("{schedule}: {e}"))?;
     let schedule = Schedule::from_json(&text)?;
     let inputs = schedule.inputs()?;
-    let recording = Recording::capture(SPEC, Some(MODEL), &schedule.source, &inputs, || {
-        RaftRsAdapter::start(&inputs)
-    })
-    .map_err(|e| e.to_string())?;
+    let recording =
+        Recording::capture(SPEC, Some(MODEL), build(), &schedule.source, &inputs, || {
+            RaftRsAdapter::start(&inputs)
+        })
+        .map_err(|e| e.to_string())?;
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(out);
     let mut file = file.map_err(|e| format!("{out}: {e}"))?;
     let text = recording.to_json().map_err(|e| e.to_string())?;
@@ -49,9 +50,16 @@ fn main() -> ExitCode {
         }
         Some("build") => {
             let control = cfg!(feature = "control-double-tick");
-            println!("{}", serde_json::json!({"fixed": FIXED, "control_double_tick": control}));
+            let build = build();
+            let line = serde_json::json!({
+                "fixed": FIXED,
+                "control_double_tick": control,
+                "adapter": build.adapter,
+                "source": build.source,
+            });
+            println!("{line}");
             ExitCode::SUCCESS
         }
-        _ => replay_command(&args, SPEC, Some(MODEL), RaftRsAdapter::start),
+        _ => replay_command(&args, &replaying(), RaftRsAdapter::start),
     }
 }

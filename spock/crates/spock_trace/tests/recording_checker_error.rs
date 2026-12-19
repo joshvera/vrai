@@ -6,9 +6,13 @@
 use serde_json::{Value, json};
 use spock_trace::Coverage;
 use spock_trace::drive::{Adapter, Applied, Drive, DriverError, Failure, Input};
-use spock_trace::recording::{Captured, Origin, Recording, Verdict};
+use spock_trace::recording::{Build, Captured, Origin, Recording, Replaying, Verdict};
 
 const SPEC: &str = "tests/drive/divides.spock";
+
+fn build() -> Build {
+    Build { adapter: "counter test".into(), source: "counter".into() }
+}
 
 /// A counter that conforms: the model's invariant is what fails, at x == 2.
 struct Counter(i64);
@@ -36,7 +40,7 @@ fn inc() -> Input {
 fn a_checker_error_is_not_captured_as_a_conformance_failure() {
     let inputs = [inc(), inc()];
     let captured =
-        Recording::capture(SPEC, Some("m"), "two increments", &inputs, || Ok(Counter(0)));
+        Recording::capture(SPEC, Some("m"), build(), "two increments", &inputs, || Ok(Counter(0)));
     let Err(Captured::Other(failed)) = captured else { panic!("{captured:?}") };
     assert_eq!(failed.failure, Failure::Spec, "{failed}");
     assert_eq!(failed.step, 2);
@@ -51,15 +55,19 @@ fn a_recording_that_calls_a_checker_error_conformance_never_reproduces() {
         .experimental_run_recorded(0, &inputs, || Ok(Counter(0)))
         .unwrap_err();
     let forged = json!({
-        "format": "spock-recording/1",
+        "format": "spock-recording/2",
         "spec": SPEC,
         "model": "m",
+        "spec_digest": spock_trace::recording::spec_digest(SPEC, Some("m")).unwrap(),
+        "build": build(),
         "origin": { "directed": { "source": "forged" } },
+        "inputs_digest": spock_trace::recording::inputs_digest(&inputs),
         "inputs": inputs,
         "failed": { "failure": "conformance", "step": 2, "trace": failed.trace },
     });
     let recording = Recording::from_json(&forged.to_string()).unwrap();
-    let verdict = recording.replay(|| Ok(Counter(0)));
+    let under = Replaying { spec: SPEC, model: Some("m"), build: build(), sources: &["counter"] };
+    let verdict = recording.replay(&under, || Ok(Counter(0))).unwrap();
     let Verdict::Differs { got, .. } = verdict else { panic!("{verdict:?}") };
     assert_eq!(got.failure, Failure::Spec);
     assert_eq!(got.step, 2);
@@ -106,7 +114,8 @@ fn a_coverage_recheck_that_cannot_reload_the_spec_is_not_conformance() {
     std::fs::rename(&gone, &spec).unwrap();
     assert_eq!(failed.failure, Failure::Spec, "{failed}");
     assert!(failed.message.contains("can't read"), "{}", failed.message);
-    let made = Recording::of(&spec_path, Some("two"), Origin::Sampled { seed: 0 }, &failed);
+    let made =
+        Recording::of(&spec_path, Some("two"), build(), Origin::Sampled { seed: 0 }, &failed);
     assert!(made.is_err(), "{made:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

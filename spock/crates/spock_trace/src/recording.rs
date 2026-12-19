@@ -10,20 +10,165 @@
 //! ([`Verdict::Passed`]), or whether the run failed some other way ([`Verdict::Differs`]).
 //! [`replay_command`] is that as a command for an adapter's own binary.
 //!
-//! This is recorded-input replay, not a sealed package: it does not bind the spec's bytes,
-//! the build or the host, and the adapter's `start` is trusted to make a fresh system.
+//! A recording binds what it was made against (format 2): the digest of the spec's files
+//! ([`spec_digest`]), the adapter build that made it ([`Build`]), and the digest of its inputs
+//! in order ([`inputs_digest`]). [`Recording::replay`] refuses ([`Refused`]) a recording whose
+//! bindings the replaying side does not match, rather than give a verdict.
+//!
+//! This is recorded-input replay, not a sealed package: a recording forged whole, its digests
+//! recomputed, still reads, nothing binds the host, and the adapter's `start` is trusted to
+//! make a fresh system.
 
-use std::{fmt, process::ExitCode};
+use std::{cell::RefCell, fmt, path::Path, process::ExitCode};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
+use crate::check::resolve_spec_path;
 use crate::drive::{Adapter, Drive, DriverError, Failed, Failure, Input};
 
-/// The format of a recording. A reader accepts only the versions it names.
+/// The format of a recording. A reader accepts only the versions it names: format 1 bound no
+/// digests, and is not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Format {
-    #[serde(rename = "spock-recording/1")]
-    V1,
+    #[serde(rename = "spock-recording/2")]
+    V2,
+}
+
+/// The adapter build a recording was made with, or a replay runs on, as the adapter reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Build {
+    /// The adapter: its crate, version and whatever else pins the code that drives the system.
+    pub adapter: String,
+    /// The digest of the system source this build compiled.
+    pub source: String,
+}
+
+/// What an adapter binary replays against: the spec and model it drives, its own build, and
+/// every system source digest it can compile and drive (its own among them).
+#[derive(Debug, Clone)]
+pub struct Replaying<'a> {
+    pub spec: &'a str,
+    pub model: Option<&'a str>,
+    pub build: Build,
+    pub sources: &'a [&'a str],
+}
+
+/// Why a recording was not replayed: one of its bindings is not the replaying side's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused(pub String);
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "refused: {}", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// SHA-256, in lower-case hex, of `tag` then each of `parts`, every one prefixed by its length.
+fn digest<'a>(tag: &'a str, parts: impl IntoIterator<Item = &'a [u8]>) -> String {
+    let mut hasher = Sha256::new();
+    for part in std::iter::once(tag.as_bytes()).chain(parts) {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part);
+    }
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `value` as JSON with object keys sorted and no whitespace, whatever order it was read in.
+fn canonical(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (k, key) in keys.into_iter().enumerate() {
+                if k > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(':');
+                if let Some(item) = map.get(key) {
+                    canonical(item, out);
+                }
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (k, item) in items.iter().enumerate() {
+                if k > 0 {
+                    out.push(',');
+                }
+                canonical(item, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// The digest of `inputs` in order: their count, then each one's action and its arguments as
+/// canonical JSON.
+pub fn inputs_digest(inputs: &[Input]) -> String {
+    let mut parts = vec![(inputs.len() as u64).to_be_bytes().to_vec()];
+    for input in inputs {
+        let mut args = String::new();
+        canonical(&input.args, &mut args);
+        parts.push(input.action.as_bytes().to_vec());
+        parts.push(args.into_bytes());
+    }
+    digest("spock-recording/2 inputs", parts.iter().map(Vec::as_slice))
+}
+
+/// Reads modules from disk as a drive does, and keeps what it read.
+struct Reading(RefCell<Vec<(String, String)>>);
+
+impl spock_types::Files for Reading {
+    fn read(&self, path: &str) -> Result<String, String> {
+        let text = spock_types::Files::read(&spock_types::Disk, path)?;
+        self.0.borrow_mut().push((path.to_string(), text.clone()));
+        Ok(text)
+    }
+
+    fn identity(
+        &self,
+        path: &str,
+    ) -> Result<spock_types::FileIdentity, spock_types::FileIdentityError> {
+        spock_types::Files::identity(&spock_types::Disk, path)
+    }
+}
+
+/// The digest of the spec at `spec` with `model`, as a drive loads it: the spec's bytes and
+/// every module it uses, each named by its path from the spec's folder.
+pub fn spec_digest(spec: &str, model: Option<&str>) -> Result<String, String> {
+    let resolved = resolve_spec_path(Path::new(spec));
+    let path = resolved.display().to_string();
+    let source =
+        std::fs::read_to_string(&resolved).map_err(|e| format!("can't read {path}: {e}"))?;
+    let reading = Reading(RefCell::new(Vec::new()));
+    spock_types::load_all_with(&path, &source, model, &reading)
+        .map_err(|errors| spock_report::diagnostics(&errors, &path, &source, false))?;
+    let folder = resolved.parent().unwrap_or(Path::new(""));
+    let mut files: Vec<(String, String)> = reading
+        .0
+        .into_inner()
+        .into_iter()
+        .map(|(module, text)| {
+            let name = Path::new(&module)
+                .strip_prefix(folder)
+                .map_or(module.clone(), |p| p.display().to_string());
+            (name, text)
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    let entry = [b"".as_slice(), source.as_bytes()];
+    let modules = files.iter().flat_map(|(name, text)| [name.as_bytes(), text.as_bytes()]);
+    Ok(digest("spock-recording/2 spec", entry.into_iter().chain(modules)))
 }
 
 /// Where a recording's inputs came from.
@@ -80,7 +225,10 @@ pub struct Recording {
     format: Format,
     spec: String,
     model: Option<String>,
+    spec_digest: String,
+    build: Build,
     origin: Origin,
+    inputs_digest: String,
     inputs: Vec<Input>,
     failed: Outcome,
 }
@@ -92,7 +240,10 @@ struct Unchecked {
     format: Format,
     spec: String,
     model: Option<String>,
+    spec_digest: String,
+    build: Build,
     origin: Origin,
+    inputs_digest: String,
     inputs: Vec<Input>,
     failed: Outcome,
 }
@@ -102,38 +253,55 @@ impl TryFrom<Unchecked> for Recording {
 
     fn try_from(u: Unchecked) -> Result<Recording, RecordingError> {
         // The only version there is: serde already refused any other.
-        let Format::V1 = u.format;
-        Recording::checked(u.spec, u.model, u.origin, u.inputs, u.failed)
+        let Format::V2 = u.format;
+        let recording = Recording {
+            format: u.format,
+            spec: u.spec,
+            model: u.model,
+            spec_digest: u.spec_digest,
+            build: u.build,
+            origin: u.origin,
+            inputs_digest: u.inputs_digest,
+            inputs: u.inputs,
+            failed: u.failed,
+        };
+        recording.checked()
     }
 }
 
 impl Recording {
-    /// The recording of `failed`, a drive's conformance failure against `spec`'s `model`.
-    /// Fails for any other failure: an adapter error or a missed coverage says nothing about
-    /// the system that a replay could reproduce.
+    /// The recording of `failed`, a drive's conformance failure against `spec`'s `model` with
+    /// the adapter `build`. Fails for any other failure: an adapter error or a missed coverage
+    /// says nothing about the system that a replay could reproduce.
     pub fn of(
         spec: &str,
         model: Option<&str>,
+        build: Build,
         origin: Origin,
         failed: &Failed,
     ) -> Result<Recording, RecordingError> {
-        Recording::checked(
-            spec.to_string(),
-            model.map(str::to_string),
+        let spec_digest = spec_digest(spec, model).map_err(RecordingError::Invalid)?;
+        Recording {
+            format: Format::V2,
+            spec: spec.to_string(),
+            model: model.map(str::to_string),
+            spec_digest,
+            build,
             origin,
-            failed.inputs.clone(),
-            Outcome::of(failed),
-        )
+            inputs_digest: inputs_digest(&failed.inputs),
+            inputs: failed.inputs.clone(),
+            failed: Outcome::of(failed),
+        }
+        .checked()
     }
 
-    fn checked(
-        spec: String,
-        model: Option<String>,
-        origin: Origin,
-        inputs: Vec<Input>,
-        failed: Outcome,
-    ) -> Result<Recording, RecordingError> {
+    fn checked(self) -> Result<Recording, RecordingError> {
+        let Recording { inputs, failed, .. } = &self;
         let invalid = |why: String| Err(RecordingError::Invalid(why));
+        // Kept apart from the caller: computed here, from the inputs as read.
+        if self.inputs_digest != inputs_digest(inputs) {
+            return invalid("the inputs digest is not the digest of the inputs in order".into());
+        }
         if failed.failure != Failure::Conformance {
             return invalid(format!("records only conformance failures, not {:?}", failed.failure));
         }
@@ -172,7 +340,7 @@ impl Recording {
                 return invalid(format!("trace line {} does not name {wanted}", number + 1));
             }
         }
-        Ok(Recording { format: Format::V1, spec, model, origin, inputs, failed })
+        Ok(self)
     }
 
     /// Drives `spec`'s `model` with `inputs`, a schedule the caller chose (`source` says how),
@@ -181,6 +349,7 @@ impl Recording {
     pub fn capture<A: Adapter>(
         spec: &str,
         model: Option<&str>,
+        build: Build,
         source: &str,
         inputs: &[Input],
         start: impl FnMut() -> Result<A, DriverError>,
@@ -193,14 +362,22 @@ impl Recording {
             Ok(report) => Err(Captured::Conforms { steps: report.steps }),
             Err(failed) if failed.failure == Failure::Conformance => {
                 let origin = Origin::Directed { source: source.to_string() };
-                Recording::of(spec, model, origin, &failed).map_err(Captured::Invalid)
+                Recording::of(spec, model, build, origin, &failed).map_err(Captured::Invalid)
             }
             Err(failed) => Err(Captured::Other(failed)),
         }
     }
 
-    /// Reads a recording written by [`Recording::to_json`].
+    /// Reads a recording written by [`Recording::to_json`]. Format 1 binds no digests: it is
+    /// refused, to be recorded again.
     pub fn from_json(text: &str) -> Result<Recording, RecordingError> {
+        let format =
+            serde_json::from_str::<Value>(text).ok().and_then(|v| v.get("format").cloned());
+        if format == Some(Value::String("spock-recording/1".into())) {
+            return Err(RecordingError::Invalid(
+                "spock-recording/1 binds no spec, build or inputs digest: record it again".into(),
+            ));
+        }
         serde_json::from_str(text).map_err(|e| match e.classify() {
             // `try_from`'s checks come back as data errors carrying their own message.
             serde_json::error::Category::Data if e.to_string().starts_with("invalid recording") => {
@@ -224,6 +401,18 @@ impl Recording {
         self.model.as_deref()
     }
 
+    pub fn spec_digest(&self) -> &str {
+        &self.spec_digest
+    }
+
+    pub fn build(&self) -> &Build {
+        &self.build
+    }
+
+    pub fn inputs_digest(&self) -> &str {
+        &self.inputs_digest
+    }
+
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
@@ -238,7 +427,60 @@ impl Recording {
 
     /// Gives the recorded inputs, in order, to the fresh system `start` makes, and compares
     /// the run with the recorded failure.
-    pub fn replay<A: Adapter>(&self, start: impl FnMut() -> Result<A, DriverError>) -> Verdict {
+    /// Refuses unless `under` replays what this recording binds: the same spec path and model,
+    /// spec files with the recorded digest, the recorded adapter, and system sources the
+    /// adapter supports, the recorded one and its own.
+    pub fn bound(&self, under: &Replaying<'_>) -> Result<(), Refused> {
+        let refuse = |why: String| Err(Refused(why));
+        if self.spec != under.spec || self.model() != under.model {
+            return refuse(format!(
+                "a recording of {} model {}; this adapter drives {} model {}",
+                self.spec,
+                self.model().unwrap_or("(default)"),
+                under.spec,
+                under.model.unwrap_or("(default)")
+            ));
+        }
+        let digest = spec_digest(under.spec, under.model).map_err(Refused)?;
+        if digest != self.spec_digest {
+            return refuse(format!(
+                "the spec digest is {digest}, not the recorded {}: the spec's files changed",
+                self.spec_digest
+            ));
+        }
+        if self.build.adapter != under.build.adapter {
+            return refuse(format!(
+                "recorded with the adapter {:?}; this is {:?}",
+                self.build.adapter, under.build.adapter
+            ));
+        }
+        for (whose, source) in
+            [("recorded", &self.build.source), ("this build's", &under.build.source)]
+        {
+            if !under.sources.contains(&source.as_str()) {
+                return refuse(format!(
+                    "the {whose} source {source} is not one this adapter supports"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Recording::bound`], then the recorded inputs, in order, given to the fresh system
+    /// `start` makes, the run compared with the recorded failure. The bindings are checked
+    /// again after the run, so a spec changed while it ran is refused too.
+    pub fn replay<A: Adapter>(
+        &self,
+        under: &Replaying<'_>,
+        start: impl FnMut() -> Result<A, DriverError>,
+    ) -> Result<Verdict, Refused> {
+        self.bound(under)?;
+        let verdict = self.run(start);
+        self.bound(under)?;
+        Ok(verdict)
+    }
+
+    fn run<A: Adapter>(&self, start: impl FnMut() -> Result<A, DriverError>) -> Verdict {
         let seed = match self.origin {
             Origin::Sampled { seed } => seed,
             Origin::Directed { .. } => 0,
@@ -335,19 +577,18 @@ impl Verdict {
     }
 }
 
-/// The exit code for a command line, file or recording that can't be read, or a recording of a
-/// spec or model the adapter does not drive.
+/// The exit code for a command line, file or recording that can't be read, or a recording
+/// whose spec, model, build or digests the replaying side does not match ([`Refused`]).
 pub const UNREADABLE: u8 = 3;
 
 /// An adapter binary's replay command: `replay FILE` reads the recording in FILE, replays it
 /// against a fresh system from `start` (given the recorded inputs, for an adapter whose input
 /// alphabet depends on them), prints the [`Verdict`] as JSON and exits with its
-/// [`Verdict::exit_code`], or [`UNREADABLE`]. The adapter drives `spec`'s `model` only: a
-/// recording of anything else is not one it can replay.
+/// [`Verdict::exit_code`], or [`UNREADABLE`] when it can't be read or [`Recording::bound`]
+/// refuses it.
 pub fn replay_command<A: Adapter>(
     args: &[String],
-    spec: &str,
-    model: Option<&str>,
+    under: &Replaying<'_>,
     mut start: impl FnMut(&[Input]) -> Result<A, DriverError>,
 ) -> ExitCode {
     let [command, path] = args else {
@@ -368,16 +609,13 @@ pub fn replay_command<A: Adapter>(
             return ExitCode::from(UNREADABLE);
         }
     };
-    if recording.spec() != spec || recording.model() != model {
-        eprintln!(
-            "{path}: a recording of {} model {}; this adapter drives {spec} model {}",
-            recording.spec(),
-            recording.model().unwrap_or("(default)"),
-            model.unwrap_or("(default)")
-        );
-        return ExitCode::from(UNREADABLE);
-    }
-    let verdict = recording.replay(|| start(recording.inputs()));
+    let verdict = match recording.replay(under, || start(recording.inputs())) {
+        Ok(verdict) => verdict,
+        Err(refused) => {
+            eprintln!("{path}: {refused}");
+            return ExitCode::from(UNREADABLE);
+        }
+    };
     match serde_json::to_string(&verdict) {
         Ok(json) => println!("{json}"),
         Err(e) => {
@@ -393,6 +631,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    const SPEC: &str = "tests/drive/cache.spock";
+
+    fn build() -> Build {
+        Build { adapter: "cache 1".into(), source: "a".repeat(64) }
+    }
 
     fn input(action: &str, args: serde_json::Value) -> Input {
         Input { action: action.into(), args }
@@ -417,13 +661,7 @@ mod tests {
     }
 
     fn recording() -> Recording {
-        Recording::of(
-            "tests/drive/cache.spock",
-            Some("hook"),
-            Origin::Sampled { seed: 3 },
-            &failed(),
-        )
-        .unwrap()
+        Recording::of(SPEC, Some("hook"), build(), Origin::Sampled { seed: 3 }, &failed()).unwrap()
     }
 
     #[test]
@@ -434,8 +672,9 @@ mod tests {
         assert_eq!(read.inputs(), failed().inputs.as_slice());
         assert_eq!(read.failed().failure, Failure::Conformance);
         let directed = Recording::of(
-            "s.spock",
-            None,
+            SPEC,
+            Some("hook"),
+            build(),
             Origin::Directed { source: "spock walk s.spock --seed 6".into() },
             &failed(),
         )
@@ -461,7 +700,7 @@ mod tests {
     fn only_a_conformance_failure_is_recorded() {
         let mut broken = failed();
         broken.failure = Failure::Runtime(DriverError::Broken("adapter".into()));
-        let made = Recording::of("s.spock", None, Origin::Sampled { seed: 3 }, &broken);
+        let made = Recording::of(SPEC, Some("hook"), build(), Origin::Sampled { seed: 3 }, &broken);
         assert!(matches!(made, Err(RecordingError::Invalid(_))), "{made:?}");
     }
 
@@ -469,10 +708,16 @@ mod tests {
     fn a_step_count_or_trace_that_disagrees_with_the_inputs_is_rejected() {
         let mut short = failed();
         short.inputs.pop();
-        assert!(Recording::of("s.spock", None, Origin::Sampled { seed: 3 }, &short).is_err());
+        assert!(
+            Recording::of(SPEC, Some("hook"), build(), Origin::Sampled { seed: 3 }, &short)
+                .is_err()
+        );
         let mut lines = failed();
         lines.trace = "{\"state\":{}}\n".into();
-        assert!(Recording::of("s.spock", None, Origin::Sampled { seed: 3 }, &lines).is_err());
+        assert!(
+            Recording::of(SPEC, Some("hook"), build(), Origin::Sampled { seed: 3 }, &lines)
+                .is_err()
+        );
     }
 
     /// #562 R1 review: an input changed after the recording was made, the trace left as it
@@ -502,9 +747,27 @@ mod tests {
     }
 
     #[test]
+    fn the_inputs_digest_binds_order_not_key_order_and_is_checked_on_reading() {
+        let a = input("State::put", json!({ "k": "b", "v": "x" }));
+        let b = input("State::put", json!({ "v": "x", "k": "b" }));
+        let flush = input("State::flush", json!([]));
+        assert_eq!(inputs_digest(&[a.clone(), flush.clone()]), inputs_digest(&[b, flush.clone()]));
+        assert_ne!(inputs_digest(&[a.clone(), flush.clone()]), inputs_digest(&[flush, a]));
+
+        let mut value = serde_json::to_value(recording()).unwrap();
+        value["inputs_digest"] = json!("0".repeat(64));
+        let err = Recording::from_json(&value.to_string()).unwrap_err();
+        assert!(matches!(err, RecordingError::Invalid(_)), "{err}");
+        let mut value = serde_json::to_value(recording()).unwrap();
+        value["format"] = json!("spock-recording/1");
+        let err = Recording::from_json(&value.to_string()).unwrap_err();
+        assert!(err.to_string().contains("record it again"), "{err}");
+    }
+
+    #[test]
     fn reading_rejects_another_version_unknown_fields_and_inconsistent_fields() {
         let mut value = serde_json::to_value(recording()).unwrap();
-        value["format"] = json!("spock-recording/2");
+        value["format"] = json!("spock-recording/3");
         let err = Recording::from_json(&value.to_string()).unwrap_err();
         assert!(matches!(err, RecordingError::Json(_)), "{err}");
 

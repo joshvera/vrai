@@ -9,10 +9,15 @@ const RAFT: &str = "testbed/vendor/raft-rs/src/raft.rs";
 fn main() {
     println!("cargo::rerun-if-changed={RAFT}");
     println!("cargo::rustc-check-cfg=cfg(raftrs_fixed)");
-    match std::fs::read_to_string(RAFT).map(|source| variant::of(&source)) {
-        Ok(Some(variant::Variant::Fixed)) => println!("cargo::rustc-cfg=raftrs_fixed"),
-        Ok(Some(variant::Variant::Unpatched)) => {}
-        Ok(None) => println!("cargo::error={RAFT} is neither the pinned export nor the repair"),
-        Err(e) => println!("cargo::error={RAFT}: {e}; run `just testbed` first"),
+    let source = match std::fs::read_to_string(RAFT) {
+        Ok(source) => source,
+        Err(e) => return println!("cargo::error={RAFT}: {e}; run `just testbed` first"),
+    };
+    match variant::of(&source) {
+        Some(variant::Variant::Fixed) => println!("cargo::rustc-cfg=raftrs_fixed"),
+        Some(variant::Variant::Unpatched) => {}
+        None => return println!("cargo::error={RAFT} is neither the pinned export nor the repair"),
     }
+    // The digest of the source compiled, which the build reports as its own (`raftrs_replay::build`).
+    println!("cargo::rustc-env=RAFTRS_SOURCE_DIGEST={}", variant::digest(&source));
 }

@@ -228,19 +228,28 @@ complete observations and reset evidence.
 ### Experimental recordings
 
 [#562](https://github.com/vrai-lang/vrai/issues/562) saves such a failure as a
-file. `spock_trace::recording::Recording` (format `spock-recording/1`) holds
-the spec path, the model, where the inputs came from (a sampled seed or a
+file. `spock_trace::recording::Recording` (format `spock-recording/2`) holds
+the spec path, the model, the spec digest (the spec's bytes and every module
+it uses), the adapter build (its identity and the digest of the system
+source it compiled), the digest of the inputs in order (computed by the
+reader, never taken from the caller), where the inputs came from (a sampled seed or a
 directed schedule), the inputs, and the failure: class, step and the checked
 trace. Only conformance failures are recorded: a check that could not finish
 (a part of the model that fails to evaluate) is a `spec` failure, not a
-conformance one. Reading refuses another version, unknown fields, a step or
+conformance one. Reading refuses another version (format 1 bound no
+digests, so it is recorded again rather than migrated), an inputs digest
+that is not that of the inputs, unknown fields, a step or
 trace length that disagrees with the inputs, and a trace line that does not
 name its input. `Recording::replay` reports `reproduced` only for the same
 class, step and byte-identical trace. Every input conforming is `passed`,
 and anything else, an adapter error included, is `differs`, with the drive's
 message. `replay_command` is the same as a command for an adapter's own
-binary, so each replay runs in a fresh process. It refuses a recording of a
-spec path or model other than the one the adapter drives.
+binary, so each replay runs in a fresh process. Before and after the run it
+refuses, with exit 3 and no verdict, a recording of another spec path or
+model, spec files whose digest differs, another adapter, or a system source
+the adapter does not support. The adapter's own source may differ from the
+recorded one, among those it supports: that is how a repair replays as
+`passed`.
 
 The first adapter drives tikv/raft-rs (the conformance testbed's vendor at
 `b33e1041`) in [research/implementation-replay/raftrs](../research/implementation-replay/raftrs),
@@ -262,10 +271,11 @@ raft-rs panic is an adapter error (`runtime`), so #35's own panic, when a
 removed node wins and `become_leader` finds no progress of its own, is out
 of scope: a recording reproduces the conformance symptom, the campaign.
 
-A recording does not yet bind the spec's bytes, the build, or an input
-count or order digest kept apart from the caller: a recording forged whole,
-inputs and trace consistent with each other, still reads. Reset stays the adapter's
-responsibility. Those bindings and a second adapter are the rest of #562.
+What the bindings do not cover: a recording forged whole, its digests
+recomputed, still reads, since nothing outside the file pins them; a
+changed adapter that keeps its reported identity (the control) is caught
+only by its verdict; and the host is not bound. Reset stays the adapter's
+responsibility. A second adapter is the rest of #562.
 
 ## 5. Specify what would qualify a backend replacement
 

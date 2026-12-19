@@ -76,6 +76,10 @@ fn a_recorded_message_never_sent_stops_the_replay_at_its_step() {
     line["args"] = value["inputs"][2]["args"].clone();
     lines[3] = line.to_string();
     value["failed"]["trace"] = serde_json::json!(lines.join("\n"));
+    // Recomputed, so only the check this test is about can refuse it.
+    value["inputs_digest"] = serde_json::json!(spock_trace::recording::inputs_digest(
+        &serde_json::from_value::<Vec<spock_trace::drive::Input>>(value["inputs"].clone()).unwrap()
+    ));
     let dir = tempfile_dir();
     let file = dir.join("never_sent.json");
     std::fs::write(&file, value.to_string()).unwrap();
