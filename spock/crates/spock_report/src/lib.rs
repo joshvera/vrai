@@ -7,6 +7,8 @@
 mod bounds;
 #[cfg(feature = "experimental-diagnostics")]
 pub mod diagnostics;
+#[cfg(feature = "experimental-evidence")]
+pub mod evidence;
 pub mod json;
 pub mod quote;
 pub mod show;

@@ -1,0 +1,75 @@
+# Verification evidence contract
+
+Status: experimental, behind the `spock_report/experimental-evidence` feature. It implements roadmap §5.2 to §5.5 and keeps the [F0023](F0023-property-ledger.md) aggregation and exit conventions. The CLI does not consume it yet.
+
+The contract lives in `spock/crates/spock_report/src/evidence.rs` and `evidence/wire.rs`, outside the search loop. It reads results and never runs a search. Its purpose is to keep a Rust-only success from reading as a certified success.
+
+## What the #558 driver produces
+
+The driver prints one `wire::CertificationRecord` (schema `vrai.certification/1`) for the selected model. The record carries:
+
+- `identity`: the `RunIdentity` the invocation gave the driver, unchanged. It binds the entry, model and bindings, the source graph digest, the settings digest, the execution profile, tool revisions, the certification toolchain, strategy and assumptions, and a fresh invocation id.
+- `scope`: `typed_model` or `source_model`.
+- `outcome`: exactly one of the following.
+  - `safe`: carries `covered`, the `RequestKey` of every resolved invariant and step property, each exactly once; `obligations`, the number discharged (more than zero); and `receipt`, the artifact digest the checker saw.
+  - `violation`: carries the violated `key`, its `origin` (the model and bindings captured with the raw witness, not reconstructed from the request), the `trace` digest and the `receipt`.
+  - `unsupported`: the first specific reason, and the requests it names.
+  - `inconclusive`: the exhausted resource or open obligation.
+
+Collector and transport failures are not one of these four outcomes. The driver exits abnormally or prints nothing, and the CLI reports `EvidenceError`, never `unsupported`.
+
+The record is untrusted. `wire::decode_certification` rejects unknown fields, other schemas (including `vrai.property-ledger/1` and the legacy collector output) and invalid identity components as `Malformed`. A successful decode gives a `CertificationCandidate` and nothing more.
+
+## What the CLI consumes
+
+The CLI builds the expected `RunIdentity` and the independent `RequestInventory` itself, before it reads anything the driver printed. It records the independent checker process's result as a `CheckerVerdict`: accepted with a receipt, refused, failed, timed out, or not run. Then it calls:
+
+```rust
+evidence::accept(candidate, checker, &Expected { identity, inventory, scope })
+    -> Result<Certification, EvidenceError>
+```
+
+This is the only constructor of `AcceptedSafety` and `AcceptedReplay`. Neither type implements `Deserialize` or `Default`, and doctests pin that they never deserialize. `accept` rejects the candidate in these cases:
+
+- The model, graph or any other identity field differs.
+- The scope differs.
+- A `safe` or `violation` outcome lacks the checker's acceptance of that same receipt.
+- A refusal comes with a checker that accepted something.
+- `safe` claims zero obligations, or its coverage is not a bijection with the resolved safety requests. Coverage checks keys, not counts.
+- `safe` leaves an unresolved safety request outstanding.
+- `violation` names a request that is not a resolved safety claim, or its origin is another model.
+
+`VerificationReport::assemble` then requires one result per inventory request and mandatory obligation. A duplicate, missing or unexpected result is an error. It also requires that any accepted certificate names the same identity and inventory.
+
+The CLI reads three separate dimensions from the report:
+
+- `engine_outcome()` aggregates the Rust observations and renders as `engine_*`. It is never a strict success.
+- `outcome()` aggregates the certified tier. Only an accepted certificate establishes or refutes a claim here. An unsupported dependency, such as fairness that failed to translate, keeps a claim from completing.
+- `ClaimResult::comparison()` compares the engine observation with an optional Lean observation. It is computed from those two alone. Agreement certifies nothing, and a certificate does not erase a disagreement.
+
+`strict(report, scope)` gives the exit for a certification-required invocation:
+
+| Result | Exit |
+|---|---|
+| `outcome` complete, run scope is the model, certificate of the required scope | 0 |
+| Accepted violation (certification succeeded, the model fails) | 1 |
+| Partial safety, incomplete, unsupported, inconclusive or subset | 15 |
+| Any `EvidenceError` (missing, malformed, timed out, rejected, tool failure, coverage), no certification, cached engine result, wrong scope, or an engine result contradicting the certificate | 150 |
+
+Legacy invocations keep their existing exits and never call `strict`.
+
+## Identity
+
+`RequestKey` is the F0023 key `(entry, model and bindings, kind, qualified name)`, extended with the specialization, the effective occurrence index and the origin. The occurrence is the request's position in the ordered effective inventory.
+
+- Two occurrences of one expression at two sites are two requests, and each needs its own result.
+- Two records equal in everything but the index are one occurrence transported twice, and the inventory rejects them.
+- An unresolved request stays in the inventory with its location and reason. It is unsupported in the certified tier.
+
+## Decisions for the coordinator
+
+- **Lean observations.** Without an accepted certificate, Lean observations (such as `pipeline props`) feed the comparison only. They never feed `outcome`. This is stricter than F0023 §4, which counts executable Lean observations in its Lean tier.
+- **Trust in the caller.** Rust cannot stop a caller from passing a forged `CheckerVerdict` to `accept`. The guarantee assumes the CLI derives the verdict from the checker process it ran itself. Review of the checkpoint 2 CLI must hold that line.
+- **Scope match.** Scope must match exactly. A source certificate does not yet satisfy a typed requirement.
+- **Grading.** Expectation grading stays in `spock/src/suite/assess.rs` and is not part of this report yet.
+- **Not yet covered.** Run-level aggregation across several models, the evidence cache and rendering are left for later.
