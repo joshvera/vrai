@@ -1509,9 +1509,12 @@ with or without a conversion marker.
 `ScalarDefinition.term` handles checked chains of unary operators
 over Boolean, integer and suffixed bit-vector literals.
 `DefinitionSites.single` carries each checked operand's recording
-through a unary operator or tuple projection. For
-logical negation the scanner rules out the bit-vector case and pays
-for the operand's expected type.
+through a unary operator or tuple projection.
+For logical negation, `invertValue` uses the surviving operand type to
+exclude bitwise negation under the scanner premise. The operand can
+be any covered constant expression. The gate negates membership at
+the computed upper bound of a range and checks that changing the
+boundary reverses both Boolean results.
 The match controls return false for `!true` at eight fuel and true
 for `!!true` at ten. Both the scanner and translator exhaust at
 one less in each case.

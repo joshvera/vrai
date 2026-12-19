@@ -243,6 +243,67 @@ private theorem operandBudget {j outer}
   exact Nat.sub_le_sub_right enough 1
 
 open BodyLayout ValueOperands in
+/-- A Boolean negation checks its operand without a hint. The scan
+excludes bitwise negation at the recorded operand slot. -/
+theorem invertValue {z v w outer x pos}
+    (run : (Check.exprAt d (.mk (.unary .not x) pos) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.unary .not x) pos))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.unary .not x) pos)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (operand : ∀ {i a u arg k h}, (Check.exprAt i x none).run b = .ok (arg,u) →
+      DefinitionSites q b u x → q.toCx = scanCx { a with met := outer } →
+      expected h q k x = .ok () → arg.ty = .bool → ∃ t, trAt k .empty Γ a .bool x = .ok t) :
+    ∃ t, tr n .empty Γ c (.mk (.unary .not x) pos) = .ok ⟨σ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite pass
+    obtain ⟨_,read,_,_,target⟩ :=
+      DefinitionSites.root (c := c) sites run active same site layout
+    rw [same] at room
+    change BodyLimits.Failure.charge c pos < n at room
+    have plain : (BodyLimits.typed q x.sp).any Check.isBv = false := by
+      apply Bool.eq_false_iff.mpr
+      intro bv
+      exact Fault.rejects (d := depth) .unary (.invert bv) pass
+    have next : expected depth q (valueBudget q n pos) x = .ok () :=
+      Edge.passes (d := depth) (child := .expected q (valueBudget q n pos) x)
+        .unary (.invert plain) pass
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    have intrinsic := trace.intrinsicLayout.trans layout
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨arg,u,child,kind⟩ := BodyExpr.notRun body
+      obtain rfl := notOperandRun body child
+      have sub : DefinitionSites q b u x := DefinitionSites.single .unary sites run body
+      rcases kind with bits | ⟨input,result⟩
+      · obtain ⟨_,slot,_,eq⟩ := TypeWrite.agreement child active (sub.checked (.here child)).1
+        rw [eq rfl] at slot
+        unfold BodyLimits.typed at plain
+        rw [slot,Option.any_some,bits] at plain
+        contradiction
+      rw [result] at intrinsic
+      cases intrinsic
+      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+      intro j m enough _ skip
+      change n - BodyLimits.Failure.charge c pos ≤ j at enough
+      let a := { c with met := m }
+      obtain ⟨_,term⟩ := operand (a := a) child sub same next input
+      have bound := operandBudget (c := c) same enough
+      have operand := Fuel.atType bound term
+      have bypass : a.wantAtRec a.unit pos = none ∨
+          ∃ dst, a.wantAtRec a.unit pos = some dst ∧
+            (a.met != some (a.unit,pos.lo,pos.hi)) = false :=
+        skipMeeting (c := c) (s := pos) (mark := m) skip
+      change ∃ t, tr j .empty Γ a _ = .ok ⟨_,t⟩
+      rw [show j = j-1+1 by omega]
+      rcases bypass with eq | ⟨_,eq,off⟩ <;>
+        simp only [tr, *, Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind] <;> exact ⟨_,rfl⟩
+
+open BodyLayout ValueOperands in
 theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
@@ -343,52 +404,10 @@ theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
       (.mk (.unary .not x) pos) = false by
         simp only [BodyLimits.Failure.immediate,Expr.k]
         split <;> first | rfl | (rename_i bad; exact nomatch bad)] at pass
-    cases depth with
-    | zero => contradiction
-    | succ depth =>
-      have room := (BodyLimits.Failure.valueSite pass).2
-      rw [same] at room
-      change BodyLimits.Failure.charge c pos < n at room
-      have plain : (BodyLimits.typed q x.sp).any Check.isBv = false := by
-        apply Bool.eq_false_iff.mpr
-        intro bv
-        exact Fault.rejects (d := depth) .unary (.invert bv) pass
-      have next : expected depth q (valueBudget q n pos) x = .ok () :=
-        Edge.passes (d := depth) (child := .expected q (valueBudget q n pos) x)
-          .unary (.invert plain) pass
-      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-      have body := trace.body
-      have intrinsic := trace.intrinsicLayout.trans layout
-      cases i with
-      | zero => rw [Check.exprBodyAt] at body; contradiction
-      | succ i =>
-        obtain ⟨arg,u,child,kind⟩ := BodyExpr.notRun body
-        obtain rfl := notOperandRun body child
-        have sub : DefinitionSites q b u x := DefinitionSites.single .unary sites run body
-        rcases kind with bits | ⟨input,result⟩
-        · obtain ⟨_,slot,_,eq⟩ := TypeWrite.agreement child active (sub.checked (.here child)).1
-          rw [eq rfl] at slot
-          unfold BodyLimits.typed at plain
-          rw [slot,Option.any_some,bits] at plain
-          contradiction
-        rw [result] at intrinsic
-        cases intrinsic
-        apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
-        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
-        intro j m enough _ skip
-        change n - BodyLimits.Failure.charge c pos ≤ j at enough
-        let a := { c with met := m }
-        obtain ⟨_,term⟩ := ih (c := a) (σ := .bool) child sub same next (by rw [input]; rfl)
-        have bound := operandBudget (c := c) same enough
-        have operand := Fuel.atType bound term
-        have bypass : a.wantAtRec a.unit pos = none ∨
-            ∃ dst, a.wantAtRec a.unit pos = some dst ∧
-              (a.met != some (a.unit,pos.lo,pos.hi)) = false :=
-          skipMeeting (c := c) (s := pos) (mark := m) skip
-        change ∃ t, tr j .empty Γ a _ = .ok ⟨_,t⟩
-        rw [show j = j-1+1 by omega]
-        rcases bypass with eq | ⟨_,eq,off⟩ <;>
-          simp only [tr, *, Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind] <;> exact ⟨_,rfl⟩
+    apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
+    refine invertValue run active sites same pass layout ?_
+    intro i a u arg k h child sub eq next input
+    exact ih (c := a) child sub eq next (by rw [input]; rfl)
 
 /-- Away from the two literal shortcuts the successful at-type
 translation already contains a successful value at the lower fuel. -/
@@ -660,6 +679,7 @@ theorem mapReady {xs w z v outer}
 sides of a map row use expected-type visits at their source positions. -/
 inductive ProductDefinition : SExpr → Prop where
   | scalar {x} : ScalarDefinition x → ProductDefinition x
+  | invert {x pos} : ProductDefinition x → ProductDefinition (.mk (.unary .not x) pos)
   | empty {kind pos} : EmptyRhs kind → ProductDefinition (.mk kind pos)
   | interval {lo hi closed pos} : ProductDefinition lo → ProductDefinition hi →
       ProductDefinition (.mk (.range lo hi closed) pos)
@@ -830,7 +850,7 @@ private theorem ProductDefinition.probeBody {v z} (form : ProductDefinition e)
   | scalar leaf =>
     cases leaf <;> rw [Check.exprBodyAt.eq_def] at run ⊢ <;>
       simp only [Expr.k,Check.bvWant] at run ⊢ <;> exact run
-  | interval | tuple | component | index =>
+  | invert | interval | tuple | component | index =>
     rw [Check.exprBodyAt.eq_def] at run ⊢
     simp only [Expr.k] at run ⊢
     exact run
@@ -882,7 +902,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
+    | invert | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -1486,6 +1506,13 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | scalar leaf =>
     exact BodyExpr.readyOfValue (by cases leaf <;> simp [Expr.k])
       (leaf.value run active sites same pass layout)
+  | @invert x pos form ih =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    refine invertValue run active sites same pass layout ?_
+    intro i a u arg k h child sub eq next input
+    have ready : LeafReady q a Γ i x :=
+      ⟨form,fun check flag part seen ty => ih check flag part eq seen ty⟩
+    exact ready.term child active sub eq next (by rw [input]; rfl)
   | empty h => exact emptyReady h run active sites same pass layout
   | interval lower upper il ir =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])

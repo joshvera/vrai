@@ -2634,21 +2634,26 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     have _covered : BodyStmt.Paths.ProductDefinition value :=
       .binary (.scalar .integer) (.interval (.scalar .integer)
         (.binary (.scalar .integer) (.scalar .integer)))
-    let setup := { table with
-      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
-      constTys := table.constTys.insert "N" .bool
-      body := Check.freshBody (.const false), inMono := false, within := none }
-    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
-      | throw <| IO.userError "range membership constant failed to check"
-    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
-    let cx := Cx.forCall back 0 "test" "test"
-    unless cx.tyAtRec 0 domain.sp == some (.set .int) do
-      throw <| IO.userError "range membership lost its domain recording"
-    for x in [probe,low,high] do
-      unless cx.tyAtRec 0 x.sp == some .int do
-        throw <| IO.userError "range membership lost an integer recording"
-    checkTyped (matched nameN) none (.bool inc) (start := back)
-  IO.println "Checked range membership at a computed upper bound in constant assignments"
+    let negated : SExpr := .mk (.unary .not value) ⟨1868,1895⟩
+    have _inverted : BodyStmt.Paths.ProductDefinition negated := .invert _covered
+    for (rhs,answer) in [(value,inc),(negated,!inc)] do
+      let setup := { table with
+        consts := table.consts.insert "N" ⟨default,0,some rhs,0,false⟩
+        constTys := table.constTys.insert "N" .bool
+        body := Check.freshBody (.const false), inMono := false, within := none }
+      let .ok (_,assigned) := (Check.exprAt 32 rhs (some .bool)).run setup
+        | throw <| IO.userError "range membership constant failed to check"
+      let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+      let cx := Cx.forCall back 0 "test" "test"
+      unless cx.tyAtRec 0 value.sp == some .bool do
+        throw <| IO.userError "range membership lost its Boolean result"
+      unless cx.tyAtRec 0 domain.sp == some (.set .int) do
+        throw <| IO.userError "range membership lost its domain recording"
+      for x in [probe,low,high] do
+        unless cx.tyAtRec 0 x.sp == some .int do
+          throw <| IO.userError "range membership lost an integer recording"
+      checkTyped (matched nameN) none (.bool answer) (start := back)
+  IO.println "Checked constant range membership and its negation at a computed upper bound"
   let bare : SExpr := .mk (.int 5) ⟨1870,1871⟩
   let fixed : SExpr := .mk (.bitVec "5u8") ⟨1870,1873⟩
   let item : SExpr := .mk (.int 5) ⟨1881,1882⟩
@@ -5993,6 +5998,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ProductDefinition.memberSet,
   ``BodyStmt.Paths.ProductDefinition.binary,
   ``BodyStmt.Paths.endpointTerms,
+  ``BodyStmt.Paths.invertValue,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
