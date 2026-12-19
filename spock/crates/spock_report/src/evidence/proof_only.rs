@@ -55,6 +55,27 @@ pub struct Candidate {
     pub conclusion: Conclusion,
 }
 
+/// The other branches of F0029.Finite.diagnose. An evaluation
+/// fault is distinct from a predicate returning false.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum FailureKind {
+    Generated,
+    Deadlock,
+    StepFault,
+    PredicateFault { slot: u32 },
+}
+
+impl FailureKind {
+    fn required(self) -> Option<Mandatory> {
+        match self {
+            Self::Generated => Some(Mandatory::TypeChecks),
+            Self::Deadlock => Some(Mandatory::Deadlock),
+            Self::StepFault | Self::PredicateFault { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Conclusion {
@@ -69,6 +90,11 @@ pub enum Conclusion {
         origin: ModelKey,
         trace: Digest,
         slot: u32,
+    },
+    RequiredViolation {
+        origin: ModelKey,
+        trace: Digest,
+        failure: FailureKind,
     },
     Unsupported {
         reason: Text,
@@ -135,7 +161,7 @@ impl Report {
     pub fn exit_code(&self) -> i32 {
         match self.conclusion {
             Conclusion::Safe { .. } => EXIT_CERTIFIED,
-            Conclusion::Violation { .. } => EXIT_VIOLATION,
+            Conclusion::Violation { .. } | Conclusion::RequiredViolation { .. } => EXIT_VIOLATION,
             Conclusion::Unsupported { .. } | Conclusion::Inconclusive { .. } => EXIT_INCOMPLETE,
         }
     }
@@ -150,8 +176,12 @@ fn receipt(
     candidate: &Candidate,
     inventory: &RequestInventory,
 ) -> Result<Option<Digest>, EvidenceError> {
-    let decisive =
-        matches!(candidate.conclusion, Conclusion::Safe { .. } | Conclusion::Violation { .. });
+    let decisive = matches!(
+        candidate.conclusion,
+        Conclusion::Safe { .. }
+            | Conclusion::Violation { .. }
+            | Conclusion::RequiredViolation { .. }
+    );
     let (sent, stdout) = match process {
         Process::TimedOut => return Err(EvidenceError::TimedOut),
         Process::NotRun if !decisive => return Ok(None),
@@ -204,7 +234,9 @@ fn status(conclusion: &Conclusion, key: Option<&RequestKey>) -> ClaimStatus {
         Conclusion::Violation { key: failed, .. } if key == Some(failed.as_ref()) => {
             ClaimStatus::Refuted
         }
-        Conclusion::Violation { .. } => ClaimStatus::Unchecked(OmissionReason::StoppedAtFailure),
+        Conclusion::Violation { .. } | Conclusion::RequiredViolation { .. } => {
+            ClaimStatus::Unchecked(OmissionReason::StoppedAtFailure)
+        }
         Conclusion::Unsupported { reason, affected } => {
             if affected.is_empty() || key.is_some_and(|k| affected.contains(k)) {
                 ClaimStatus::Unsupported(UnsupportedReason::Refused { detail: reason.clone() })
@@ -271,6 +303,19 @@ pub fn assess(
             }
             Some(Method::Replay)
         }
+        Conclusion::RequiredViolation { origin, failure, .. } => {
+            if origin != &run.model {
+                return Err(reject(Rejection::CrossedOrigin(Box::new(origin.clone()))));
+            }
+            if let Some(subject) = failure.required() {
+                if !inventory.mandatory().contains(&subject) {
+                    return Err(EvidenceError::Coverage(CoverageError::UnexpectedMandatory(
+                        subject,
+                    )));
+                }
+            }
+            Some(Method::Replay)
+        }
         Conclusion::Unsupported { affected, .. } => {
             requested_keys(inventory, affected.clone())?;
             None
@@ -295,7 +340,17 @@ pub fn assess(
     let mandatory = inventory
         .mandatory()
         .iter()
-        .map(|&subject| Row { subject, status: status(&candidate.conclusion, None) })
+        .map(|&subject| Row {
+            subject,
+            status: match &candidate.conclusion {
+                Conclusion::RequiredViolation { failure, .. }
+                    if failure.required() == Some(subject) =>
+                {
+                    ClaimStatus::Refuted
+                }
+                other => status(other, None),
+            },
+        })
         .collect();
     // Preserve the actual open obligations on resolved rows. A missing
     // prerequisite takes precedence in the summary unless failure was proved.

@@ -1188,3 +1188,27 @@ experimental-parametric-pilot runner modules dump out:
             echo 'refuted preservation and replayed slot 0 at size 2'
         fi
     done
+
+# Experimental G1. Supply fresh experimental-induction-modules, feature-built
+# surface_ast_dump and spock, and a new private installation directory.
+experimental-driver-install runner modules dump cli out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
+    [[ "$out" = /private/tmp/* && "$out" != *:* && -f "$modules/FiniteFiles.olean" ]]
+    mkdir -m 700 "$out"
+    cp {{quote(cli)}} "$out/spock"
+    dir="$out/proof-only"
+    mkdir "$dir"
+    cp {{quote(dump)}} "$dir/surface_ast_dump"
+    cp driver.py Finite{Generate,Verify}.lean "$dir/"
+    cp -R "$modules" "$dir/modules"
+    printf '%s' "$runner" > "$dir/runner"
+    ln -s "$(command -v python3)" "$dir/python"
+    (cd "$dir" && ./python -I -B driver.py pins)
+
+experimental-driver-test out:
+    python3 -B driver_cases.py {{quote(out)}}/spock

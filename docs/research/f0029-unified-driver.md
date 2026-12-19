@@ -73,6 +73,42 @@ checks from `evidence-test` passed 73 report tests, six proof-only CLI
 tests and 11 strict units (53 unrelated units filtered). The strict
 integration suite was not repeated at this checkpoint.
 
+### Checkpoint 3. Finite closure and replay
+
+The experimental `experimental-driver-install` and `experimental-driver-test`
+recipes in [the pilot justfile](../../formal/experimental/f0029/justfile)
+install and exercise a private CLI bundle. Use Python 3.10+, a fresh
+trusted module directory, pinned Lean 4.37.0 and the feature-built
+exporter and CLI. Installation is trusted. Rehashing the installed
+files detects drift, it does not authenticate a malicious installer.
+
+[The supervisor](../../formal/experimental/f0029/driver.py) runs
+the existing `FiniteGenerate` and `FiniteVerify` in separate private
+directories. Only verification can emit a receipt. The audited theorem
+determines the scope, diagnosis and slot. The verifier maps ordered
+predicate references and settings to the CLI's independent inventory,
+including typing and generated checks, and hashes the exact packet and
+trace. Save the result's `artifact` field as the input to `--witness`.
+The artifact contains the graph, selection and typed evidence. A trace
+is final-state first. A deadlock or failed generated check refutes its
+mandatory row. A step or predicate fault refutes safety without claiming
+that a named Boolean predicate returned false.
+
+**Checks.** Guarded CLI requests were captured at the proposer input.
+Direct `lane_lean.py` checks on their exported graphs verified three
+and 34 states for lost-update and transaction commit, the five-state
+lost-update violation and its replay, and generated, deadlock, step
+fault and predicate fault failures. The mixed failure selected fault
+slot 1 ahead of false slot 0. Deleting a trace state failed verification
+and the audit. FIFO refused the frame. A one-state cap left an open
+obligation. All seven checked summaries agreed with the proposed
+classifications. Peak verification RSS was 1,458,061,312 bytes.
+Guarded Rust tests passed 74 report checks and six CLI controls.
+The nested fleet slot lock is inaccessible inside this lane's sandbox.
+The installed CLI failed closed at 150 there. These are component
+checks, with the full `experimental-driver-test` still owed on a host
+allowed to invoke the guard as a child.
+
 ## One request
 
 Under the `experimental-certified-run` feature, extend `spock check`

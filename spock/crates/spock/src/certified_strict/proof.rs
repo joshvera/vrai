@@ -123,7 +123,12 @@ fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Ans
         Selection::of(&args.suite.paths, args.suite.model.as_deref(), args.suite.root.as_deref())?;
     let local = Local::load(&selection)?;
     let model = selection.model_key()?;
-    let goals = inventory(&model, &local.program, &local.names)?;
+    let expected = inventory(&model, &local.program, &local.names)?;
+    // F0029 always proves typing and checks the generated predicate, if present.
+    let mut mandatory = expected.mandatory().clone();
+    mandatory.insert(spock_report::evidence::Mandatory::TypeChecks);
+    let goals = RequestInventory::new(model.clone(), expected.requests().to_vec(), mandatory)
+        .map_err(|error| Failure { detail: format!("{error:?}"), error })?;
     let (strategy, reason) = requested.choose(args, &local);
     out["strategy"] = json!(strategy);
     out["selection_reason"] = json!(reason);
@@ -206,11 +211,14 @@ fn execute(args: &CheckArgs, requested: Strategy, out: &mut Value) -> Result<Ans
         "inductive":names(&local.program.model.inductive)?});
     let proposal = bundle.propose(&request, witness.as_deref())?;
     let (report, artifact) = match proposal.conclusion {
-        conclusion @ (Conclusion::Safe { .. } | Conclusion::Violation { .. }) => {
+        conclusion @ (Conclusion::Safe { .. }
+        | Conclusion::Violation { .. }
+        | Conclusion::RequiredViolation { .. }) => {
             let packet =
                 serde_json::to_vec(&json!({"request":request,"artifact":proposal.artifact}))
                     .map_err(decode_error)?;
             let checked = bundle.verify(&packet)?;
+            out["verification"] = serde_json::from_slice(&checked.stderr).map_err(decode_error)?;
             let process = Process::Finished {
                 sent: sha256(&packet)?,
                 exit: checked.status.code(),

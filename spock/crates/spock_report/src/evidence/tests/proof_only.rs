@@ -347,3 +347,38 @@ fn a_verified_counterexample_keeps_the_unresolved_sibling_visible() {
     assert_eq!(json["claims"][1]["why"]["reason"], "unresolved");
     assert_eq!(json["claims"][1]["why"]["detail"], "missing specialization");
 }
+
+#[test]
+fn replay_of_a_required_check_needs_its_own_policy_and_preserves_named_goals() {
+    use crate::evidence::proof_only::FailureKind;
+    let (run, inventory, mut candidate) = fixture();
+    let attack = |failure| Conclusion::RequiredViolation {
+        origin: run.model.clone(),
+        trace: digest('a'),
+        failure,
+    };
+    candidate.conclusion = attack(FailureKind::Deadlock);
+    let report =
+        verify(&run, &inventory, candidate.clone(), &output(&inventory, &candidate)).unwrap();
+    assert_eq!(report.exit_code(), EXIT_VIOLATION);
+    let json = serde_json::to_value(report).unwrap();
+    assert_eq!(json["claims"][0]["status"], "unchecked");
+    assert_eq!(json["mandatory"][1]["status"], "refuted");
+    let missing = RequestInventory::new(
+        run.model.clone(),
+        inventory.requests().to_vec(),
+        [Mandatory::Initialization].into(),
+    )
+    .unwrap();
+    assert!(verify(&run, &missing, candidate.clone(), &output(&missing, &candidate)).is_err());
+    candidate.conclusion = attack(FailureKind::Generated);
+    assert!(verify(&run, &missing, candidate.clone(), &output(&missing, &candidate)).is_err());
+    for failure in [FailureKind::StepFault, FailureKind::PredicateFault { slot: 0 }] {
+        candidate.conclusion = attack(failure);
+        let report =
+            verify(&run, &inventory, candidate.clone(), &output(&inventory, &candidate)).unwrap();
+        assert_eq!(report.exit_code(), EXIT_VIOLATION);
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["claims"][0]["status"], "unchecked");
+    }
+}
