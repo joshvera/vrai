@@ -116,12 +116,7 @@ private theorem rangeRun {closed} (run : (Check.exprAt d (.mk (.range l r closed
       (Check.exprAt n r (some .int)).run m = .ok (hi,h) := by
   obtain ⟨_,full⟩ := ValueRun.full run
   obtain ⟨_,_,_,value,body,_⟩ := checkedBody full
-  have check := body
-  rw [Check.exprBodyAt.eq_def] at check
-  simp only [Expr.k] at check
-  obtain ⟨_,_,first,rest⟩ := bindRun check
-  obtain ⟨_,_,last,done⟩ := bindRun rest
-  cases done
+  obtain ⟨_,_,_,first,last⟩ := Operand.rangeVisits body
   exact ⟨_,_,_,_,_,_,value,body,first,last⟩
 
 /-- Even when range length skips the range node, both endpoint checks

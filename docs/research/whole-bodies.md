@@ -1712,3 +1712,43 @@ second value at its own span.
 
 Next, locate first writes in tuple projections, unary operands,
 indices and expression ranges.
+
+### First writes in projections, unary operands, indices and ranges
+
+At whole-bodies `8bde67a04`, a successful body check can record an
+operand even when the scanner treats the expression as a literal.
+The first-write proof needs the checker exit, while name descent
+needs an actual child visit when a scanner edge exists.
+
+* On induct-expr `aba407d7e`, the local import `BodyExprProjection`
+  already supplies `componentRun` (base visit through the body exit)
+  and `indexRun` (base, domain and key visit through that exit).
+  `BodyExprOperands.negativeRun` gives `Negative d b x v`, which
+  forgets the exit state.
+* On induct-stmt `1aab549bc`, `BodyStmtDefinitionSites.DefinitionSites.single`
+  gives `DefinitionSites c b mid x` given a parent visit and body.
+  On induct-records `f4d45856f`, `BodyRecordValueSlot.ValueSlot.component`
+  lifts an existing operand slot into a projection. Neither locates
+  the first writer.
+* On induct-quant `4d5a8f26c`, `BodyQuant.rangeValue` proves a range
+  translation given both translated endpoints. Here neither endpoint
+  has a translation yet.
+
+`BodySingleSlots.Operand.Single.schedule` gives a full operand visit
+ending at the body exit or an unchanged state for a negated literal.
+`Single.visit` excludes that alternative by syntax. The new
+`Written.singleInput` excludes it by the changed slot alone.
+`BodyReplaySlice.Slice.single` supplies the same interval for that
+proof and `ChildVisit.single`.
+
+`BodyOperandSlots.Operand.rangeVisits` recovers two consecutive Int
+visits from the body run alone. It replaces five local inversions.
+`BodyEndpointChainWrite.Written.joined` now takes a `Pair l r e`
+instead of fixing a binary operator. Given valid indices, good
+expectations and a first write, it returns `ChildWrite` for one
+side. After applying it to indices, adding both range forms needed
+only the endpoint visits and Int validity, with no edits to the
+index proof or the shared cut. The layout controls check recording
+order, skipped prefixes, the Boolean map key and the i8 lower bound.
+
+Next, locate first writes in logical chains and membership checks.

@@ -132,11 +132,7 @@ theorem Replayed.range {closed} (twice : Replayed c (.mk (.range l r closed) s))
       (Check.exprBodyAt (d+1) (.mk (.range l r closed) s) w).run b = .ok (v,z) →
       Piece b z (.mk (.range l r closed) s) l ∧ Piece b z (.mk (.range l r closed) s) r := by
     intro b z d w v valid body
-    rw [Check.exprBodyAt.eq_def] at body
-    simp only [Expr.k] at body
-    obtain ⟨_,_,lo,rest⟩ := bindRun body
-    obtain ⟨_,_,hi,done⟩ := bindRun rest
-    cases done
+    obtain ⟨_,_,_,lo,hi⟩ := Operand.rangeVisits body
     have good : ∀ a : St, Index.Good (Index.extent a) (some Check.Ty.int) :=
       fun _ => Index.Good.some (Index.Nominal.scalar (by trivial))
     obtain ⟨one,two⟩ := Slice.sibling (.range (closed := closed) (sp := s)) valid

@@ -28,11 +28,7 @@ theorem recordedPair {v w left right}
 theorem rangePair {closed} (ok : ValueRecording c (.mk (.range l r closed) sp)) :
     ValueRecording c l ∧ ValueRecording c r := by
   obtain ⟨_,_,_,_,_,body,_,reg⟩ := Region.body ok
-  rw [Check.exprBodyAt.eq_def] at body
-  simp only [_root_.Surface.Expr.k] at body
-  obtain ⟨_,_,first,rest⟩ := bindRun body
-  obtain ⟨_,_,last,done⟩ := bindRun rest
-  cases done
+  obtain ⟨_,_,_,first,last⟩ := rangeVisits body
   exact recordedPair reg .range first last (Index.Good.some (Index.Nominal.scalar (by trivial)))
     (Index.Good.some (Index.Nominal.scalar (by trivial)))
 

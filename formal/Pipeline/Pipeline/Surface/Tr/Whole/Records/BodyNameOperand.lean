@@ -52,11 +52,7 @@ theorem ChildVisit.range {closed} :
       (Check.exprBodyAt (d+1) (.mk (.range l r closed) s) w).run b = .ok (v,z) →
       NamePiece b z (.mk (.range l r closed) s) l ∧ NamePiece b z (.mk (.range l r closed) s) r := by
     intro d b v w z valid body
-    rw [Check.exprBodyAt.eq_def] at body
-    simp only [_root_.Surface.Expr.k] at body
-    obtain ⟨_,_,first,rest⟩ := bindRun body
-    obtain ⟨_,_,last,done⟩ := bindRun rest
-    cases done
+    obtain ⟨_,_,_,first,last⟩ := Operand.rangeVisits body
     exact NamePiece.pair .range valid first last
       (Index.Good.some (Index.Nominal.scalar (by trivial)))
       (Index.Good.some (Index.Nominal.scalar (by trivial)))

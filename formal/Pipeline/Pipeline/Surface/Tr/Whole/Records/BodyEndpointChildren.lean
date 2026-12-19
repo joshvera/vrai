@@ -229,11 +229,7 @@ theorem indexKey {base s} (seen : EndpointValue c cut (.mk (.index base x) s)) :
 theorem rangePair {s closed} (seen : EndpointValue c cut (.mk (.range x y closed) s)) :
     EndpointValue c cut x ∧ EndpointValue c cut y := by
   obtain ⟨_,_,_,_,_,body,_,region⟩ := seen.body
-  rw [Check.exprBodyAt.eq_def] at body
-  simp only [_root_.Surface.Expr.k] at body
-  obtain ⟨_,_,first,rest⟩ := bindRun body
-  obtain ⟨_,_,last,done⟩ := bindRun rest
-  cases done
+  obtain ⟨_,_,_,first,last⟩ := Operand.rangeVisits body
   exact region.pair first last (Index.Good.some (Index.Nominal.scalar trivial))
     (Index.Good.some (Index.Nominal.scalar trivial))
 

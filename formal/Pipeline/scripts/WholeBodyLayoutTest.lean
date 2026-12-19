@@ -2879,6 +2879,34 @@ open _root_.Surface in
   unless bad.span == (⟨972,976⟩ : Span) && bad.msg.contains "Int" && bad.msg.contains "Bool" do
     throw <| IO.userError s!"map rejected the wrong entry: {bad.msg}"
   IO.println "Checked tuple, set, sequence and map writes in inferred and supplied literal order"
+  let tuple := _root_.Surface.Expr.mk (.tuple [sum 912,sum 922]) ⟨911,928⟩
+  let projection ← literal (.component tuple 1 ⟨929,930⟩) none [912,922]
+  unless slot projection tuple == some (.tuple [.int,.int]) do
+    throw <| IO.userError "tuple projection lost its base type"
+  let _ ← literal (.unary .neg (sum 912)) none [912]
+  let test := _root_.Surface.Expr.mk (.binary .eq (sum 912) (num 920)) ⟨911,922⟩
+  let _ ← literal (.unary .not test) none [912]
+  -- The I8 minimum fits only after negation. The fixed-width probe
+  -- bypasses the magnitude visit, while the ordinary Int check visits it.
+  let magnitude := _root_.Surface.Expr.mk (.int 128) ⟨913,916⟩
+  let plain ← literal (.unary .neg magnitude) none []
+  let signed ← literal (.unary .neg magnitude) (some (.bv true 8)) []
+  unless slot plain magnitude == some .int && signed.tyAt.isEmpty && signed.typed.isEmpty do
+    throw <| IO.userError "unexpected magnitude recording for -128 at Int or i8"
+  let tooLow := _root_.Surface.Expr.mk (.unary .neg (.mk (.int 129) ⟨913,916⟩)) ⟨912,916⟩
+  let .error bad := (Check.exprBodyAt 70 tooLow (some (.bv true 8))).run start
+    | throw <| IO.userError "-129 accepted at i8"
+  unless bad.span == tooLow.sp && bad.msg.contains "does not fit" do
+    throw <| IO.userError s!"wrong fixed-width diagnostic: {bad.msg}"
+  let _ ← literal (.index (.mk (.seq [sum 912]) ⟨911,918⟩) (sum 922)) none [912,922]
+  let keyed := _root_.Surface.Expr.mk (.map [(.mk (.bool true) ⟨912,916⟩,sum 922)]) ⟨911,928⟩
+  let key := _root_.Surface.Expr.mk (.binary .eq (sum 932) (num 940)) ⟨931,942⟩
+  let indexed ← literal (.index keyed key) none [922,932]
+  unless slot indexed key == some .bool do
+    throw <| IO.userError "map index lost the Boolean key type"
+  for closed in [false,true] do
+    let _ ← literal (.range (sum 912) (sum 922) closed) none [912,922]
+  IO.println "Checked projection, unary, index and range writes including the fixed-width negation shortcut"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4174,6 +4202,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.mapInputs,
     ``Operand.Same.Search.unchanged, ``Operand.Same.order, ``Operand.Elements.order,
     ``Early.Written.literalInputs, ``Early.Written.mapLiteralInputs,
+    ``Operand.Single.schedule, ``StatementSlot.Slice.single, ``Operand.rangeVisits,
+    ``Early.Written.singleInput, ``Early.Written.joined,
+    ``Early.Written.indexInputs, ``Early.Written.rangeInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
