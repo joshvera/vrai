@@ -2794,6 +2794,51 @@ open _root_.Surface in
   unless err.span.lo == 752 && err.span.hi == 757 && err.msg.contains "Bool" && err.msg.contains "Int" do
     throw <| IO.userError s!"steps_to failed outside the target check: {err.msg}"
   IO.println "Checked direct action arguments and ordered enabled and steps_to writes"
+  let named (name : String) (i : Nat) : _root_.Surface.Path := ⟨[⟨name,i,i+1⟩],⟨i,i+1⟩⟩
+  let localAt (name : String) (i : Nat) :=
+    _root_.Surface.Expr.mk (.path (named name i)) ⟨i,i+1⟩
+  let first := _root_.Surface.Binder.mk (.mk (.path (named "i" 796)) ⟨796,797⟩)
+    (.type (range 800)) ⟨796,809⟩
+  let second (seq : Bool) :=
+    let items := [sum 824]
+    let domain := _root_.Surface.Expr.mk (if seq then .seq items else .set items) ⟨823,830⟩
+    _root_.Surface.Binder.mk (.mk (.path (named "j" 816)) ⟨816,817⟩) (.in_ domain) ⟨816,830⟩
+  let guard := _root_.Surface.Expr.mk (.binary .eq (localAt "j" 846) (sum 850)) ⟨846,855⟩
+  let ordered (kind : ExprKind) (expected : List Nat) : IO Check.St := do
+    let root := _root_.Surface.Expr.mk kind ⟨760,900⟩
+    let (_,st) ← IO.ofExcept ((Check.exprBodyAt 70 root none).run start |>.mapError (·.msg))
+    let writes := st.typed.toList.filterMap fun (_,sp,_) =>
+      if sp.hi == sp.lo + 5 then some sp.lo else none
+    unless writes == expected && (slot st root).isNone &&
+        st.body.scopes.map List.length == start.body.scopes.map List.length &&
+        expected.all (fun i => slot st (sum i) == some .int &&
+          (st.tyAt.get? (0,i,i+3)).isNone) do
+      throw <| IO.userError s!"binder visits {writes} did not retain chains in order {expected}"
+    return st
+  -- The result appears first in source but the filter is checked first.
+  for seq in [false,true] do
+    let bs := [first,second seq]
+    let st ← ordered (BinderVisit.collect seq (sum 774) bs (some guard)) [804,824,850,774]
+    unless slot st (localAt "j" 846) == some .int && st.patTy.get? (0,816,817) == some .int do
+      throw <| IO.userError "comprehension filter lost its second binder"
+  let single := localAt "j" 762
+  let st ← ordered (.mapOf single (sum 774) [second false]) [824,774]
+  unless (slot st single).isNone do throw <| IO.userError "map binder acquired a key expression stamp"
+  let pair := _root_.Surface.Expr.mk (.tuple [localAt "i" 762,localAt "j" 765]) ⟨761,767⟩
+  let st ← ordered (.mapOf pair (sum 774) [first,second false]) [804,824,774]
+  unless (slot st pair).isSome && slot st (localAt "j" 765) == some .int do
+    throw <| IO.userError "tuple key was skipped in the binder scope"
+  let stmt := _root_.Surface.Stmt.let_ (.mk .wild ⟨836,837⟩) none (sum 838) ⟨834,844⟩
+  for q in [_root_.Surface.Quant.all,.exists_,.choose,.sum] do
+    let isSum := match q with | .sum => true | _ => false
+    let tail := if isSum then sum 850 else guard
+    let _ ← ordered (.quant q [first,second isSum] (.mk [stmt] tail ⟨831,856⟩)) [804,824,838,850]
+  let invalid := _root_.Surface.Expr.mk (.quant .all [second true] (.mk [] guard ⟨831,856⟩)) ⟨760,900⟩
+  let .error bad := (Check.exprBodyAt 70 invalid none).run start
+    | throw <| IO.userError "universal quantifier accepted a sequence domain"
+  unless bad.span == (⟨823,830⟩ : Span) && bad.msg.contains "takes a set" do
+    throw <| IO.userError s!"wrong failing binder in quantifier: {bad.msg}"
+  IO.println "Checked ordered binder writes in set, sequence, both map forms and all four quantifiers"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4053,7 +4098,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.arithmetic,
     ``Conditions.nextWindow, ``Conditions.finalWindow, ``Conditions.inputWindow,
     ``Early.Safe.defOf, ``Early.Safe.showTy, ``Early.Safe.showQ, ``Early.Safe.bind,
-    ``Early.Safe.structFields, ``Early.Safe.structPattern, ``Early.Safe.letPattern,
+    ``Early.Safe.structFields, ``Early.Safe.structPattern, ``Early.Safe.letPatternAt, ``Early.Safe.notePat,
     ``Early.Written.input, ``Early.Written.sequence, ``Early.Written.scoped, ``Early.Written.block,
     ``Early.Written.insertion, ``Early.Written.visits, ``Early.Written.closing, ``Early.Written.conditional,
     ``ValueArms.Schedule.unchanged, ``ValueArms.permuted, ``ValueArms.scopedWindow,
@@ -4083,6 +4128,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ActionPredicate.directSchedule, ``ActionPredicate.enabledWindow, ``ActionPredicate.stepsWindows,
     ``Early.Written.directProbe, ``Early.Written.probeUnder,
     ``Early.Written.enabledInputs, ``Early.Written.stepsInputs,
+    ``BinderVisit.collectionSchedule, ``BinderVisit.quantifiedSchedule, ``BinderVisit.mapSchedule,
+    ``Early.Safe.go, ``Early.Safe.finite, ``Early.Written.typeDomain, ``Early.Written.binderVisits,
+    ``Early.Written.binderSchedule, ``Early.Written.collectionInputs, ``Early.Written.quantifiedInputs,
+    ``Early.Written.mapInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

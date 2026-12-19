@@ -54,4 +54,20 @@ theorem Safe.addRef a : Tracks (Check.addRef a) := by unfold Check.addRef; early
 theorem Safe.scalarType? a : Tracks (Check.scalarType? a) := by
   unfold Check.scalarType?; early_type_effect
 
+theorem Safe.bind {name ty plain} : Tracks (Check.bind name ty plain) := by
+  unfold Check.bind; early_type_effect
+
+theorem Safe.structFields a : Tracks (Check.structFields a) := by
+  unfold Check.structFields; early_type_effect
+
+theorem Safe.structPattern a b c d e f : Tracks (Check.structPattern a b c d e f) := by
+  unfold Check.structPattern; early_type_effect
+
+theorem Safe.letPatternAt (n : Nat) p ty plain : Tracks (Check.letPatternAt n p ty plain) := by
+  induction n generalizing p ty plain <;> rw [Check.letPatternAt.eq_def] <;>
+    dsimp only <;> early_type_effect
+
+theorem Safe.notePat a b : Tracks (Check.notePat a b) := by
+  unfold Check.notePat; early_type_effect
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Early

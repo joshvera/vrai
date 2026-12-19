@@ -1627,3 +1627,47 @@ slot. It also rejects an Int target for a Bool
 action and checks a negative lookup skips the arguments.
 
 Next, locate first writes in comprehension and quantifier binders.
+
+### First writes in binder scopes
+
+At whole-bodies `3593bb8ea`, a comprehension needs the first write
+among domains, filter and result, even though the result comes first
+in the source walk. A quantifier needs the same cut with a block in
+place of the filter and result. Both use `BinderVisit.Schedule`.
+
+* On induct-quant `4d5a8f26c`, `BodyQuantBinderPath.Path.atDomain`
+  recovers a checked prefix, a value-domain run and a `PartSlice`
+  for a given binder position. Here the table change must identify
+  that position and can occur in a type domain instead.
+* On induct-stmt `2eddf32c4`, `BodyStmtOrdinaryStmt.advance_bindersAt`
+  gives `Safe k (Check.bindersAt (n+1) a b)` from `Step n` and
+  `Good k a`. On induct-expr `aba407d7e`, `BodyExprCache.Safe.binders`
+  gives `Retains (Check.binders a b)` for a cached type. Neither
+  selects the writing child.
+* On induct-records `f4d45856f`, `BodyRecordingDomains.Walks.bindersAt`
+  derives `Walks policy k (Check.bindersAt (d+1) bs seq)` from
+  passivity, source coverage and domain and pattern walks. It needs
+  separate evidence to exclude writes between domain visits.
+
+`BodyBinderOrder.Passage.unchanged` proves equality of ordinary
+expression type tables between visits. A protected slot alone cannot
+supply that equality. Scope, pattern and local bindings can change.
+The shared binding proofs now live in `BodyArgumentEffects`, where
+the effect tactic finds `Safe.letPatternAt` by the checker name.
+`Step.type` retains valid entry indices for later type descent.
+The random outcome and binder prefix proofs supply the stronger
+passage from their original runs.
+
+In `BodyEndpointBinderWrite`, `Written.binderSchedule` takes a
+`Written u t b z` and a `Schedule b z root xs` to
+`BinderInput u t b z root`. It gives either an ordinary child or
+annotation via `InputWrite`, or the exact type run with its prefix,
+valid entry and occurrence in the walk. The finiteness query cannot
+supply a write. The collection and quantifier clients each apply
+this proof once. Adding the map client changed neither client nor
+the common proof. Its only split is the existing single versus tuple
+key schedule. The layout gate checks that only a tuple key receives
+a value stamp, filter order, block lets, type and value domains,
+and refusal of a sequence domain by a universal quantifier.
+
+Next, locate first writes in tuple, set, sequence and map literals.

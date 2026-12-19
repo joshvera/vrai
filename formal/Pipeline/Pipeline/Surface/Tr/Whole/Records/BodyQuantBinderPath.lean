@@ -52,19 +52,21 @@ private theorem single {dom : Domain}
       | exact _ih.valueDomainAt _ _ _ Index.Good.none (Index.Extent.refl _) valid domain
       | exact _ih.domainWantAt _ _ Index.Good.none (Index.Extent.refl _) valid domain
     have good : Index.Good (Index.extent a) acc := Index.Bound.more le init
-    refine ⟨t,a,domain,⟨quiet ?_ ?_ last,?_⟩⟩
+    refine ⟨t,a,domain,⟨quiet ?_ ?_ last,?_,?_⟩⟩
     · have _eff := Pass.step d
       checker_effect
     · intro names k
       have _slots := Slots.step d
       checker_slots
-    obtain ⟨_,_,note,more⟩ := bindRun last
-    obtain ⟨grow,mid,_⟩ := Index.Safe.notePat _ _ ty (Index.Extent.refl _) ready note
-    obtain ⟨step,_,bind,done⟩ := bindRun more
-    have elem : Index.Good _ t := Index.Bound.more grow ty
-    have prev : Index.Good _ acc := Index.Bound.more grow good
-    cases step <;> cases done
-    all_goals exact (Index.Extent.trail grow).trans (afterDomain mid bind (by checker_index))
+    · obtain ⟨_,_,note,more⟩ := bindRun last
+      obtain ⟨grow,mid,_⟩ := Index.Safe.notePat _ _ ty (Index.Extent.refl _) ready note
+      obtain ⟨step,_,bind,done⟩ := bindRun more
+      have elem : Index.Good _ t := Index.Bound.more grow ty
+      have prev : Index.Good _ acc := Index.Bound.more grow good
+      cases step <;> cases done
+      all_goals exact (Index.Extent.trail grow).trans (afterDomain mid bind (by checker_index))
+    exact (show BodyExpr.Lexical.Keeps (fun s => s.tyAt = a.tyAt) _ from
+      by early_type_effect) rfl last
 
 /-- Unlike the top-level binder pass, the suffix starts with the
 types and forbidden tuple names accumulated by the prefix. -/
