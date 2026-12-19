@@ -146,7 +146,7 @@ def resolveInline (items : List Item) (h : Frame.Input) : Except Stop Program :=
     | .plain => true | _ => false) do throw .requests
   return ⟨l.owner,state,init,next,helpers,l.functions,predicates,generated,l.constants,l.methods,l.ranges⟩
 
-def resolveInput (g : Graph) (name : String) (h : Frame.Input) : Except Stop Program := do
+def resolveSingle (g : Graph) (name : String) (h : Frame.Input) : Except Stop Program := do
   let [f] := g.files | throw .units
   if h.given.isEmpty && h.assumptions.entries.isEmpty then
     let orig ← need .frame (Frame.select g name).toOption

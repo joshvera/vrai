@@ -143,7 +143,7 @@ theorem input_exact (h : parseInput es = some u) : es = u.entries := by
       ← keys.1, ← keys.2])))
 
 def selectInput (g : Graph) (name : String) : Option Input := do
-  let [f] := g.files | none
+  let f :: _ := g.files | none
   guard (f.path == g.entry)
   let [m] := named f.ast.items name | none
   guard m.base.isNone
@@ -154,7 +154,7 @@ structure Selected (g : Graph) (name : String) where
   origin : selectInput g name = some header
 
 theorem Selected.exact (s : Selected g name) :
-    ∃ f m, g.files = [f] ∧ f.path = g.entry ∧ named f.ast.items name = [m] ∧
+    ∃ f rest m, g.files = f :: rest ∧ f.path = g.entry ∧ named f.ast.items name = [m] ∧
       m.base = none ∧ m.entries = s.header.entries := by
   have h := s.origin
   unfold selectInput at h
@@ -163,6 +163,13 @@ theorem Selected.exact (s : Selected g name) :
   split at h <;> try contradiction
   obtain ⟨_,base,h⟩ := Option.bind_eq_some_iff.mp h
   simp [guard] at path base
-  exact ⟨_,_,by assumption,path,by assumption,base,input_exact h⟩
+  exact ⟨_,_,_,by assumption,path,by assumption,base,input_exact h⟩
+
+theorem Selected.single (s : Selected g name) (one : g.files.length = 1) :
+    ∃ f m, g.files = [f] ∧ f.path = g.entry ∧ named f.ast.items name = [m] ∧
+      m.base = none ∧ m.entries = s.header.entries := by
+  obtain ⟨f,rest,m,eq,h⟩ := s.exact
+  simp [eq] at one
+  exact ⟨f,m,by rwa [one] at eq,h⟩
 
 end F0029.Frame

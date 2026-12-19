@@ -1896,6 +1896,93 @@ Ten axiom reports list only `propext`, `Classical.choice` and
 | `BakeryControls` | 9.82 | 2436.9 |
 | `BakeryViews` | 6.70 | 962.2 |
 
+### M4 follow-up. Linked record projections and `ewd840.json`
+
+**20/26 full verdicts**, sixteen safe and four replayed violations. The
+remaining six cases are FIFO, both least circular substring selections,
+Queens, B-tree and Chameneos.
+
+[Selection](../formal/experimental/f0029/ModelInputs.lean) retains the
+exact entry file and model occurrences with a suffix of dependency files.
+`Selected.single` recovers the original singleton statement at length one.
+[Resolution](../formal/experimental/f0029/ModelLink.lean) accepts one
+direct, unaliased path import in a two-file graph. The file, module and
+entry identities must agree. Integer givens refer to closed literal
+overrides of the entry model. Imported constants and integer range
+aliases resolve in a separate layout and enter the same evidence and
+load passes with qualified keys. A record projection must specify every
+field exactly once. Its values resolve in the caller, checked against
+the foreign declaration's field types in declaration order. The result
+keeps its qualified nominal identity through checking.
+
+[The JSON request](../formal/experimental/f0029/EwdInput.lean) retains
+both declarations of `N` and `Node`, the imported `NODES` initializer,
+the natural-number assumption, generated bounds and the requested
+`State::inv`. [Projection preservation](../formal/experimental/f0029/EwdProjection.lean)
+selects the stored method derivation by index. The emitted `as_td` is
+well typed and has the same result or fault as its source method on
+every receiver. The JSON model never calls this projection. The scope
+here is a dependency's data interface. Imported action and predicate
+bodies, refinement, fairness and liveness are outside this result.
+`ring_of_3` is still refused. This experiment relies on the supplied
+parser graph and does not establish whole-graph production equivalence.
+
+[Untrusted search](../formal/experimental/f0029/EwdTree.lean) gave
+1,566 states, with 13,938 successor occurrences, 9,191 crossing a chunk
+boundary. Removing a cross-chunk target caused rejection. The
+[43-chunk kernel proof](../formal/experimental/f0029/EwdSafety.lean)
+covers the full initializer and checks every row against the entire tree.
+`checkTree_sound` and the existing safety equivalence give safety over all
+reachable core and source states. Deadlock checking is disabled. The
+counts describe the candidate and execution, without a minimality claim.
+
+[Controls](../formal/experimental/f0029/EwdControls.lean) separate
+entry `N = 4` and imported `N = WIDTH = 2`. The kernel checks that
+the imported `NODES` contains just 0 and 1. Missing or duplicate
+givens, a missing actual, a wrong file, module, projection owner or
+field type all fail. An unused imported division by zero stops loading
+and faults initialization. Repairing it restores the original starts.
+A mutant that forgets a black token while passing an idle white node
+fails `inv` after one move with a clean kernel replay. The original
+rejects the trace.
+
+[Production](../formal/experimental/f0029/EwdCompare.lean) agreed on
+1,024 ordered starts, the searched state set, every row's ordered
+successors, faults and predicates, the changed token replay, five
+malformed inputs and initialization and first steps at five different
+import arguments. The full census matched the expected 21 inputs
+(including the collateral `die_harder`) in both 294 current and 264
+pinned requests. Both runs still have six cohort refusals. No model in
+the 200 general or 64 focused fuzz inputs reached the model fragment.
+
+**Verification.** I syntax-checked the rendered `experimental-machine`,
+`experimental-machine-census` and [`experimental-ewd`](../formal/experimental/f0029/justfile)
+recipes and ran the affected leaves directly with `delivery-v2/lane_lean.py`,
+Lean 4.37.0, `-j1 -M16384`, warnings as errors. Eleven new named
+theorems, one edited general proof body (`Selected.exact`) and one
+updated refusal statement (the missing dependency). The ten new axiom
+reports use at most `propext`, `Classical.choice` and `Quot.sound`.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `ModelLink` | 0.32 | 268.2 |
+| `EwdInput` | 1.63 | 856.4 |
+| `EwdProjection` | 1.32 | 821.6 |
+| `EwdTree` | 2.27 | 560.0 |
+| `EwdSafety` | 121.12 | 2312.5 |
+| `EwdControls` | 8.61 | 1740.8 |
+| `EwdCompare` | 4.10 | 574.1 |
+
+The guard stopped a development attempt to elaborate projection typing
+directly on the concrete model at the 16 GiB limit. Abstracting the
+method and instantiating the theorem with its stored position brought
+the passing module down to 821.6 MiB. The guard was unchanged. The
+other 46 affected and regression modules took 111.43 s summed, peaking
+at 2,438.6 MiB, including Lost Update, the integration controls,
+the cohort replay and differential, snapshot and Bakery proofs. The
+census took another 30.49 s. I reused the raw exports and did not
+rebuild Rust, all prior certificates or the full Pipeline.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

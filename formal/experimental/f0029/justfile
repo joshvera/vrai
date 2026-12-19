@@ -237,7 +237,7 @@ experimental-machine runner out: (experimental-row-controls runner out)
     done
     for module in Frame FrameControls ModelScalar ModelSource ModelSourceControls \
         ModelPiece ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
-        ModelInputs ModelResolve ModelResolveControls ModelDeclarations ModelBlocks \
+        ModelInputs ModelResolve ModelResolveControls ModelDeclarations ModelBlocks ModelLink \
         ModelCheck ModelMeaning ModelMeaningControls ModelVerdicts ModelLoad MapWitness DrawSamples \
         SurfaceQuote LostUpdateInput LostUpdate LostUpdateControls LostUpdateDifferential \
         Study ModelDifferential ModelCensus; do
@@ -645,6 +645,18 @@ experimental-bakery-safety runner modules:
         build "$module"
     done
 
+# After experimental-cohort and experimental-certification.
+experimental-ewd runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in EwdInput EwdProjection EwdTree EwdSafety EwdControls EwdCompare; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
+    done
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
     #!/usr/bin/env bash
