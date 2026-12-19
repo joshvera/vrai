@@ -3097,8 +3097,11 @@ absolute source path and selection before the output path. The sandbox
 requires direct lane invocations for the slot lock. The recipe setup,
 13 guarded input phases and receipt checks ran separately. Shell syntax
 was checked on expanded recipes. The nested recipe was not run end to
-end. A transitive import check of both terminal modules found no finite
-search or model proofs. All accepted terminal proofs passed the axiom
+end. Neither terminal module imports `FiniteSearch` or a model proof.
+Both transitively import `Pipeline.Search` through `Pipeline.Replay`
+and `Pipeline.Verify`. The induction proofs do not run search.
+Fleet reviewer scalar35 reported READY at `a8c2e08d8` for the pilot.
+All accepted terminal proofs passed the axiom
 allowlist (`propext`, `Classical.choice`, `Quot.sound`). The failed
 preservation process exited nonzero and its error recovery terms were
 excluded. No SMT or native proof decisions. The full Pipeline build and
@@ -3158,6 +3161,34 @@ and subtraction. Both `asynch_interface.three_data` and `channel.three_data`
 need multiple starts and subtraction. Integer-keyed maps in `simple.five`
 and sequences in both `least_circular_substring` selections remain
 outside this step. Expect zero new full verdicts on unchanged inputs.
+
+### M6 integer-state protocol for [#557](https://github.com/vrai-lang/vrai/issues/557)
+
+Freeze these inputs and outcomes before implementation. Use the
+[original graph](../spock/specs/lost_update.spock) and isolated Surface
+copies. Keep the original domain, transitions, deadlock policy and
+`no_lost_update` at occurrence 0. “Strengthened” appends one Boolean
+method with the two implications above at occurrence 1. Change no
+corpus files. Restrict the extension to signed scalar initializers and
+atom-indexed map values, total-map length, finite universal antecedents
+and checked addition of an integer literal to a scalar read.
+
+| Input | Required kernel evidence |
+| --- | --- |
+| Strengthened `one_proc`, original start | Initialization, preservation and local safety imply source and core safety. Both observations retained. |
+| Original `one_proc` | Prove initialization. Refute preservation at the supplied `(x, pc[a], reg[a]) = (0, Write, 1)` with a fault-free step to `(2, Done, 1)`. Check representability, true precondition and false occurrence 0 against the original model. No reachability or unsafety inference. |
+| Overflow copy of original `one_proc`, start `(0, Write, 2^63 - 1)` | Initialization succeeds. Refute local safety at the actual start. Require true observations, a step fault and no wrapped successor in both semantics. Prove unsafety by error replay. A false invariant, failed tactic or input refusal cannot pass. |
+| Strengthened `one_proc`, initial register replaced in turn by `2^63 - 1`, `-1` and `-2^63` | Prove the exact initial values and all three obligations on each copy. The disabled write must leave the read free to overwrite the register with zero. |
+| Original `two_procs` | Prove initialization and check the existing both-read-zero witness against the original graph by replay only. Require a clean occurrence-0 violation in source and core at `x = 1` with map length two. Count this as replay, never as induction. |
+
+Use the same templates across inputs. A supplied row or trace is
+untrusted data. Keep substitution separate from reachable replay.
+Report every open obligation, including those blocked by an earlier
+phase. Recheck the three pilot outcomes unchanged. Record proof changes,
+guarded time, peak RSS and axioms. Keep the stock kernel, 16 GiB guard,
+zero handwritten model-specific Lean, zero reachable-state enumeration,
+no SMT and the frozen M4b driver. Stop and escalate repeated failures
+without new evidence with the first failing goal and reproducer.
 
 ### Historical findings and review
 
