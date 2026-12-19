@@ -67,7 +67,7 @@ build name *features:
 # Drive raft-rs with a schedule and save the failure in OUT, which must be a new file.
 record out schedule="fixtures/removed_campaign.schedule.json":
     cargo +1.97 build --locked --offline -p raftrs-replay
-    env -u RAFTRS_FAULT -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay --bin raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
+    env -u SPOCK_DRIVE_SEED cargo +1.97 run --locked --offline -q -p raftrs-replay --bin raftrs-replay -- record {{quote(schedule)}} {{quote(out)}}
 
 # Replay a recording in a fresh process and require EXPECTED: reproduced, passed or differs.
 # raftrs-verdict judges the output apart from the binary that replayed: it must decode as
