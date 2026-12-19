@@ -657,6 +657,25 @@ experimental-ewd runner modules:
     for module in EwdInput EwdProjection EwdTree EwdSafety EwdControls EwdCompare; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
     done
+
+# After experimental-cohort. The two differential leaves are observations.
+experimental-chameneos runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in SourceBool AllResults ChamInput ChamState ChamObserve ChamTurn ChamClosure \
+        ChamSafety ChamControls ChamCompare ChamSearch; do
+        build "$module"
+    done
+
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
     #!/usr/bin/env bash

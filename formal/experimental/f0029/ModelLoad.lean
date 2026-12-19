@@ -34,7 +34,7 @@ def emitConstants (n : Nat) : Evidence Global fs → List (String × Expr)
   | .cons (x := f) d ds => (f.key,d.emit n) :: emitConstants n ds
 
 theorem constantValues (ds : Evidence Global fs) :
-    (emitConstants n ds).map (fun (k,e) => (k,evalM cfg .empty ρ e)) =
+    (emitConstants n ds).map (fun (k,e) => (k,evalM machineCfg .empty ρ e)) =
     fs.map (fun f => (f.key,f.body.eval n ρ)) := by
   induction ds <;> simp_all [emitConstants,Value.preserves]
 

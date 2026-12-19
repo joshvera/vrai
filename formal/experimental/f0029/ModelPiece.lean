@@ -158,7 +158,7 @@ theorem Site.core_result (s : Site) (v : Raw.Checked env s.hint s.raw t) :
       some (.scalar d.context.dst) from rfl)]
     exact core_scalar _
 
-theorem Piece.typed (p : Piece Γ s t) : HasTypeM .empty Γ.core p.emit t.core := by
+theorem Piece.typed (p : Piece Γ s t) : HasTypeM Φ Γ.core p.emit t.core := by
   cases p with
   | ref _ h => exact .var (by simp [Context.core, (other_origin h).1])
   | raw _ valid c =>
@@ -166,7 +166,7 @@ theorem Piece.typed (p : Piece Γ s t) : HasTypeM .empty Γ.core p.emit t.core :
     exact c.plan.typedM c.scoped (s.includes valid)
 
 theorem Piece.preserves (p : Piece Γ s t) :
-    evalM cfg .empty ρ p.emit = s.eval ρ := by
+    evalM machineCfg δ ρ p.emit = s.eval ρ := by
   cases p with
   | ref _ h =>
     obtain ⟨_,x,_,_,rfl,rfl⟩ := other_origin h

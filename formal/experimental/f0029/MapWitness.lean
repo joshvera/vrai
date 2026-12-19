@@ -16,7 +16,7 @@ theorem validDraw_sound {n ρ a b x} (h : validDraw (a.eval n ρ) (b.eval n ρ) 
   split at h <;> try contradiction
   rename_i ks vs es ha hb
   simp only [Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at h
-  exact ⟨_,by simp only [Term.eval,ha,hb],mem_mapsVals.mpr ⟨es,rfl,h⟩⟩
+  exact ⟨_,by simp only [Term.eval,Term.evalIn] at ha hb ⊢; rw [ha,hb],mem_mapsVals.mpr ⟨es,rfl,h⟩⟩
 
 theorem collect_member {x y : Val} {f : Val → Outcomes} {xs : List Val}
     (hx : x ∈ xs) (hy : y ∈ (f x).1) : y ∈ (collect f xs).1 := by

@@ -51,7 +51,7 @@ theorem emit_typed (vs : Evidence (Predicate t) es) :
     · exact ih φ mem
 
 theorem emit_preserves (vs : Evidence (Predicate t) es) :
-    (emitPreds n vs).map (evalM cfg .empty ρ) = es.map (fun e => e.eval n ρ) := by
+    (emitPreds n vs).map (evalM machineCfg .empty ρ) = es.map (fun e => e.eval n ρ) := by
   induction vs <;> simp_all [emitPreds, Value.preserves]
 
 def emitClosed (n : Nat) : Evidence Closed es → List Expr
@@ -69,14 +69,14 @@ theorem closed_typed (vs : Evidence Closed es) :
     · exact ih φ mem
 
 theorem closed_preserves (vs : Evidence Closed es) :
-    (emitClosed n vs).map (evalM cfg .empty ρ) = es.map (fun e => e.eval n ρ) := by
+    (emitClosed n vs).map (evalM machineCfg .empty ρ) = es.map (fun e => e.eval n ρ) := by
   induction vs <;> simp_all [emitClosed, Value.preserves]
 
 namespace Checked
 variable (c : Checked g name)
 
 def model : Model where
-  cfg := cfg
+  cfg := machineCfg
   init := c.proof.init.emit c.source.size
   next := c.proof.next.emit c.source.size
   invs := emitPreds c.source.size c.proof.invs

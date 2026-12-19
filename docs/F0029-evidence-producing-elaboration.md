@@ -1983,6 +1983,128 @@ the cohort replay and differential, snapshot and Bakery proofs. The
 census took another 30.49 s. I reused the raw exports and did not
 rebuild Rust, all prior certificates or the full Pipeline.
 
+### M4 follow-up. Recursive evidence and `chameneos.four`
+
+**21/26 full verdicts**, seventeen safe and four cleanly replayed
+violations. Five requests remain refused. FIFO needs constrained
+safety and a sequence of messages. Queens and the two substring
+models need sequences of bounded integers. B-tree also needs
+sequence operations. The initial refusal table above records the
+earlier coverage boundary.
+
+[Resolution](../formal/experimental/f0029/ModelDeclarations.lean)
+now handles direct recursion in a function or method with a nonempty
+argument tuple, counting the receiver when present. A syntactic self
+call sees its own signature before its body has been checked. Actuals
+are staged in caller scope. The recursive body unpacks the tuple
+into formals, including `self` for methods. The [checker](../formal/experimental/f0029/ModelEvidence.lean)
+tracks the function signatures separately from lexical variables.
+A call requires a signature lookup and checked argument. The recursive
+binding checks the body at its declared result type. Completeness
+still reconstructs the exact evidence from a derivation of this
+resolved language.
+
+The [source interpreter](../formal/experimental/f0029/ModelSource.lean)
+executes closures with lexical capture, a separate call environment
+and a depth bound. Exhaustion gives an evaluation error.
+[Lowering](../formal/experimental/f0029/ModelLower.lean) emits
+`letRec` and `call`. The proof relates source unfolding to
+`TypedTLA.unfold` at every depth, then proves preservation with
+arbitrary function and value environments at the configured depth.
+The machine mode now uses checked 64-bit integers and the production
+`recDepth` of 100,000. The earlier standalone scalar pilot is unchanged.
+This still leaves mutual recursion, full production equivalence and
+the general specialization independence theorem open.
+
+**A boundary the default run missed.** My first version charged
+the outer invocation against the depth limit. The production
+[inlineFn](../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1260-L1299)
+inlines the first body. On the failing trace at depth four production
+returned false while the replacement faulted. The resolver now inlines
+the outer body and charges each recursive edge. Both paths fault at
+three and return false at four. Production replay identifies an
+error only at three and an invariant violation only at four.
+
+[Action matching](../formal/experimental/f0029/ModelBlocks.lean)
+accepts an exhaustive `None` and `Some(x)` in either order for
+a known option shape. It stages the scrutinee once, guards both
+branches and binds the payload inside the `Some` branch only.
+The general `option_action` theorem proves the exact outcomes of
+the selected branch with the staged scrutinee in scope. The payload
+projection would fault on `None` if used outside its guard.
+
+**The verdict.** [Initialization](../formal/experimental/f0029/ChamState.lean)
+equals the full list of 81 initial colorings. The induction invariant
+bounds each count by the number of meetings, permits a waiting player
+only before the quota and equates the sum of the four counts to twice
+the number of meetings. [One turn](../formal/experimental/f0029/ChamTurn.lean)
+covers a vacant place, a waiting partner and the disabled self match.
+[Closure](../formal/experimental/f0029/ChamClosure.lean) proves the
+color choice succeeds and two distinct updates add exactly two.
+[Observations](../formal/experimental/f0029/ChamObserve.lean)
+evaluate the actual recursive sum, including all intermediate checked
+additions. [Safety](../formal/experimental/f0029/ChamSafety.lean)
+covers initialization, the assumption, faults, generated bounds and
+`sum_met` over all reachable states in both semantics. The request
+disables deadlock checking.
+
+[Controls](../formal/experimental/f0029/ChamControls.lean) remove
+`require other != id`. The same player now overwrites its own increment.
+After eight moves the sum is four instead of eight. The kernel
+checks both traces, the clean prefix, absence of faults and the false
+requested occurrence at core index one. The original rejects the trace.
+An incomplete match, an integer in place of the recursive set argument,
+an unbound call and a wrong result type all fail.
+
+[Production comparison](../formal/experimental/f0029/ChamSearch.lean)
+agreed on 81 ordered starts, 34,534 searched states, 104,616 ordered
+successor occurrences, all faults and observations. These counts
+are executable observations. The safety proof uses no search oracle.
+[Variants](../formal/experimental/f0029/ChamCompare.lean) cover both
+malformed graphs, the changed replay, the depth boundary and two
+search rounds for each arm order at three pairs of bounds.
+The current and pinned censuses matched 22 selections each (including
+`die_harder` outside the cohort), with five cohort refusals each.
+Of the 294 current and 264 pinned requests, production accepted 274
+and 186 in each mode. None of the 200 general or 64 focused fuzz
+inputs reached this fragment.
+
+**Proof cost.** Relative to `360f9b704`, 31 new named theorems
+include five general recursion results, the option theorem and
+25 model results. Five existing proof bodies changed. Three
+(`Value.complete`, `Value.typed`, `Value.preserves`) now instantiate
+the general `ValueIn` inductions at the empty signature. The other
+two are the local variable typing in `Plan.typedM` and the unfolding
+in `validDraw_sound`. Twelve existing general statements change
+environment or mode, including two of those five. The earlier
+refusal theorem loses its Chameneos conjunct. No reviewed statement
+or production code changed.
+
+**Verification.** I syntax-checked the rendered
+[`experimental-chameneos`](../formal/experimental/f0029/justfile)
+recipe and ran its leaves through `delivery-v2/lane_lean.py`
+with Lean 4.37.0, `-j1 -M16384` and warnings as errors. The 19 axiom
+reports use at most `propext`, `Classical.choice` and `Quot.sound`.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `ChamInput` | 1.60 | 798.2 |
+| `ChamState` | 1.26 | 1295.4 |
+| `ChamObserve` | 1.22 | 1291.2 |
+| `ChamTurn` | 2.23 | 1322.0 |
+| `ChamClosure` | 7.73 | 1180.1 |
+| `ChamSafety` | 0.98 | 1158.3 |
+| `ChamControls` | 5.95 | 1581.2 |
+| `ChamCompare` | 2.40 | 965.3 |
+| `ChamSearch` | 26.15 | 588.0 |
+
+The nine new modules took 49.52 s summed. The 32 frontend, control
+and dependency modules took 26.87 s summed, peaking at 899.0 MiB.
+The census took another 172.91 s. I rechecked the Lost Update,
+integration, cohort replay and differential, snapshot and Bakery
+leaves. I reused the raw exports and the existing production library
+build. I did not rebuild Rust, the full Pipeline or every old certificate.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

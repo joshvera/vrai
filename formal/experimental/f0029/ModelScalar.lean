@@ -1,6 +1,9 @@
 import Specialization
 import RowAccount
 import TypedTLA.TypingM
+import Pipeline.Surface.Limits
+
+abbrev F0029.machineCfg : TypedTLA.Cfg := { ints := .checked64, fuel := Pipeline.Surface.recDepth }
 
 /- Raw scalar evaluation in an arbitrary model environment. A model can
 supply a record or a fault even at a scalar lookup. Do not assume that
@@ -94,7 +97,7 @@ theorem literal_correct (z : Int) : IntMode.checked64.chk z = literal z := by
   simp [IntMode.chk, inI64b, literal]
 
 theorem narrowAt (ρ : ValEnv) (x : String) :
-    evalM cfg .empty ρ (Mark.narrow.emit (.var x)) =
+    evalM machineCfg δ ρ (Mark.narrow.emit (.var x)) =
       match ρ x with | some v => nonnegative v | none => .err := by
   rw [Mark.emit, evalM, evalM]
   cases ρ x with
@@ -105,7 +108,7 @@ theorem narrowAt (ρ : ValEnv) (x : String) :
     by_cases h : 0 ≤ z <;> simp [evalM, ValEnv.extend, nonnegative, h, IntMode.chk, inI64b] <;> rfl
 
 theorem Checked.in_model (c : Checked Γ w e t) (ρ : ValEnv) :
-    evalM cfg .empty ρ (lower c) = observeRaw (naturals Γ) (natHint w) ρ e := by
+    evalM machineCfg δ ρ (lower c) = observeRaw (naturals Γ) (natHint w) ρ e := by
   unfold lower
   induction c generalizing ρ with
   | int | nat | neg => exact literal_correct _
@@ -156,7 +159,7 @@ open TypedTLA
 the lexical scalar scope. Extra bindings cannot justify a free read. -/
 theorem Plan.typedM (p : Plan t) (ok : p.Scoped Γ)
     (incl : ∀ x k, Γ x = some k → Δ x = some (layout k)) :
-    HasTypeM .empty Δ p.emit (coreType t) := by
+    HasTypeM Φ Δ p.emit (coreType t) := by
   induction p generalizing Γ Δ with
   | num => exact .intLit
   | flag => exact .boolLit
@@ -174,7 +177,7 @@ theorem Plan.typedM (p : Plan t) (ok : p.Scoped Γ)
   | branch _ _ _ hg ha hb =>
     exact .ite (hg ok.1 incl) (ha ok.2.1 incl) (hb ok.2.2 incl)
   | narrow _ ih =>
-    have read : HasTypeM .empty (TyEnv.extend Δ "n" .int) (.var "n") .int :=
+    have read : HasTypeM Φ (TyEnv.extend Δ "n" .int) (.var "n") .int :=
       .var (by simp [TyEnv.extend])
     exact .letIn (ih ok incl) (.ite (.le .intLit read) read (.choose .setEmpty .boolLit))
 

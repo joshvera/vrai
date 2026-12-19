@@ -127,4 +127,30 @@ def scopedValue (l : Layout) (recv : Bool) (f : FnItem) : Option Function := do
   let v ← expression ctx recv xs (some t) e
   return ⟨f.name.text,args,t,defs.foldr (fun (x,a) b => Term.bind x a b) v⟩
 
+/-- Resolve a direct self call with the declaration's own signature.
+Stage actuals as usual, pack the receiver and formals into one value,
+then unpack in a fresh call frame. Only the inner call sees the stub.
+There is no retry after evidence checking or execution. -/
+def resolveValue (l : Layout) (recv : Bool) (f : FnItem) : Option Function := do
+  if let some p := scopedValue l recv f then return p
+  let ps ← parameters l f.params
+  let r ← column l f.ret
+  let key := if recv then l.owner ++ "::" ++ f.name.text else f.name.text
+  let args ← if recv then do
+      let state ← pack Shape.pair (l.columns.map Prod.snd)
+      some (("self",state) :: ps)
+    else some ps
+  let keys := args.map Prod.fst
+  let ty ← pack Shape.pair (args.map Prod.snd)
+  let call := Term.invoke key (← pack Term.join (keys.map Term.name))
+  let stub : Function := ⟨f.name.text, ps, r, call⟩
+  let ctx := if recv then {l with methods := stub :: l.methods}
+             else {l with functions := stub :: l.functions}
+  let p ← scopedValue ctx recv f
+  let bindings ← keys.mapM fun k => do return (k,← project k (.name "#args") keys)
+  let body := bindings.foldr (fun (k,v) b => Term.bind k v b) p.body
+  -- As in Pipeline.Surface.Tr.inlineFn, the outer application is inlined. The
+  -- first recursive edge consumes one unit of recursion depth.
+  return {p with body := .recursive key "#args" ty r body p.body}
+
 end F0029.Machine

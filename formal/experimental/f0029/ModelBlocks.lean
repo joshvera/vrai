@@ -64,6 +64,24 @@ def statements (receiver : Bool) (tail : Continue) :
 def chooseBranch (test : Term) (a b : Step) :=
   Step.either (.require test a) (.require (.negate test) b)
 
+def optionArms : List Arm → Option (Expr × String × Expr)
+  | [.mk (.mk (.path ⟨[n],_⟩) _) b _,
+     .mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _]
+  | [.mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _,
+     .mk (.mk (.path ⟨[n],_⟩) _) b _] => do
+    guard (s.text == "Some" && n.text == "None")
+    return (b,x.text,a)
+  | _ => none
+
+/-- Evaluate the scrutinee once. The payload projection is behind the
+Some guard. Projecting from None would fault, even for an inhabited type. -/
+def optionAction (t : Shape) (e : Term) (absent : Step) (x : String) (present : Step) :=
+  let test := Term.casesOnSum (.name "#case") "#none" (.flag false) "#some" (.flag true)
+  let payload := Term.casesOnSum (.name "#case") "#none"
+    (.pick "#impossible" (.emptySet t) (.flag true)) "#some" (.name "#some")
+  Step.letVal "#case" (.ascribe (.sum .bool t) e)
+    (chooseBranch test (.letVal x payload present) absent)
+
 def walk (hs : List Helper) (receiver : Bool) : Nat → Layout → List String → Expr → Option Step
   | 0,_,_,_ => none
   | fuel+1,l,xs,e => do
@@ -81,6 +99,13 @@ def walk (hs : List Helper) (receiver : Bool) : Nat → Layout → List String �
       return ds.foldr (fun i a => Step.over i.key i.values
         (i.projections.foldr (fun (x,v) t => Step.letVal x v t) a)) b
     | .mk (.match_ scrutinee arms) _ =>
+      if let some (a,x,b) := optionArms arms then
+        guard (variableName l x)
+        let some (.sum .bool t) := hint l scrutinee | none
+        let ctx := l.shadow [x]
+        let here := {ctx with hints := (x,t) :: ctx.hints.filter (·.1 != x)}
+        return optionAction t (← expression l receiver xs none scrutinee)
+          (← visit l xs a) x (← visit here (x :: xs) b)
       let cases ← caseLabels l arms
       let rows ← cases.mapM fun (test,b) => do return Step.require test (← visit l xs b)
       return .letVal "#case" (← expression l receiver xs none scrutinee) (← pack Step.either rows)
@@ -122,11 +147,11 @@ def resolveInline (items : List Item) (h : Frame.Input) : Except Stop Program :=
   let state ← need .declarations (pack Shape.pair (l.columns.map Prod.snd))
   let generated ← need .bounds (stateBounds l s.fields)
   for f in globals do
-    let decl ← need (.function f.name.text) (scopedValue l false f)
+    let decl ← need (.function f.name.text) (resolveValue l false f)
     l := {l with functions := l.functions ++ [decl]}
   for f in fs do
     if f.kind == .fn && f.selfParam.isSome then
-      if let some decl := scopedValue l true f then
+      if let some decl := resolveValue l true f then
         l := {l with methods := l.methods ++ [decl]}
   let predicates := l.methods.filterMap fun f =>
     if f.params.isEmpty && f.result == .bool then some (f.key,f.body) else none

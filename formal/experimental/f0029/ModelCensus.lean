@@ -38,7 +38,6 @@ def scan (study suffix : String) : IO Unit := do
     ("specs/least_circular_substring.spock","small"),
     ("specs/least_circular_substring.spock","medium"),
     ("specs/btree.spock","mc"),
-    ("specs/chameneos.spock","four"),
     ("specs/queens.spock","four")]
   -- die_harder is a collateral hit. It does not count toward the 26.
   let expected := [("specs/hanoi.spock","three_disks"),
@@ -53,6 +52,7 @@ def scan (study suffix : String) : IO Unit := do
     ("specs/bosco.spock","four"),
     ("specs/bakery.spock","two_procs"),
     ("specs/ewd840.spock","json"),
+    ("specs/chameneos.spock","four"),
     ("specs/die_harder.spock","three_and_five")] ++
     [("specs/kvstore.spock","three_keys"), ("specs/key_value_store.spock","small"),
      ("specs/two_phase.spock","three_rms"), ("specs/asynch_interface.spock","three_data"),

@@ -28,8 +28,7 @@ theorem first_refusals :
     refused least_circular_substring "small" (.column "b") = true ∧
     refused least_circular_substring "medium" (.column "b") = true ∧
     refused queens "four" (.column "todo") = true ∧
-    refused btree "mc" (.column "to_split") = true ∧
-    refused chameneos "four" (.action "meet") = true := by
+    refused btree "mc" (.column "to_split") = true := by
   decide +kernel
 
 #print axioms first_refusals

@@ -5,7 +5,7 @@ open TypedTLA
 
 def evaluate (n : Nat) (b : Step) : Option Outcomes := do
   let v ← check closed .int b
-  return evalActionM cfg empty (v.emit n)
+  return evalActionM machineCfg empty (v.emit n)
 
 #guard evaluate 2 invoked == some ([.int 2, .int 2], false)
 #guard evaluate 2 (.either invoked (.give maxPlus)) == some ([.int 2, .int 2], true)

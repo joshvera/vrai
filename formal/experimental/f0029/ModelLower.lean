@@ -17,7 +17,15 @@ def atoms : List Nat → Expr
   | [] => .setEmpty
   | k :: ks => .setInsert (.atomLit k) (atoms ks)
 
-def Value.emit (n : Nat) : Value Γ e t → Expr
+def Signatures.core (Φ : Signatures) : FnTyEnv :=
+  fun k => (Φ k).map fun (a,r) => (a.core,r.core)
+
+theorem Signatures.core_bind (Φ : Signatures) (key : String) (a r : Shape) :
+    (Φ.bind key a r).core = Φ.core.extend key a.core r.core := by
+  funext k
+  by_cases h : k = key <;> simp [core, bind, FnTyEnv.extend, h]
+
+def ValueIn.emit (n : Nat) : ValueIn Φ Γ e t → Expr
   | .piece p => p.emit
   | .widen a => a.emit n
   | .inl _ a => .inl (a.emit n)
@@ -65,6 +73,8 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
   | .bind x e b => .letIn x (e.emit n) (b.emit n)
   | .all x d b => .forallIn x (d.emit n) (b.emit n)
   | .tabulate x d b => .mapOf x (d.emit n) (b.emit n)
+  | .invoke key _ e => .call key (e.emit n)
+  | .recursive key x _ _ b e => .letRec key x (b.emit n) (e.emit n)
 
 def Body.emit (n : Nat) : Body Γ a t → Action
   | .give s => .ret (s.emit n)
@@ -73,12 +83,12 @@ def Body.emit (n : Nat) : Body Γ a t → Action
   | .either a b => .any [a.emit n, b.emit n]
   | .over x d b => .oneOf x (d.emit n) (b.emit n)
 
-theorem atoms_typed : HasTypeM .empty Γ (atoms ns) (.set .atom) := by
+theorem atoms_typed : HasTypeM Φ Γ (atoms ns) (.set .atom) := by
   induction ns with
   | nil => exact .setEmpty
   | cons _ _ ih => exact .setInsert .atomLit ih
 
-theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.core := by
+theorem ValueIn.typed (v : ValueIn Φ Γ e t) : HasTypeM Φ.core Γ.core (v.emit n) t.core := by
   induction v with
   | piece p => exact p.typed
   | widen _ h => exact h
@@ -129,6 +139,14 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.co
   | bind _ _ _ a b => rw [Context.core_extend] at b; exact .letIn a b
   | all _ _ _ d h => rw [Context.core_extend] at h; exact .forallIn d h
   | tabulate _ _ _ d h => rw [Context.core_extend] at h; exact .mapOf d h
+  | invoke _ found _ h => exact .call (by simp [Signatures.core,found]) h
+  | recursive _ _ _ _ _ _ b e =>
+    rw [Context.core_extend,Signatures.core_bind] at b
+    rw [Signatures.core_bind] at e
+    exact .letRec b e
+
+theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.core :=
+  ValueIn.typed v
 
 theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ.core (b.emit n) t.core := by
   induction b with
@@ -138,7 +156,7 @@ theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ.core (b.emit n) 
   | either _ _ l r => exact .anyCons l (.anyCons r .anyNil)
   | over _ d _ h => rw [Context.core_extend] at h; exact .oneOf d.typed h
 
-theorem atoms_eval (ns : List Nat) : evalM cfg .empty ρ (atoms ns) = .ok (.set (domain ns)) := by
+theorem atoms_eval (ns : List Nat) : evalM machineCfg δ ρ (atoms ns) = .ok (.set (domain ns)) := by
   induction ns <;> simp_all [atoms, evalM, domain]
 
 theorem every_eq (f : Val → EvalRes) (xs : List Val) : evalForallList f xs = every f xs := by
@@ -224,24 +242,37 @@ theorem canon_idem (xs : List Val) : canonSet (canonSet xs) = canonSet xs := by
   unfold canonSet
   rw [hs,hd]
 
-theorem Value.preserves (v : Value Γ e t) :
-    evalM cfg .empty ρ (v.emit n) = e.eval n ρ := by
-  induction v generalizing ρ with
+theorem runCalls_eq (step : (Val → EvalRes) → Val → EvalRes) (fuel : Nat) :
+    TypedTLA.unfold step fuel = runCalls step fuel := by
+  induction fuel with
+  | zero => rfl
+  | succ _ ih => funext v; rw [TypedTLA.unfold, runCalls, ih]
+
+theorem ValueIn.preserves (v : ValueIn Φ Γ e t) (δ : FnEnv) :
+    evalM machineCfg δ ρ (v.emit n) = e.evalIn n δ ρ := by
+  induction v generalizing ρ δ with
   | piece p => exact p.preserves
-  | @singleton _ a _ v ih =>
-    simp only [emit, evalM, ih, Term.eval]
-    cases a.eval n ρ <;> rfl
-  | @len _ a _ _ v ih =>
-    simp only [emit, evalM, ih, Term.eval]
-    cases a.eval n ρ with
+  | @singleton _ _ a _ v ih =>
+    simp only [emit, evalM, ih, Term.evalIn]
+    cases a.evalIn n δ ρ <;> rfl
+  | @len _ _ a _ _ v ih =>
+    simp only [emit, evalM, ih, Term.evalIn]
+    cases a.evalIn n δ ρ with
     | err => rfl
     | ok x => cases x <;> try rfl
               simp only [canon_idem]
-  | _ => simp_all only [emit, Term.eval, evalM, Raw.literal_correct, atoms_eval, every_eq, rows_eq,
+  | recursive _ _ _ _ _ _ b e =>
+    simp only [emit, evalM, Term.evalIn, e, b, runCalls_eq]
+    rfl
+  | _ => simp_all only [emit, Term.evalIn, evalM, Raw.literal_correct, atoms_eval, every_eq, rows_eq,
       buildSet_eq, selectFirst_eq] <;> try rfl
 
+theorem Value.preserves (v : Value Γ e t) :
+    evalM machineCfg .empty ρ (v.emit n) = e.eval n ρ :=
+  ValueIn.preserves v .empty
+
 theorem Body.preserves (v : Body Γ a t) :
-    evalActionM cfg ρ (v.emit n) = a.run n ρ := by
+    evalActionM machineCfg ρ (v.emit n) = a.run n ρ := by
   induction v generalizing ρ <;>
     simp_all only [emit, evalActionM, evalActionsM, Step.run, Value.preserves,
       collect_eq, together, List.append_nil, Bool.or_false] <;> try rfl

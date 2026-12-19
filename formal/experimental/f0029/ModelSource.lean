@@ -135,6 +135,8 @@ inductive Term where
   | bind (x : String) (v body : Term)
   | all (x : String) (d body : Term)
   | tabulate (x : String) (d body : Term)
+  | invoke (key : String) (arg : Term)
+  | recursive (key x : String) (arg result : Shape) (body start : Term)
 
 -- Generated leaves use the same expression producer as source leaves.
 def Term.name (x : String) := Term.piece (.inline (Raw.path ⟨x,default⟩ default default))
@@ -184,164 +186,184 @@ def selectFirst (p : Val → EvalRes) : List Val → EvalRes
     | .ok (.bool true) => .ok x
     | _ => .err
 
-def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
+/-- Lexical closures are separate from the value environment. A call at
+depth zero faults, even when its body would return immediately. -/
+abbrev Calls := String → Option (Val → EvalRes)
+
+def Calls.bind (δ : Calls) (key : String) (run : Val → EvalRes) : Calls :=
+  fun k => if k = key then some run else δ k
+
+def runCalls (body : (Val → EvalRes) → Val → EvalRes) : Nat → Val → EvalRes
+  | 0, _ => .err
+  | depth+1, arg => body (runCalls body depth) arg
+
+def Term.evalIn (n : Nat) (δ : Calls) (ρ : ValEnv) : Term → EvalRes
   | .piece p => p.eval ρ
-  | .widen e => e.eval n ρ
-  | .inl _ a => match a.eval n ρ with | .ok v => .ok (.inl v) | .err => .err
-  | .inr _ a => match a.eval n ρ with | .ok v => .ok (.inr v) | .err => .err
-  | .negate a => match a.eval n ρ with | .ok (.bool b) => .ok (.bool (!b)) | _ => .err
+  | .widen e => e.evalIn n δ ρ
+  | .inl _ a => match a.evalIn n δ ρ with | .ok v => .ok (.inl v) | .err => .err
+  | .inr _ a => match a.evalIn n δ ρ with | .ok v => .ok (.inr v) | .err => .err
+  | .negate a => match a.evalIn n δ ρ with | .ok (.bool b) => .ok (.bool (!b)) | _ => .err
   | .conj a b =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.bool false) => .ok (.bool false)
-    | .ok (.bool true) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
+    | .ok (.bool true) => match b.evalIn n δ ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
     | _ => .err
   | .disj a b =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.bool true) => .ok (.bool true)
-    | .ok (.bool false) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
+    | .ok (.bool false) => match b.evalIn n δ ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
     | _ => .err
-  | .brand _ e | .ascribe _ e => e.eval n ρ
+  | .brand _ e | .ascribe _ e => e.evalIn n δ ρ
   | .union a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs ++ ys)))
     | _, _ => .err
   | .emptySet _ => .ok (.set [])
   | .singleton e =>
-    match e.eval n ρ with
+    match e.evalIn n δ ρ with
     | .ok v => .ok (.set [v])
     | .err => .err
   | .insert e s =>
-    match e.eval n ρ, s.eval n ρ with
+    match e.evalIn n δ ρ, s.evalIn n δ ρ with
     | .ok v, .ok (.set xs) => .ok (.set (canonSet (v :: xs)))
     | _, _ => .err
   | .member e s =>
-    match e.eval n ρ, s.eval n ρ with
+    match e.evalIn n δ ρ, s.evalIn n δ ρ with
     | .ok v, .ok (.set xs) => .ok (.bool (decide (v ∈ xs)))
     | _, _ => .err
   | .join a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok x, .ok y => .ok (.pair x y)
     | _, _ => .err
-  | .left a => match a.eval n ρ with | .ok (.pair v _) => .ok v | _ => .err
-  | .right a => match a.eval n ρ with | .ok (.pair _ v) => .ok v | _ => .err
+  | .left a => match a.evalIn n δ ρ with | .ok (.pair v _) => .ok v | _ => .err
+  | .right a => match a.evalIn n δ ρ with | .ok (.pair _ v) => .ok v | _ => .err
   | .eq a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok x, .ok y => .ok (.bool (decide (x = y)))
     | _, _ => .err
   | .implies a b =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.bool false) => .ok (.bool true)
-    | .ok (.bool true) => match b.eval n ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
+    | .ok (.bool true) => match b.evalIn n δ ρ with | .ok (.bool v) => .ok (.bool v) | _ => .err
     | _ => .err
   | .sub a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.int x), .ok (.int y) => Raw.literal (x-y)
     | _, _ => .err
   | .range a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.int x), .ok (.int y) => .ok (.set (makeRangeSet x y))
     | _, _ => .err
   | .lt a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.int x), .ok (.int y) => .ok (.bool (decide (x < y)))
     | _, _ => .err
   | .add a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.int x), .ok (.int y) => Raw.literal (x+y)
     | _, _ => .err
   | .index a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.map m), .ok k => match mapLookup m k with | some v => .ok v | none => .err
     | _, _ => .err
   | .update a b c =>
-    match a.eval n ρ, b.eval n ρ, c.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ, c.evalIn n δ ρ with
     | .ok (.map m), .ok k, .ok v => .ok (.map (updateMapEntries m k v))
     | _, _, _ => .err
   | .len a =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.map m) => .ok (.int (canonSet (mapDomain m)).length)
     | _ => .err
   | .atomAt i => .ok (.atom i)
   | .emptyMap _ _ => .ok (.map [])
   | .times a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.int x), .ok (.int y) => Raw.literal (x*y)
     | _, _ => .err
   | .quot a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.int x), .ok (.int y) => if y = 0 then .err else Raw.literal (Int.tdiv x y)
     | _, _ => .err
   | .rem a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.int x), .ok (.int y) => if y = 0 then .err else Raw.literal (Int.tmod x y)
     | _, _ => .err
   | .power a =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.set xs) => .ok (.set (powersetVals (canonSet xs)))
     | _ => .err
   | .flatten a =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.set xs) => match flattenSets xs with | some vs => .ok (.set (canonSet vs)) | none => .err
     | _ => .err
   | .keys a =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.map xs) => .ok (.set (canonSet (mapDomain xs)))
     | _ => .err
   | .allMaps a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.set xs), .ok (.set ys) => .ok (.set (mapsVals (canonSet xs) (canonSet ys)))
     | _, _ => .err
   | .collectSet x d p a =>
-    match d.eval n ρ with
+    match d.evalIn n δ ρ with
     | .ok (.set vs) =>
-      match buildSet (fun v => p.eval n (ρ.extend x v)) (fun v => a.eval n (ρ.extend x v)) vs with
+      match buildSet (fun v => p.evalIn n δ (ρ.extend x v)) (fun v => a.evalIn n δ (ρ.extend x v)) vs with
       | some xs => .ok (.set (canonSet xs))
       | none => .err
     | _ => .err
   | .pick x d p =>
-    match d.eval n ρ with
-    | .ok (.set vs) => selectFirst (fun v => p.eval n (ρ.extend x v)) (sortVals vs)
+    match d.evalIn n δ ρ with
+    | .ok (.set vs) => selectFirst (fun v => p.evalIn n δ (ρ.extend x v)) (sortVals vs)
     | _ => .err
   | .primary => .ok (.set (domain (List.range n)))
   | .carrier _ count => .ok (.set (domain (List.range count)))
   | .diff a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs.filter fun x => decide (x ∉ ys))))
     | _, _ => .err
   | .inter a b =>
-    match a.eval n ρ, b.eval n ρ with
+    match a.evalIn n δ ρ, b.evalIn n δ ρ with
     | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs.filter fun x => decide (x ∈ ys))))
     | _, _ => .err
   | .card a =>
-    match a.eval n ρ with
+    match a.evalIn n δ ρ with
     | .ok (.set xs) => .ok (.int ((canonSet xs).length : Int))
     | _ => .err
   | .select c a b =>
-    match c.eval n ρ with
-    | .ok (.bool true) => a.eval n ρ
-    | .ok (.bool false) => b.eval n ρ
+    match c.evalIn n δ ρ with
+    | .ok (.bool true) => a.evalIn n δ ρ
+    | .ok (.bool false) => b.evalIn n δ ρ
     | _ => .err
-  | .unbrand _ e => e.eval n ρ
+  | .unbrand _ e => e.evalIn n δ ρ
   | .casesOnSum e x l y r =>
-    match e.eval n ρ with
-    | .ok (.inl v) => l.eval n (ρ.extend x v)
-    | .ok (.inr v) => r.eval n (ρ.extend y v)
+    match e.evalIn n δ ρ with
+    | .ok (.inl v) => l.evalIn n δ (ρ.extend x v)
+    | .ok (.inr v) => r.evalIn n δ (ρ.extend y v)
     | _ => .err
   | .bind x e b =>
-    match e.eval n ρ with
-    | .ok v => b.eval n (ρ.extend x v)
+    match e.evalIn n δ ρ with
+    | .ok v => b.evalIn n δ (ρ.extend x v)
     | .err => .err
   | .all x d b =>
-    match d.eval n ρ with
-    | .ok (.set xs) => every (fun v => b.eval n (ρ.extend x v)) (sortVals xs)
+    match d.evalIn n δ ρ with
+    | .ok (.set xs) => every (fun v => b.evalIn n δ (ρ.extend x v)) (sortVals xs)
     | _ => .err
   | .tabulate x d b =>
-    match d.eval n ρ with
+    match d.evalIn n δ ρ with
     | .ok (.set xs) =>
-      match rows (fun v => b.eval n (ρ.extend x v)) (canonSet xs) with
+      match rows (fun v => b.evalIn n δ (ρ.extend x v)) (canonSet xs) with
       | some kvs => .ok (.map (sortEntries kvs))
       | none => .err
     | _ => .err
+  | .invoke key arg =>
+    match arg.evalIn n δ ρ with
+    | .ok v => match δ key with | some run => run v | none => .err
+    | .err => .err
+  | .recursive key x _ _ body start =>
+    let step := fun run v => body.evalIn n (δ.bind key run) (ρ.extend x v)
+    start.evalIn n (δ.bind key (runCalls step Pipeline.Surface.recDepth)) ρ
+
+abbrev Term.eval (n : Nat) (ρ : ValEnv) (e : Term) := e.evalIn n (fun _ => none) ρ
 
 abbrev Outcomes := List Val × Bool
 
