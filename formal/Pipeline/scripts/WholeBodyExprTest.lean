@@ -1450,6 +1450,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.nestedInputs,
     ``BodyUse.checkedBlock,
     ``VisitScan.scannedBlock,
+    ``Anchored.thenPosition,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

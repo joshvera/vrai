@@ -1648,17 +1648,16 @@ theorem Anchored.blockChild
 
 /-- The first then-block has its own lexical scope. The checker can
 seed a later branch before the guard, but never this block. -/
-theorem Anchored.ifThen {test other hint y}
+theorem Anchored.thenPosition {test other hint y}
     (parent : Anchored rs c (d+5) start
       (.mk (.if_ test (.mk ss tail p) (some other)) sp) w)
     (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
     (enter : Check.enter.run u = .ok ((),b))
-    (pos : NameVisit d tail hint c b ss n cx a e t k) : Enclosed rs cx d a e t := by
+    (pos : LetPosition d tail hint b ss a e t) : Enclosed rs c d a e t := by
   have flag := first.preserves.2.2.2.1
   obtain ⟨_,_,_,⟨rows,sites,last,chain,seed⟩,guard,block⟩ := first
   obtain ⟨_,_,values,_⟩ := enteredValues enter block
-  refine Enclosed.scope (parent.descend (fun _ => pos.position.checked values) ?_) pos.sameCaller
-  have pos := pos.position
+  refine parent.descend (fun _ => pos.checked values) ?_
   intro full f post slot
   apply encloseEither full (sites := fun i => do
       BodyLimits.Occurrence.visit i (.expr test)
@@ -1682,6 +1681,14 @@ theorem Anchored.ifThen {test other hint y}
   obtain ⟨saved,snap⟩ := pos.blockKeep enter slot pre (flag.trans active) paid block
   obtain ⟨rowsPost,stamps,lastPost⟩ := clear (q := save (focus m f.sp) post) rfl
   exact ⟨afterThenSlot rest empty guard block saved rowsPost stamps lastPost,snap⟩
+
+theorem Anchored.ifThen {test other hint y}
+    (parent : Anchored rs c (d+5) start
+      (.mk (.if_ test (.mk ss tail p) (some other)) sp) w)
+    (first : IfFirst (d+1) start w test (.mk ss tail p) other u hint y)
+    (enter : Check.enter.run u = .ok ((),b))
+    (pos : NameVisit d tail hint c b ss n cx a e t k) : Enclosed rs cx d a e t :=
+  (parent.thenPosition first enter pos.position).scope pos.sameCaller
 
 end NamedBlocks
 
