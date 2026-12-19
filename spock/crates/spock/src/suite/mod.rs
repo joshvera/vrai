@@ -8,6 +8,8 @@ mod publication;
 pub(crate) mod report;
 pub(crate) mod run;
 pub(crate) mod select;
+#[cfg(feature = "experimental-diagnostics")]
+mod snapshot;
 
 use std::{
     io::{self, Write},
@@ -102,6 +104,16 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
     };
     #[cfg(feature = "experimental-diagnostics")]
     let diagnostics = args.diagnostics || args.diagnostics_json.is_some();
+    #[cfg(feature = "experimental-diagnostics")]
+    let cases = {
+        let mut cases = cases;
+        if diagnostics {
+            for case in &mut cases {
+                case.snapshot = Some(Default::default());
+            }
+        }
+        cases
+    };
     let reporter = Reporter::new(Presentation {
         output,
         grading,
@@ -139,7 +151,7 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
     #[cfg(feature = "experimental-diagnostics")]
     if diagnostics {
         let render = |artifact: Option<&mut publication::Artifact<'_>>| {
-            reporter.diagnostics(&cases, runs, config.root.as_deref(), args.diagnostics, artifact)
+            reporter.diagnostics(&cases, runs, args.diagnostics, artifact)
         };
         if let Some(path) = args.diagnostics_json.as_deref() {
             match publication::publish(path, suite_exit, |artifact| render(Some(artifact))) {

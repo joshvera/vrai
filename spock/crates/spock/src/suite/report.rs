@@ -421,7 +421,6 @@ impl Reporter {
         self,
         cases: &[Case],
         runs: &[CaseRun],
-        root: Option<&std::path::Path>,
         text: bool,
         mut artifact: Option<&mut crate::suite::publication::Artifact<'_>>,
     ) -> io::Result<()> {
@@ -433,25 +432,42 @@ impl Reporter {
         for (index, (case, run)) in cases.iter().zip(runs).enumerate() {
             let mut findings = findings(&run.actual).peekable();
             let has_findings = findings.peek().is_some();
+            if !has_findings && artifact.is_none() {
+                continue;
+            }
             // Text mode has no JSON stdout. Bind to the equivalent model record.
             let digest = digests
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| sha256(actual_json(case, run, self.presentation).as_bytes()));
+            let snapshot = case.snapshot.as_ref().and_then(|slot| slot.get());
+            let identity = snapshot.map(|s| s.digests()).transpose()?;
             if let Some(out) = &mut artifact {
-                out.report(case, run.actual.assess(), digest.clone(), has_findings);
+                out.report(
+                    case,
+                    run.actual.assess(),
+                    digest.clone(),
+                    has_findings,
+                    identity.as_ref(),
+                );
             }
             if !has_findings {
                 continue;
             }
             let Actual::Answered { program, .. } = &run.actual else { continue };
-            let root = root
-                .map(spock_syntax::SourceRoot::new)
-                .or_else(|| spock_syntax::SourceRoot::infer_on_disk(&case.spec).ok());
-            let entry = sha256(case.source.as_bytes());
+            let (Some(snapshot), Some(identity)) = (snapshot, identity) else {
+                return Err(io::Error::other("missing diagnostic source snapshot"));
+            };
             let src = sources(case, program);
             for finding in findings {
-                let d = finding.diagnostic(&src, root.as_ref(), Some(&entry), Some(&digest));
+                let d = finding.diagnostic_with_sources(
+                    &src,
+                    &snapshot.root,
+                    &snapshot.files,
+                    &identity.files,
+                    &identity.graph,
+                    &digest,
+                );
                 if text {
                     write!(io::stderr().lock(), "{d}")?;
                 }

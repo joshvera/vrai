@@ -87,9 +87,10 @@ fn imported_declaration_never_uses_a_local_namesake() {
     let (d, text) = pair(&[("lib.spock", LIB), ("main.spock", &src)], &["check"], 1);
     assert_eq!(d["claim"]["module"], "lib.spock");
     assert!(text.contains("lib.spock"));
-    assert_eq!(d["span"]["file"], "lib.spock");
-    assert_eq!(d["span"]["lo"], LIB.find("fn ok").unwrap() + 3);
-    assert_eq!(d["span"]["line"], 5);
+    assert!(d["span"].is_null(), "import offsets must never index the entry");
+    assert_eq!(d["claim"]["declaration"]["file"], "lib.spock");
+    assert_eq!(d["claim"]["declaration"]["lo"], LIB.find("fn ok").unwrap() + 3);
+    assert_eq!(d["claim"]["declaration"]["line"], 5);
     assert!(text.contains("lib.spock:5:5"));
     let graph = d["source"]["graph"].as_str().unwrap();
     assert_eq!(graph.len(), 64);
@@ -98,7 +99,12 @@ fn imported_declaration_never_uses_a_local_namesake() {
     assert_ne!(changed["source"]["graph"], graph);
     assert_eq!(changed["source"]["files"]["main.spock"], d["source"]["files"]["main.spock"]);
     assert_ne!(changed["source"]["files"]["lib.spock"], d["source"]["files"]["lib.spock"]);
-    assert_eq!(changed["span"]["line"], 6);
+    assert_eq!(changed["claim"]["declaration"]["line"], 6);
+    // Independent reference from the evidence collector's sorted ASCII JSON encoding.
+    assert_eq!(
+        changed["source"]["graph"],
+        "493605423225b23a02aa707be785a61f42f921d9144b46809840b510103b1561"
+    );
 }
 
 #[test]

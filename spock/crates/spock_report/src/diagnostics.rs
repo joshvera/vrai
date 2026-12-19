@@ -1,5 +1,5 @@
 //! Failure-only views of recorded reports. No predicate evaluation or disk source reads.
-use std::fmt;
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -55,7 +55,46 @@ impl<'a> Finding<'a> {
         entry_hash: Option<&str>,
         report_hash: Option<&str>,
     ) -> Diagnostic {
+        let mut d = self.render(src, root, &BTreeMap::new(), report_hash);
+        if let (Some(entry), Some(hash)) =
+            (d.source["entry"].as_str().map(str::to_owned), entry_hash)
+        {
+            d.source["files"][entry] = json!(hash);
+        } else {
+            d.note("Entry identity or digest unavailable.");
+        }
+        d.note("No capture manifest, source revision or graph digest is available.");
+        d
+    }
+
+    /// Resolve declaration spans against the exact texts passed to lowering.
+    /// Keys in `sources` are loader paths. Published file hashes are root-relative.
+    pub fn diagnostic_with_sources(
+        self,
+        src: &Sources<'_>,
+        root: &SourceRoot,
+        sources: &BTreeMap<String, Arc<str>>,
+        hashes: &BTreeMap<String, String>,
+        graph: &str,
+        report_hash: &str,
+    ) -> Diagnostic {
+        let mut d = self.render(src, Some(root), sources, Some(report_hash));
+        d.source["files"] = json!(hashes);
+        d.source["graph"] = json!(graph);
+        d
+    }
+
+    fn render(
+        self,
+        src: &Sources<'_>,
+        root: Option<&SourceRoot>,
+        sources: &BTreeMap<String, Arc<str>>,
+        report_hash: Option<&str>,
+    ) -> Diagnostic {
         let p = src.program;
+        let text = |path: &str| {
+            if path == src.spec { Some(src.source) } else { sources.get(path).map(AsRef::as_ref) }
+        };
         // Use the loader's lexical normalization on both sides. Module names
         // cannot round-trip literal filesystem components such as `a::b.spock`.
         let cwd = std::env::current_dir().ok();
@@ -68,16 +107,12 @@ impl<'a> Finding<'a> {
             (!name.is_empty()).then(|| name.replace(std::path::MAIN_SEPARATOR, "/"))
         };
         let entry = relative(src.spec);
-        let mut files = serde_json::Map::new();
-        if let (Some(path), Some(hash)) = (&entry, entry_hash) {
-            files.insert(path.clone(), json!(hash));
-        }
         let mut d = Diagnostic {
             version: 1,
             severity: "error",
             code: "",
             message: String::new(),
-            source: json!({"entry":entry,"files":files,"revision":null,"graph":null}),
+            source: json!({"entry":entry,"files":{},"revision":null,"graph":null}),
             model: json!({"name":p.model.name,"bindings":bindings(p)}),
             claim: Json::Null,
             span: None,
@@ -106,11 +141,9 @@ impl<'a> Finding<'a> {
                 {
                     let owner = owner.rsplit("::").next();
                     d.claim = json!({"kind":"invariant","module":module,"owner":owner,"args":[],"member":member});
-                    // Imported bytes aren't retained by the loader. Re-reading a path could
-                    // silently attach the result to a different revision or a namesake.
-                    if path == src.spec {
-                        d.span = declaration(src.source, &module, f.span, member);
-                    }
+                    d.span = text(path).and_then(|source| {
+                        declaration(source, &module, f.span, Keyword::Fn, member)
+                    });
                 }
                 if d.span.is_none() {
                     d.note("No unique declaration with verified source bytes is available.");
@@ -127,8 +160,20 @@ impl<'a> Finding<'a> {
                 }
             }
             Self::Bound(index, f) => {
-                let action =
-                    f.action.and_then(|id| p.actions.get(id.index())).map(|a| a.name.as_str());
+                let target = f.action.and_then(|id| p.actions.get(id.index()));
+                let action = target.map(|a| a.name.as_str());
+                if let Some(a) = target
+                    && let Some(path) = p.files.get(a.span.file as usize)
+                    && let Some(module) = relative(path)
+                    && let Some((owner, member)) = a.name.rsplit_once("::")
+                    && !a.name.contains('<')
+                {
+                    let owner = owner.rsplit("::").next();
+                    d.claim = json!({"kind":"action","module":module,"owner":owner,"args":[],"member":member});
+                    d.span = text(path).and_then(|source| {
+                        declaration(source, &module, a.span, Keyword::Action, member)
+                    });
+                }
                 d.code = "prove.overflow_bound";
                 d.message = action.map_or_else(
                     || "Int overflow bound failed".to_owned(),
@@ -145,11 +190,15 @@ impl<'a> Finding<'a> {
                 format!("/failures/{index}")
             }
         };
-        d.evidence.push(json!({"role":"report","sha256":report_hash,"pointer":pointer}));
-        d.note("No capture manifest, source revision or graph digest is available.");
-        if entry.is_none() || entry_hash.is_none() {
-            d.note("Entry identity or digest unavailable.");
+        // v1 consumers interpret the top-level span as offsets into the entry.
+        // Keep the actual imported declaration with the module it belongs to.
+        if let Some(span) = &d.span
+            && Some(&span.file) != entry.as_ref()
+        {
+            d.claim["declaration"] = json!(span);
+            d.span = None;
         }
+        d.evidence.push(json!({"role":"report","sha256":report_hash,"pointer":pointer}));
         if report_hash.is_none() {
             d.note("No report digest available.");
         }
@@ -188,11 +237,17 @@ struct Location {
     selected: String,
 }
 
-fn declaration(source: &str, file: &str, span: spock_ir::Span, member: &str) -> Option<Location> {
+fn declaration(
+    source: &str,
+    file: &str,
+    span: spock_ir::Span,
+    keyword: Keyword,
+    member: &str,
+) -> Option<Location> {
     let decl = source.get(span.lo as usize..span.hi as usize)?;
     let tokens = lex(decl).ok()?;
     let mut tokens = tokens.iter();
-    tokens.find(|t| t.tok == Tok::Keyword(Keyword::Fn))?;
+    tokens.find(|t| t.tok == Tok::Keyword(keyword))?;
     let name = tokens.next()?;
     let Tok::Ident(selected) = &name.tok else { return None };
     if selected != member {
@@ -310,7 +365,14 @@ impl fmt::Display for Diagnostic {
                 span.file, span.line, span.column, span.selected, span.precision
             )?;
         } else if let Some(module) = self.claim["module"].as_str() {
-            writeln!(f, "Defined in {module}")?;
+            let location = &self.claim["declaration"];
+            if let (Some(line), Some(column)) =
+                (location["line"].as_u64(), location["column"].as_u64())
+            {
+                writeln!(f, "Defined in {module}:{line}:{column}")?;
+            } else {
+                writeln!(f, "Defined in {module}")?;
+            }
         }
         for value in &self.values {
             write!(f, "{} = ", value.expr)?;

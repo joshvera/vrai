@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 use crate::suite::{
     assess::{Assessment, Verdict},
     select::Case,
+    snapshot::Digests,
 };
 
 #[derive(Serialize)]
@@ -39,6 +40,8 @@ struct Report {
     raw_exit: u8,
     sha256: String,
     status: Status,
+    #[serde(flatten)]
+    sources: Option<Digests>,
 }
 
 #[derive(Serialize)]
@@ -74,6 +77,7 @@ impl Artifact<'_> {
         grade: Assessment,
         sha256: String,
         has_findings: bool,
+        identity: Option<&Digests>,
     ) {
         let status = if has_findings {
             Status::Findings
@@ -91,6 +95,7 @@ impl Artifact<'_> {
             raw_exit: grade.raw_exit,
             sha256,
             status,
+            sources: identity.cloned(),
         });
     }
 

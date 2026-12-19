@@ -35,17 +35,24 @@ pub(crate) fn load(
         Binding::AllowAbstract => spock_types::Constants::Abstract,
         Binding::Concrete => spock_types::Constants::Bound,
     };
-    let entry = spock_types::Entry {
-        path: &case.spec,
-        source: &case.source,
-        root: &root,
-        files: &spock_report::Disk,
+    let files: &dyn spock_syntax::Files = &spock_report::Disk;
+    #[cfg(feature = "experimental-diagnostics")]
+    let reader = case.snapshot.as_ref().map(|_| crate::suite::snapshot::Reader::default());
+    #[cfg(feature = "experimental-diagnostics")]
+    let files: &dyn spock_syntax::Files = match &reader {
+        Some(reader) => reader,
+        None => files,
     };
+    let entry = spock_types::Entry { path: &case.spec, source: &case.source, root: &root, files };
     let loaded = match &case.parsed {
         Some(file) => spock_types::load_parsed(file, entry, Some(model), constants),
         None => spock_types::load_entry(entry, Some(model), constants),
     }
     .map_err(|diagnostics| problem(case, &diagnostics, color))?;
+    #[cfg(feature = "experimental-diagnostics")]
+    if let (Some(snapshot), Some(reader)) = (&case.snapshot, reader) {
+        snapshot.get_or_init(|| reader.finish(root, &case.spec, case.source.clone()));
+    }
     crate::print_warnings(&loaded.warnings, &case.spec, &case.source);
     Ok(loaded)
 }

@@ -28,6 +28,8 @@ enum Outcome {
 
 #[derive(Debug, Deserialize)]
 struct Report {
+    graph: Option<String>,
+    files: Option<std::collections::BTreeMap<String, String>>,
     status: String,
     sha256: String,
     raw_exit: u8,
@@ -40,6 +42,7 @@ pub(super) fn assert_empty(out: &Output, path: &str, status: &str) {
     assert_eq!(sha256, format!("{:x}", Sha256::digest([])));
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].status, status);
+    assert_eq!(reports[0].graph.is_some(), status != "execution_failed");
 }
 
 fn fixture() -> tempfile::TempDir {
@@ -165,6 +168,11 @@ fn published_outcome_binds_the_complete_file_to_this_invocation() {
     let d: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(d["invocation"], r.invocation);
     assert_eq!(d["report_index"], 0);
+    assert_eq!(d["source"]["graph"], reports[0].graph.as_ref().unwrap().as_str());
+    assert_eq!(
+        d["source"]["files"]["main.spock"],
+        reports[0].files.as_ref().unwrap()["main.spock"]
+    );
     assert_eq!(d["evidence"][0]["sha256"], reports[0].sha256);
 }
 
@@ -212,4 +220,23 @@ fn repaired_invariant_and_overflow_bound_publish_success() {
         assert_empty(&out, &path, "success");
         assert!(fs::read(dir.path().join(path)).unwrap().is_empty());
     }
+}
+
+#[test]
+fn only_the_winner_of_a_publication_race_can_claim_the_file() {
+    let dir = fixture();
+    let mut run = check(dir.path(), "out.jsonl");
+    let other = std::thread::spawn(move || run.output().unwrap());
+    let first = check(dir.path(), "out.jsonl").output().unwrap();
+    let second = other.join().unwrap();
+    let (winner, loser) = if first.status.success() { (first, second) } else { (second, first) };
+    assert!(winner.status.success());
+    assert_failed(&loser, "out.jsonl", 0);
+    let bytes = fs::read(dir.path().join("out.jsonl")).unwrap();
+    let winning = receipt(&winner, "out.jsonl", 0);
+    let Outcome::Published { sha256, .. } = winning.outcome else { panic!("{winning:?}") };
+    assert_eq!(sha256, format!("{:x}", Sha256::digest(&bytes)));
+    let d: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(d["invocation"], winning.invocation);
+    assert_ne!(d["invocation"], receipt(&loser, "out.jsonl", 0).invocation);
 }

@@ -155,6 +155,17 @@ nothing about the run. Status distinguishes `success`, `findings`,
 `unsupported`, `incomplete` and `execution_failed`. A successful publication
 can describe a failed check, including an expected counterexample.
 
+For a loaded model, `files` maps source-root-relative paths to SHA-256 digests
+of the bytes passed to lowering. The `graph` digest is SHA-256 of the sorted
+map from those paths to the texts, encoded as compact ASCII-escaped JSON.
+It binds the source contents. It makes no certification claim about import
+resolution. The same identifiers appear on the finding under `source`.
+The entry declaration uses `span`. An imported declaration uses
+`claim.declaration` with offsets into its own file and leaves `span` null,
+so v1 consumers cannot index the entry with another file's offsets.
+Overflow bounds may name the enclosing action declaration. Its location
+does not identify an overflowing expression or establish reachability.
+
 ### Progress lifecycle
 
 The prover owns typed phase/plan/start/finish/cache events; the CLI owns rendering.
