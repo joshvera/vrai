@@ -520,3 +520,32 @@ experimental-certification-comparison runner modules:
         echo "$module"
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
     done
+
+# Untrusted #553 storage benchmark. Stop after the first page reaching
+# the row threshold or exhausting the work queue. Neither is a verdict.
+experimental-snapshot-storage runner modules limit="300000":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    limit={{quote(limit)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$limit" =~ ^[1-9][0-9]*$ ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/SnapshotPages.olean" -DwarningAsError=true SnapshotPages.lean
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/SnapshotControls.olean" -DwarningAsError=true SnapshotControls.lean
+    scratch=$(mktemp -d /private/tmp/f0029-pages.XXXXXX)
+    trap 'rm -f "$scratch"/{SnapshotWorker.lean,queue,edges,states.db,states.db-journal}; rmdir "$scratch"' EXIT
+    driver="$PWD/snapshot_storage.py"
+    cp SnapshotWorker.lean "$scratch/"
+    cd "$scratch"
+    python3 -B "$driver" "$limit"
+    while [[ -f queue ]]; do
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true SnapshotWorker.lean
+        python3 -B "$driver" "$limit"
+    done
+    python3 -B "$driver" sample
+    if [[ -f queue ]]; then
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true SnapshotWorker.lean
+        python3 -B "$driver" lookup
+    fi
