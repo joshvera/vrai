@@ -56,7 +56,9 @@ The CLI reads three separate dimensions from the report:
 | Partial safety, incomplete, unsupported, inconclusive or subset | 15 |
 | Any `EvidenceError` (missing, malformed, timed out, rejected, tool failure, coverage), no certification, cached engine result, wrong scope, or an engine result contradicting the certificate | 150 |
 
-Legacy invocations keep their existing exits and never call `strict`.
+A certificate whose `outcome` is complete still exits 15 when the engine run was not complete (a budget stop or an unchecked claim). An engine violation of anything other than the replayed request, including a mandatory obligation such as deadlock, contradicts the certificate and exits 150. Legacy invocations keep their existing exits and never call `strict`.
+
+Run `just evidence-test` for the unit tests and doctests. No CI job runs them yet.
 
 ## Identity
 
@@ -70,6 +72,8 @@ Legacy invocations keep their existing exits and never call `strict`.
 
 - **Lean observations.** Without an accepted certificate, Lean observations (such as `pipeline props`) feed the comparison only. They never feed `outcome`. This is stricter than F0023 §4, which counts executable Lean observations in its Lean tier.
 - **Trust in the caller.** Rust cannot stop a caller from passing a forged `CheckerVerdict` to `accept`. The guarantee assumes the CLI derives the verdict from the checker process it ran itself. Review of the checkpoint 2 CLI must hold that line.
+- **Models with no named requests.** A model with no named requests completes on its certified mandatory obligations alone, following the F0023 §4 rule for stateful models, so strict mode exits 0. The inventory always has at least one mandatory obligation.
+- **Engine completeness.** Strict success also requires `engine_complete`. Without it, the run exits 15.
 - **Scope match.** Scope must match exactly. A source certificate does not yet satisfy a typed requirement.
 - **Grading.** Expectation grading stays in `spock/src/suite/assess.rs` and is not part of this report yet.
 - **Not yet covered.** Run-level aggregation across several models, the evidence cache and rendering are left for later.

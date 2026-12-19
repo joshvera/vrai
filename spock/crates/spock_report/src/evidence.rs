@@ -1278,9 +1278,16 @@ fn aggregate(tier: &Tier) -> Aggregate {
 /// An engine result that contradicts an accepted certificate about the same claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contradiction {
-    pub key: RequestKey,
+    pub subject: Subject,
     pub engine: ClaimStatus,
     pub certified: ClaimStatus,
+}
+
+/// A named claim or a mandatory obligation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    Claim(RequestKey),
+    Mandatory(Mandatory),
 }
 
 /// One model's evidence: identity, inventory, raw execution, each claim's results and the
@@ -1407,23 +1414,32 @@ impl VerificationReport {
 
     /// Engine results that contradict the accepted certificate: a run error (F0023 §4).
     pub fn contradictions(&self) -> Vec<Contradiction> {
-        self.claims
-            .iter()
-            .filter_map(|claim| {
-                let engine = &claim.engine.status;
-                let certified = self.certified_status(claim);
+        let claims = self.claims.iter().map(|claim| {
+            (Subject::Claim(claim.key.clone()), &claim.engine.status, self.certified_status(claim))
+        });
+        let certified_mandatory = self.certification.mandatory_status();
+        let mandatory = self.mandatory.iter().map(|m| {
+            (Subject::Mandatory(m.obligation), &m.engine.status, certified_mandatory.clone())
+        });
+        let replayed = match &self.certification {
+            Certification::Violation(replay) => Some(Subject::Claim(replay.key.clone())),
+            _ => None,
+        };
+        claims
+            .chain(mandatory)
+            .filter_map(|(subject, engine, certified)| {
                 let contradicts = match &certified {
                     ClaimStatus::Established => {
                         engine.is_refuted() || engine.is_unvalidated_violation()
                     }
                     ClaimStatus::Refuted => engine.is_established(),
-                    _ => false,
+                    // The engine's violation is of something other than what was replayed.
+                    _ => {
+                        replayed.as_ref().is_some_and(|r| *r != subject)
+                            && (engine.is_refuted() || engine.is_unvalidated_violation())
+                    }
                 };
-                contradicts.then(|| Contradiction {
-                    key: claim.key.clone(),
-                    engine: engine.clone(),
-                    certified,
-                })
+                contradicts.then(|| Contradiction { subject, engine: engine.clone(), certified })
             })
             .collect()
     }
@@ -1496,7 +1512,8 @@ pub enum StrictVerdict {
     Certified,
     /// A validated violation: the certification succeeded and the model fails.
     CertifiedViolation,
-    /// Unsupported, partial, subset or inconclusive.
+    /// Unsupported, partial, subset or inconclusive, or a certified run whose engine run was
+    /// not complete.
     Incomplete(CertifiedOutcome, RunScope),
     /// Missing, malformed, rejected or contradictory evidence, or a tool failure.
     Evidence(StrictFailure),
@@ -1551,9 +1568,12 @@ pub fn strict(
         None => {}
     }
     let outcome = report.outcome();
+    // A complete certificate over an incomplete engine run (a budget stop, unchecked claims)
+    // is not the requested complete success.
+    let engine_complete = report.engine_outcome().0 == Aggregate::Complete;
     match (outcome.0, report.scope) {
         (Aggregate::Failure, _) => StrictVerdict::CertifiedViolation,
-        (Aggregate::Complete, RunScope::Model) => StrictVerdict::Certified,
+        (Aggregate::Complete, RunScope::Model) if engine_complete => StrictVerdict::Certified,
         (_, scope) => StrictVerdict::Incomplete(outcome, scope),
     }
 }

@@ -812,3 +812,93 @@ fn a_well_formed_safe_record_is_only_a_candidate() {
         Err(EvidenceError::Rejected(Rejection::Identity))
     );
 }
+
+#[test]
+fn an_engine_deadlock_against_a_certified_safe_model_is_a_contradiction() {
+    let keys = safety(&keys());
+    let mut mandatory = engine_mandatory();
+    let deadlock = mandatory.iter_mut().find(|m| m.obligation == Mandatory::Deadlock).unwrap();
+    deadlock.engine = EngineObservation::reported_violation(RawViolation {
+        exit: 11,
+        reported: text("deadlock"),
+    });
+    let report = VerificationReport::assemble(
+        identity("one_proc"),
+        inventory(&keys),
+        RunScope::Model,
+        RawExecution { exit: 11, cached: false },
+        engine_pass(&keys).0,
+        mandatory,
+        certified_safe(&keys),
+    )
+    .unwrap();
+    let verdict = strict(Ok(&report), CertifiedScope::TypedModel);
+    assert!(matches!(
+        &verdict,
+        StrictVerdict::Evidence(StrictFailure::Contradictions(c))
+            if c.len() == 1 && c[0].subject == Subject::Mandatory(Mandatory::Deadlock)
+    ));
+    assert_eq!(verdict.exit_code(), EXIT_EVIDENCE);
+}
+
+#[test]
+fn a_replay_of_another_property_than_the_engine_reported_is_a_contradiction() {
+    let keys = keys();
+    let id = identity("one_proc");
+    let inv = inventory(&keys);
+    let candidate = CertificationCandidate {
+        identity: id.clone(),
+        scope: CertifiedScope::TypedModel,
+        claim: CandidateClaim::Violation {
+            key: keys[1].clone(),
+            origin: model("one_proc"),
+            trace: digest('d'),
+            receipt: digest('c'),
+        },
+    };
+    let certification = accept(candidate, checked(), &expected(&id, &inv)).unwrap();
+    let mut claims = engine_pass(&keys).0;
+    claims[0] = ClaimResult::new(
+        keys[0].clone(),
+        vec![],
+        EngineObservation::reported_violation(RawViolation {
+            exit: 12,
+            reported: text("State::count_ok"),
+        }),
+        None,
+    );
+    let report = report_with(&keys, claims, certification);
+    let verdict = strict(Ok(&report), CertifiedScope::TypedModel);
+    assert!(matches!(
+        &verdict,
+        StrictVerdict::Evidence(StrictFailure::Contradictions(c))
+            if c.iter().any(|c| c.subject == Subject::Claim(keys[0].clone()))
+    ));
+    assert_eq!(verdict.exit_code(), EXIT_EVIDENCE);
+}
+
+#[test]
+fn a_model_with_no_named_requests_completes_on_certified_mandatory_checks() {
+    let keys: Vec<RequestKey> = vec![];
+    let report = report_with(&keys, vec![], certified_safe(&keys));
+    assert_eq!(report.outcome(), CertifiedOutcome(Aggregate::Complete));
+    assert_eq!(strict(Ok(&report), CertifiedScope::TypedModel).exit_code(), EXIT_CERTIFIED);
+}
+
+#[test]
+fn a_certificate_over_an_incomplete_engine_run_is_not_strict_success() {
+    let keys = safety(&keys());
+    let mut claims = engine_pass(&keys).0;
+    claims[1] = ClaimResult::new(
+        keys[1].clone(),
+        vec![],
+        EngineObservation::unknown(UnknownReason::Budget { resource: text("max distinct") }),
+        None,
+    );
+    let report = report_with(&keys, claims, certified_safe(&keys));
+    assert_eq!(report.outcome(), CertifiedOutcome(Aggregate::Complete));
+    assert_eq!(
+        strict(Ok(&report), CertifiedScope::TypedModel),
+        StrictVerdict::Incomplete(CertifiedOutcome(Aggregate::Complete), RunScope::Model)
+    );
+}
