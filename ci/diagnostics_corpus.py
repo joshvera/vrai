@@ -7,10 +7,17 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from d3_gap import BOUNDED
 from determinism import normal
 
 ROOT = Path(__file__).resolve().parents[1] / "spock"
 SCHEMA = "vrai.diagnostics-publication/1"
+# The first hosted comparison (50486840297) timed out on both DST models and
+# ewd998 four/five/six. The channel trace and graph_7 exhausted memory.
+# Use only their existing D3 thresholds. Verify the stop, never count it as OK.
+LIMITS = {(f"specs/{stem}.spock", model): bound for stem, model, bound in BOUNDED
+          if stem in {"dst/spock_cache_dst", "dst/spock_check_dst", "ewd998",
+                      "ewd998_chan", "mc_reachability"}}
 
 
 def require(ok: bool, message: str) -> None:
@@ -23,11 +30,14 @@ def inventory() -> list[tuple[str, str]]:
     models = [line.split(" | ", 1)[0].split() for line in lines if " | model | " in line]
     rows = [(spec, model) for spec, model in models]
     require(len(rows) == len(set(rows)) == 294, "expected 294 unique model identities")
+    require(len(LIMITS) == 7 and LIMITS.keys() <= set(rows), "unexpected bounded cohort")
     return rows
 
 
 def check(binary: Path, spec: str, model: str, *extra: str) -> subprocess.CompletedProcess:
     cmd = [binary, "check", "--workers", "1", "--no-cache", "--json", "--model", model, spec, *extra]
+    if (spec, model) in LIMITS:
+        cmd.extend(["--max-distinct", str(LIMITS[spec, model])])
     run = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=300)
     require(run.returncode >= 0, f"terminated by signal {-run.returncode}")
     report = json.loads(run.stdout)
@@ -75,6 +85,12 @@ def consume(run: subprocess.CompletedProcess, path: Path, raw_exit: int) -> tupl
                 and d["model"]["name"] == item["model"] and d["source"]["graph"] == item["graph"]
                 and d["source"]["files"] == item["files"] and d["evidence"][0]["sha256"] == digest,
                 "unbound finding")
+        claim = d["claim"]
+        span = d["span"] or claim["declaration"]
+        body = files[span["file"]]
+        require(span["file"] == claim["module"] and 0 <= span["lo"] < span["hi"] <= len(body)
+                and body[span["lo"]:span["hi"]].decode() == claim["member"] == span["selected"],
+                "finding does not select its declaration")
         if d["code"] == "check.invariant_false":
             final = len(report["trace"]) - 1
             require(final >= 0 and report["outcome"]["kind"] == "invariant"
@@ -96,8 +112,30 @@ def compare(ordinary: Path, enabled: Path, spec: str, model: str, path: Path) ->
     published = check(enabled, spec, model, "--diagnostics-json", str(path))
     require(reference.returncode == published.returncode and normal(reference.stdout) == normal(published.stdout),
             "grade, verdict or report changed")
-    require(raw.returncode in {0, 10, 11, 12, 13, 15, 150}, f"unexpected raw exit {raw.returncode}")
     invocation, status, count = consume(published, path, raw.returncode)
+    report = json.loads(reference.stdout)
+    outcome = report["outcome"]
+    if (spec, model) in LIMITS:
+        limit = LIMITS[spec, model]
+        n = report["distinct"]
+        require(raw.returncode == 20 and reference.returncode == 150 and status == "execution_failed"
+                and n > limit and outcome["kind"] == "error" and outcome["cause"] == "budget"
+                and outcome["message"] == f"stopped after {n} distinct states (limit {limit})"
+                and json.loads(raw.stdout)["outcome"] == outcome, "unexpected bounded outcome")
+        status = "budget_stop"
+    elif raw.returncode == 150:
+        reasons = {"examples/escrow_ghost.spock": "unsupported ghost fields",
+                   "examples/generic_pipeline.spock": "unsupported generic functions",
+                   "examples/order_pipeline.spock": "unsupported struct patterns in let bindings"}
+        require(status == "execution_failed" and outcome["kind"] == "error"
+                and spec in reasons and outcome["message"] == reasons[spec],
+                f"unexpected failure {outcome}")
+    else:
+        require(raw.returncode in {0, 10, 11, 12, 13, 15}, f"unexpected raw exit {raw.returncode}")
+    if outcome["kind"] == "invariant":
+        require(count == 1, "missing invariant finding")
+    if (spec, model) == ("specs/ddmin.spock", "ddmin_unbounded"):
+        require(count == 5 and raw.returncode == 12, "missing overflow findings")
     if (spec, model) == ("specs/lost_update.spock", "two_procs"):
         require(count == 1 and raw.returncode == 12, "missing lost-update counterexample")
         # Even a valid JSON record is stale if the file is truncated after publication.
@@ -110,7 +148,6 @@ def compare(ordinary: Path, enabled: Path, spec: str, model: str, path: Path) ->
                 require(str(error) == "stale or truncated file", str(error))
             else:
                 raise ValueError("accepted changed diagnostics")
-    outcome = json.loads(reference.stdout)["outcome"]
     print(spec, model, reference.returncode, raw.returncode, outcome["kind"], status,
           count, outcome.get("message", ""), flush=True)
     return invocation, status, count
@@ -135,6 +172,7 @@ def main(ordinary: Path, enabled: Path) -> None:
     print(f"{len(seen)}/294 compared, {findings} findings, {dict(statuses)}")
     if errors:
         raise SystemExit("\n".join(errors))
+    require(statuses["execution_failed"] == 6, "expected six unsupported language examples")
     require(findings and statuses["success"], "no active finding or successful control")
 
 
