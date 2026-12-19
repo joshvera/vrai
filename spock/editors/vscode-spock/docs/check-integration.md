@@ -27,13 +27,17 @@ temporary directory. It removes the directory after the run. See the
    digest. Resolve names under the enclosing `spec` root or the entry directory.
    Reject changed sources and dirty or mismatched open buffers. An imported
    invariant's `claim.declaration` points into its own module. For a local
-   invariant, use `span`. Verify the selected bytes and member name before
-   converting UTF-8 byte offsets to VS Code's UTF-16 positions. The editor
-   never looks for a matching name in the entry.
+   invariant, use `span`. Require the full qualifier to match the module path
+   (`pkg::lib::State::ok` belongs to `pkg/lib.spock`). Reject a claimed location
+   when its module cannot be verified. Check the owner, member and selected
+   bytes before converting UTF-8 byte offsets to VS Code's UTF-16 positions.
 4. Publish results together. Each checked entry owns its diagnostics collection,
    separate from other entries and the language server. Editing an entry or
    import clears dependent diagnostics and trace navigation. Saving reruns
-   affected checks. A superseded run cannot reinstall older findings.
+   affected checks. The extension records filesystem events throughout the
+   run, including cleanup. Before displaying results, it rechecks changed files
+   in the new graph against the verified bytes, even for closed imports.
+   A superseded run cannot reinstall older findings.
 
 ## Reading results
 

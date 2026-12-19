@@ -16,7 +16,7 @@ interface Tracked {
   document: vscode.TextDocument;
   collection: vscode.DiagnosticCollection;
   sources: ReadonlyMap<string, Buffer>;
-  controller: AbortController | undefined;
+  pending: { controller: AbortController; changes: Set<string> } | undefined;
 }
 
 function enabled(): boolean {
@@ -117,8 +117,8 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
   // Own a collection per checked entry. Shared imports can carry results from
   // several entries, independently of one another and of the language server.
   const invalidate = (entry: Tracked): void => {
-    entry.controller?.abort();
-    entry.controller = undefined;
+    entry.pending?.controller.abort();
+    entry.pending = undefined;
     entry.collection.clear();
     session.invalidate(entry.document.uri.toString());
   };
@@ -131,18 +131,20 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
     if (document.uri.scheme !== 'file' || document.isDirty || document.isClosed) return;
     let entry = tracked.get(key);
     if (!entry) {
-      entry = { document, collection: vscode.languages.createDiagnosticCollection(), sources: new Map(), controller: undefined };
+      entry = { document, collection: vscode.languages.createDiagnosticCollection(), sources: new Map(), pending: undefined };
       tracked.set(key, entry);
     }
     invalidate(entry);
     const controller = new AbortController();
-    entry.controller = controller;
+    const changes = new Set<string>();
+    entry.pending = { controller, changes };
     const version = document.version;
     const configuration = vscode.workspace.getConfiguration();
     const folder = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? process.cwd();
     const server = await resolveServer(configuration.get<unknown>(SERVER_PATH_SETTING), process.env, folder);
     if (controller.signal.aborted) return;
     if (server.kind !== 'ready') {
+      entry.pending = undefined;
       void vscode.window.showErrorMessage(server.message);
       return;
     }
@@ -155,8 +157,25 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
       signal: controller.signal,
       isCurrent: () => !document.isDirty && document.version === version,
     });
-    if (controller.signal.aborted || tracked.get(key)?.controller !== controller) return;
-    entry.controller = undefined;
+    if (controller.signal.aborted || tracked.get(key)?.pending?.controller !== controller) return;
+    if (result.kind === 'done') {
+      entry.sources = result.sources;
+      // Imports may have changed after graph verification, even during cleanup.
+      // Remove before reading so another event at the await queues a fresh check.
+      for (const file of changes) {
+        changes.delete(file);
+        const checked = result.sources.get(file);
+        if (!checked) continue;
+        const bytes = await readFile(file).catch(() => undefined);
+        if (controller.signal.aborted) return;
+        if (!bytes?.equals(checked)) {
+          invalidate(entry);
+          vscode.window.setStatusBarMessage('Spock: stale check result discarded', 5000);
+          return;
+        }
+      }
+    }
+    entry.pending = undefined;
     switch (result.kind) {
       case 'stale':
         channel.appendLine(`check: stale result discarded: ${result.reason}`);
@@ -167,7 +186,6 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
         void vscode.window.showErrorMessage(`Spock check failed: ${result.message}`);
         return;
       case 'done': {
-        entry.sources = result.sources;
         // The CLI reads disk. Never project a verified disk location onto a
         // different in-memory version of the entry or any of its imports.
         if (vscode.workspace.textDocuments.some(doc => {
@@ -202,14 +220,23 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
   };
 
   const watcher = vscode.workspace.createFileSystemWatcher('**/*.spock');
-  // A filesystem event can arrive after a save-triggered recheck has
-  // completed. Invalidate only the same snapshot and only on a byte change.
   const changedOnDisk = async (uri: vscode.Uri): Promise<void> => {
-    for (const entry of affected(uri)) {
-      const checked = entry.sources.get(uri.fsPath);
-      if (entry.controller || !checked) continue;
-      const bytes = await readFile(uri.fsPath).catch(() => undefined);
-      if (!entry.controller && entry.sources.get(uri.fsPath) === checked && !bytes?.equals(checked)) invalidate(entry);
+    // Record the event for every running check before awaiting any reads.
+    // Its new imports may not be in the previously published graph.
+    const snapshots = new Map<Tracked, Buffer>();
+    for (const entry of tracked.values()) {
+      if (entry.pending) {
+        entry.pending.changes.add(uri.fsPath);
+      } else {
+        const checked = entry.sources.get(uri.fsPath);
+        if (checked) snapshots.set(entry, checked);
+      }
+    }
+    if (!snapshots.size) return;
+    // A late save notification must not invalidate a newer check of the same bytes.
+    const bytes = await readFile(uri.fsPath).catch(() => undefined);
+    for (const [entry, checked] of snapshots) {
+      if (!entry.pending && entry.sources.get(uri.fsPath) === checked && !bytes?.equals(checked)) invalidate(entry);
     }
   };
 
