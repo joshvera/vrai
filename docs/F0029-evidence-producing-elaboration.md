@@ -226,7 +226,9 @@ and inlines the call under a fresh lexical scope for its parameter.
 * `endToEnd` takes only `Valid Γ e t`. It constructs a successful
   `translate` result with `TypedTLA.HasType` and equality of
   `TypedTLA.evalM` in checked64 mode to the encoded source outcome
-  for every value environment. The fragment has no recursive calls.
+  for every value environment. The numeric claim is **checked 64-bit
+  literal agreement only**. The grammar has no arithmetic operators.
+  The helper compares its input with zero. There are no recursive calls.
 * `accepted` proves source validity, typing and the same equality for
   **every** returned term. Neither theorem assumes a translated child.
   `lift_put` serves both type and value environments.
@@ -332,3 +334,51 @@ a competitive baseline. The independent challenge should try swapping
 same-typed fields, losing a mark, using the wrong scope or admitting
 a bad dead branch, and check that no theorem requires checker success
 as a source premise.
+
+### Challenge follow-up. Misplaced conversion at a shared key
+
+[Recording](../formal/experimental/f0029/Recording.lean) connects the
+preservation experiment to a specific obstacle in recovery. Consider
+`let n : Nat = if positive(x) then x else 7` with an incoming Int.
+At −1 the test must run without narrowing and the fallback must return 7.
+When the Int read is instead selected for the Nat binding it must fault.
+Both are executable checks on translated code. The distinction matters
+even with identical intrinsic types and identical target layouts.
+
+* `sharedKey` proves equations for production
+  [`expectedV`](../formal/Surface/Surface/Check/Expr.lean#L213-L240)
+  on an arbitrary ordinary recording state, name and span. For a
+  nonliteral Int the Int expectation leaves the state alone. The Nat
+  expectation returns Nat and the final ordinary conversion lookup is
+  Nat. No assumption about prior occupancy is needed.
+* `misplaced` proves that narrowing the guard input as well as the arm
+  has the correct target type and contradicts source observation. The
+  experiment's marks distinguish the visits structurally. Recovery at
+  [expression checkpoint 589](https://github.com/vrai-lang/vrai/blob/e2c395894/docs/research/induct-expr.md#L781-L789)
+  needs both surrounding intervals and still needs preservation inside
+  the block. Direct evidence avoids this lookup. Compatibility with
+  [`wantAtRec`](../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L92-L93)
+  still needs a proof, including instance precedence.
+* Five executable controls run the **actual** `Surface.Check.expr`.
+  With the helper expanded as `0 < x`, both plain and recording runs
+  accept separate keys and an artificially shared key. Only the shared
+  key puts Nat at the guard read's span. In a flattened Nat/Int/Nat
+  chain, inference gives Int at the root and nested stamp. A Nat hint
+  gives Nat at both and a conversion on the Int arm only. These are
+  observations on supplied ASTs. Parser reachability, scanner acceptance
+  and a production mistranslation do not follow. Apply F0028's independent
+  conflict and first-reason tests before counting any such input.
+* One control checks rejection of syntactic `-1` under a Nat hint.
+  [Rust](../spock/crates/spock_types/src/lower.rs#L3112) also checks
+  negative literals. Pilot `num` carries a signed value and has no
+  unary-negation syntax or expected-type inference. Its negative
+  examples exercise dynamic conversion. Production can also retype
+  nonnegative literals in place. The incoming-local controls above avoid
+  relying on either literal rule.
+
+This follow-up adds two audited proofs and two pilot examples alongside
+the five Surface controls. No existing Lean proof changed. The production
+equations and executable checks are separate from the assignment theorem.
+In particular, the mixed join has been exercised in the production checker
+but has no heterogeneous preservation proof here. There is no theorem
+connecting arbitrary Surface expressions or final tables to the pilot.

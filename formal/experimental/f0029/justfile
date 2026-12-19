@@ -23,3 +23,11 @@ experimental-elaboration runner out:
     for module in Source Elaboration Base Controls Assignment Rows Extension ExtensionControls; do
         check_module "$module"
     done
+    mkdir -p "$out/Surface/Check"
+    (
+        cd ../../Surface
+        for module in Syntax Effects Pure Check/Base Check/Expr; do
+            check_module "Surface/$module"
+        done
+    )
+    check_module Recording
