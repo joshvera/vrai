@@ -2657,6 +2657,34 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         throw <| IO.userError "range membership lost an integer recording"
     checkTyped (matched nameN) none (.bool inc) (start := back)
   IO.println "Checked range membership at a computed upper bound in constant assignments"
+  let bare : SExpr := .mk (.int 5) ⟨1870,1871⟩
+  let fixed : SExpr := .mk (.bitVec "5u8") ⟨1870,1873⟩
+  let item : SExpr := .mk (.int 5) ⟨1881,1882⟩
+  let typedItem : SExpr := .mk (.bitVec "5u8") ⟨1881,1884⟩
+  let byte := Check.Ty.bv false 8
+  for (probe,items,element,answer) in
+      [(bare,[],Check.Ty.int,false),(bare,[typedItem],byte,true),
+       (bare,[item],.int,true),(fixed,[item],byte,true)] do
+    let domain : SExpr := .mk (.set items) ⟨1880,1885⟩
+    let value : SExpr := .mk (.binary .in_ probe domain) ⟨1870,1885⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .bool
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+      | throw <| IO.userError "set membership constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.tyAtRec 0 domain.sp == some (.set element) do
+      throw <| IO.userError "set membership lost its domain recording"
+    for x in probe :: items do
+      unless cx.tyAtRec 0 x.sp == some element do
+        throw <| IO.userError "set membership lost a probe or element recording"
+    if Check.literalSet domain && element == byte then
+      let .error _ := (Check.exprAt 32 probe (some .int)).run setup
+        | throw <| IO.userError "the intrinsic byte probe also passed an integer check"
+    checkTyped (matched nameN) none (.bool answer) (start := back)
+  IO.println "Checked constant membership recordings for contextual, known and literal sets"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5917,6 +5945,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.LeafReady.term,
   ``BodyStmt.Paths.rangeTerms,
   ``BodyStmt.Paths.membershipValue,
+  ``BodyStmt.Paths.DefinitionSites.member,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -417,6 +417,64 @@ private theorem siblingExit {z : St} {x : SExpr} {v : Check.V} {t}
   repeat' first | refine ⟨_,rfl,?_⟩ | split
   all_goals intro k h; apply State.plain h <;> rfl
 
+/-- Cut a checker interval where the remaining step preserves the
+watched type slot. This also transports absence at flattened prefixes. -/
+private theorem DefinitionSites.cut {z u} (sites : DefinitionSites c b z e)
+    (keep : ∀ {k : Focus}, State k u → State k z) : DefinitionSites c b u e := by
+  constructor
+  · intro x a child
+    apply sites.saved
+    refine ⟨child.cost,?_⟩
+    intro mode n k h active room
+    obtain ⟨held,node⟩ := child.protect h active room
+    exact ⟨keep held,node⟩
+  · intro x skip
+    exact sites.skipped ⟨skip.cost,fun eq room h => keep (skip.keep eq room h)⟩
+
+/-- Only a fixed-width probe against a literal set stops at the
+intrinsic call. The integer path completes at the actual expectedV
+exit, which can differ from the post-state of the saved type. -/
+def ProbeSite (c : Cx) (d : Nat) (b : St) (l : SExpr) (p : Check.V) (m : St) : Prop :=
+  (∃ i, SiblingSite c i false l p.ty) ∨
+  (Check.isBv p.ty = true ∧ (Check.exprInnerAt d l (some (Check.probeTy .int))).run b =
+    .ok (p,m) ∧ DefinitionSites c b m l)
+
+theorem DefinitionSites.member {z mid l r p m t start hint y u}
+    (sites : DefinitionSites c b z (.mk (.binary .in_ l r) s))
+    (exit : Finish (.mk (.binary .in_ l r) s) mid z)
+    (active : b.record = true)
+    (order : BodyQuant.ProbeOrder d b l r mid p m t start hint y u) :
+    TypeWrite.Survives c m l.sp ∧ ProbeSite c d b l p m ∧ DefinitionSites c start u r := by
+  cases order with
+  | infer _ test lhs rhs =>
+    cases Binary.contextUnchanged test
+    have first := interval lhs Index.Good.none
+    obtain ⟨ls,_,rs⟩ := sites.forward exit .binary first.progress.record first.safe (.full rhs)
+    exact ⟨(ls.checked (.here lhs)).1,
+      .inl ⟨_,_,_,_,_,.inl lhs,active,ls,fun _ _ => rfl⟩,rs⟩
+  | known _ test rhs _ lhs =>
+    cases Binary.contextUnchanged test
+    obtain ⟨ls,flag,rs⟩ := sites.reversed exit .binary rhs lhs
+    exact ⟨(ls.checked (.here lhs)).1,
+      .inl ⟨_,_,_,_,_,.inl lhs,flag.trans active,ls,fun _ _ => rfl⟩,rs⟩
+  | literal _ lhs width rhs =>
+    rcases BodyQuant.literalProbe width with ⟨bits,rfl,rfl⟩ | ⟨_,rfl,v,meet⟩
+    · have flag := (((Pass.step d).exprInnerAt _ _).progress (b := true) lhs).record
+      obtain ⟨ls,_,rs⟩ := sites.forward exit .binary flag
+        (fun good h => ((Slots.step d).exprInnerAt _ _ good h lhs).1) (.full rhs)
+      exact ⟨(ls.checked (.intrinsic lhs)).1,.inr ⟨bits,lhs,ls⟩,rs⟩
+    · have full : (Check.exprAt (d+1) l (some (Check.probeTy .int))).run b = .ok (v,start) := by
+        rw [Check.exprAt,StateT.run_bind,lhs,okBind]
+        exact meet
+      have flag := (((Pass.step (d+1)).exprAt _ _).progress (b := true) full).record
+      obtain ⟨ls,_,rs⟩ := sites.forward exit .binary flag (BodyExpr.FoldStep.full full) (.full rhs)
+      have inner := ls.cut (u := m) (fun h => (Slots.Safe.expectedInt _ _ h meet).1)
+      obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr full
+      refine ⟨(inner.checked (.intrinsic lhs)).1,.inl ⟨_,_,_,_,_,.inl full,active,ls,?_⟩,rs⟩
+      intro st n
+      exact trace.expectedLayout.trans
+        (BodyExpr.compatibleLayout ((BodyExpr.expectedResult meet).1 _ rfl)).symm
+
 theorem DefinitionSites.completeSibling {z v t}
     (sites : DefinitionSites c b z e)
     (inner : (Check.exprInnerAt (d-1) e (some (Check.siblingTy t))).run b = .ok (v,z))
@@ -428,19 +486,11 @@ theorem DefinitionSites.completeSibling {z v t}
   | succ d =>
     simp only [Nat.add_sub_cancel] at inner
     obtain ⟨u,hit,keep⟩ := siblingExit (x := e) (z := z) ok
-    refine ⟨u,?_,?_,?_⟩
-    · rw [Check.exprAt.eq_def]
-      dsimp only
-      rw [StateT.run_bind,inner,okBind]
-      exact hit
-    · intro x a child
-      apply sites.saved
-      refine ⟨child.cost,?_⟩
-      intro mode n k h active room
-      obtain ⟨held,node⟩ := child.protect h active room
-      exact ⟨keep held,node⟩
-    · intro x skip
-      exact sites.skipped ⟨skip.cost,fun eq room h => keep (skip.keep eq room h)⟩
+    refine ⟨u,?_,sites.cut keep⟩
+    rw [Check.exprAt.eq_def]
+    dsimp only
+    rw [StateT.run_bind,inner,okBind]
+    exact hit
 
 /-- Recover a full input for the translation induction. This replay
 preserves layouts and type slots. Its coercion writes can differ. -/

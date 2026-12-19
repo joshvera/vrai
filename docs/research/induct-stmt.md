@@ -1709,6 +1709,14 @@ probe and each endpoint at the expected integer layout. The controls
 put 7 at the computed upper bound `3 + 4` of both an exclusive and an
 inclusive range.
 
+For set membership, `DefinitionSites.member` separates the probe
+and domain intervals in checker order. The integer probe of a literal
+set finishes at the expected-value check. Its saved type comes from
+the preceding intrinsic check. A byte probe stops there. The controls
+check both literal paths, an empty set that needs the probe type and
+a byte set that supplies the type of an unsuffixed probe. The byte
+probe against a literal set also fails a full integer check.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple
