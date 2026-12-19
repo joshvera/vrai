@@ -669,6 +669,9 @@ does not pass. The diagnostic reports implications in history and branching-time
 formulas (including bounded `leads_to`) as unsupported. The same applies to nested
 contexts without a position rule and step or future triggers. An implication
 inside a Boolean helper is unsupported, even beside a witnessed trigger.
+This includes implications in a quantifier's domain expression or any helper
+it calls. For a supported universal quantifier, each witness in the body
+still appears in its own row.
 An empty inner domain records the outer bindings that made it empty.
 
 The opt-in policy requires closure, at least one applicable antecedent and

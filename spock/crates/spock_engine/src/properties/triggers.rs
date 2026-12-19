@@ -43,6 +43,17 @@ pub(crate) fn nonvacuity(program: &Program, random: bool) -> Result<Lowered<'_>,
                     continue;
                 }
                 Temporal::All(x, domain, body) => {
+                    // A domain has no temporal position rule of its own.
+                    // Keep checking the body for each concrete binding.
+                    if expression_implication(program, domain.expr()) {
+                        live.triggers.push(Trigger {
+                            property,
+                            path: format!("{path}.all.domain"),
+                            initial: false,
+                            binders: Vec::new(),
+                            predicate: None,
+                        });
+                    }
                     let mut next = binders;
                     next.push((*x, template.domain(domain)));
                     stack.push((body, format!("{path}.all"), initial, next));
@@ -106,11 +117,12 @@ fn contains_trigger(program: &Program, t: &Temporal) -> bool {
     match t {
         Temporal::Implies(..) | Temporal::LeadsTo(..) => true,
         Temporal::And(ps) | Temporal::Or(ps) => ps.iter().any(|p| contains_trigger(program, p)),
-        Temporal::Always(p)
-        | Temporal::Eventually(p)
-        | Temporal::Not(p)
-        | Temporal::All(_, _, p)
-        | Temporal::Any(_, _, p) => contains_trigger(program, p),
+        Temporal::Always(p) | Temporal::Eventually(p) | Temporal::Not(p) => {
+            contains_trigger(program, p)
+        }
+        Temporal::All(_, domain, p) | Temporal::Any(_, domain, p) => {
+            expression_implication(program, domain.expr()) || contains_trigger(program, p)
+        }
         // These closed subtrees have their own implication nodes. Detect them
         // so the caller emits Unsupported instead of silently dropping them.
         Temporal::Past(p) => p.nodes().any(|(node, _)| match node {
@@ -140,6 +152,13 @@ fn branch_contains_trigger(program: &Program, p: &BranchFormula) -> bool {
 /// A Boolean helper can hide an implication even beside a supported
 /// temporal trigger. Detect it without guessing its evaluation context.
 fn helper_implication(program: &Program, f: FnId, args: &[Expr]) -> bool {
+    expression_implication(program, args.iter().chain([&program.fns[f.index()].body]))
+}
+
+fn expression_implication<'a>(
+    program: &Program,
+    roots: impl IntoIterator<Item = &'a Expr>,
+) -> bool {
     let mut pending = Vec::new();
     let mut seen = rustc_hash::FxHashSet::default();
     let mut found = false;
@@ -150,10 +169,9 @@ fn helper_implication(program: &Program, f: FnId, args: &[Expr]) -> bool {
             _ => {}
         });
     };
-    for arg in args {
-        scan(arg, &mut pending);
+    for root in roots {
+        scan(root, &mut pending);
     }
-    pending.push(f);
     while let Some(id) = pending.pop() {
         if seen.insert(id) {
             scan(&program.fns[id.index()].body, &mut pending);
