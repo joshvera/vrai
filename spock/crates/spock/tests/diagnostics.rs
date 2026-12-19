@@ -319,3 +319,68 @@ fn digests_follow_suite_order_across_a_success_and_user_defined_laws_names() {
         assert_digest(reports[index].as_bytes(), &d);
     }
 }
+
+#[test]
+fn diagnostics_reject_contract_dispatch_before_enumeration() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("counter.spock"), include_str!("fixtures/contracts/counter.spock"))
+        .unwrap();
+    for command in [&["check"][..], &[]] {
+        for args in [&["--diagnostics-json", "counter.spock/out.jsonl"][..], &["--diagnostics"]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_spock"))
+                .current_dir(dir.path())
+                .args(command)
+                .args(["--contract-feasibility", "--model", "counter", "counter.spock"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            assert!(out.stdout.is_empty());
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("--contract-feasibility") && err.contains(args[0]), "{err}");
+        }
+    }
+}
+
+#[test]
+fn diagnostics_reject_remote_suites_before_collecting_artifacts() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("cloud.json");
+    // Exercise real target selection without opening a socket. An empty project
+    // would fail artifact discovery if either command reached cloud dispatch.
+    fs::write(&config, r#"{"endpoint":"http://127.0.0.1:0","default":true}"#).unwrap();
+    let run = |command: &[&str], target: &[&str], renderer: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_spock"))
+            .current_dir(dir.path())
+            .env("SPOCK_CLOUD_CONFIG", &config)
+            .args(command)
+            .args(target)
+            .args([".", "--json", "--no-cache"])
+            .args(renderer)
+            .output()
+            .unwrap()
+    };
+    let file = ["--diagnostics-json", "out.jsonl"];
+    let mut missed = Vec::new();
+    for command in [&["check"][..], &[], &["prove"]] {
+        for target in [&[][..], &["--cloud"]] {
+            for renderer in [&file[..], &["--diagnostics"]] {
+                let out = run(command, target, renderer);
+                assert_eq!(out.status.code(), Some(150), "{out:?}");
+                assert!(out.stdout.is_empty());
+                let err = String::from_utf8_lossy(&out.stderr);
+                if !err.contains("diagnostics") || !err.contains("--local") {
+                    missed.push(format!("{command:?} {target:?} {renderer:?}: {err}"));
+                }
+                assert!(!dir.path().join("out.jsonl").exists());
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+    fs::write(dir.path().join("main.spock"), include_str!("../../../specs/lost_update.spock"))
+        .unwrap();
+    let local = run(&["check"], &["--local", "--model", "one_proc"], &file);
+    assert!(local.status.success(), "{local:?}");
+    assert!(dir.path().join("out.jsonl").is_file());
+    assert!(String::from_utf8_lossy(&local.stderr).contains("vrai.diagnostics-publication/1"));
+}
