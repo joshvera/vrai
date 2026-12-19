@@ -303,6 +303,55 @@ theorem invertValue {z v w outer x pos}
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
         simp only [tr, *, Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind] <;> exact ⟨_,rfl⟩
 
+private theorem minusRegular {x : SExpr} (ordinary : ∀ i, x.k ≠ .int i) :
+    BodyLimits.Failure.immediate q (.mk (.unary .neg x) s) = false := by
+  obtain ⟨k,p⟩ := x
+  simp only [BodyLimits.Failure.immediate,Expr.k]
+  split <;> first | rfl | contradiction | (rename_i bad; cases bad; exact (ordinary _ rfl).elim)
+
+open BodyLayout ValueOperands in
+/-- Outside the literal shortcuts the operand gets its own visit at
+the result layout, including for computations at a fixed width. -/
+theorem computedValue {z v w outer x pos}
+    (ordinary : ∀ i, Expr.k x ≠ .int i) (unsuffixed : ∀ raw, Expr.k x ≠ .bitVec raw)
+    (run : (Check.exprAt d (.mk (.unary .neg x) pos) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.unary .neg x) pos))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.unary .neg x) pos)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (operand : ∀ {i a u arg k h}, (Check.exprAt i x none).run b = .ok (arg,u) →
+      DefinitionSites q b u x → q.toCx = scanCx { a with met := outer } →
+      expected h q k x = .ok () → lay a.st layDepth arg.ty = some σ →
+      ∃ t, trAt k .empty Γ a σ x = .ok t) :
+    ∃ t, tr n .empty Γ c (.mk (.unary .neg x) pos) = .ok ⟨σ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite pass
+    obtain ⟨_,read,_,numeric,target⟩ :=
+      DefinitionSites.root (c := c) sites run active same site layout
+    rw [same] at room
+    change BodyLimits.Failure.charge c pos < n at room
+    have next := minusScan (depth := depth) pass ordinary unsuffixed
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨shape,arg⟩ := BodyExpr.negativeLayout (BodyExpr.negativeRun body)
+        (trace.intrinsicLayout.trans layout)
+      obtain ⟨_,u,child,input⟩ := arg ordinary
+      obtain rfl := minusOperandRun ordinary body child
+      have sub : DefinitionSites q b u x := DefinitionSites.single .unary sites run body
+      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+      intro j m enough _ skip
+      change n - BodyLimits.Failure.charge c pos ≤ j at enough
+      obtain ⟨_,term⟩ := operand (a := { c with met := m }) child sub same next input
+      have bound := operandBudget (c := c) same enough
+      rw [show j = j-1+1 by omega]
+      exact computedMinus (c := c) (mark := m) skip ordinary unsuffixed numeric shape
+        (Fuel.atType bound term)
+
 open BodyLayout ValueOperands in
 theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -376,29 +425,11 @@ theorem ScalarDefinition.term {z v w outer} (form : ScalarDefinition e)
         obtain ⟨_,_,rfl⟩ := digitsTrace.bitLayout input
         exact (DirectDefinition.minusSuffix numeric).term run active slots ok same read pass target
       have unsuffixed := not_exists.mp fixed
-      obtain rfl := minusOperandRun ordinary body child
-      have sub : DefinitionSites q b u x := DefinitionSites.single .unary sites run body
-      have regular : BodyLimits.Failure.immediate q (.mk (.unary .neg x) pos) = false := by
-        obtain ⟨k,p⟩ := x
-        simp only [BodyLimits.Failure.immediate,Expr.k]
-        split <;> first | rfl | contradiction | (rename_i bad; cases bad; exact (ordinary _ rfl).elim)
-      rw [BodyLimits.Failure.expectedSucc,regular] at pass
-      cases depth with
-      | zero => contradiction
-      | succ depth =>
-        have next := minusScan (depth := depth) pass ordinary unsuffixed
-        have room := (BodyLimits.Failure.valueSite pass).2
-        rw [same] at room
-        change BodyLimits.Failure.charge c pos < n at room
-        apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
-        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
-        intro j m enough _ skip
-        change n - BodyLimits.Failure.charge c pos ≤ j at enough
-        obtain ⟨_,term⟩ := ih (c := { c with met := m }) child sub same next input
-        have bound := operandBudget (c := c) same enough
-        rw [show j = j-1+1 by omega]
-        exact computedMinus (c := c) (mark := m) skip ordinary unsuffixed numeric shape
-          (Fuel.atType bound term)
+      rw [BodyLimits.Failure.expectedSucc,minusRegular ordinary] at pass
+      apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
+      refine computedValue ordinary unsuffixed run active sites same pass layout ?_
+      intro d a u arg k h child sub eq next ty
+      exact ih (c := a) child sub eq next ty
   case invert.succ pos x form ih n =>
     rw [BodyLimits.Failure.expectedSucc,show BodyLimits.Failure.immediate q
       (.mk (.unary .not x) pos) = false by
@@ -679,6 +710,8 @@ theorem mapReady {xs w z v outer}
 sides of a map row use expected-type visits at their source positions. -/
 inductive ProductDefinition : SExpr → Prop where
   | scalar {x} : ScalarDefinition x → ProductDefinition x
+  | computed {x : SExpr} {pos} : (∀ i, x.k ≠ .int i) → (∀ text, x.k ≠ .bitVec text) →
+      ProductDefinition x → ProductDefinition (.mk (.unary .neg x) pos)
   | invert {x pos} : ProductDefinition x → ProductDefinition (.mk (.unary .not x) pos)
   | empty {kind pos} : EmptyRhs kind → ProductDefinition (.mk kind pos)
   | interval {lo hi closed pos} : ProductDefinition lo → ProductDefinition hi →
@@ -710,6 +743,18 @@ inductive ProductDefinition : SExpr → Prop where
       ProductDefinition (.mk (.map xs) pos)
   | values {seq x xs pos} : (∀ y ∈ x::xs, ProductDefinition y) →
       ProductDefinition (.mk (listShape seq (x::xs)) pos)
+
+/-- Numeric negation takes literal shortcuts only at the immediate operand. -/
+theorem ProductDefinition.minus {x : SExpr} (operand : ProductDefinition x) :
+    ProductDefinition (.mk (.unary .neg x) s) := by
+  obtain ⟨k,p⟩ := x
+  by_cases lit : ∃ i, k = .int i
+  · obtain ⟨_,rfl⟩ := lit
+    exact .scalar (.minus .integer)
+  by_cases digits : ∃ raw, k = .bitVec raw
+  · obtain ⟨_,rfl⟩ := digits
+    exact .scalar (.minus .digits)
+  exact .computed (not_exists.mp lit) (not_exists.mp digits) operand
 
 /-- A single proof for the domain supplies all potential scanner
 children, including the elements of a direct set literal. -/
@@ -850,6 +895,10 @@ private theorem ProductDefinition.probeBody {v z} (form : ProductDefinition e)
   | scalar leaf =>
     cases leaf <;> rw [Check.exprBodyAt.eq_def] at run ⊢ <;>
       simp only [Expr.k,Check.bvWant] at run ⊢ <;> exact run
+  | computed =>
+    rw [Check.exprBodyAt.eq_def] at run ⊢
+    simp only [Expr.k,Check.bvWant] at run ⊢
+    exact run
   | invert | interval | tuple | component | index =>
     rw [Check.exprBodyAt.eq_def] at run ⊢
     simp only [Expr.k] at run ⊢
@@ -902,6 +951,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
+    | computed ordinary => exact minusRegular ordinary
     | invert | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
@@ -1506,6 +1556,13 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
   | scalar leaf =>
     exact BodyExpr.readyOfValue (by cases leaf <;> simp [Expr.k])
       (leaf.value run active sites same pass layout)
+  | @computed x pos ordinary unsuffixed form ih =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    refine computedValue ordinary unsuffixed run active sites same pass layout ?_
+    intro i a u arg k h child sub eq next ty
+    have ready : LeafReady q a Γ i x :=
+      ⟨form,fun check flag part seen ty' => ih check flag part eq seen ty'⟩
+    exact ready.term child active sub eq next ty
   | @invert x pos form ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     refine invertValue run active sites same pass layout ?_

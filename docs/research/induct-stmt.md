@@ -1544,7 +1544,12 @@ byte 5 at eight fuel. The scanner needs nine and still rejects `__i8`
 at the inner digit span. These checks concern translation and the
 listed evaluations. They make no claim about overflow equivalence.
 
-`intervalValue` translates range constants with scalar
+`ProductDefinition.minus` keeps those literal paths and uses
+`computedValue` for a recursive operand. The match controls evaluate
+`-(3 * 4)` and `-(3i8 * 4)` to −12 at the integer and signed byte
+layouts respectively.
+
+`intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the
 range's result write. Both operands receive the same fuel. In the

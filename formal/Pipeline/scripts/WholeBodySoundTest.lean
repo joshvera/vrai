@@ -2219,8 +2219,18 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let doubled : SExpr := .mk (.unary .neg minimum) ⟨1869,1874⟩
   let tripled : SExpr := .mk (.unary .neg doubled) ⟨1868,1874⟩
   let negZero : SExpr := .mk (.unary .neg (.mk (.int 0) ⟨1871,1872⟩)) ⟨1870,1872⟩
+  let negProduct (x : SExpr) : SExpr := .mk (.unary .neg
+    (.mk (.binary .mul x (.mk (.int 4) ⟨1887,1888⟩)) ⟨1881,1889⟩)) ⟨1880,1889⟩
+  let intProduct := negProduct (.mk (.int 3) ⟨1882,1883⟩)
+  let signedProduct := negProduct (.mk (.bitVec "3i8") ⟨1882,1885⟩)
+  have _int : BodyStmt.Paths.ProductDefinition intProduct :=
+    .minus (.binary (.scalar .integer) (.scalar .integer))
+  have _signed : BodyStmt.Paths.ProductDefinition signedProduct :=
+    .minus (.binary (.scalar .digits) (.scalar .integer))
   let samples : List (SExpr × Check.Ty × TypedTLA.Val × Nat) := [
     (negZero,.int,.int 0,6),
+    (intProduct,.int,.int (-12),11),
+    (signedProduct,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 244),11),
     (.mk (.int 127) ⟨1871,1874⟩,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 127),5),
     (minimum,.bv true 8,.bv .signed .w8 (BitVec.ofNat 8 128),5),
     (minimum,.int,.int (-128),6),
@@ -2239,7 +2249,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       -- Force a conversion at the signed expression, outside its operand.
       let marked := { back with wantAt := back.wantAt.insert (0,value.sp.lo,value.sp.hi) .nat }
       checkTyped (matched nameN) none (.int 0) 7 (start := marked)
-  IO.println "Checked nested minus on Int and i8 constants including invalid inner digits"
+  IO.println "Checked nested minus and negated products on Int and i8 constants including invalid inner digits"
   let lo : SExpr := .mk (.unary .neg (.mk (.int 1) ⟨1924,1925⟩)) ⟨1923,1925⟩
   let deepLo : SExpr := .mk (.unary .neg (.mk (.unary .neg lo) ⟨1922,1925⟩)) ⟨1921,1925⟩
   let hi : SExpr := .mk (.int 1) ⟨1930,1931⟩
@@ -5999,6 +6009,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ProductDefinition.binary,
   ``BodyStmt.Paths.endpointTerms,
   ``BodyStmt.Paths.invertValue,
+  ``BodyStmt.Paths.computedValue,
+  ``BodyStmt.Paths.ProductDefinition.minus,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
