@@ -1,0 +1,90 @@
+import InductionClaims
+
+namespace F0029.Induction.Columns
+open Machine TypedTLA
+
+partial def resultTerm : Cell → String
+  | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
+  | .pair a b => app "pairR" (resultTerm a) (resultTerm b)
+  | .table vs =>
+    let rows := vs.zipIdx.foldr (fun (v,i) tail =>
+      "(pushRow " ++ atom i ++ " " ++ resultTerm v ++ " " ++ tail ++ ")") "(some [])"
+    app "finishRows" rows
+  | v => app "EvalRes.ok" v.raw
+
+structure TreeProof where
+  raw : String
+  proof : Code
+  lemmas : Code := []
+  count : Nat := 0
+
+def both (a b : TreeProof) : TreeProof :=
+  ⟨app "together" a.raw b.raw,["apply AllResults.both"] ++ a.proof ++ b.proof,
+    a.lemmas ++ b.lemmas,a.count+b.count⟩
+
+def simplify :=
+  "  simp only [pickValue, pushOk, finishOk, pairR_ok, andOk, orOk, bothOk, negateOk]"
+
+def equations (safety : Bool) (key lhs : String) (tree : TreeProof) (hyps := "") : Code :=
+  let decl := "theorem " ++ key
+  let intro := if safety then [(if hyps.isEmpty then "" else "@[simp] ") ++ decl ++ "_eq (x : Row) : " ++ lhs ++ " = " ++ tree.raw ++ " := by kernel_rfl"] else []
+  let assertion := if safety then "(fun _ => True)" else "cols.valid"
+  let proof := if safety then "_total" else "_ok"
+  intro ++ [decl ++ proof ++ " (x : Row) (h : dom x) (p : inv x)" ++ hyps ++
+      " : AllResults " ++ assertion ++ " (" ++ lhs ++ ") := by\n  rw [" ++ key ++ "_eq]\n" ++
+      "  try simp only [pickSet]\n  try\n  " ++ simplify ++ "\n  " ++
+      String.intercalate "\n  " tree.proof]
+
+partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path : List Bool)
+    (act : Machine.Step) : Build TreeProof := do
+  match act with
+  | .give e =>
+    let post ← symbolic n ρ e
+    let next := tuple post.fields
+    return ⟨app "retR" (resultTerm post),
+      if safety then ["exact AllResults.give trivial"] else
+      ["refine giveRow cols " ++ next ++ " ?_ ?_",
+       "· change dom " ++ next ++ "; prove_domain h",
+       "· change inv " ++ next ++ "; prove_invariant"],[],1⟩
+  | .require a b =>
+    let (r,_) ← (← symbolic n ρ a).test
+    let sub ← transition safety n row ρ path b
+    return {sub with raw := app "reqR" r sub.raw, proof := ["apply AllResults.guard","intro guardOK"] ++ sub.proof}
+  | .call _ x _ a b | .letVal x a b =>
+    transition safety n row ((x,← symbolic n ρ a)::ρ) path b
+  | .either a b =>
+    return both (← transition safety n row ρ (path ++ [false]) a)
+      (← transition safety n row ρ (path ++ [true]) b)
+  | .over x d body =>
+    match ← symbolic n ρ d with
+    | .range m =>
+      let mut acc : TreeProof := ⟨"([],false)",["exact AllResults.empty"],[],0⟩
+      for i in (List.range m).reverse do
+        acc := both (← transition safety n row ((x,.elt i)::ρ) path body) acc
+      return acc
+    | .set s m =>
+      let key := suffixId "draw" path
+      let defn := "def " ++ key ++ " (x : Row) := stepAt checked " ++ toString path ++ " (encode x)"
+      let raw := app "collect" (app key "x") (app "sortVals" s)
+      let mut ls := if safety then [defn] else []
+      let mut proof := ["refine boundedStep " ++ domainProof row s m ++ " ?_",
+        "simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, forall_const, _root_.and_true]"]
+      let mut total := 0
+      for i in List.range m do
+        let child ← transition safety n row ((x,.elt i)::ρ) path body
+        let name := key ++ toString i
+        let lhs := key ++ " x " ++ atom i
+        let hyp := " (member : " ++ atom i ++ " ∈ " ++ s ++ ")"
+        ls := ls ++ child.lemmas ++ equations safety name lhs child hyp
+        if i + 1 < m then proof := proof ++ ["apply And.intro"]
+        proof := proof ++ ["exact " ++ name ++ (if safety then "_total" else "_ok") ++ " x h p"]
+        total := total + child.count
+      return ⟨raw,proof,ls,total⟩
+    | _ => throw "unsupported action binder"
+
+def actions (safety : Bool) (c : Checked g name) : Build (Code × Nat) := do
+  let row := columns (← skeleton (schema c) c.source.plan.state)
+  let tree ← transition safety c.source.size row [("self",row)] [] c.source.plan.next
+  return (tree.lemmas ++ equations safety "advance" "checked.source.successors (encode x)" tree,tree.count)
+
+end F0029.Induction.Columns

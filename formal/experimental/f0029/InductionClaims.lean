@@ -1,0 +1,108 @@
+import InductionColumns
+import Lean.Elab.Command
+
+namespace F0029.Induction.Columns
+open TypedTLA Machine
+abbrev Code := List String
+
+def andAll (ps : List String) := ps.foldr (fun p q => prop p "∧" q) "True"
+def carrier (n : Nat) := list ((List.range n).map atom)
+
+partial def bounds : Cell → List String
+  | .pair a b => bounds a ++ bounds b
+  | .set v n => ["(∀ i ∈ " ++ v ++ ", i ∈ (" ++ carrier n ++ " : List Val))"]
+  | _ => []
+
+partial def literal : Val → Build String
+  | .bool b => return app "Val.bool" (toString b)
+  | .atom i => return atom i
+  | .inl v => return app "Val.inl" (← literal v)
+  | .inr v => return app "Val.inr" (← literal v)
+  | _ => throw "unsupported initial data"
+
+partial def unpack : Val → Build (List String)
+  | .pair l r => return (← unpack l) ++ (← unpack r)
+  | .map kvs => return (← kvs.mapM fun p => unpack p.2).flatten
+  | .set xs => return [list (← xs.mapM literal)]
+  | v => return [← literal v]
+
+def signature (row : Cell) : Code :=
+  ["abbrev Row := " ++ String.intercalate " × " (types row),
+   "def encode (x : Row) : Val := " ++ row.raw,
+   "def dom (x : Row) : Prop := " ++ andAll (bounds row)]
+
+structure Condition where
+  raw : String
+  claim : String
+  lemmas : Code := []
+  rules : List String := []
+
+def parts := "both_true, and_true, or_left, imp_left, test_true, test_not, test_and, empty_card, _root_.and_true, true_and, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, forall_const"
+
+def suffixId (base : String) (path : List Bool) :=
+  base ++ String.join (path.map fun b => if b then "R" else "L")
+
+def domainProof (row : Cell) (v : String) (n : Nat) : String :=
+  let pos := (bounds row).idxOf ((bounds (.set v n)).headD "")
+  "h" ++ String.join (List.replicate pos ".2") ++ ".1"
+
+partial def condition (n : Nat) (row : Cell) (i : Nat) (path : List Bool)
+    (e : Machine.Term) : Build Condition := do
+  let ρ := [("self",row)]
+  if let .conj a b := e then
+    let l ← condition n row i (path ++ [false]) a
+    let r ← condition n row i (path ++ [true]) b
+    return ⟨app "andR" l.raw r.raw, prop l.claim "∧" r.claim,l.lemmas ++ r.lemmas,l.rules ++ r.rules⟩
+  if let .all x d body := e then
+    if let .set s m ← symbolic n ρ d then
+      let key := suffixId ("test" ++ toString i) path
+      let defn := "def " ++ key ++ " (x : Row) := instanceAt checked " ++ toString i ++
+        " " ++ toString path ++ " (encode x)"
+      let raw := app "every" (app key "x") (app "sortVals" s)
+      let mut ps := []
+      let mut es := []
+      let mut names := []
+      for j in List.range m do
+        let (r,p) ← (← symbolic n ((x,.elt j)::ρ) body).test
+        ps := ps ++ [prop (prop (atom j) "∈" s) "→" p]
+        let name := "e" ++ toString j
+        es := es ++ ["  have " ++ name ++ " : " ++ key ++ " x " ++ atom j ++
+            " = " ++ r ++ " := by kernel_rfl"]
+        names := names ++ [name]
+      let eq := "theorem " ++ key ++ "_spec (x : Row) (h : dom x) : " ++ raw ++
+        " = .ok (.bool true) ↔ " ++ andAll ps ++ " := by\n" ++
+        String.intercalate "\n" es ++ "\n  rw [boundedEvery " ++ domainProof row s m ++
+        "]\n  simp only [" ++ parts ++ ", " ++ String.intercalate ", " names ++ "]"
+      return ⟨raw,andAll ps,[defn,eq],[key ++ "_spec x h"]⟩
+  let (r,p) ← (← symbolic n ρ e).test
+  return ⟨r,p,[],[]⟩
+
+def claims (c : Checked g name) (row : Cell) : Build Code := do
+  let [start] := c.source.initial.1 | throw "expected one initial row"
+  let data ← unpack start
+  let cs ← c.source.checks.zipIdx.mapM fun (e,i) => condition c.source.size row i [] e
+  let rules := cs.flatMap (·.rules)
+  let simplifiers := String.intercalate ", " (rules ++ ["observed", "eqn", "inv", "List.all_cons",
+      "List.all_nil", "Bool.and_eq_true", "isTrue_iff", parts])
+  let eqn := "  have eqn : checked.source.observations (encode x) = " ++
+    list (cs.map (·.raw)) ++ " := by kernel_rfl"
+  return signature row ++ cs.flatMap (·.lemmas) ++
+    ["def inv (x : Row) : Prop := " ++ andAll (cs.map (·.claim)),
+     "theorem reads (x : Row) (h : dom x) : observed checked (encode x) = true ↔ inv x := by\n" ++
+       eqn ++ "\n  simp only [" ++ simplifiers ++ "]",
+     "def cols : Columns checked Row := ⟨encode, dom, inv, reads⟩",
+     "def start : Row := " ++ tuple data,
+     "theorem base : Initialization checked cols.rep := by\n" ++
+       "  refine ⟨initialized,?_⟩\n  intro v hv\n" ++
+       "  have eqn : checked.source.initial.1 = [encode start] := by kernel_rfl\n" ++
+       "  rw [Source.starts,eqn,List.mem_singleton] at hv\n" ++
+       "  exact ⟨start,by change dom start; simp [dom,start],hv⟩"]
+
+open Lean Elab Command in
+def elaborate (code : Code) : CommandElabM Unit := do
+  for line in code do
+    if line.contains "missingColumn" then throwError "incomplete symbolic row"
+    let stx ← ofExcept (Parser.runParserCategory (← getEnv) `command line)
+    elabCommand stx
+
+end F0029.Induction.Columns

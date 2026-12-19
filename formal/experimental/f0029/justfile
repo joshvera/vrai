@@ -914,3 +914,81 @@ experimental-snapshot-storage runner modules limit="300000":
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true SnapshotWorker.lean
         python3 -B "$driver" lookup
     fi
+
+# M6. Reuse the shared frontend objects. None of the finite proof leaves
+# or model-specific modules are imported by the induction templates.
+experimental-induction-modules runner modules: (experimental-finite runner modules)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Pipeline && build Pipeline/SymEval)
+    for module in MapWitness AllResults SourceBool Induction InductionRules InductionColumns \
+        InductionClaims InductionSteps InductionProgress; do
+        build "$module"
+    done
+
+# Fresh output path and a single selected Surface model. Each failed phase
+# names the outstanding obligations. A rejection needs a separate theorem.
+experimental-induction runner modules dump source name out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    source={{quote(source)}}
+    name={{quote(name)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ "$source" = /* && "$out" = /private/tmp/* && "$out" != *:* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    cp Induction{Input,Base,Safety,Advance,Refute}.lean "$out/"
+    printf '%s' "$name" > "$out/selection"
+    (cd "$(dirname "$source")" && "$dump" "$(basename "$source")") > "$out/surface.json"
+    cd "$out"
+    check() {
+        python3 -B "$runner" --lean-path "$modules:$out" "$lean" -j1 -M16384 -o "$out/$1.olean" \
+            -DwarningAsError=true "$1.lean" > "$1.log" 2>&1
+    }
+    finish() {
+        printf '%s\n' "$1" | tee result
+        exit "$2"
+    }
+    check InductionInput || finish "unresolved initialization safety preservation (InductionInput)" 1
+    check InductionBase || finish "unresolved initialization safety preservation (InductionBase)" 1
+    check InductionSafety || finish "unresolved safety preservation (InductionSafety)" 1
+    if check InductionAdvance; then
+        finish "proved initialization safety preservation" 0
+    fi
+    if check InductionRefute; then
+        cat InductionRefute.log
+        finish "proved initialization safety, refuted preservation" 0
+    fi
+    finish "unresolved preservation (InductionAdvance and InductionRefute)" 1
+
+experimental-induction-pilot runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py "$specs/key_value_store.spock" "$out/no_open.spock"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$1" "$2" "$out/$3"
+    }
+    run "$specs/key_value_store.spock" small snap
+    grep -Fx "proved initialization safety preservation" "$out/snap/result"
+    run "$out/no_open.spock" small bad
+    grep -Fx "proved initialization safety, refuted preservation" "$out/bad/result"
+    grep -Fx '(1, some ("State", "no_open"))' "$out/bad/InductionRefute.log"
+    run "$specs/tcommit.spock" three_rms commit
+    grep -Fx "proved initialization safety preservation" "$out/commit/result"

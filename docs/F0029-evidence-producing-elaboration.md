@@ -2812,7 +2812,10 @@ and 1/1 independently authored input with zero model-specific Lean.
 The holdout counts toward [#558](https://github.com/vrai-lang/vrai/issues/558)
 only. M4a stays at 25/26 full verdicts. The ten fresh inputs for
 [#556](https://github.com/vrai-lang/vrai/issues/556) remain separate.
-Fleet review is pending.
+Fleet reviewer scalar35 reported READY at `37ee0de07` for M4a and M4b,
+including an independent replay of the holdout with matching digests.
+The Python 3.10+ dependency at `finite_cases.py:101` remains a portability
+follow-up while the finite driver is frozen.
 
 ### Finite certification scaling plan after M4b
 
@@ -2986,6 +2989,135 @@ and zero-enumeration and model-specific Lean counts. Preserve the 16 GiB
 guard. If attempts repeat without new evidence, stop that approach,
 record the smallest failing obligation, reproducer and cost, and escalate.
 Try the other input independently. A partial result cannot certify safety.
+
+### M6 induction pilot results for [#557](https://github.com/vrai-lang/vrai/issues/557)
+
+**Both original selections proved safe from their existing Surface
+invariants.** The control was refuted at preservation. The protocol
+was committed at `65f7a4c8a` before implementation. All three inputs
+used identical Lean files. Zero handwritten model-specific Lean,
+zero imported model proofs and zero reachable-state enumeration.
+No Rust, production checker or M4b driver changes. These are alternate
+proofs for two existing verdicts. They do not increase the corpus count.
+
+| Selection | Initial | Local safety | Preservation | Instantiated returns | Result |
+| --- | --- | --- | --- | ---: | --- |
+| Snapshot `small` | proved | proved, including progress | proved | 39 | safe, source and core |
+| Snapshot plus `no_open` | proved | proved, including progress | refuted | 39 | clean violation, source and core |
+| Commit `three_rms` | proved | proved, progress disabled by model | proved | 9 | safe, source and core |
+
+Eight of nine parent obligations were proved and one was disproved.
+None remains unresolved on these inputs. Local safety is conditional
+on the assertion. The control illustrates why preservation is needed
+before concluding safety on reachable states.
+
+**What the kernel checked.** [Induction](../formal/experimental/f0029/Induction.lean)
+takes the selected evidence graph. The assertion combines representability
+with successful true results for every generated and declared observation.
+All three selections had zero generated observations. The start check
+includes loading, assumptions, fault freedom, nonemptiness and every
+initial observation. The base proof puts every start in the representation.
+The step proof covers every successor of any asserted state. Local safety
+extracts the observation results and separately requires fault freedom
+of the entire step and progress under the configured deadlock policy.
+`conclude` inducts on source reachability including stutters, then applies
+`Checked.safe_iff`. The final theorem includes selection, successful
+evidence production, core typing, both loads and both safety statements.
+
+[Columns](../formal/experimental/f0029/InductionColumns.lean) derives
+a product of arbitrary values and lists from the checked state shape.
+The snapshot has eight value columns (store and snapshots) and seven
+list columns (active IDs, written and missed sets). The representation
+fixes the map keys and requires active IDs to belong to the three-ID
+carrier. Both facts must hold initially and survive every update.
+Commit has three arbitrary values and no membership premise.
+[Claims](../formal/experimental/f0029/InductionClaims.lean) generates
+the initialization proof and proves the logical assertion equivalent
+to the actual observations on these rows. [Steps](../formal/experimental/f0029/InductionSteps.lean)
+generates equations for the source interpreter on arbitrary rows and
+proofs over choices, guards and returns. The untrusted generator emits
+Lean declarations internally. The equations must pass kernel equality.
+A bad encoding or a missing branch can prevent proof completion.
+
+The snapshot proof checks both lifecycle clauses, including the close
+merge and notifications. Three opens and three groups of four adds,
+four updates, two removes, rollback and close give 39 return sites
+after binder instantiation. Membership controls the dynamic draw.
+If no ID can open, the first ID is active and rollback is available.
+Commit has prepare, commit and abort for each of three managers.
+These counts measure symbolic branches. No concrete state assignments
+are listed. Cost can grow with carrier products, state shape and
+case splits even when reachability is never explored.
+
+**Discriminating failure.** On the separate [control](../formal/experimental/f0029/induction_control.py),
+the failed proof included the impossible goal `canonSet [Val.atom 0] = []`.
+[Refute](../formal/experimental/f0029/InductionRefute.lean) imports
+the successful safety stage only. It tests a single substitution,
+the first initializer and its first successor, and checks the first
+false declared occurrence. Opening `t1` from the empty store leaves
+`tx_lifecycle` true and makes `State::no_open` false at source
+occurrence 1 and core slot 1 (zero-based). The kernel verified the
+precondition, fault-free step, Boolean post-observations, earlier true
+slots and false result. This proves `¬ Preservation`. Separately,
+`Checked.Violation` proves a clean two-state replay and unsafety on
+both sides. No search for a path was needed. A failed tactic alone
+would leave preservation unresolved.
+
+**Cost.** Guarded stock Lean 4.37.0, one worker, 16 GiB limit,
+warnings as errors. Times sum sequential guard measurements, excluding
+export, orchestration and previously built shared frontend dependencies.
+Peaks are the largest per-process RSS. Each phase cell is wall seconds
+and peak MiB. The control includes the failed preservation attempt.
+
+| Input | Input and start check | Base | Safety | Preservation | Refutation | Wall s | CPU s | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Snapshot | 1.53 / 854 | 2.04 / 1,276 | 3.83 / 1,364 | 10.85 / 1,066 | n/a | 18.25 | 17.89 | 1,364 |
+| Control | 1.71 / 871 | 3.78 / 1,280 | 4.21 / 1,369 | 3.36 / 1,029 | 2.99 / 1,459 | 16.05 | 14.57 | 1,459 |
+| Commit | 0.76 / 639 | 0.85 / 1,048 | 0.96 / 1,073 | 0.75 / 942 | n/a | 3.31 | 3.11 | 1,073 |
+
+The ten additional shared builds cost 6.16 s wall, 5.26 s CPU and
+985 MiB peak once. The 11 new Lean files contain 862 lines and 42
+explicit theorem declarations. The generator adds 15 theorem declarations
+on snapshot, 11 through safety on the control and five on commit.
+The failed control phase receives no proof credit. No existing Lean
+statements or proof bodies changed. Reused pieces include the evidence
+frontend, Surface quotation, `AllResults`, `MapWitness`, `SourceBool`,
+`Pipeline.SymEval` and clean violation replay. The second model exposed
+two gaps in the new shared preservation tactic. It now handles a domain
+already discharged by simplification and proves exclusions from compound
+guards by introducing the contrary case. All three final runs used these
+same rules.
+
+**Reproduction and trust.** In the experimental [justfile](../formal/experimental/f0029/justfile),
+`experimental-induction-modules` takes the lane runner and a fresh
+absolute module directory. `experimental-induction-pilot` takes those
+paths, the Surface exporter from `experimental-study` and a fresh output
+path under `/private/tmp`. `experimental-induction` takes a single
+absolute source path and selection before the output path. The sandbox
+requires direct lane invocations for the slot lock. The recipe setup,
+13 guarded input phases and receipt checks ran separately. Shell syntax
+was checked on expanded recipes. The nested recipe was not run end to
+end. A transitive import check of both terminal modules found no finite
+search or model proofs. All accepted terminal proofs passed the axiom
+allowlist (`propext`, `Classical.choice`, `Quot.sound`). The failed
+preservation process exited nonzero and its error recovery terms were
+excluded. No SMT or native proof decisions. The full Pipeline build and
+repository-wide axiom audit were not run for this experimental change.
+
+**Boundary.** As an extra refusal check after the protocol, the same
+recipe on [lost update](../spock/specs/lost_update.spock) `one_proc`
+passed input and stopped at `InductionBase` with `unsupported initial data`
+(integer column, 1.22 s wall, 903 MiB peak). All three induction
+obligations remain unresolved there. Its earlier verdict is unchanged.
+The pilot handles a singleton initializer, fixed atom-keyed maps,
+carrier-instantiated indices and the Boolean, set, option and variant
+forms exercised above. State-set quantification and draws require a
+proved carrier bound and supported conjunction or choice positions.
+Progress and counterexample selection use limited strategies. Arbitrary
+nesting, invariant discovery, production equivalence and every-N
+verification remain open. The trusted input boundary is the quoted
+Surface graph. The exporter and shared representation primitives keep
+their earlier qualifications.
 
 ### Historical findings and review
 

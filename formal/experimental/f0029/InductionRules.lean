@@ -1,0 +1,174 @@
+import Induction
+import AllResults
+import SourceBool
+
+namespace F0029.Induction
+open Machine Pipeline TypedTLA Pipeline.SymEval
+
+/-- Symbolic columns may range over more values than the source type.
+Their encoding and any restrictions have to survive every successor. -/
+structure Columns (c : Checked g n) (X : Type) where
+  encode : X → Val
+  wf : X → Prop
+  inv : X → Prop
+  eval : ∀ x, wf x → (observed c (encode x) = true ↔ inv x)
+
+namespace Columns
+variable {g : _root_.Surface.Graph} {n : String} {c : Checked g n} {X : Type}
+  (a : Columns c X)
+
+def rep (v : Val) := ∃ x, a.wf x ∧ v = a.encode x
+def valid (v : Val) := ∃ x, a.wf x ∧ a.inv x ∧ v = a.encode x
+
+theorem useColumn {x : X} (domain : a.wf x) (claim : a.inv x) :
+    a.valid (a.encode x) := ⟨x,domain,claim,rfl⟩
+
+theorem inductionStep
+    (h : ∀ x, a.wf x → a.inv x → AllResults a.valid (c.source.successors (a.encode x))) :
+    Preservation c a.rep := by
+  rintro _ ⟨⟨x,d,rfl⟩,ok⟩ w step
+  obtain ⟨y,e,q,rfl⟩ := (h x d ((a.eval x d).mp ok)).2 w step
+  exact ⟨⟨y,e,rfl⟩,(a.eval y e).mpr q⟩
+
+theorem safety (fault : ∀ x, a.wf x → a.inv x →
+    AllResults (fun _ => True) (c.source.successors (a.encode x)))
+    (live : c.source.frame.header.deadlock = true →
+      ∀ x, a.wf x → a.inv x → (c.source.successors (a.encode x)).1 ≠ []) :
+    Safety c a.rep := by
+  rintro _ ⟨⟨x,d,rfl⟩,ok⟩
+  have hx := (a.eval x d).mp ok
+  exact ⟨(fault x d hx).1, observations c ok, fun flag => live flag x d hx⟩
+
+end Columns
+
+def onBoth (a b : EvalRes) : EvalRes :=
+  match a with
+  | .ok (.bool false) => .ok (.bool false)
+  | .ok (.bool true) => b
+  | _ => .err
+
+theorem both_true (a b : EvalRes) :
+    onBoth a b = .ok (.bool true) ↔ a = .ok (.bool true) ∧ b = .ok (.bool true) := by
+  unfold onBoth
+  split <;> simp_all
+
+theorem and_true (a b : EvalRes) :
+    andR a b = .ok (.bool true) ↔ a = .ok (.bool true) ∧ b = .ok (.bool true) := by
+  unfold andR
+  split <;> simp_all
+  split <;> simp_all
+
+theorem or_left (p : Prop) [Decidable p] (b : EvalRes) :
+    orR (.ok (.bool (decide p))) b = .ok (.bool true) ↔ p ∨ b = .ok (.bool true) := by
+  by_cases hp : p
+  · simp [hp,orR]
+  simp [hp,orR]
+  split <;> simp_all
+
+theorem imp_left (p : Prop) [Decidable p] (r : EvalRes) :
+    impR (.ok (.bool (decide p))) r = .ok (.bool true) ↔ (p → r = .ok (.bool true)) := by
+  by_cases h : p <;> simp [h,impR]
+  split <;> simp_all
+
+theorem every_iff {f : Val → EvalRes} {xs : List Val} :
+    every f xs = .ok (.bool true) ↔ ∀ i ∈ xs, f i = .ok (.bool true) := by
+  refine ⟨?_, every_true⟩
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    rw [every]
+    split <;> simp_all
+
+theorem boundedEvery {f : Val → EvalRes} {xs ds : List Val} (h : ∀ i ∈ xs, i ∈ ds) :
+    every f (sortVals xs) = .ok (.bool true) ↔
+    ∀ i ∈ ds, i ∈ xs → f i = .ok (.bool true) := by
+  rw [every_iff]
+  exact ⟨fun a i _ hi => a i (mem_sortVals.mpr hi),fun a i hi =>
+    a i (h i (mem_sortVals.mp hi)) (mem_sortVals.mp hi)⟩
+
+theorem boundedStep {f : Val → Outcomes} {xs ds : List Val} {P : Val → Prop}
+    (h : ∀ i ∈ xs, i ∈ ds)
+    (k : ∀ i ∈ ds, i ∈ xs → AllResults P (f i)) :
+    AllResults P (collect f (sortVals xs)) :=
+  .over fun i hi => k i (h i (mem_sortVals.mp hi)) (mem_sortVals.mp hi)
+
+theorem empty_card (xs : List Val) :
+    Val.int (canonSet xs).length = Val.int 0 ↔ xs = [] := by
+  cases xs with
+  | nil => exact iff_of_true rfl rfl
+  | cons a xs =>
+    have h := mem_canonSet.mpr (List.mem_cons_self (a := a) (l := xs))
+    have ne := List.ne_nil_of_mem h
+    simp [ne]
+
+
+theorem test_not (p : Prop) [Decidable p] :
+    notR (.ok (.bool (decide p))) = .ok (.bool (decide (¬p))) := by
+  by_cases h : p <;> simp [h,notR]
+
+theorem test_and (p q : Prop) [Decidable p] [Decidable q] :
+    andR (.ok (.bool (decide p))) (.ok (.bool (decide q))) =
+      .ok (.bool (decide (p ∧ q))) := by
+  by_cases h : p <;> simp [h,andR]
+
+theorem test_true (p : Prop) [Decidable p] :
+    (.ok (.bool (decide p)) : EvalRes) = .ok (.bool true) ↔ p := by simp
+
+def clause : List Bool → Machine.Term → Machine.Term
+  | [], a => a
+  | b :: bs, .conj x y => clause bs (if b then y else x)
+  | _, a => a
+
+def instanceAt (c : Checked g n) (i : Nat) (path : List Bool) (v t : Val) : EvalRes :=
+  match clause path (c.source.checks[i]?.getD (.flag false)) with
+  | .all x _ body => body.eval c.source.size ((Source.bind v).extend x t)
+  | _ => .err
+
+def branch : List Bool → Machine.Step → Machine.Step
+  | [], a => a
+  | b :: bs, .either x y => branch bs (if b then y else x)
+  | _, a => a
+
+def stepAt (c : Checked g n) (path : List Bool) (v t : Val) : Outcomes :=
+  match branch path c.source.plan.next with
+  | .over x _ b => b.run c.source.size ((Source.bind v).extend x t)
+  | _ => ([],true)
+
+
+def pushRow (k : Val) (v : EvalRes) (vs : Option (List (Val × Val))) :=
+  match v,vs with
+  | .ok a, some rest => some ((k,a)::rest)
+  | _,_ => none
+
+def finishRows (a : Option (List (Val × Val))) : EvalRes :=
+  match a with
+  | some kvs => .ok (.map (sortEntries kvs))
+  | none => .err
+
+theorem pickSet (p : Prop) [Decidable p] (a b : List Val) :
+    iteR (.ok (.bool (decide p))) (.ok (.set a)) (.ok (.set b)) =
+    .ok (.set (if p then a else b)) := by by_cases e : p <;> simp [e,iteR]
+
+theorem pickValue (p : Prop) [Decidable p] (a b : Val) :
+    iteR (.ok (.bool (decide p))) (.ok a) (.ok b) =
+    .ok (if p then a else b) := by by_cases e : p <;> simp [e,iteR]
+
+theorem pushOk (k v : Val) (xs : List (Val × Val)) :
+    pushRow k (.ok v) (some xs) = some ((k,v)::xs) := rfl
+theorem finishOk (xs : List (Val × Val)) :
+    finishRows (some xs) = .ok (.map (sortEntries xs)) := rfl
+
+theorem negateOk (a : Bool) : notR (.ok (.bool a)) = .ok (.bool (!a)) := rfl
+theorem andOk (a b : Bool) :
+    andR (.ok (.bool a)) (.ok (.bool b)) = .ok (.bool (a && b)) := by cases a <;> rfl
+theorem orOk (a b : Bool) :
+    orR (.ok (.bool a)) (.ok (.bool b)) = .ok (.bool (a || b)) := by cases a <;> rfl
+theorem bothOk (a b : Bool) :
+    onBoth (.ok (.bool a)) (.ok (.bool b)) = .ok (.bool (a && b)) := by cases a <;> rfl
+
+theorem giveRow {c : Checked g n} {X : Type} (a : Columns c X) (x : X)
+    (domain : a.wf x) (claim : a.inv x) :
+    AllResults a.valid (retR (.ok (a.encode x))) :=
+  .give (a.useColumn domain claim)
+
+end F0029.Induction
