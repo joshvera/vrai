@@ -1,6 +1,90 @@
-# F0019 expression induction, #440 checkpoint 589
+# F0019 expression induction, #440 checkpoint 590
 
-Resume after the abstraction audit at cp589 (`0a2ebe776`) by connecting `blockWantVacant` to statement boundaries via `BodyStmt.Want`, then discharge the unmarked-span premise of `branchJoin`.
+## Shared conditional translation for induct-stmt
+
+Import `Pipeline.Surface.Tr.Whole.Records.BodyExprIfRows`. The provider
+is `BodyExpr.IfRows.translate`. Its two intended applications are
+
+* For callable expressions, take `q` from `BodyRecords.contextOf`.
+  Let `P` store the source prefix, the corresponding `LaterBranches`
+  split, the frame at the cursor and its budget equations. A vacant
+  destination makes `after q a s = a`. The child callback consumes one
+  guard and arm and advances the split. The terminal receives the
+  original alternative, including any empty block.
+* For constant assignments, retain the declaration scan `q` and use
+  `P a i j e rs ps` for `Joined q d rs ps last σ`, the row names, the
+  remaining read callbacks, peeled absence and
+  `q.toCx = scanCx {a with met := outer}`. Use `Joined.stamp` for
+  the first two results of `row`. Apply the test and block proofs at
+  `u` and `k`, restrict the evidence to the tail and use
+  `Paths.lastAlternative` at the terminal. No separate suffix recursion
+  or callable owner is required.
+
+The marker is the only change to the translating context. The scanner
+keeps the original source, unit and owner. The scan of the row already
+paid one expected step. Each operand gets `valueBudget q j s`, including
+when the incoming marker suppresses a second conversion. The proof of
+`assemble` uses `PartsAt.ofSite` and `PartsAt.convert` for a fresh
+destination, and fuel monotonicity for a paid one.
+
+```lean
+open _root_.Surface BodyLimits BodyStmt TypedTLA
+open BodyLimits.Failure (visit expected charge)
+open BodyLayout (valueBudget BranchChild)
+namespace IfRows
+variable {c : Cx} {n d : Nat}
+variable {q : ScanCx} {Φ : FnTyEnv} {Γ : TyEnv} {σ : Ty}
+
+/-- A destination replaces the inherited conversion marker. The
+scanner retains its original declaration source in both cases. -/
+def after (q : ScanCx) (c : Cx) (s : Span) : Cx :=
+  if (q.toCx.wantAtRec q.unit s).isSome then {c with met := some (q.unit,s.lo,s.hi)} else c
+
+abbrev Evidence := Cx → Nat → Nat → SExpr → List (SExpr × _root_.Surface.Block) → List Span → Prop
+
+theorem translate {root rows sites last} {P : Evidence}
+    (chain : IfChain root rows sites last)
+    (same : q.st = c.st ∧ q.unit = c.unit ∧ q.key = c.key)
+    (scan : expected d q n root = .ok ())
+    (start : P c d n root rows.toList sites.toList)
+    (row : ∀ {a i j test ss x p no s rest ps},
+      IfChain no rest ps last →
+      P a (i+1) (j+1) (.mk (.if_ test (.mk ss x p) (some no)) s)
+        ((test,.mk ss x p)::rest.toList) (s::ps.toList) →
+      visit (i+1) q j (.value (.mk (.if_ test (.mk ss x p) (some no)) s)) = .ok () →
+      BodyLimits.site q s = .ok () →
+      let k := valueBudget q j s
+      let u := after q a s
+      expected i q k test = .ok () →
+      visit i q (k-1) (.block false (.mk ss x p)) = .ok () →
+      expected i q k no = .ok () →
+      NumericRead q.toCx s σ ∧
+      (∀ dst, q.toCx.wantAtRec q.unit s = some dst → Front.lay q.st Front.layDepth dst = some σ) ∧
+      (∃ t, trAt k Φ Γ u .bool test = .ok t) ∧
+      (∃ t, trBlockAt k Φ Γ u σ ss x = .ok t) ∧
+      P u i k no rest.toList ps.toList)
+    (terminal : ∀ {a i j}, FinalElse last → P a i j last [] [] →
+      expected i q j last = .ok () → ∃ t, trAt j Φ Γ a σ last = .ok t) :
+    ∃ t, trAt n Φ Γ c σ root = .ok t
+```
+
+### Cross-lane search for the pilot
+
+All module names below use the import prefix
+`Pipeline.Surface.Tr.Whole.Records`.
+
+| Head and import | Declaration and guarantee | Fit |
+| --- | --- | --- |
+| whole-bodies `a875f065c`, `BodyValueBranch` | `BranchChild.passes` maps a successful value visit and an edge at `valueBudget` to `child.run d = .ok ()`. | Exact for all three children. No translation conclusion. |
+| expr `fd2011adf`, `BodyExprVisitEdges` | `IfChain.translate` maps `LaterBranches`, `Frame`, `AtTypeScan`, unmarked reads and children to successful `trAt`. | The frame requires an owner and each row subtracts two. |
+| expr `fd2011adf`, `BodyRecordScanCases` | `PartsAt.convert` takes a recorded pair, destination layout, fresh marker and raw marked term to the converted value at one more fuel. | Exact for fresh conversions with arbitrary function environment. |
+| stmt `08668cd28`, `BodyStmtIfTerms` | `Conditional.remaining` translates a checked `Chain` from `Schedule`, writes and `TailChildren`. | The evidence is indexed by row position and assumes unmarked nested sites. |
+| stmt `08668cd28`, `BodyStmtDefinition` | `Paths.remainingRows` maps `IfChain`, `Joined`, names, peeled absence and children to successful `trAt` under the constant scan. | Carries conversions but fixes the function environment and assignment evidence. |
+| stmt `08668cd28`, `BodyStmtIfWrites` | `closeWrites` maps the recorded closing run and span membership to `Written z s y.ty`. | Remains the source of row writes. It does not prove vacancy. |
+
+The missing fact was one translation induction independent of both
+schedules. The import direction is from either consumer to the shared
+module. The module imports neither consumer.
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -437,6 +521,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 590, branchJoin, shared conditional provider
+
+Pilot 1 of 30. The two new audited theorems in `BodyExprIfRows` have
+no admissions. No existing proof was edited. Ten named obligations
+remain, including the callable application and nested vacancy under
+`branchJoin`. The provider is ready for the statement application.
 
 ### Checkpoint 589, branchJoin, conversion vacancy outside the selected declaration
 

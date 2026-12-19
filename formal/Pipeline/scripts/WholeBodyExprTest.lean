@@ -13,6 +13,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyExprGetter
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIfRows
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitEdges
 import Pipeline.Surface.Tr.Whole.Records.BodyExprAtoms
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
@@ -1500,6 +1501,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``innerWantWalk,
     ``IfChain.walkJoinInner,
     ``blockWantVacant,
+    ``IfRows.assemble,
+    ``IfRows.translate,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
