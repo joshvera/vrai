@@ -543,6 +543,20 @@ experimental-certification runner modules:
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
     done
 
+# Check the NBACC verdict after experimental-cohort and experimental-certification.
+experimental-nbacc runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in NbaccTree NbaccSafety NbaccControls NbaccCompare; do
+        echo "$module"
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
     #!/usr/bin/env bash

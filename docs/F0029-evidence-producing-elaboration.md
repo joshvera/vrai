@@ -1486,6 +1486,79 @@ No guard was relaxed. Existing dependencies and exports were reused.
   enumeration, change to reviewed statements or independent acceptance
   of this cohort is claimed. The next gate is fleet review of the 26.
 
+**Fleet review.** scalar35 marked the 26-model cohort READY at
+`c256570c3` with 13 full verdicts, six partial results and seven genuine
+coverage gaps. It confirmed 44 new theorems and nine edited general
+proof bodies. The [large-draw differential](../formal/experimental/f0029/ModelDifferential.lean#L25-L44)
+does not establish full-size production initialization for Bakery or
+Game of Life. Initial membership of the six witnessed states is proved
+for the replacement. Production comparisons on those states begin at
+the transition and predicate checks. The separate initialization
+comparisons use reduced inputs. Full-size comparison remains open.
+
+### M4 follow-up. A full verdict for `nbacc_ray97.two`
+
+**14/26 full verdicts** after this batch, ten safe and four replayed
+violations. Three selections still have local safety at every start,
+two have individual start witnesses and seven are refused. The next
+work is the five partials, then the seven refusals, then the 42-model
+cohort. The selection grammar and source and target semantics are
+unchanged.
+
+The [safety theorem](../formal/experimental/f0029/NbaccSafety.lean)
+combines `nbacc_prepared`, a P5 kernel check of the [quoted tree](../formal/experimental/f0029/NbaccTree.lean),
+`checkTree_sound` and `Checked.safe_iff`. The original raw selection has
+`N = 2`, the initialized set `PROCS`, one assumption `n_is_natural`,
+no user invariant, one generated state predicate and deadlock checking.
+The proof establishes true assumptions, successful nonempty initialization,
+step error freedom, generated bounds and a successor at every reachable
+state in the core and resolved source. It makes no claim about the
+unrequested `validity` method or liveness.
+
+At a search cap of 3,016 the snapshot store, Simple Regular and Bosco
+each exceeded the cap. NBACC completed. The kernel establishes a cover
+of 3,016 entries and checks closure, without asserting minimality.
+Executable inspection counted 16 starts, 48,280 successor occurrences
+and 33,384 transitions between the 116 chunks. Removing a cross-chunk
+target outside initialization leaves the global check true but breaks
+the predecessor check and the certificate.
+
+The [production differential](../formal/experimental/f0029/NbaccCompare.lean)
+compares the state type, policy, closed assumptions, complete original
+initialization including faults, and the ordered successor lists, faults
+and observations at every entry. Production also passed the same tree
+check executably. Its evaluator and the external search are outside the
+kernel proof.
+
+Two [raw mutations](../formal/experimental/f0029/NbaccControls.lean)
+have kernel-checked, fault-free counterexamples in both semantics.
+Sending `YesFrom(3)` violates the generated predicate in one step.
+Removing the unchanged-state alternative deadlocks after two crashes.
+That crash trace also exists in the original, where the final state can
+still step. Both mutations refute safety and exclude every successful
+tree certificate. They introduce no new language constructs.
+
+**Verification.** The [experimental-nbacc recipe](../formal/experimental/f0029/justfile)
+uses the outputs of `experimental-cohort` and `experimental-certification`.
+I syntax-checked the rendered recipe and ran its four leaves directly
+through `delivery-v2/lane_lean.py` on Lean 4.37.0 with `-j1 -M16384`
+and warnings as errors. Six new named theorems and four guards,
+zero edits to existing proofs. The axiom reports for the verdict and
+replays use only `propext`, `Classical.choice` and `Quot.sound`.
+
+| Leaf | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| Candidate tree | 2.96 | 610.4 |
+| Kernel closure and safety | 472.54 | 3,571.0 |
+| Controls | 15.86 | 1,099.2 |
+| Production comparison | 4.96 | 569.8 |
+
+These successful runs total 496.33 s, excluding dependencies. An earlier
+control proof hit the 16 GiB guard after 133.45 s. The revised proof
+checks the user invariant count and derives rejection for arbitrary
+trees from the safety refutation. It passed under the same guard.
+No full cohort, Rust or full Pipeline rebuild in this batch.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
