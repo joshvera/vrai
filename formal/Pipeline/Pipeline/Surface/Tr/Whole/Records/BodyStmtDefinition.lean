@@ -720,8 +720,8 @@ of the state reached after earlier declarations. -/
 def Initializer (ss : List SStmt) (x : SExpr) : Prop :=
   ∃ p ann pos, _root_.Surface.Stmt.let_ p ann x pos ∈ ss
 
-private theorem nameSource {tail w ss cx a t k}
-    (pos : BodyExpr.NameVisit d tail w c b ss n cx a e t k) :
+private theorem nameSource {tail w ss a t}
+    (pos : BodyExpr.LetPosition d tail w b ss a e t) :
     e = tail ∨ Initializer ss e := by
   induction pos with
   | tailValue => exact .inl rfl
@@ -1756,7 +1756,8 @@ theorem inferredSequence {ss tail w v z outer pre}
     (layout : lay c.st layDepth v.ty = some σ)
     (same : q.toCx = scanCx { c with met := outer })
     (scan : suffix depth q n false ss tail = .ok ())
-    (children : ∀ {cx a x t k ns}, BodyExpr.NameVisit d tail w c b ss n cx a x t k →
+    (children : ∀ {cx a x t k ns}, BodyExpr.LetPosition d tail w b ss a x t →
+      caller cx = caller c →
       PrefixInput tail pre ss ns x → a.record = true ∧
       ∃ y u, (Check.exprAt d x t).run a = .ok (y,u) ∧ DefinitionSites q a u x ∧
         ∀ {Δ τ}, LocalBindings ns a Δ cx → visit depth q k (.value x) = .ok () →
@@ -1766,7 +1767,7 @@ theorem inferredSequence {ss tail w v z outer pre}
   | nil =>
     rw [BodyLimits.Failure.empty] at scan
     simp only [values,List.forIn_nil,pure_bind] at run
-    obtain ⟨_,_,_,actual,_,ready⟩ := children .tailValue .last
+    obtain ⟨_,_,_,actual,_,ready⟩ := children (cx := c) (k := n-1) .tailValue rfl .last
     rw [run] at actual
     cases actual
     cases depth with
@@ -1782,7 +1783,7 @@ theorem inferredSequence {ss tail w v z outer pre}
     obtain ⟨_,head,rest⟩ := valuesCons run
     obtain ⟨pass,later⟩ := inferredScan scan
     obtain ⟨active,_,_,actual,sites,ready⟩ :=
-      children (.rhs (.direct (by intro _ _ h; cases h)) rfl) .first
+      children (cx := c) (k := n-2) (.rhs (w := none) rfl) rfl .first
     obtain ⟨j,rfl⟩ : ∃ j, n = j+1 := by
       cases depth with
       | zero => contradiction
@@ -1796,7 +1797,7 @@ theorem inferredSequence {ss tail w v z outer pre}
     rw [actual] at expr
     cases expr
     obtain ⟨_,done⟩ := ih (n := j) (locals.extend actual patRun decl) rest layout same later
-      (fun sub loc => children (.later head sub) (.later loc))
+      (fun sub callerEq loc => children (.later head sub) callerEq (.later loc))
     exact ⟨_,valueName path pat pos term done⟩
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
@@ -1820,8 +1821,8 @@ open BodyLimits.Failure in
 The scanner does not change as the target context gains local names. -/
 def NameTerms (q : ScanCx) (d : Nat) (start : St) (w : Option Check.Ty)
     (ss : List SStmt) (tail : SExpr) (outer : Option (Nat × Nat × Nat)) : Prop :=
-  ∀ {base n cx a x t k ns y u Δ i τ},
-    BodyExpr.NameVisit d tail w base start ss n cx a x t k →
+  ∀ {cx a x t k ns y u Δ i τ},
+    BodyExpr.LetPosition d tail w start ss a x t →
     PrefixInput tail [] ss ns x → q.toCx = scanCx { cx with met := outer } →
     (Check.exprAt d x t).run a = .ok (y,u) → a.record = true → DefinitionSites q a u x →
     LocalBindings ns a Δ cx → visit i q k (.value x) = .ok () →
@@ -1831,7 +1832,7 @@ theorem closedNames {ss x pos outer w}
     (ready : ∀ arg, RowInput (.mk ss x pos) arg → ∀ {a Δ},
       q.toCx = scanCx { a with met := outer } → LeafReady q a Δ d arg) :
     NameTerms q d b w ss x outer := by
-  intro base n cx a arg t k ns y u Δ i τ atArg _ same run active sites _ pass layout
+  intro cx a arg t k ns y u Δ i τ atArg _ same run active sites _ pass layout
   exact ((ready arg (nameSource atArg) same).2 run active sites pass layout).1
 
 open BodyLayout BodyLimits.Failure in
@@ -1841,7 +1842,7 @@ theorem checkedLoop {ss x pos j outer w v z}
     (names : InferredNames ss)
     (loop : (values d w ss x).run b = .ok (v,z)) (flag : b.record = true)
     (result : lay c.st layDepth v.ty = some σ)
-    (inputs : ∀ {base n cx a arg t k}, BodyExpr.NameVisit d x w base b ss n cx a arg t k →
+    (inputs : ∀ {a arg t}, BodyExpr.LetPosition d x w b ss a arg t →
       ∃ y u, (Check.exprAt d arg t).run a = .ok (y,u) ∧ DefinitionSites q a u arg)
     (same : q.toCx = scanCx { c with met := outer })
     (terms : NameTerms q d b w ss x outer)
@@ -1858,11 +1859,11 @@ theorem checkedLoop {ss x pos j outer w v z}
         obtain ⟨_,term⟩ := hit
         exact ⟨_,trBlock_mono bound term⟩
       refine inferredSequence names .empty loop result same scan ?_
-      intro ctx start arg hint k ns atArg reached
+      intro ctx start arg hint k ns atArg callerEq reached
       obtain ⟨y,u,actual,sites⟩ := inputs atArg
       have active := atArg.progress.record.trans flag
       have eq := same.trans
-        (congrArg (fun a : Cx => { a with self := none, met := outer }) atArg.sameCaller.symm)
+        (congrArg (fun a : Cx => { a with self := none, met := outer }) callerEq.symm)
       exact ⟨active,_,_,actual,sites,fun locals pass layout =>
         terms atArg reached eq actual active sites locals pass layout⟩
 
@@ -2664,8 +2665,8 @@ theorem ConstantExit.block {ss tail pos w arg y mid z stop}
 /-- A local path writes its resolution in the assignment's ordinary
 table, even when the caller reading the constant has a specialization.
 Use the whole remaining name sequence to reach the no-overlap check. -/
-theorem inferredLocalRead {ss tail w base start cx hint k result stop a arg y}
-    (pos : BodyExpr.NameVisit d tail w base start ss n cx b (.mk (.path p) s) hint k)
+theorem inferredLocalRead {ss tail w start hint result stop a arg y}
+    (pos : BodyExpr.LetPosition d tail w start ss b (.mk (.path p) s) hint)
     (loop : (values d w ss tail).run start = .ok (result,stop))
     (active : start.record = true) (home : start.cur = q.unit)
     (exitAt : ConstantExit q stop)
@@ -2695,7 +2696,7 @@ theorem inferredLocalRead {ss tail w base start cx hint k result stop a arg y}
     constructor
     · apply PathVisit.selected (c := q) (a := b) _ _ clean
       · rw [plain,← unit]
-        exact write.later (rest.trans exitAt.later).resolutions
+        exact write.later (rest.toDuring.trans exitAt.later).resolutions
       · intro _
         rw [← unit]
         exact (exitAt.free.earlier rest.resolutions).atWrite write
@@ -2705,8 +2706,8 @@ theorem inferredLocalRead {ss tail w base start cx hint k result stop a arg y}
 open BodyLimits.Failure in
 /-- Translate a read at its actual suffix, using the most recent
 binding in that prefix and the assignment's own resolution table. -/
-theorem inferredLocalTerm {ss tail w base start cx hint k result stop a arg y names outer fuel}
-    (pos : BodyExpr.NameVisit d tail w base start ss fuel cx b (.mk (.path p) s) hint k)
+theorem inferredLocalTerm {ss tail w start cx hint result stop a arg y names outer}
+    (pos : BodyExpr.LetPosition d tail w start ss b (.mk (.path p) s) hint)
     (loop : (values d w ss tail).run start = .ok (result,stop))
     (active : start.record = true) (home : start.cur = q.unit)
     (exitAt : ConstantExit q stop)
@@ -2755,7 +2756,7 @@ theorem scopedNames {ss tail w v stop outer}
     (loop : (values d w ss tail).run b = .ok (v,stop))
     (flag : b.record = true) (unit : b.cur = q.unit) (exitAt : ConstantExit q stop) :
     NameTerms q d b w ss tail outer := by
-  intro base n cx start arg hint k ns y u Δ i τ atArg reached same run active sites locals pass layout
+  intro cx start arg hint k ns y u Δ i τ atArg reached same run active sites locals pass layout
   rcases forms reached with closed | ⟨a,path,pos,rfl,mem⟩
   · exact (closed.ready run active sites same pass layout).1
   exact inferredLocalTerm atArg loop flag unit exitAt run sites rfl locals mem same pass layout

@@ -530,7 +530,7 @@ theorem finalRow {rs : BodyLimits.RequestRoots st} {g model key item x label ent
       (Pass.intervals p).total.toTables)))
   have units : c.units = st.units := (post.units.trans
     (congrArg BodyLimits.Cache.Source.units (Safe.defineTypes _ (.refl _) defs).input)).symm
-  have filled := (row.later pre).defined owners (BodyLimits.roots_distinctDeclarations selected)
+  have filled := (row.later pre).defined owners.1 (BodyLimits.roots_distinctDeclarations selected)
     units defs
   obtain ⟨_,_,_,_,_,labels,hit⟩ := filled.later post
   exact ⟨_,labels,hit⟩

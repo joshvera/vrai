@@ -344,7 +344,7 @@ def CheckedBlock (q : ScanCx) (d : Nat) (st : St) (ss : List SStmt) (x : SExpr)
   ∃ a u w v, (values d w ss x).run a = .ok (v,u) ∧ a.record = true ∧
     a.cur = parent.cur ∧ Pass.During u finish ∧
     lay st layDepth v.ty = some σ ∧
-    ∀ {base n cx b e t k}, BodyExpr.NameVisit d x w base a ss n cx b e t k →
+    ∀ {b e t}, BodyExpr.LetPosition d x w a ss b e t →
       ∃ y z, (Check.exprAt d e t).run b = .ok (y,z) ∧ DefinitionSites q b z e
 
 structure Children (q : ScanCx) (d : Nat) (st : St) (rows : Array Row) (last : SExpr)
@@ -390,7 +390,7 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
       have on : start.record = true := by cases enter; exact flag.trans active
       have back := (Pass.Safe.leave.progress (b := true) leave).during.trans post
       refine ⟨_,_,_,_,tailRun,on,by cases enter; exact unit,back,by split at ty <;> exact ty,?_⟩
-      intro base n cx state e t k atArg
+      intro state e t atArg
       obtain ⟨_,_,child,whereAt⟩ := Paths.namePosition atArg tailRun
       exact ⟨_,_,child,input.scopedInput exit flag frame enter leave whereAt atArg.progress.record⟩
   · obtain ⟨hint,a,u,run,flag,frame,_⟩ := frames.alt

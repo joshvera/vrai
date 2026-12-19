@@ -16,7 +16,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIfRows
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitEdges
 import Pipeline.Surface.Tr.Whole.Records.BodyExprAtoms
-import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
+import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantReplay
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -930,7 +930,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Steps.interval, ``StepPosition.exitInterval, ``ListPosition.exitInterval,
     ``IntervalGap.seqElement, ``ListPosition.setInterval, ``IntervalGap.setElement,
     ``IntervalGap.memberElement,
-    ``NameVisit.exitInterval, ``NameVisit.blockInterval, ``IntervalGap.blockChild,
+    ``LetPosition.exitInterval, ``NameVisit.blockInterval, ``IntervalGap.blockChild,
     ``IfPrefix.blockAfter, ``IntervalGap.ifGuard, ``IntervalGap.ifThen,
     ``ElsePosition.exitInterval, ``IntervalGap.terminalElse,
     ``IntervalGap.seqFilter, ``IntervalGap.seqValue, ``RowEnd.interval,

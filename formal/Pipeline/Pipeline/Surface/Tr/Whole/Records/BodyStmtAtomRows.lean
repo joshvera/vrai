@@ -121,9 +121,9 @@ private theorem outside {item key id} (owners : Pass.Owners b) (nd : Unique b)
     ¬ Row b.units b id := by
   rintro ⟨name,labels,slot,origin⟩
   rw [pre.2.2.1] at found
-  have own := owners.named _ _ found
+  obtain ⟨_,own,_⟩ := owners.named _ _ found
   rw [slot] at own
-  obtain rfl : name = key := Option.some.inj own
+  cases own
   obtain ⟨x,eq,atoms⟩ := origin.only (b := b) nd lt mem here
   exact notAtom x eq atoms
 
@@ -222,8 +222,8 @@ theorem headers (selected : BodyLimits.roots st = .ok rs)
     refine ⟨pre.globals.trans owners.empty,?_⟩
     intro k id hit
     rw [pre.names] at hit
-    obtain ⟨r,slot,eq⟩ := Option.map_eq_some_iff.mp (owners.named _ _ hit)
-    exact Option.map_eq_some_iff.mpr ⟨r,pre.slot slot,eq⟩
+    obtain ⟨kind,slot,free⟩ := owners.named _ _ hit
+    exact ⟨kind,pre.slot slot,free⟩
   have unique : Unique c := by
     unfold Unique
     rw [before.units]

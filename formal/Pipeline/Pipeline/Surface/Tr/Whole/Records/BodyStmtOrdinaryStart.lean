@@ -176,7 +176,7 @@ theorem filesOf (h : Linked file us)
   by_cases lt : j < us.size
   · refine ⟨fileOK j lt,?_⟩
     rintro ⟨u,i⟩ eq
-    obtain ⟨l,mem⟩ := h.origin j lt u i eq
+    obtain ⟨l,mem,_⟩ := h.origin j lt u i eq
     exact Good.Item_use (fileOK i l _ mem)
   · rw [getElem!_neg us j (by exact lt)]
     exact ⟨Good.nil,Good.none⟩

@@ -428,7 +428,7 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     selected support.scan caller rfl (by simp [cx,support.recs]) (by omega) enter
   have known : BinderPath.Recording ⟨cx,Thunk.mk fun _ => none⟩ b := by
     refine ⟨frame.recording,frame.unit,fun _ => frame.owner,?_⟩
-    intro off
+    intro _ off
     exact .inr ⟨frame.owner,tables.patterns (by simp [Log.owner,off])⟩
   have outer := (tables.body run trace.body).toRhsSuffix
   have post := afterBinders (target := cx) (beforeLeave outer exitScope) rfl rfl

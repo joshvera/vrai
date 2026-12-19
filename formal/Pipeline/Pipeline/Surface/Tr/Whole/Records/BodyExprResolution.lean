@@ -641,14 +641,14 @@ theorem ExitHistory.values
 
 /-- A binding's annotation has already run at the selected RHS.
 Its pattern and the entire remaining suffix still follow the read. -/
-theorem NameVisit.exitInterval (pos : NameVisit d tail w c b ss n cx a e t k)
+theorem LetPosition.exitInterval (pos : LetPosition d tail w b ss a e t)
     (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) (post : ExitHistory z st) :
     ExitInterval st d a e t := by
   induction pos with
   | tailValue =>
     simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
     exact .ofFull run post
-  | rhs _ read =>
+  | rhs read =>
     obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
     obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
     rw [read] at ann
@@ -656,7 +656,7 @@ theorem NameVisit.exitInterval (pos : NameVisit d tail w c b ss n cx a e t k)
     exact .ofFull expr ((ExitHistory.checked pat ((Pass.step d).letPatternAt _ _ _)
         ((BodyStmt.Log.step d).letPatternAt _ _ _)).trans
       ((ExitHistory.values rest).trans post))
-  | later head _ _ ih =>
+  | later head _ ih =>
     obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
     rw [head] at first
     cases first
@@ -672,7 +672,7 @@ theorem NameVisit.blockInterval (pos : NameVisit d tail w c b ss n cx a e t k)
   cases entered
   obtain ⟨_,_,values,last⟩ := bindRun loop
   cases last
-  exact pos.exitInterval values ((ExitHistory.checked exit Pass.Safe.leave BodyStmt.Log.Safe.leave).trans post)
+  exact pos.position.exitInterval values ((ExitHistory.checked exit Pass.Safe.leave BodyStmt.Log.Safe.leave).trans post)
 
 theorem IntervalGap.blockChild (gap : IntervalGap rs d a e t)
     (parent : ValuePath rs c (d+4) start (.mk (.block (.mk ss tail p)) sp) w (n+1))

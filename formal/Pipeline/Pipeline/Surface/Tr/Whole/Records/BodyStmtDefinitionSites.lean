@@ -320,15 +320,15 @@ theorem DefinitionSites.blockInput {mid z raw v w pos a u ss tail before after}
     simp at apart
 
 open BodyLayout.Conditions in
-theorem namePosition {tail w ss cx a t k z v}
-    (pos : BodyExpr.NameVisit d tail w c b ss n cx a e t k)
+theorem namePosition {tail w ss a t z v}
+    (pos : BodyExpr.LetPosition d tail w b ss a e t)
     (run : (values d w ss tail).run b = .ok (v,z)) :
     ∃ y u, (Check.exprAt d e t).run a = .ok (y,u) ∧ InputAt tail b z ss a u e := by
   induction pos with
   | tailValue =>
     simp only [values,List.forIn_nil,pure_bind] at run
     exact ⟨_,_,run,.tail⟩
-  | rhs _ read =>
+  | rhs read =>
     obtain ⟨_,head,rest⟩ := valuesCons run
     obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := rhsRun head
     rw [read] at ann
@@ -343,12 +343,12 @@ theorem namePosition {tail w ss cx a t k z v}
 
 /-- Follow a translation position in the actual standalone block.
 Only the checker result at that position supplies the exit state. -/
-theorem DefinitionSites.namedInput {mid z raw v w p start ss tail base cx a t k}
+theorem DefinitionSites.namedInput {mid z raw v w p start ss tail a t}
     (sites : DefinitionSites c b z (.mk (.block (.mk ss tail p)) s))
     (run : (Check.exprAt (d+4) (.mk (.block (.mk ss tail p)) s) w).run b = .ok (v,z))
     (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk ss tail p)) s) w).run b = .ok (raw,mid))
     (enter : Check.enter.run b = .ok ((),start))
-    (pos : BodyExpr.NameVisit d tail w base start ss n cx a e t k) :
+    (pos : BodyExpr.LetPosition d tail w start ss a e t) :
     ∃ y u, (Check.exprAt d e t).run a = .ok (y,u) ∧ DefinitionSites c a u e := by
   obtain ⟨_,_,_,entered,loop,leave,_⟩ := valuesBlockRun body
   rw [enter] at entered

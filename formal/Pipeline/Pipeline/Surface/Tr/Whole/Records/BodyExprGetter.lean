@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprGetterOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyExprInline
 import Pipeline.Surface.Tr.Whole.Records.BodyInvoke
-import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
+import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
 

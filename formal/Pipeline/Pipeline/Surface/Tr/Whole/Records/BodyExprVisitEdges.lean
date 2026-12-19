@@ -1308,12 +1308,12 @@ theorem Frame.nestedPattern {Γ : TyEnv} {Φ : FnTyEnv} {p : _root_.Surface.Patt
 
 /-- The terminal visit supplies both the statement child and the
 result read needed by every enclosing destructuring wrapper. -/
-theorem NameChildren.terminal {Γ : TyEnv} {Φ : FnTyEnv} {tail : SExpr} {i depth : Nat} {σ : Ty}
+theorem NameChildren.terminal {src : Cx} {Γ : TyEnv} {Φ : FnTyEnv} {tail : SExpr} {i depth : Nat} {σ : Ty}
     {v : V} (children : NameChildren rs depth d Φ c b [] tail w n)
     (smaller : d ≤ depth) (site : Enclosed rs c d b tail w)
     (start : Frame st b Γ c) (run : (values d w [] tail).run b = .ok (v,z))
     (layout : Front.lay st Front.layDepth v.ty = some σ) :
-    Nested.Children d i w tail σ [] b Γ c n ∧
+    Nested.Children src d i w tail σ [] b Γ c n ∧
       ∀ cx, caller cx = caller c → cx.tyAt tail.sp = .ok σ := by
   obtain ⟨path,_,steps⟩ := children .tailValue
   have go := steps Γ
@@ -1750,13 +1750,13 @@ theorem VisitScan.patternSuffix {i q p ann e ss tail raw}
 
 /-- Cons a simple binding onto the statement children. Its body
 extends the local environment without changing the recording caller. -/
-theorem nestedName {Γ : TyEnv} {i hint t τ σ ann e ss tail m path pat} {x : Ident}
+theorem nestedName {src : Cx} {Γ : TyEnv} {i hint t τ σ ann e ss tail m path pat} {x : Ident}
     (rhs : Rhs d b m (.mk (.path ⟨[x],path⟩) pat) ann e hint t)
     (replay : BodyStmt.Replay c ann e hint)
     (child : LetChild .empty Γ c (n-1) e hint t τ)
     (post : Frame st m (Γ.extend (c.name x.text) τ) (c.bind x.text))
-    (rest : Nested.Children d i w tail σ ss m (Γ.extend (c.name x.text) τ) (c.bind x.text) (n-1)) :
-    Nested.Children d i w tail σ
+    (rest : Nested.Children src d i w tail σ ss m (Γ.extend (c.name x.text) τ) (c.bind x.text) (n-1)) :
+    Nested.Children src d i w tail σ
       (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s :: ss) b Γ c n := by
   intro q m' hint' t' _ again _ _
   obtain ⟨rfl,rfl,rfl⟩ := initializerUnique rhs again
@@ -1768,7 +1768,7 @@ theorem nestedName {Γ : TyEnv} {i hint t τ σ ann e ss tail m path pat} {x : I
 
 /-- A destructuring wrapper reads the block result before installing
 its temporary. The recursive children use the matched environment. -/
-theorem nestedDestructure {Γ : TyEnv} {i p hint t τ σ ann e ss tail m raw} {r : PRes .empty}
+theorem nestedDestructure {src : Cx} {Γ : TyEnv} {i p hint t τ σ ann e ss tail m raw} {r : PRes .empty}
     (rhs : Rhs d b m p ann e hint t)
     (replay : BodyStmt.Replay c ann e hint)
     (child : LetChild .empty Γ c (n-1) e hint t τ)
@@ -1777,9 +1777,9 @@ theorem nestedDestructure {Γ : TyEnv} {i p hint t τ σ ann e ss tail m raw} {r
     (matched : PatternChild .empty c (n-1) p raw τ r)
     (ready : BodyStmt.Ready r.lets (Γ.extend (c.temp "l") τ))
     (post : Frame st m (letEnv r.lets (Γ.extend (c.temp "l") τ)) r.cx)
-    (rest : Nested.Children d i w tail σ ss m (letEnv r.lets (Γ.extend (c.temp "l") τ)) r.cx (n-2))
+    (rest : Nested.Children src d i w tail σ ss m (letEnv r.lets (Γ.extend (c.temp "l") τ)) r.cx (n-2))
     (result : c.tyAt tail.sp = .ok σ) :
-    Nested.Children d i w tail σ (.let_ p ann e s :: ss) b Γ c n := by
+    Nested.Children src d i w tail σ (.let_ p ann e s :: ss) b Γ c n := by
   intro q m' hint' t' _ again _ _
   obtain ⟨rfl,rfl,rfl⟩ := initializerUnique rhs again
   refine ⟨⟨replay,fun _ => ⟨⟨raw,read,compatibleLayout compat⟩,result⟩⟩,τ,child,?_,?_⟩
@@ -1804,7 +1804,7 @@ theorem LetContext.suffix {Γ Φ depth ss tail σ i depthOfChild} {q : ScanCx} {
     (selected : roots st = .ok rs)
     (same : q.toCx = scanCx { c with met := none })
     (walk : Failure.suffix (i+1) q n false ss tail = .ok ()) :
-    Nested.Children d depthOfChild w tail σ ss b Γ c n ∧
+    Nested.Children (scanCx { c with met := none }) d depthOfChild w tail σ ss b Γ c n ∧
       ∀ cx, caller cx = caller c → cx.tyAt tail.sp = .ok σ := by
   induction ss generalizing b c Γ n with
   | nil => exact children.terminal smaller (ctx.sites .tailValue) start run layout
@@ -1839,6 +1839,7 @@ theorem LetContext.suffix {Γ Φ depth ss tail σ i depthOfChild} {q : ScanCx} {
         rw [same]
         exact congrArg (fun a => { a with self := none, met := none }) eq.symm
       obtain ⟨later,result⟩ := ih (ctx.afterLet head move) more post rest scan pass
+      rw [← scan,same] at later
       exact ⟨nestedDestructure rhs replay child simple slot compat matched ready post later
         (result c eq.symm),fun cx callerEq => result cx (callerEq.trans eq.symm)⟩
 
@@ -2151,7 +2152,8 @@ theorem VisitPath.joinReads {test arm other rows sites last a hint g u m y v σ}
       seed guard block body mem full
     obtain ⟨same,_,_,_,saved⟩ := boundary.committed h selected (lift slot)
     exact saved.joinRetained same unit owner (path.afterExit selected body)
-  refine ⟨plain p mem,retained.read (Conditional.closeWrites close active mem) unit owner ?_ layout⟩
+  refine ⟨plain p mem,BodyStmt.markedRead (mark := c.met)
+    (retained.read (Conditional.closeWrites close active mem) unit owner ?_ layout)⟩
   rw [VisitScan.normalSite,← path.unmet]
   exact clean
 
