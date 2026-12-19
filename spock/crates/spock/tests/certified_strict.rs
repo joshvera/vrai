@@ -265,3 +265,25 @@ fn a_checker_that_accepts_without_reading_the_whole_artifact_exits_150() {
     assert_eq!(code, 150, "{out}");
     assert!(out["error"].as_str().is_some_and(|e| e.contains("did not read")), "{out}");
 }
+
+#[test]
+fn a_resolution_changed_during_the_run_is_rejected_with_identical_files() {
+    // `use a::X` names the item X of a.spock until a module a/X.spock appears: the module wins
+    // and, as a link to b.spock, reuses a file already read. Every file's content is unchanged.
+    let run = Run::new("");
+    run.spec("a.spock", "struct X { v: Bool }\n");
+    run.spec("b.spock", "struct Y { v: Bool }\n");
+    let file = run.spec("main.spock", &format!("use a;\nuse b;\nuse a::X;\n{PASS}"));
+    let spec = file.parent().unwrap();
+    let swap = format!(
+        "cat >/dev/null; mkdir -p '{dir}/a' && ln -s ../b.spock '{dir}/a/X.spock'; echo certified",
+        dir = spec.display()
+    );
+    std::fs::write(run.dir.path().join("tools/certified-check"), format!("#!/bin/sh\n{swap}\n"))
+        .unwrap();
+    let (code, out) = run.strict(&file);
+    assert_eq!(code, 150, "{out}");
+    assert!(out["error"].as_str().is_some_and(|e| e.contains("source graph changed")), "{out}");
+    // The swap happened and the graph still loads: the rejection is the changed resolution.
+    assert!(spec.join("a/X.spock").exists());
+}

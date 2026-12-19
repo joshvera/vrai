@@ -176,11 +176,14 @@ fn judge(
         );
     }
     let after = Local::load(selection)?;
-    if after.digest != local.digest {
+    // Contents, resolution edges and the lowered program, as they were when the identity was
+    // computed: a file that starts shadowing an import changes the edges alone.
+    let program = |local: &Local| serde_json::to_value(&local.program).ok();
+    if after.graph != local.graph || program(&after) != program(local) {
         return fail(
             EvidenceError::Rejected(spock_report::evidence::Rejection::SourceGraph {
-                expected: local.digest.clone(),
-                found: after.digest,
+                expected: local.graph.clone(),
+                found: after.graph,
             }),
             "the source graph changed during the run",
         );
@@ -327,7 +330,8 @@ struct Local {
     /// The program's files, relative to the root, in its order.
     names: Vec<String>,
     files: BTreeMap<String, String>,
-    digest: Digest,
+    /// The collector's `graph` digest: entry, contents and resolution edges.
+    graph: Digest,
     expect_is_set: bool,
 }
 
@@ -373,9 +377,37 @@ impl Local {
             files.insert(relative.clone(), body);
             names.push(relative);
         }
-        let digest = python_digest(&json!(files))?;
+        let edges = Local::edges(selection, &source)?;
+        let graph = python_digest(&json!([selection.entry, files, edges]))?;
         let expect_is_set = loaded.expect != spock_types::Expect::Ok;
-        Ok(Local { program: loaded.program, names, files, digest, expect_is_set })
+        Ok(Local { program: loaded.program, names, files, graph, expect_is_set })
+    }
+
+    /// How each `use` resolves, with paths relative to the root, as the collector's capture
+    /// writes them. A module that starts shadowing an imported item changes these even when
+    /// every file's content stays the same.
+    fn edges(selection: &Selection, source: &str) -> Result<Vec<Value>, Failure> {
+        let path = selection.path.to_string_lossy();
+        let root = spock_syntax::SourceRoot::new(&selection.root);
+        let entry =
+            spock_types::Entry { path: &path, source, root: &root, files: &spock_report::Disk };
+        let edges = spock_types::resolution_edges(entry).or_else(|d| {
+            fail(EvidenceError::Missing, format!("the graph did not read: {}", d.message))
+        })?;
+        let relative = |file: &str| match Path::new(file)
+            .strip_prefix(&selection.root)
+            .ok()
+            .and_then(Path::to_str)
+        {
+            Some(relative) => Ok(relative.to_owned()),
+            None => malformed(format!("{file} is outside the root")),
+        };
+        edges
+            .into_iter()
+            .map(|(parent, lo, hi, target, item)| {
+                Ok(json!([relative(&parent)?, lo, hi, relative(&target)?, item]))
+            })
+            .collect()
     }
 }
 
@@ -494,7 +526,7 @@ fn expected_identity(
 ) -> Result<RunIdentity, Failure> {
     Ok(RunIdentity {
         model: selection.model_key()?,
-        graph: local.digest.clone(),
+        graph: local.graph.clone(),
         settings: python_digest(&settings())?,
         profile: ExecutionProfile::Standard,
         tools: ToolIdentity {
@@ -809,7 +841,7 @@ impl Packet {
         };
         Ok(RunIdentity {
             model: self.model(&["requested"])?,
-            graph: digest("sources")?,
+            graph: digest("graph")?,
             settings: digest("settings")?,
             profile: ExecutionProfile::Standard,
             tools,

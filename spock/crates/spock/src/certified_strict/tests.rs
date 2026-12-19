@@ -160,10 +160,10 @@ impl Fixture {
         program["files"] = json!(self.local.names);
         let requested = json!({
             "entry": "main.spock", "model": "demo", "bindings": "00",
-            "sources": self.local.digest.as_str(),
+            "sources": "00",
             "settings": python_digest(&settings()).ok().unwrap().as_str(),
             "tools": self.pins.digest().ok().unwrap().as_str(),
-            "graph": "00", "run": "ab".repeat(32),
+            "graph": self.local.graph.as_str(), "run": "ab".repeat(32),
         });
         json!({
             "requested": requested, "observed": requested, "kind": "ok", "name": "",
@@ -228,7 +228,7 @@ fn an_artifact_for_a_crossed_model_is_rejected() {
 fn an_artifact_from_other_sources_tools_or_runs_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = Fixture::new(dir.path());
-    for (key, value) in [("sources", "11"), ("tools", "22"), ("run", "33"), ("settings", "44")] {
+    for (key, value) in [("graph", "11"), ("tools", "22"), ("run", "33"), ("settings", "44")] {
         let mut packet = fixture.ok();
         let forged = value.repeat(32);
         packet["requested"][key] = json!(forged);
