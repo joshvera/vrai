@@ -151,6 +151,17 @@ fn judge(
 ) -> Result<VerificationReport, Failure> {
     let artifact = Artifact::new(collected.artifact);
     let packet = Packet::parse(&artifact)?;
+    // Coverage is keyed from the artifact's program, so it must be the program this process
+    // lowered from the files it read, not only one whose sources digest the collector claims.
+    // Compared as the checker reads it: serialized, without derived fields IR never writes.
+    let mut lowered = local.program.clone();
+    lowered.files = local.names.clone();
+    if serde_json::to_value(&lowered).ok() != packet.value.get("program").cloned() {
+        return fail(
+            EvidenceError::Rejected(spock_report::evidence::Rejection::Identity),
+            "the artifact's program is not the one the CLI lowered",
+        );
+    }
     let unsupported = local.expect_is_set;
     let (candidate, checker) = if unsupported {
         let affected = inventory

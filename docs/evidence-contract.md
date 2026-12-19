@@ -68,7 +68,7 @@ Run `just evidence-test` for the unit tests, doctests and strict CLI controls. T
 1. The CLI computes the expected identity itself before it reads anything the collector prints: the selection and root (the collector's policy), the source graph digest from the files its own lowering reads, the settings digest, the SHA-256 of each pinned tool, and a fresh 256-bit invocation id from `/dev/urandom`. It builds the request inventory from its own lowering.
 2. The collector runs in `--emit-artifact RUN` mode with that invocation id. It searches and packages the evidence but does not run the checker.
 3. The CLI runs `certified-check` itself on the exact artifact bytes, with a 600 s limit, and records the verdict with `CheckerVerdict::from_process` over the digest of those bytes. No verdict is read from a file, a flag or stdin.
-4. The candidate (outcome, identity, coverage, receipt) is decoded from the same bytes, and `accept` binds it to the CLI's identity and inventory. `requested` must equal `observed`. Tool pins arrive only as a digest and match only when it equals the digest of the CLI's own pins.
+4. The candidate (outcome, identity, coverage, receipt) is decoded from the same bytes, and `accept` binds it to the CLI's identity and inventory. `requested` must equal `observed`. Tool pins arrive only as a digest and match only when it equals the digest of the CLI's own pins. The artifact's serialized `program` must equal the CLI's own lowering, since coverage is keyed from it.
 5. The CLI re-reads the source graph and re-pins the tools afterwards. A change is a rejection (150).
 6. A model with a non-default `expect` is unsupported (15) and the checker is not run.
 

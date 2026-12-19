@@ -116,6 +116,8 @@ fn a_checker_past_its_limit_times_out() {
 
 /// A two-model source, the CLI's own view of `demo`, and a tool directory to pin.
 struct Fixture {
+    tools: PathBuf,
+    selection: Selection,
     local: Local,
     identity: RunIdentity,
     inventory: RequestInventory,
@@ -141,7 +143,7 @@ impl Fixture {
             inventory(&selection.model_key().ok().unwrap(), &local.program, &local.names)
                 .ok()
                 .unwrap();
-        Fixture { local, identity, inventory, pins }
+        Fixture { tools, selection, local, identity, inventory, pins }
     }
 
     fn expected(&self) -> Expected<'_> {
@@ -255,4 +257,36 @@ fn an_artifact_the_checker_did_not_see_is_not_accepted() {
         accept(candidate, checker, &fixture.expected()),
         Err(EvidenceError::Rejected(Rejection::Receipt { .. }))
     ));
+}
+
+#[test]
+fn an_artifact_whose_program_differs_from_the_lowered_one_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(dir.path());
+    let mut value = fixture.ok();
+    // Same names, sources digest and coverage lists; only a predicate's body differs.
+    let lowered: Program = serde_json::from_value(value["program"].clone()).unwrap();
+    let mut swapped = lowered.clone();
+    let [safe, small] = [0, 1].map(|i| {
+        let id = lowered.model.invariants[i];
+        id.index()
+    });
+    swapped.fns[safe].body = lowered.fns[small].body.clone();
+    value["program"] = serde_json::to_value(&swapped).unwrap();
+    let collected = Collected { artifact: value.to_string(), exit: 0, report: json!({}) };
+    let result = judge(
+        &fixture.tools,
+        &fixture.selection,
+        &fixture.local,
+        &fixture.pins,
+        fixture.identity.clone(),
+        fixture.inventory.clone(),
+        collected,
+    );
+    let Err(failure) = result else { panic!("a swapped predicate body was accepted") };
+    assert!(
+        matches!(failure.error, EvidenceError::Rejected(Rejection::Identity)),
+        "{}",
+        failure.detail
+    );
 }
