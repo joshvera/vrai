@@ -1517,4 +1517,42 @@ theorem NameReads.scopedReplay {p ann e ss Γ}
   rw [← frame.finalState] at start tables later
   exact reads.replay start frame.unit sub self tables run later
 
+/-- Restrict the induction hypotheses to the suffix at the actual
+post-binding state, matcher scope and remaining fuel. -/
+theorem NameChildren.afterLet {Γ Δ next cost Φ tail depth ss p ann e}
+    (children : NameChildren rs depth d Φ c b (.let_ p ann e s :: ss) tail w n)
+    (head : (binding d (.let_ p ann e s)).run b = .ok ((),z))
+    (move : Move Γ c (n-3) z false (.let_ p ann e s) cost Δ next) :
+    NameChildren rs depth d Φ next z ss tail w (n-cost) :=
+  fun pos => children (.later head move pos)
+
+/-- The declaration source and conversion slots are caller reads.
+Pattern locals cannot change the annotations of subsequent lets. -/
+theorem NameReads.afterLet {Γ Δ next cost j ss p ann e}
+    (reads : NameReads c (.let_ p ann e s :: ss))
+    (move : Move Γ c j z false (.let_ p ann e s) cost Δ next) :
+    NameReads next ss := by
+  change NameReads (caller next) ss
+  rw [moveCaller move]
+  exact fun mem => reads (List.mem_cons_of_mem _ mem)
+
+/-- Carry a checked non-name initializer into the continuation.
+Its matcher ran at n-1, and the next block runs at n-2. -/
+theorem NameChildren.afterPattern {Γ Φ tail depth ss p ann e j a t o raw σ}
+    (children : NameChildren rs depth d Φ c b (.let_ p ann e s :: ss) tail w (j+3))
+    (head : (binding d (.let_ p ann e s)).run b = .ok ((),z))
+    (frame : Frame st a Γ c) (fresh : MatchScope c) (slots : TupleTargets c)
+    (off : a.structLets = false) (pat : (Check.letPatternAt d p t o).run a = .ok ((),z))
+    (complex : ¬ Simple p) (read : c.checkTy e.sp = .ok raw)
+    (compat : Check.compatible raw t = true) (layout : Front.lay c.st Front.layDepth t = some σ)
+    {q : Cx} (seen : pattern q true (j+2) raw p = .ok ()) :
+    ∃ r, PatternChild .empty c (j+2) p raw σ r ∧
+      let Δ := Γ.extend (c.temp "l") σ
+      BodyStmt.Ready r.lets Δ ∧ Frame st z (letEnv r.lets Δ) r.cx ∧
+      Move Γ c j z false (.let_ p ann e s) 2 (letEnv r.lets Δ) r.cx ∧
+      NameChildren rs depth d Φ r.cx z ss tail w (j+1) := by
+  obtain ⟨r,child,ready,post,step⟩ := frame.nestedPattern (Φ := .empty) (ann := ann)
+    (s := s) fresh slots off pat complex read compat layout seen
+  exact ⟨r,child,ready,post,step,children.afterLet head step⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
