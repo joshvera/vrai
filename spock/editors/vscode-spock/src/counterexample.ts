@@ -100,3 +100,17 @@ export class Session {
     return this.shown.get(key) === lease && lease.version === version;
   }
 }
+
+export async function selectWalk(
+  session: Session,
+  key: string,
+  version: () => number,
+  pick: (walks: readonly Walk[]) => Promise<Walk | undefined>,
+): Promise<{ lease: Shown; walk: Walk } | undefined> {
+  const lease = session.current(key, version());
+  if (lease === undefined || lease.walks.length === 0) return undefined;
+  const walk = lease.walks.length === 1 ? lease.walks[0] : await pick(lease.walks);
+  // The picker was open across an await: an edit or a newer run makes the choice stale.
+  if (walk === undefined || !session.valid(key, lease, version())) return undefined;
+  return { lease, walk };
+}

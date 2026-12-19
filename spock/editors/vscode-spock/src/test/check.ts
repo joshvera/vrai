@@ -128,15 +128,21 @@ describe('a clean report', () => {
     assert.equal(result.kind, 'failed', JSON.stringify(result));
   });
 
-  test('is rejected when a verdict field is malformed', async () => {
+  test('is rejected when a verdict field is malformed, each for its own reason', async () => {
     const dir = fixture({ 'main.spock': BOUNDED + model() });
-    for (const expr of [
-      's/"unchecked":\[\]/"unchecked":null/',
-      's/"expectation_matched":true/"expectation_matched":"yes"/',
-      's/"passed":true/"passed":1/',
-    ]) {
+    const cases: [string, RegExp][] = [
+      // `[[]]` is a bracket expression holding `[`, then a literal `]`: no backslashes to lose in a JS string.
+      ['s/"unchecked":[[]]/"unchecked":null/', /unchecked or trace field is malformed/],
+      ['s/"trace":[[]]/"trace":{}/', /unchecked or trace field is malformed/],
+      ['s/"expectation_matched":true/"expectation_matched":"yes"/', /expectation fields are malformed/],
+      ['s/"passed":true/"passed":1/', /expectation fields are malformed/],
+    ];
+    for (const [expr, reason] of cases) {
+      const direct = spawnSync('/bin/sh', ['-c', `printf '%s' '{"unchecked":[],"trace":[]}' | sed '${expr}'`], { encoding: 'utf8' });
+      assert.equal(direct.status, 0, `the sed expression must be valid: ${direct.stderr}`);
       const result = await runCheck({ spock: filtered(expr), file: join(dir, 'main.spock') });
       assert.equal(result.kind, 'failed', `${expr}: ${JSON.stringify(result)}`);
+      assert.match(result.kind === 'failed' ? result.message : '', reason, expr);
     }
   });
 });
@@ -261,6 +267,36 @@ describe('diagnostics that do not fit the report or the file', () => {
       file: join(dir, 'main.spock'),
     });
     assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
+  test('a diagnostic without a failing state is rejected', async () => {
+    const dir = fixture({ 'main.spock': source });
+    const result = await runCheck({ spock: diagnosticsRewritten('s/,"detail":{"state":0}//'), file: join(dir, 'main.spock') });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
+
+  test('a failing state that is not the final state is rejected, even with a matching pointer', async () => {
+    const lost = readFileSync(resolve(__dirname, '../../../../specs/lost_update.spock'), 'utf8');
+    const dir = fixture({ 'main.spock': lost });
+    const result = await runCheck({
+      spock: diagnosticsRewritten('s/"detail":{"state":4}/"detail":{"state":0}/;s#"pointer":"/trace/4"#"pointer":"/trace/0"#'),
+      file: join(dir, 'main.spock'),
+      model: 'two_procs',
+    });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+    assert.match(result.kind === 'failed' ? result.message : '', /final state/);
+  });
+
+  test('a span that names another declaration than the violated invariant is rejected', async () => {
+    const dir = fixture({ 'main.spock': source });
+    const ok = at('ok(');
+    const fn = at('fn ok');
+    const result = await runCheck({
+      spock: diagnosticsRewritten(`s/"lo":${ok},"hi":${ok + 2}/"lo":${fn},"hi":${fn + 2}/;s/"selected":"ok"/"selected":"fn"/`),
+      file: join(dir, 'main.spock'),
+    });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+    assert.match(result.kind === 'failed' ? result.message : '', /violated invariant/);
   });
 
   test('a span outside the file is rejected', async () => {

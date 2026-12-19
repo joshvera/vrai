@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { runCheck, type TraceStep } from '../check';
-import { declarationAt, describeAction, renderStep, Session, Walk } from '../counterexample';
+import { declarationAt, describeAction, renderStep, selectWalk, Session, Walk } from '../counterexample';
 
 const work = mkdtempSync(join(tmpdir(), 'spock-cex-test-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -135,5 +135,38 @@ describe('the session of shown counterexamples', () => {
     assert.ok(newer);
     session.invalidate('doc');
     assert.equal(session.valid('doc', newer, 3), false);
+  });
+});
+
+describe('choosing among several counterexamples', () => {
+  const two = [new Walk('a', []), new Walk('b', [])];
+
+  test('returns the chosen walk while the run and document are unchanged', async () => {
+    const session = new Session();
+    session.publish('doc', 3, two);
+    const chosen = await selectWalk(session, 'doc', () => 3, async walks => walks[1]);
+    assert.equal(chosen?.walk.model, 'b');
+  });
+
+  test('an edit while the model picker is open yields nothing, so no later picker is built', async () => {
+    const session = new Session();
+    session.publish('doc', 3, two);
+    let version = 3;
+    const chosen = await selectWalk(session, 'doc', () => version, async walks => {
+      version = 4; // the user typed while choosing
+      return walks[0];
+    });
+    assert.equal(chosen, undefined);
+  });
+
+  test('a newer run while the picker is open yields nothing', async () => {
+    const session = new Session();
+    session.publish('doc', 3, two);
+    const chosen = await selectWalk(session, 'doc', () => 3, async walks => {
+      session.begin('doc');
+      session.publish('doc', 3, [new Walk('c', [])]);
+      return walks[0];
+    });
+    assert.equal(chosen, undefined);
   });
 });

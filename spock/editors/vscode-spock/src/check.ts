@@ -481,9 +481,12 @@ export async function runCheck(options: CheckOptions): Promise<CheckResult> {
 
 /** Why a bound diagnostic still cannot be shown, or undefined. The failing state and span are checked, not trusted. */
 function invalidity(diagnostic: Diagnostic, report: Report, bytes: Buffer, entry: string): string | undefined {
-  if (diagnostic.state !== null) {
-    if (diagnostic.state >= report.trace.length) return 'a diagnostic names a state outside the trace';
-    if (diagnostic.pointer !== `/trace/${diagnostic.state}`) return 'a diagnostic\'s state and evidence pointer disagree';
+  // The producer attributes an invariant failure to the final recorded state, or to the outcome when none was.
+  const last = report.trace.length - 1;
+  const expectedState = last >= 0 ? last : null;
+  const expectedPointer = last >= 0 ? `/trace/${last}` : '/outcome';
+  if (diagnostic.state !== expectedState || diagnostic.pointer !== expectedPointer) {
+    return 'a diagnostic does not name the final state of the trace';
   }
   const { span } = diagnostic;
   if (span === null) return undefined;
@@ -492,5 +495,7 @@ function invalidity(diagnostic: Diagnostic, report: Report, bytes: Buffer, entry
   if (bytes.subarray(span.lo, span.hi).toString('utf8') !== span.selected) {
     return 'a diagnostic span does not select the name it reports';
   }
+  const member = report.invariant?.split('::').pop();
+  if (member === undefined || span.selected !== member) return 'a diagnostic span is not the violated invariant\'s name';
   return undefined;
 }

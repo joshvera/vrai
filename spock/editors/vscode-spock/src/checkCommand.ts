@@ -2,7 +2,7 @@
 // declaration. Experimental (spock.experimental.check). The language server is not involved.
 import * as vscode from 'vscode';
 import { CHECK_MODEL_SETTING, CHECK_SETTING, runCheck, type Finding, type ModelResult, type Range, type TraceStep } from './check';
-import { declarationAt, describeAction, renderStep, Session, type Shown, Walk } from './counterexample';
+import { declarationAt, describeAction, renderStep, selectWalk, Session, type Shown, Walk } from './counterexample';
 import { resolveServer, SERVER_PATH_SETTING } from './server';
 
 export const CHECK_COMMAND = 'spock.checkModel';
@@ -91,14 +91,15 @@ export function registerCheck(context: vscode.ExtensionContext, channel: vscode.
   };
 
   const walkFor = async (document: vscode.TextDocument): Promise<{ lease: Shown; walk: Walk } | undefined> => {
-    const lease = session.current(document.uri.toString(), document.version);
-    if (lease === undefined || lease.walks.length === 0) {
+    const key = document.uri.toString();
+    const chosen = await selectWalk(session, key, () => document.version, async walks => {
+      const pick = await vscode.window.showQuickPick(walks.map(w => ({ label: w.model, walk: w })), { placeHolder: 'Model' });
+      return pick?.walk;
+    });
+    if (chosen === undefined && session.current(key, document.version) === undefined) {
       void vscode.window.showInformationMessage('Spock: there is no current counterexample. Run Check model first.');
-      return undefined;
     }
-    if (lease.walks.length === 1) return { lease, walk: lease.walks[0] };
-    const pick = await vscode.window.showQuickPick(lease.walks.map(w => ({ label: w.model, walk: w })), { placeHolder: 'Model' });
-    return pick === undefined ? undefined : { lease, walk: pick.walk };
+    return chosen;
   };
 
   const withWalk = (move: (walk: Walk) => TraceStep | undefined) => async (): Promise<void> => {
