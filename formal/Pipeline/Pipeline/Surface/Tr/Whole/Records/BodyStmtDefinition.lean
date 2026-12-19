@@ -706,6 +706,28 @@ theorem mapReady {xs w z v outer}
   exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
     (Fuel.atType (Nat.succ_le_succ le) term)
 
+/-- Name-only blocks whose initializers use inference. -/
+inductive InferredNames : List SStmt → Prop where
+  | nil : InferredNames []
+  | cons {x : Ident} {path pat e pos ss} : InferredNames ss →
+      InferredNames (.let_ (.mk (.path ⟨[x],path⟩) pat) none e pos :: ss)
+
+/-- Classify a translation position by source membership, independently
+of the state reached after earlier declarations. -/
+def Initializer (ss : List SStmt) (x : SExpr) : Prop :=
+  ∃ p ann pos, _root_.Surface.Stmt.let_ p ann x pos ∈ ss
+
+private theorem nameSource {tail w ss cx a t k}
+    (pos : BodyExpr.NameVisit d tail w c b ss n cx a e t k) :
+    e = tail ∨ Initializer ss e := by
+  induction pos with
+  | tailValue => exact .inl rfl
+  | rhs => exact .inr ⟨_,_,_,List.mem_cons_self⟩
+  | later _ _ ih =>
+    apply ih.imp_right
+    rintro ⟨p,ann,span,h⟩
+    exact ⟨_,_,_,List.mem_cons_of_mem _ h⟩
+
 /-- Tuple components use value visits. Collection elements and both
 sides of a map row use expected-type visits at their source positions. -/
 inductive ProductDefinition : SExpr → Prop where
@@ -720,8 +742,9 @@ inductive ProductDefinition : SExpr → Prop where
       (∀ r ∈ rows.toList, ProductDefinition (BodyLayout.Conditions.tail r.2)) →
       ProductDefinition (BodyExpr.ifElse last) →
       ProductDefinition (.mk (.if_ test (.mk [] yes pos) (some no)) s)
-  | tailBlock {x pos outer} : ProductDefinition x →
-      ProductDefinition (.mk (.block (.mk [] x pos)) outer)
+  | block {ss x pos outer} : InferredNames ss →
+      (∀ arg, Initializer ss arg → ProductDefinition arg) → ProductDefinition x →
+      ProductDefinition (.mk (.block (.mk ss x pos)) outer)
   | invert {x pos} : ProductDefinition x → ProductDefinition (.mk (.unary .not x) pos)
   | empty {kind pos} : EmptyRhs kind → ProductDefinition (.mk kind pos)
   | interval {lo hi closed pos} : ProductDefinition lo → ProductDefinition hi →
@@ -754,6 +777,10 @@ inductive ProductDefinition : SExpr → Prop where
   | values {seq x xs pos} : (∀ y ∈ x::xs, ProductDefinition y) →
       ProductDefinition (.mk (listShape seq (x::xs)) pos)
 
+theorem ProductDefinition.tailBlock {pos outer} (child : ProductDefinition e) :
+    ProductDefinition (.mk (.block (.mk [] e pos)) outer) :=
+  .block .nil (by rintro _ ⟨_,_,_,h⟩; cases h) child
+
 /-- Compose supported operands in source order. A conditional in
 the alternative extends the expression lane's chain. A terminal
 block contributes only the child that the checker actually visits. -/
@@ -776,9 +803,12 @@ theorem ProductDefinition.branch {test yes no pos}
     · exact tests _ hit
     · exact yes
     · exact blocks _ hit
-  case tailBlock child =>
-    exact .conditional (.last (by intro t b o h; cases h)) (by simp) guard body
-      (by simp) (by simp) child
+  case block names _ child =>
+    cases names
+    · exact .conditional (.last (by intro t b o h; cases h)) (by simp) guard body
+        (by simp) (by simp) child
+    · exact .conditional (.last (by intro t b o h; cases h)) (by simp) guard body
+        (by simp) (by simp) full
   case' scalar leaf => cases leaf
   case' empty shape => cases shape
   case' values seq x xs pos items => cases seq
@@ -926,7 +956,7 @@ private theorem ProductDefinition.probeBody {v z} (form : ProductDefinition e)
     cases ty : v.ty <;> rw [ty] at bits layout <;> try contradiction
     obtain ⟨_,_,bad⟩ := BodyExpr.bitsLayout (τ := .int) layout rfl
     contradiction
-  | tailBlock =>
+  | block =>
     rw [Check.exprBodyAt.eq_def] at run
     simp only [Expr.k] at run
     have layout := Conditional.blockLayout run b layDepth
@@ -1006,7 +1036,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
     | computed ordinary => exact minusRegular ordinary
-    | conditional | tailBlock | invert | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
+    | conditional | block | invert | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange | membership =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -1640,12 +1670,6 @@ theorem inferredTerm {z v outer}
       obtain ⟨t,term⟩ := (child.2 run active sites pass layout).1
       exact ⟨_,layout,letTerm (w := none) ⟨layout,n,rfl,t,term⟩ rfl⟩
 
-/-- Name-only blocks whose initializers use inference. -/
-inductive InferredNames : List SStmt → Prop where
-  | nil : InferredNames []
-  | cons {x : Ident} {path pat e pos ss} : InferredNames ss →
-      InferredNames (.let_ (.mk (.path ⟨[x],path⟩) pat) none e pos :: ss)
-
 open BodyLimits.Failure in
 /-- Each child is tied to the checker state at its translation position.
 The tail alone inherits the block hint. -/
@@ -1720,22 +1744,25 @@ private theorem checkedThen {x pos j}
     simp [trBlockAt.eq_def,term,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
 
 open BodyLayout BodyLimits.Failure in
-/-- A tail-only block charges for the enclosing value and the empty
-statement list. Its tail is a value visit even under an outer hint. -/
-theorem tailBlockValue {z v w outer x pos}
-    (run : (Check.exprAt d (.mk (.block (.mk [] x pos)) s) w).run b = .ok (v,z))
-    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.block (.mk [] x pos)) s))
+/-- The block result is checked separately from each inferred binding.
+The scan keeps its source context as names extend the translator. -/
+theorem inferredBlockValue {z v w outer x pos ss}
+    (names : InferredNames ss)
+    (run : (Check.exprAt d (.mk (.block (.mk ss x pos)) s) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.block (.mk ss x pos)) s))
     (same : q.toCx = scanCx { c with met := outer })
-    (pass : visit depth q n (.value (.mk (.block (.mk [] x pos)) s)) = .ok ())
+    (pass : visit depth q n (.value (.mk (.block (.mk ss x pos)) s)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (child : ∀ {a i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Γ i x) :
-    ∃ t, tr n .empty Γ c (.mk (.block (.mk [] x pos)) s) = .ok ⟨σ,t⟩ := by
+    (inputs : ∀ arg, Initializer ss arg → ∀ {a Δ i},
+      q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i arg)
+    (child : ∀ {a Δ i}, q.toCx = scanCx { a with met := outer } → LeafReady q a Δ i x) :
+    ∃ t, tr n .empty Γ c (.mk (.block (.mk ss x pos)) s) = .ok ⟨σ,t⟩ := by
   cases depth with
   | zero => contradiction
   | succ depth =>
     obtain ⟨site,room⟩ := valueSite pass
     obtain ⟨_,read,_,_,target⟩ := DefinitionSites.root (c := c) sites run active same site layout
-    have block : visit depth q (valueBudget q n s) (.block false (.mk [] x pos)) = .ok () :=
+    have block : visit depth q (valueBudget q n s) (.block false (.mk ss x pos)) = .ok () :=
       BranchChild.passes (d := depth) .block pass
     rw [same] at room
     change charge c s < n at room
@@ -1751,16 +1778,35 @@ theorem tailBlockValue {z v w outer x pos}
         simp only [Expr.k,Check.blockAt.eq_1] at body
         contradiction
       | succ i =>
-        obtain ⟨a,u,enter,tailRun,leave⟩ := tailBlockRun body
-        have sub := sites.blockInput run body enter leave .tail rfl
+        obtain ⟨a,u,y,enter,loop,_,ty⟩ := valuesBlockRun body
         have flag : a.record = true := by cases enter; exact active
+        have result : lay c.st layDepth y.ty = some σ := by rw [ty]; exact intrinsic
         refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
         intro j m enough _ skip
         change n - charge c s ≤ j at enough
         let cx := { c with met := m }
         have bound := operandBudget (c := c) same enough
-        obtain ⟨_,lifted⟩ := checkedTail (c := cx)
-          ⟨_,_,_,_,tailRun,flag,sub,intrinsic⟩ (child same) block bound
+        have translated : ∃ t, trBlock (valueBudget q n s) .empty Γ cx ss x = .ok ⟨σ,t⟩ := by
+          cases depth with
+          | zero => contradiction
+          | succ depth =>
+            generalize valueBudget q n s = fuel at block ⊢
+            cases fuel with
+            | zero => contradiction
+            | succ fuel =>
+              rw [blockSucc] at block
+              refine inferredSequence (c := cx) names loop result same block ?_
+              intro ctx start arg hint k atArg
+              refine ⟨atArg.progress.record.trans flag,?_,sites.namedInput run body enter atArg⟩
+              intro Δ
+              have eq : q.toCx = scanCx { ctx with met := outer } :=
+                same.trans (congrArg (fun a : Cx => { a with self := none, met := outer })
+                  atArg.sameCaller.symm)
+              rcases nameSource atArg with rfl | earlier
+              · exact child eq
+              exact inputs _ earlier eq
+        obtain ⟨_,term⟩ := translated
+        have lifted := trBlock_mono bound term
         have bypass : cx.wantAtRec cx.unit s = none ∨
             ∃ dst, cx.wantAtRec cx.unit s = some dst ∧
               (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
@@ -1976,9 +2022,11 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
       (fun r h {_ _} eq => ⟨tests r h,fun check flag sub seen ty => its r h check flag sub eq seen ty⟩)
       (fun r h {_ _} eq => ⟨blocks r h,fun check flag sub seen ty => ibs r h check flag sub eq seen ty⟩)
       (fun eq => ⟨no,fun check flag sub seen ty => ino check flag sub eq seen ty⟩)
-  | tailBlock form ih =>
+  | block names inputs form init ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
-    exact tailBlockValue run active sites same pass layout
+    exact inferredBlockValue names run active sites same pass layout
+      (fun arg h {_ _ _} eq => ⟨inputs arg h,fun check flag part seen ty =>
+        init arg h check flag part eq seen ty⟩)
       (fun eq => ⟨form,fun check flag part seen ty => ih check flag part eq seen ty⟩)
   | @computed x pos ordinary unsuffixed form ih =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])

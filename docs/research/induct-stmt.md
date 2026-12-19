@@ -1549,10 +1549,10 @@ listed evaluations. They make no claim about overflow equivalence.
 `-(3 * 4)` and `-(3i8 * 4)` to −12 at the integer and signed byte
 layouts respectively.
 
-For a constant block with no statements, `tailBlockRun` recovers the
-entry, tail check and exit at the original hint. `DefinitionSites.blockInput`
-protects typed and skipped descendants through both scope operations.
-The translator visits the tail as a value. The controls put the two
+For a constant block, `valuesBlockRun` recovers scope entry, the
+checked value sequence and scope exit. The block result has the
+tail's type even when the checker drops metadata. The translator
+visits the tail as a value. The controls put the two
 negated products in blocks at thirteen fuel and check the tail `127`
 with a signed byte hint at eight fuel.
 
@@ -1566,7 +1566,7 @@ when the tail has no hint. The gate checks that in
 `{ let x = 1 + 2 + 3; let y = false; x }` the first sum prefix has no
 type or destination, the operands and tail retain their integer types,
 the second binding retains its Boolean type and the result is six.
-This covers recording. General translation of named blocks remains open.
+That local tail read currently has an executable control only.
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
 
@@ -1576,7 +1576,13 @@ gets one fewer. `inferredTerm` recovers the initializer layout from
 the type slot using `SiblingSite.read`. `inferredSequence` composes
 these translations with `valueName`, extending the environment only
 after translating the initializer. It takes child facts indexed by
-the actual `NameVisit`.
+the actual `NameVisit`. `inferredBlockValue` discharges those facts
+using `DefinitionSites.namedInput` and the recursive hypotheses for
+each initializer and the tail. `ProductDefinition.block` now includes
+any number of simple unannotated bindings whose children are supported.
+The gate instantiates it with the sum and Boolean initializers above
+and an independent integer tail of eleven. Both examples need fifteen
+fuel and fail one step below that boundary.
 
 [BodyStmtDefinitionIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtDefinitionIf.lean)
 derives those frames from `Conditional.Schedule`. After each prefix,
@@ -1609,7 +1615,7 @@ with the recorded type at each nested span. The checker depth stays
 fixed while translation spends fuel on each expected-type wrapper,
 conversion and block. `Paths.conditionalValue` handles any number of
 rows with no statements in the then-blocks and a supported final
-alternative. Blocks with local bindings remain outside this proof.
+alternative. A then-block with local bindings remains outside this proof.
 
 The expression lane's `IfScan.rowTerm` and `IfChain.translate` at
 `3fb5674b7` require `AtTypeScan` in the callable context and an empty

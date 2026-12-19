@@ -155,20 +155,20 @@ private theorem DefinitionSites.under {mid z a u x} (sites : DefinitionSites c b
     exact exit.keep (fun _ clash => proper n room (clash.trans eq))
       (post (skip.keep eq inner (pre start)))
 
-/-- A block with no statements still opens and closes a scope.
-Its tail sees exactly the enclosing hint. -/
-theorem tailBlockRun {mid raw w pos}
-    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk [] e pos)) s) w).run b = .ok (raw,mid)) :
-    ∃ a u, Check.enter.run b = .ok ((),a) ∧ (Check.exprAt d e w).run a = .ok (raw,u) ∧
-      Check.leave.run u = .ok ((),mid) := by
+/-- Enter the scope at the enclosing hint. A nonempty block drops
+some metadata from the tail value but retains its exact type. -/
+theorem valuesBlockRun {mid raw w pos ss}
+    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk ss e pos)) s) w).run b = .ok (raw,mid)) :
+    ∃ a u v, Check.enter.run b = .ok ((),a) ∧ (values d w ss e).run a = .ok (v,u) ∧
+      Check.leave.run u = .ok ((),mid) ∧ v.ty = raw.ty := by
   rw [Check.exprBodyAt.eq_def] at body
   simp only [Expr.k] at body
   rw [blockRun] at body
   obtain ⟨a,u,enter,seq,leave⟩ := scopeRun body
-  obtain ⟨v,y,tailRun,last⟩ := bindRun seq
+  obtain ⟨v,y,loop,last⟩ := bindRun seq
   cases last
-  simp only [values,List.forIn_nil,pure_bind] at tailRun
-  exact ⟨_,_,enter,tailRun,leave⟩
+  refine ⟨_,_,_,enter,loop,leave,?_⟩
+  split <;> rfl
 
 open BodyLayout.Conditions in
 /-- A conditional may check the final alternative first. Use the
@@ -348,15 +348,9 @@ theorem DefinitionSites.namedInput {mid z raw v w p start ss tail base cx a t k}
     (enter : Check.enter.run b = .ok ((),start))
     (pos : BodyExpr.NameVisit d tail w base start ss n cx a e t k) :
     ∃ y u, (Check.exprAt d e t).run a = .ok (y,u) ∧ DefinitionSites c a u e := by
-  have block := body
-  rw [Check.exprBodyAt.eq_def] at block
-  simp only [Expr.k] at block
-  rw [blockRun] at block
-  obtain ⟨_,_,entered,seq,leave⟩ := scopeRun block
+  obtain ⟨_,_,_,entered,loop,leave,_⟩ := valuesBlockRun body
   rw [enter] at entered
   cases entered
-  obtain ⟨_,_,loop,done⟩ := bindRun seq
-  cases done
   obtain ⟨_,_,child,input⟩ := namePosition pos loop
   exact ⟨_,_,child,sites.blockInput run body enter leave input pos.progress.record⟩
 

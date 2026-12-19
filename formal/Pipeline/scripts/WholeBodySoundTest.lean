@@ -2867,6 +2867,21 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     throw <| IO.userError "the second binding or skipped arithmetic prefix has the wrong recording"
   checkTyped (matched nameN) none (.int 6) 15 (start := back)
   IO.println "Checked a constant block with two bindings and an unrecorded arithmetic prefix"
+  let answer : SExpr := .mk (.int 11) ⟨2036,2038⟩
+  let closed : SExpr := .mk (.block (.mk [first,second] answer ⟨2000,2039⟩)) ⟨2000,2039⟩
+  have _covered : BodyStmt.Paths.ProductDefinition closed := by
+    refine .block (.cons (.cons .nil)) ?_ (.scalar .integer)
+    rintro arg ⟨_,_,_,hit⟩
+    simp only [List.mem_cons,List.not_mem_nil,or_false,first,second] at hit
+    rcases hit with eq | eq <;> cases eq
+    · exact .binary (.binary (.scalar .integer) (.scalar .integer)) (.scalar .integer)
+    · exact .scalar .literal
+  let setup := { setup with consts := table.consts.insert "N" ⟨default,0,some closed,0,false⟩ }
+  let .ok (_,assigned) := (Check.exprAt 32 closed (some .int)).run setup
+    | throw <| IO.userError "closed constant block with two bindings failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  checkTyped (matched nameN) none (.int 11) 15 (start := back)
+  IO.println "Checked inferred constant bindings with distinct initializer and tail layouts"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -6153,9 +6168,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.invertValue,
   ``BodyStmt.Paths.computedValue,
   ``BodyStmt.Paths.ProductDefinition.minus,
-  ``BodyStmt.Paths.tailBlockRun,
+  ``BodyStmt.Paths.valuesBlockRun,
   ``BodyStmt.Paths.DefinitionSites.blockInput,
-  ``BodyStmt.Paths.tailBlockValue,
+  ``BodyStmt.Paths.inferredBlockValue,
   ``BodyStmt.Paths.DefinitionSites.scopedInput,
   ``BodyStmt.Paths.DefinitionSites.branch,
   ``BodyStmt.Conditional.Recording.prefixVisits,
