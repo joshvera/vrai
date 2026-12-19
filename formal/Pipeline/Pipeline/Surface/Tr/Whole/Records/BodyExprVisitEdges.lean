@@ -2893,4 +2893,83 @@ theorem JoinOperand.member {l r sp} (pick : JoinOperand s l ∨ JoinOperand s r)
     (fun {_ _ _ _} h => right.value (by omega) h)
     (fun {_ _ _} h => left.inner (by omega) h)
     (fun {_ _ _ _} h => Walks.expectedInt h)
+/-- A skipped prefix is charged for its syntax even when the checker
+does not stamp it. Only the leaves of that prefix need a value frame. -/
+structure JoinSpine (op : _root_.Surface.BinaryOp) (s : Span) (e : SExpr) : Prop where
+  cost : ∀ i, Cost s (BodyLimits.Occurrence.visit i (.expr e)) 1
+  support : ∀ {i : Nat} {mode : Slots.Mode},
+    Room s (BodyLimits.Occurrence.visit i (.expr e)) 1 →
+    (e.k ≠ .hole → (focus mode s).clear e.sp) ∧
+    ∀ {x}, Want.ChainLeaf op e x → JoinFrame (focus mode s) x
+
+theorem JoinOperand.stop {op e} (one : JoinOperand s e)
+    (stop : op = _root_.Surface.BinaryOp.implies ∨ sameLeft op e ≠ true) :
+    JoinSpine op s e := by
+  refine ⟨one.cost,?_⟩
+  intro i mode room
+  refine ⟨(one.frame room).clear,?_⟩
+  intro x leaf
+  cases leaf with
+  | first => exact one.frame room
+  | left flat _ | right flat => exact ((stop.resolve_left flat) (by cases op <;> rfl)).elim
+
+theorem JoinSpine.extend {op l r sp} (flat : op ≠ _root_.Surface.BinaryOp.implies)
+    (pick : JoinSpine op s l ∨ JoinOperand s r) :
+    JoinSpine op s (.mk (.binary op l r) sp) := by
+  constructor
+  · rintro (_|i)
+    · intro _ _ run; contradiction
+    rw [BodyLimits.Occurrence.visit]
+    rcases pick with h | h
+    · exact Cost.seq growsAdd (Cost.seq (h.cost i) growsVisit)
+    · exact Cost.seq growsAdd (Cost.seq growsVisit (h.cost i))
+  rintro (_|i) mode room
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  rw [BodyLimits.Occurrence.visit] at room
+  rcases pick with h | h
+  · obtain ⟨root,rest⟩ := room.split growsAdd (Cost.seq (h.cost i) growsVisit)
+    refine ⟨fun _ _ => (root.none growsAdd).add,?_⟩
+    intro x leaf
+    obtain ⟨left,right⟩ := rest.split (h.cost i) growsVisit
+    cases leaf with
+    | first stop => exact ((stop.resolve_left flat) (by cases op <;> rfl)).elim
+    | left _ prev => exact (h.support left).2 prev
+    | right => exact .disjoint (child.expr (d := i) fun _ => right.none growsVisit)
+  · obtain ⟨root,rest⟩ := room.split growsAdd (Cost.seq growsVisit (h.cost i))
+    refine ⟨fun _ _ => (root.none growsAdd).add,?_⟩
+    intro x leaf
+    obtain ⟨left,right⟩ := rest.split growsVisit (h.cost i)
+    cases leaf with
+    | first stop => exact ((stop.resolve_left flat) (by cases op <;> rfl)).elim
+    | left _ prev => exact .disjoint (prev.good (child.expr (d := i) fun _ => left.none growsVisit))
+    | right => exact h.frame right
+
+/-- The outer expression owns the only expected-value wrapper.
+The checker schedule supplies a frame for each leaf it visits. -/
+theorem JoinSpine.actual {op l r sp}
+    (spine : JoinSpine op s (.mk (.binary op l r) sp))
+    (walk : ∀ {k : Focus} {j hint}, j+3 ≤ checkDepth →
+      (∀ {x}, Want.ChainLeaf op (.mk (.binary op l r) sp) x → JoinFrame k x) →
+      Walks (wantPolicy k.key) k (Check.exprBodyAt (j+1) (.mk (.binary op l r) sp) hint)) :
+    JoinOperand s (.mk (.binary op l r) sp) := by
+  refine ⟨spine.cost,?_⟩
+  intro i mode room
+  obtain ⟨clear,leaves⟩ := spine.support (mode := mode) room
+  refine ⟨clear,?_,?_⟩
+  · rintro (_|j) hint le
+    · rw [Check.exprBodyAt]; exact Walks.failure _
+    exact walk le leaves
+  · rintro (_|j) a u _ miss <;> cases miss
+    exact Carries.refl _
+
+theorem JoinSpine.chain {op l r sp} (kind : Logical op ∨ Arithmetic op)
+    (other : ¬ Paired op l) (flat : op ≠ _root_.Surface.BinaryOp.implies)
+    (spine : JoinSpine op s (.mk (.binary op l r) sp)) :
+    JoinOperand s (.mk (.binary op l r) sp) := by
+  apply spine.actual
+  intro k j hint le leaves a v z run
+  exact Want.chainSteps kind other run
+    (fun x leaf {_ _ _ _} h => (leaves (.left flat leaf)).value (by omega) h)
+    (fun {_ _ _ _} h => (leaves (.right flat)).value (by omega) h)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

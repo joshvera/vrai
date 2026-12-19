@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 600
+# F0019 expression induction, #440 checkpoint 601
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,29 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 601, branchJoin, vacancy at the leaves of a flattened operator
+
+Pilot 12 of 30. Freeze `JoinSpine.actual` in `BodyExprVisitEdges`
+after the arithmetic and Boolean application `JoinSpine.chain`.
+The typed application needs the same leaf frames at different depths.
+`JoinSpine.support` separates the outer conversion write from the
+selected leaf using the occurrence allowance. It does not require
+full checks or recorded types at skipped nodes. The child schedule
+may change the checker state while preserving the focused conversion
+slot. The root wrapper is paid only at the actual visit.
+
+* Expr `2b4f9a160`, `BodyExprNested.ArithPrefix.preserve` preserves a
+  type slot at a skipped node. Here the target lies inside a leaf.
+* Stmt `97898726c`, `BodyStmtWindow` provides `Want.ChainLeaf`
+  and `Want.chainSteps`, from a successful binary body and operand
+  walks to interval preservation. Reused directly.
+* Whole-bodies `3677a2feb`, `BodyEndpointChainWrite.Written.spine`
+  locates a first ordinary type write given a hit. It cannot provide
+  a conversion frame. The missing fact was a frame for every checked
+  leaf given one selected occurrence in the entire spine.
+
+No existing proofs edited and no new obligations. Ten remain.
 
 ### Checkpoint 600, branchJoin, membership, paired operands and both comparison orders
 
