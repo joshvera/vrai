@@ -1571,7 +1571,13 @@ still runs. `Recording.scheduled` uses the original source counts to
 protect each visit through its neighbors and the closing writes.
 `Recording.children` supplies both the recording and the checked
 layout for each test, each then-block with no bindings, and the
-final expression. Recursive translation of the conditional remains open.
+final expression. For a single row with an ordinary alternative,
+`Recording.single` recovers all three checks. `Paths.singleValue`
+uses the recursive constant proofs at the test and alternative
+budgets and charges the extra block step on the true branch.
+`Recording.hintedLayout` rules out a bit-vector result in a probe
+with an integer hint. The gate evaluates both outcomes with distinct
+branches. Peeled alternatives and chained rows still need translation.
 
 The constant controls check a direct hint and two projections that
 require inference from a later block or the final alternative. They

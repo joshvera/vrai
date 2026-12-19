@@ -2786,6 +2786,23 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let answer := TypedTLA.Val.set [.int (if earlyBlock then 3 else 7)]
     checkTyped (matched nameN) none answer (if direct then 15 else 19) (start := back)
   IO.println "Checked constant conditional recordings for direct, early block and early final visits"
+  for choose in [true,false] do
+    let test : SExpr := .mk (.bool choose) ⟨1936,1941⟩
+    let yes : SExpr := .mk (.int 3) ⟨1944,1945⟩
+    let no : SExpr := .mk (.int 7) ⟨1953,1954⟩
+    let value : SExpr := .mk (.if_ test (.mk [] yes ⟨1942,1947⟩) (some no)) ⟨1933,1954⟩
+    have _covered : BodyStmt.Paths.ProductDefinition value :=
+      .conditional (by intros; intro h; cases h) rfl
+        (.scalar .literal) (.scalar .integer) (.scalar .integer)
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .int
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .int)).run setup
+      | throw <| IO.userError "single conditional constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    checkTyped (matched nameN) none (.int (if choose then 3 else 7)) (start := back)
+  IO.println "Checked both outcomes of a constant conditional with an ordinary alternative"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -6059,6 +6076,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Conditional.Recording.prefixVisits,
   ``BodyStmt.Conditional.Recording.scheduled,
   ``BodyStmt.Conditional.Recording.children,
+  ``BodyStmt.Conditional.Recording.hintedLayout,
+  ``BodyStmt.Conditional.Recording.single,
+  ``BodyStmt.Paths.singleValue,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

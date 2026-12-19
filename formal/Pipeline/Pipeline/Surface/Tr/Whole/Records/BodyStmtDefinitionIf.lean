@@ -337,17 +337,20 @@ structure Children (q : ScanCx) (d : Nat) (st : St) (rows : Array Row) (last : S
   block : ∀ i, i < rows.size → ∀ x pos, rows[i]!.2 = .mk [] x pos → Checked q (d-1) st x σ
   alt : Checked q d st last σ
 
+private theorem present (chain : Chain root rows.toList (root.sp :: sites.toList) last) :
+    0 < rows.size := by
+  have ne : rows.toList ≠ [] := by
+    generalize eq : rows.toList = rs at chain ⊢
+    cases chain <;> simp
+  simpa using List.length_pos_iff.mpr ne
+
 theorem children {mid} (h : Schedule d b rows sites last w v mid)
     (chain : Chain root rows.toList (root.sp :: sites.toList) last)
     (active : b.record = true) (input : DefinitionSites q b z root)
     (exit : Finish root mid z) (layout : lay st layDepth v.ty = some σ) :
     Children q d st rows last σ := by
   have frames := scheduled h chain
-  have nonempty : 0 < rows.size := by
-    have ne : rows.toList ≠ [] := by
-      generalize eq : rows.toList = rs at chain ⊢
-      cases chain <;> simp
-    simpa using List.length_pos_iff.mpr ne
+  have nonempty := present chain
   obtain ⟨final,blocks⟩ := h.layouts nonempty
   constructor
   · intro i lt
@@ -374,5 +377,65 @@ theorem children {mid} (h : Schedule d b rows sites last w v mid)
   · obtain ⟨hint,a,u,run,flag,frame⟩ := frames.alt
     exact ⟨a,u,hint,h.final,run,flag.trans active,input.branch exit flag frame,
       (final st layDepth).trans layout⟩
+
+private theorem fixedHint {t} (pre : Prefix d b rows last (some t) prior is acc u) :
+    acc.1 = some t := by
+  induction pre with
+  | first init =>
+    cases init with
+    | direct | contextual => rfl
+    | block seek | final seek => exact nomatch seek.1
+  | next _ _ step ih =>
+    cases step with
+    | skip => exact ih
+    | block => simp [save,ih]
+
+/-- In a membership probe the integer hint reaches every row. Its
+result cannot be a bit-vector that needs replay without the hint. -/
+theorem hintedLayout {t test yes no s}
+    (run : (Check.exprBodyAt (d+1) (.mk (.if_ test yes (some no)) s) (some t)).run b =
+      .ok (v,z)) : BodyExpr.LayoutEq v.ty t := by
+  cases d with
+  | zero =>
+    rw [Check.exprBodyAt.eq_def] at run
+    simp only [Expr.k] at run
+    rw [Check.ifExprAt] at run
+    contradiction
+  | succ d =>
+    obtain ⟨rows,sites,last,chain,⟨h⟩⟩ := fromBody run
+    have nonempty := present chain
+    obtain ⟨y,hit,_⟩ := h.atRow nonempty
+    have eq := (h.layouts nonempty).2 0 nonempty y hit
+    have bound : 0 < h.out.2.2.size := by rw [h.pre.pending.2.1]; exact nonempty
+    obtain ⟨ty,hint,ly⟩ := h.pre.aligned.slots 0 bound y hit
+    cases hint.symm.trans (fixedHint h.pre)
+    exact fun st n => (eq st n).symm.trans (ly st n)
+
+private theorem singleRow {test yes no s rs spans}
+    (chain : Chain (.mk (.if_ test yes (some no)) s) rs (s :: spans) last)
+    (final : ∀ c t o, no.k ≠ .if_ c t o) :
+    rs = [(test,yes)] ∧ last = finish no := by
+  cases chain with
+  | more tail =>
+    cases tail with
+    | last => exact ⟨rfl,rfl⟩
+    | more => exact (final _ _ _ rfl).elim
+
+theorem single {test yes no s pos mid}
+    (run : (Check.exprBodyAt (d+2) (.mk (.if_ test (.mk [] yes pos) (some no)) s) w).run b =
+      .ok (v,mid))
+    (final : ∀ c t o, no.k ≠ .if_ c t o)
+    (active : b.record = true)
+    (input : DefinitionSites q b z (.mk (.if_ test (.mk [] yes pos) (some no)) s))
+    (exit : Finish (.mk (.if_ test (.mk [] yes pos) (some no)) s) mid z)
+    (layout : lay st layDepth v.ty = some σ) :
+    Checked q d st test .bool ∧ Checked q (d-1) st yes σ ∧ Checked q d st (finish no) σ := by
+  obtain ⟨rows,sites,last,chain,⟨h⟩⟩ := fromBody run
+  have parts := children h chain active input exit layout
+  obtain ⟨eq,rfl⟩ := singleRow chain final
+  have singleton : rows = #[(test,_root_.Surface.Block.mk [] yes pos)] := by
+    simpa using congrArg List.toArray eq
+  subst rows
+  exact ⟨parts.test 0 (by simp),parts.block 0 (by simp) yes pos rfl,parts.alt⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Conditional.Recording
