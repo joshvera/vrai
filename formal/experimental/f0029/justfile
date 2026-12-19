@@ -1244,3 +1244,16 @@ experimental-driver-transport out:
 # Local smoke comparison, separate from hosted paired performance gates.
 experimental-driver-perf baseline ordinary feature:
     python3 -B -OO driver_perf.py {{quote(baseline)}} {{quote(ordinary)}} {{quote(feature)}}
+
+# G2. Inventory only, no proof attempts.
+experimental-g2-audit installation:
+    {{quote(installation)}}/proof-only/python -B -OO cohort.py {{quote(installation)}} pinned
+    {{quote(installation)}}/proof-only/python -B -OO cohort.py {{quote(installation)}} current
+
+# Uses a disposable transport fixture. No model receives proof credit.
+experimental-g2-test installation:
+    {{quote(installation)}}/proof-only/python -B -OO cohort_test.py {{quote(installation)}}
+
+# Host with access to the guarded installation. Supply pinned or current and a fresh output path.
+experimental-g2-run installation corpus out:
+    {{quote(installation)}}/proof-only/python -B -OO cohort.py {{quote(installation)}} {{quote(corpus)}} {{quote(out)}}

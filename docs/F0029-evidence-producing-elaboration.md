@@ -122,6 +122,14 @@ ordering. The follow-up names the unsupported predicate and rewrite,
 checks strategy applicability before initialization and strengthens
 the report tests under optimized Python.
 
+**G2 preparation.** The [source list](research/f0029-g2-cohort.tsv) and
+[driver-first protocol](research/f0029-g2.md) fix 26 prior and 16 new
+selections. The source audit found all 42 among the 264 historical and
+294 current identities. Each selection set has 70 invariant occurrences and
+140 mandatory checks. A refusal-only rehearsal validated all 42 current
+bindings and the accounting with no certification credit. The separate
+guarded runs on both snapshots remain open.
+
 ### Technical gates and measurements
 
 | Milestone | Acceptance criterion | Measurement specific to this milestone |
