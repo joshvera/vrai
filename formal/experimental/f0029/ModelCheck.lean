@@ -76,10 +76,15 @@ theorem Evidence.complete {P : α → Type} {f : (x : α) → Option (P x)}
   | nil => rfl
   | @cons x _ d _ ih => simp [gather, all x d, ih]
 
-def Helper.scope (h : Helper) (t : Shape) : Context :=
-  match h.formal with
-  | none => Context.receiver t
-  | some x => (Context.receiver t).extend x .atom
+def scope (base : Context) (ps : List (String × Shape)) : Context :=
+  ps.foldl (fun Γ (x,t) => Context.extend Γ x t) base
+
+def Helper.scope (h : Helper) (t : Shape) := Machine.scope (Context.receiver t) h.params
+
+abbrev Global (f : Function) := Value (scope (fun _ => none) f.params) f.body f.result
+
+def checkGlobal (f : Function) : Option (Global f) :=
+  expect f.result (infer (scope (fun _ => none) f.params) f.body)
 
 abbrev Helpers (t : Shape) (h : Helper) := Body (h.scope t) h.body t
 
@@ -98,6 +103,7 @@ structure Derivation (s : Source g name) where
   init : Body (fun _ => none) s.plan.init s.plan.state
   next : Body (Context.receiver s.plan.state) s.plan.next s.plan.state
   helpers : Evidence (Helpers s.plan.state) s.plan.helpers
+  functions : Evidence Global s.plan.functions
   predicates : Evidence (Predicate s.plan.state) (s.plan.predicates.map Prod.snd)
   invs : Evidence (Predicate s.plan.state) s.checks
 
@@ -110,9 +116,10 @@ def derive (s : Source g name) : Option (Derivation s) := do
   let n ← check (Context.receiver t) t s.plan.next
   let hs ← gather (P := Helpers t)
     (fun h => check (h.scope t) t h.body) s.plan.helpers
+  let gs ← gather checkGlobal s.plan.functions
   let ps ← gather (checkPred t) (s.plan.predicates.map Prod.snd)
   let invs ← gather (checkPred t) s.checks
-  return ⟨i,n,hs,ps,invs⟩
+  return ⟨i,n,hs,gs,ps,invs⟩
 
 theorem derive_complete {s : Source g name} (d : Derivation s) : derive s = some d := by
   have hc : ∀ e (v : Predicate s.plan.state e), checkPred s.plan.state e = some v := by
@@ -121,7 +128,10 @@ theorem derive_complete {s : Source g name} (d : Derivation s) : derive s = some
   have hh := Evidence.complete (P := Helpers s.plan.state)
     (f := fun h => check (h.scope s.plan.state) s.plan.state h.body)
     (fun _ d => d.complete) d.helpers
-  simp [derive, d.init.complete, d.next.complete, hh, Evidence.complete hc d.predicates,
+  have hg : ∀ f (v : Global f), checkGlobal f = some v := by
+    intro f v
+    simp [checkGlobal,v.complete,expect]
+  simp [derive, Evidence.complete hg d.functions, d.init.complete, d.next.complete, hh, Evidence.complete hc d.predicates,
     Evidence.complete hc d.invs]
 
 structure Checked (g : Surface.Graph) (name : String) where

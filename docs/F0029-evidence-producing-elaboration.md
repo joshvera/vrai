@@ -832,6 +832,71 @@ No evaluation preservation proof edits. The same guarded checks passed
 Module time was 36.08 s, peak 8,134.9 MiB. The 6.08 s census retained
 all six matches per corpus and the same skips. No new Rust or CI run.
 
+### M4. Eight translations and six kernel verdicts
+
+Both store production guards failed on `d603e4010`. On the original
+full inputs, [Stores](../formal/experimental/f0029/Stores.lean) now
+proves production, typing, exact domain labels, requests, deadlock
+policy, global safety conditions including existence of an initial
+state, and local safety at every initial state. The same proofs give
+equality of initial and successor results including faults, equality of
+observations, reachability equivalence and **equivalence** of the two
+safety claims. Each of the eight now has a proved translation result.
+**Two full safety verdicts are still unproved.** No new first-refusal
+claim. The source remains the M3 interpretation after shared resolution,
+with shared values and collection primitives. Production compatibility
+remains a differential observation.
+
+* Nine new value cases cover the primary and additional domains,
+  difference, intersection, cardinality, conditional selection, removal
+  of a checked nominal tag, sum elimination and local binding. Generalize
+  three map rules, quantification, tabulation and action arguments.
+  Check a file function in its own empty base environment. Stage action
+  actuals before binding formals. The resolver handles positional
+  payloads, refutable bindings, option matches, nested choices and calls.
+  The branch without a named or generated invariant requires a plain
+  tail and active deadlock checking.
+* Three new theorems (one initial frontier lemma and two applications).
+  Three general proofs changed. `Value.typed` adds nine cases and updates
+  both binders, `Value.preserves` adjusts one pattern and
+  `derive_complete` checks the file function. The existing induction
+  closes the new evaluation cases. No new action preservation or evidence
+  recovery lemmas. Three existing applications needed explicit reduction
+  of positions or generated checks. Their statements are unchanged.
+* [Controls](../formal/experimental/f0029/StoreControls.lean) disable
+  get responses to produce a clean deadlock in `kvstore.three_keys`
+  (no named invariants), and retain writes after rollback to replay a
+  clean `State::tx_lifecycle` failure at zero in
+  `key_value_store.small`. Substituting a transaction ID for a key
+  fails despite identical core representations. A separate malformed
+  span case makes the field and receiver coincide. Both plain checking
+  and the replacement succeed, production recording refuses. Using the
+  original field subtree removes this conflict in the rollback test.
+  Both one-element reductions pass executable closure checks.
+* [Runtime search](../formal/experimental/f0029/StoreSearch.lean)
+  closed the request store at **2,641** states. Every successor list,
+  error bit and observation matched production there. Snapshot search
+  exceeded **150,000** states (combined exploratory run 104.42 s,
+  633.4 MiB). The repeatable control checks the specific 10,000-state
+  exhaustion result. Neither a search limit nor agreement on a prefix
+  certifies safety. The census uses depth four for both stores (454
+  and 202 states respectively), depth 32 for the previous six.
+* Both production modes accepted 274/294 current and 186/264 pinned.
+  Eight matches per corpus, 286 and 256 skips respectively. The
+  general fuzz and focused inputs had 200 and 64 skips. No unexercised
+  model counts as agreement. The two clean mutants and both one-element
+  reductions match the reference.
+
+The guarded module commands from `experimental-machine` and
+`experimental-atom` passed with the existing generated inputs, 29
+modules, 60 theorems including two private lemmas, 124 guards and 39
+axiom reports limited to the standard three. Combined time 51.52 s,
+peak 8,494.3 MiB for two-phase commit. The changed atom recipe also
+passed a dry run. The guarded `experimental-machine-census` driver
+took 8.20 s. No Rust, full Pipeline or CI run. The next checkpoint is
+[certification cost](https://github.com/vrai-lang/vrai/issues/552)
+before expression integration or further widening.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

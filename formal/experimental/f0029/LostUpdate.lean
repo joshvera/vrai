@@ -67,7 +67,7 @@ theorem two_procs :
   have replay : replayInv two.model bothReadZero 0 = true := by decide +kernel
   have clean : two.clean bothReadZero = true := by decide +kernel
   refine ⟨⟨produce_complete two,two.typed,?_,?_,?_,?_,?_,?_,?_⟩,?_,
-    two.violation (i := 0) replay clean,?_⟩ <;> decide +kernel
+    two.violation (i := 0) (by rw [show two.source.index 0 = 0 by decide +kernel]; exact replay) clean,?_⟩ <;> decide +kernel
 
 #print axioms Checked.exact_reach
 #print axioms Checked.violation

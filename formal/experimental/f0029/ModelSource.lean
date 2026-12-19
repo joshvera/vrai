@@ -58,13 +58,22 @@ inductive Term where
   | index (table key : Term)
   | update (table key value : Term)
   | len (table : Term)
-  | all (x : String) (body : Term)
-  | tabulate (x : String) (body : Term)
+  | primary
+  | carrier (key : String) (size : Nat)
+  | diff (x y : Term)
+  | inter (x y : Term)
+  | card (e : Term)
+  | select (test yes no : Term)
+  | unbrand (key : String) (e : Term)
+  | casesOnSum (e : Term) (x : String) (l : Term) (y : String) (r : Term)
+  | bind (x : String) (v body : Term)
+  | all (x : String) (d body : Term)
+  | tabulate (x : String) (d body : Term)
 
 inductive Step where
   | give (state : Term)
   | require (condition : Term) (tail : Step)
-  | call (method formal : String) (argument : Term) (body : Step)
+  | call (method formal : String) (param : Shape) (argument : Term) (body : Step)
   | either (first second : Step)
   | over (x : String) (domain : Term) (body : Step)
   | each (x : String) (body : Step)
@@ -165,11 +174,46 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
     match a.eval n ρ with
     | .ok (.map m) => .ok (.int (canonSet (mapDomain m)).length)
     | _ => .err
-  | .all x b => every (fun v => b.eval n (ρ.extend x v)) (sortVals (domain (List.range n)))
-  | .tabulate x b =>
-    match rows (fun v => b.eval n (ρ.extend x v)) (canonSet (domain (List.range n))) with
-    | some kvs => .ok (.map (sortEntries kvs))
-    | none => .err
+  | .primary => .ok (.set (domain (List.range n)))
+  | .carrier _ count => .ok (.set (domain (List.range count)))
+  | .diff a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs.filter fun x => decide (x ∉ ys))))
+    | _, _ => .err
+  | .inter a b =>
+    match a.eval n ρ, b.eval n ρ with
+    | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs.filter fun x => decide (x ∈ ys))))
+    | _, _ => .err
+  | .card a =>
+    match a.eval n ρ with
+    | .ok (.set xs) => .ok (.int ((canonSet xs).length : Int))
+    | _ => .err
+  | .select c a b =>
+    match c.eval n ρ with
+    | .ok (.bool true) => a.eval n ρ
+    | .ok (.bool false) => b.eval n ρ
+    | _ => .err
+  | .unbrand _ e => e.eval n ρ
+  | .casesOnSum e x l y r =>
+    match e.eval n ρ with
+    | .ok (.inl v) => l.eval n (ρ.extend x v)
+    | .ok (.inr v) => r.eval n (ρ.extend y v)
+    | _ => .err
+  | .bind x e b =>
+    match e.eval n ρ with
+    | .ok v => b.eval n (ρ.extend x v)
+    | .err => .err
+  | .all x d b =>
+    match d.eval n ρ with
+    | .ok (.set xs) => every (fun v => b.eval n (ρ.extend x v)) (sortVals xs)
+    | _ => .err
+  | .tabulate x d b =>
+    match d.eval n ρ with
+    | .ok (.set xs) =>
+      match rows (fun v => b.eval n (ρ.extend x v)) (canonSet xs) with
+      | some kvs => .ok (.map (sortEntries kvs))
+      | none => .err
+    | _ => .err
 
 abbrev Outcomes := List Val × Bool
 
@@ -186,7 +230,7 @@ def Step.run (n : Nat) (ρ : ValEnv) : Step → Outcomes
     | .ok (.bool true) => b.run n ρ
     | .ok (.bool false) => ([],false)
     | _ => ([],true)
-  | .call _ x arg b =>
+  | .call _ x _ arg b =>
     match arg.eval n ρ with
     | .ok v => b.run n (ρ.extend x v)
     | .err => ([],true)

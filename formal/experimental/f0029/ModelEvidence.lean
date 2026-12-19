@@ -36,19 +36,30 @@ inductive Value : Context → Term → Shape → Type where
   | sub : Value Γ a .int → Value Γ b .int → Value Γ (.sub a b) .int
   | range : Value Γ a .int → Value Γ b .int → Value Γ (.range a b) (.set .int)
   | add : Value Γ a .int → Value Γ b .int → Value Γ (.add a b) .int
-  | index : Value Γ a (.map .atom t) → Value Γ b .atom → Value Γ (.index a b) t
-  | update : Value Γ a (.map .atom t) → Value Γ b .atom → Value Γ c t →
-      Value Γ (.update a b c) (.map .atom t)
-  | len : Value Γ a (.map .atom t) → Value Γ (.len a) .int
-  | all (x : String) : Value (Context.extend Γ x .atom) a .bool → Value Γ (.all x a) .bool
-  | tabulate (x : String) : Value (Context.extend Γ x .atom) a t →
-      Value Γ (.tabulate x a) (.map .atom t)
+  | index : Value Γ a (.map k t) → Value Γ b k → Value Γ (.index a b) t
+  | update : Value Γ a (.map k t) → Value Γ b k → Value Γ c t →
+      Value Γ (.update a b c) (.map k t)
+  | len : Value Γ a (.map k t) → Value Γ (.len a) .int
+  | primary : Value Γ .primary (.set .atom)
+  | carrier (name : String) (count : Nat) : Value Γ (.carrier name count) (.set (.named name .atom))
+  | diff : Value Γ a (.set t) → Value Γ b (.set t) → Value Γ (.diff a b) (.set t)
+  | inter : Value Γ a (.set t) → Value Γ b (.set t) → Value Γ (.inter a b) (.set t)
+  | card : Value Γ a (.set t) → Value Γ (.card a) .int
+  | select : Value Γ c .bool → Value Γ a t → Value Γ b t → Value Γ (.select c a b) t
+  | unbrand (key : String) : Value Γ e (.named key t) → Value Γ (.unbrand key e) t
+  | casesOnSum (x y : String) : Value Γ e (.sum a b) → Value (Context.extend Γ x a) l t →
+      Value (Context.extend Γ y b) r t → Value Γ (.casesOnSum e x l y r) t
+  | bind (x : String) : Value Γ e k → Value (Context.extend Γ x k) b t → Value Γ (.bind x e b) t
+  | all (x : String) : Value Γ d (.set k) → Value (Context.extend Γ x k) a .bool →
+      Value Γ (.all x d a) .bool
+  | tabulate (x : String) : Value Γ d (.set k) → Value (Context.extend Γ x k) a t →
+      Value Γ (.tabulate x d a) (.map k t)
 
 inductive Body : Context → Step → Shape → Type where
   | give : Value Γ a t → Body Γ (.give a) t
   | require : Value Γ a .bool → Body Γ b t → Body Γ (.require a b) t
-  | call (method x : String) : Value Γ a .atom → Body (Context.extend Γ x .atom) b t →
-      Body Γ (.call method x a b) t
+  | call (method x : String) : Value Γ a k → Body (Context.extend Γ x k) b t →
+      Body Γ (.call method x k a b) t
   | either : Body Γ a t → Body Γ b t → Body Γ (.either a b) t
   | over (x : String) : Value Γ d (.set k) → Body (Context.extend Γ x k) a t → Body Γ (.over x d a) t
   | each (x : String) : Body (Context.extend Γ x .atom) a t → Body Γ (.each x a) t
@@ -116,25 +127,53 @@ def infer (Γ : Context) : (e : Term) → Result Γ e
   | .add a b => do
     return ⟨_, .add (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
   | .index a b => do
-    let ⟨.map .atom _, v⟩ ← infer Γ a | none
-    return ⟨_, .index v (← expect .atom (infer Γ b))⟩
+    let ⟨.map k _, v⟩ ← infer Γ a | none
+    return ⟨_, .index v (← expect k (infer Γ b))⟩
   | .update a b c => do
-    let ⟨.map .atom t, v⟩ ← infer Γ a | none
-    return ⟨_, .update v (← expect .atom (infer Γ b)) (← expect t (infer Γ c))⟩
+    let ⟨.map k t, v⟩ ← infer Γ a | none
+    return ⟨_, .update v (← expect k (infer Γ b)) (← expect t (infer Γ c))⟩
   | .len a => do
-    let ⟨.map .atom _, v⟩ ← infer Γ a | none
+    let ⟨.map _ _, v⟩ ← infer Γ a | none
     return ⟨_, .len v⟩
-  | .all x a => do
-    return ⟨_, .all x (← expect .bool (infer (Γ.extend x .atom) a))⟩
-  | .tabulate x a => do
-    let ⟨_, v⟩ ← infer (Γ.extend x .atom) a
-    return ⟨_, .tabulate x v⟩
+  | .primary => some ⟨_,.primary⟩
+  | .carrier name count => some ⟨_,.carrier name count⟩
+  | .diff a b => do
+    let ⟨.set t,v⟩ ← infer Γ a | none
+    return ⟨_,.diff v (← expect (.set t) (infer Γ b))⟩
+  | .inter a b => do
+    let ⟨.set t,v⟩ ← infer Γ a | none
+    return ⟨_,.inter v (← expect (.set t) (infer Γ b))⟩
+  | .card a => do
+    let ⟨.set _,v⟩ ← infer Γ a | none
+    return ⟨_,.card v⟩
+  | .select c a b => do
+    let h ← expect .bool (infer Γ c)
+    let ⟨t,v⟩ ← infer Γ a
+    return ⟨_,.select h v (← expect t (infer Γ b))⟩
+  | .unbrand key e => do
+    let ⟨.named k _,v⟩ ← infer Γ e | none
+    if eq : k = key then some ⟨_,.unbrand key (eq ▸ v)⟩ else none
+  | .casesOnSum e x l y r => do
+    let ⟨.sum a b,v⟩ ← infer Γ e | none
+    let ⟨t,left⟩ ← infer (Γ.extend x a) l
+    return ⟨_,.casesOnSum x y v left (← expect t (infer (Γ.extend y b) r))⟩
+  | .bind x e b => do
+    let ⟨k,v⟩ ← infer Γ e
+    let ⟨_,w⟩ ← infer (Γ.extend x k) b
+    return ⟨_,.bind x v w⟩
+  | .all x d a => do
+    let ⟨.set k,v⟩ ← infer Γ d | none
+    return ⟨_, .all x v (← expect .bool (infer (Γ.extend x k) a))⟩
+  | .tabulate x d a => do
+    let ⟨.set k,v⟩ ← infer Γ d | none
+    let ⟨_, w⟩ ← infer (Γ.extend x k) a
+    return ⟨_, .tabulate x v w⟩
 
 def check (Γ : Context) (t : Shape) : (b : Step) → Option (Body Γ b t)
   | .give a => do return .give (← expect t (infer Γ a))
   | .require a b => do return .require (← expect .bool (infer Γ a)) (← check Γ t b)
-  | .call key x a b => do
-    return .call key x (← expect .atom (infer Γ a)) (← check (Γ.extend x .atom) t b)
+  | .call key x k a b => do
+    return .call key x (← expect k (infer Γ a)) (← check (Γ.extend x k) t b)
   | .either a b => do return .either (← check Γ t a) (← check Γ t b)
   | .over x d a => do
     let ⟨.set k, v⟩ ← infer Γ d | none

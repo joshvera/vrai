@@ -16,15 +16,15 @@ def reference (g : _root_.Surface.Graph) (name : String) : Option (Ty × Model) 
 
 def observations (m : Model) (v : Val) := m.invs.map (m.ev (Model.env v))
 
-def agree (a b : Model) : Bool :=
-  let xs := (SearchK.search a 32).toList
-  let tr := findBad a 32
+def agree (a b : Model) (fuel := 32) : Bool :=
+  let xs := (SearchK.search a fuel).toList
+  let tr := findBad a fuel
   a.plain && b.plain && a.deadlock == b.deadlock &&
     decide (a.evA (fun _ => none) a.init = b.evA (fun _ => none) b.init) &&
-    decide (xs = (SearchK.search b 32).toList) &&
+    decide (xs = (SearchK.search b fuel).toList) &&
     xs.all (fun v => decide (a.evA (Model.env v) a.next = b.evA (Model.env v) b.next) &&
       decide (observations a v = observations b v)) &&
-    verifyK a 32 == verifyK b 32 && decide (tr = findBad b 32) &&
+    verifyK a fuel == verifyK b fuel && decide (tr = findBad b fuel) &&
     replayErr a tr == replayErr b tr && replayDead a tr == replayDead b tr &&
     a.invs.length == b.invs.length &&
     (List.range a.invs.length).all (fun i => replayInv a tr i == replayInv b tr i)

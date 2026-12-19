@@ -20,14 +20,16 @@ def census (file : String) (expected : List (String × String)) : IO Unit := do
       let key := (g.entry,n)
       hits := key :: hits
       let some (t,m) := reference g n | throw (IO.userError s!"no translation for {key}")
-      unless p && r && decide (t = c.source.plan.state.core) && agree c.model m do
+      let fuel := if ["specs/kvstore.spock","specs/key_value_store.spock"].contains g.entry then 4 else 32
+      unless p && r && decide (t = c.source.plan.state.core) && agree c.model m fuel do
         throw (IO.userError s!"different verdict or behavior for {key}")
   IO.println s!"{file} total={inputs.size} plain={accepted} recorded={recorded} compared={hits.length} skipped={inputs.size - hits.length} hits={hits}"
   unless hits.length == expected.length && expected.all hits.contains do
     throw (IO.userError "unexpected coverage")
 
 def scan (study suffix : String) : IO Unit := do
-  let expected := ("specs/two_phase.spock","three_rms") ::
+  let expected := ("specs/kvstore.spock","three_keys") ::
+    ("specs/key_value_store.spock","small") :: ("specs/two_phase.spock","three_rms") ::
     ("specs/asynch_interface.spock","three_data") ::
     ("specs/channel.spock","three_data") :: ("specs/tcommit.spock","three_rms") ::
     ["one_proc","two_procs"].map ("specs/lost_update.spock",·)

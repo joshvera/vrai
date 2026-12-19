@@ -11,14 +11,14 @@ def inScope := Context.extend closed "q" .atom
 #guard (infer closed (.eq (.inl (.sum .bool .bool) (.flag false)) (.int 0))).isNone
 #guard (infer closed (.implies (.flag false) maxPlus)).isNone
 #guard (infer inScope (.update table (.name "q") (.inl (.sum .bool .bool) (.flag false)))).isNone
-#guard (expect .bool (infer closed (.all "q" (.eq missing (.int 2))))).isSome
+#guard (expect .bool (infer closed (.all "q" .primary (.eq missing (.int 2))))).isSome
 #guard (expect .int (infer closed maxPlus)).isSome
 
-def invoked : Step := .each "p" (.call "read" "q" (.name "p") (.give missing))
+def invoked : Step := .each "p" (.call "read" "q" .atom (.name "p") (.give missing))
 #guard (check closed .int invoked).isSome
 #guard (check closed .int (.require (.flag false) (.give missing))).isNone
 #guard (check closed .int (.either invoked (.give (.flag true)))).isNone
-#guard (check closed .int (.call "read" "q" (.int 0) (.give missing))).isNone
+#guard (check closed .int (.call "read" "q" .atom (.int 0) (.give missing))).isNone
 
 #print axioms Value.complete
 #print axioms Body.complete

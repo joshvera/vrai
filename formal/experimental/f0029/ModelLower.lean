@@ -47,8 +47,17 @@ def Value.emit (n : Nat) : Value Γ e t → Expr
   | .index a b => .mapIdx (a.emit n) (b.emit n)
   | .update a b c => .mapUpdate (a.emit n) (b.emit n) (c.emit n)
   | .len a => .setCard (.mapDom (a.emit n))
-  | .all x b => .forallIn x (atoms (List.range n)) (b.emit n)
-  | .tabulate x b => .mapOf x (atoms (List.range n)) (b.emit n)
+  | .primary => atoms (List.range n)
+  | .carrier _ count => atoms (List.range count)
+  | .diff a b => .setDiff (a.emit n) (b.emit n)
+  | .inter a b => .setInter (a.emit n) (b.emit n)
+  | .card a => .setCard (a.emit n)
+  | .select c a b => .ite (c.emit n) (a.emit n) (b.emit n)
+  | .unbrand _ e => e.emit n
+  | .casesOnSum x y e l r => .matchSum (e.emit n) x (l.emit n) y (r.emit n)
+  | .bind x e b => .letIn x (e.emit n) (b.emit n)
+  | .all x d b => .forallIn x (d.emit n) (b.emit n)
+  | .tabulate x d b => .mapOf x (d.emit n) (b.emit n)
 
 def Body.emit (n : Nat) : Body Γ a t → Action
   | .give s => .ret (s.emit n)
@@ -90,8 +99,19 @@ theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.co
   | index _ _ a b => exact .mapIdx a b
   | update _ _ _ a b c => exact .mapUpdate a b c
   | len _ a => exact .setCard (.mapDom a)
-  | all _ _ h => rw [Context.core_extend] at h; exact .forallIn atoms_typed h
-  | tabulate _ _ h => rw [Context.core_extend] at h; exact .mapOf atoms_typed h
+  | primary => exact atoms_typed
+  | carrier => exact atoms_typed
+  | diff _ _ l r => exact .setDiff l r
+  | inter _ _ l r => exact .setInter l r
+  | card _ h => exact .setCard h
+  | select _ _ _ c l r => exact .ite c l r
+  | unbrand _ _ h => exact h
+  | casesOnSum _ _ _ _ _ e l r =>
+    rw [Context.core_extend] at l r
+    exact .matchSum e l r
+  | bind _ _ _ a b => rw [Context.core_extend] at b; exact .letIn a b
+  | all _ _ _ d h => rw [Context.core_extend] at h; exact .forallIn d h
+  | tabulate _ _ _ d h => rw [Context.core_extend] at h; exact .mapOf d h
 
 theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ.core (b.emit n) t.core := by
   induction b with
@@ -171,7 +191,7 @@ theorem Value.preserves (v : Value Γ e t) :
   | @singleton _ a _ v ih =>
     simp only [emit, evalM, ih, Term.eval]
     cases a.eval n ρ <;> rfl
-  | @len _ a _ v ih =>
+  | @len _ a _ _ v ih =>
     simp only [emit, evalM, ih, Term.eval]
     cases a.eval n ρ with
     | err => rfl

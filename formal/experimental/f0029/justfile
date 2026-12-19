@@ -277,6 +277,8 @@ experimental-atom runner modules study:
     build TwoPhase
     build TwoPhaseControls
     build Stores
+    build StoreControls
+    build StoreSearch
 
 # Reuse the outputs of experimental-machine, experimental-study and experimental-suffix.
 experimental-machine-census runner modules study suffix:

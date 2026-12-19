@@ -3,7 +3,7 @@ namespace F0029.Machine
 open TypedTLA
 
 def empty : ValEnv := fun _ => none
-def table := Term.tabulate "p" (.int 2)
+def table := Term.tabulate "p" .primary (.int 2)
 def missing := Term.index table (.name "q")
 def maxPlus := Term.add (.int 9223372036854775807) (.int 1)
 #guard maxPlus.eval 1 empty == .err

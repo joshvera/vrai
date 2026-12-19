@@ -43,11 +43,11 @@ structure Verified (c : Checked g "three_data") : Prop where
   safety : Safe c.model ∧ c.source.safe
 
 theorem interface_safe : Verified interfaceModel := by
-  exact ⟨produce_complete _, interfaceModel.typed, by decide +kernel, rfl, rfl,
+  exact ⟨produce_complete _, interfaceModel.typed, by decide +kernel, by with_unfolding_all rfl, by with_unfolding_all rfl,
     by decide +kernel, by decide +kernel, interfaceModel.verified (fuel := 32) (by decide +kernel)⟩
 
 theorem channel_safe : Verified channelModel := by
-  exact ⟨produce_complete _, channelModel.typed, by decide +kernel, rfl, rfl,
+  exact ⟨produce_complete _, channelModel.typed, by decide +kernel, by with_unfolding_all rfl, by with_unfolding_all rfl,
     by decide +kernel, by decide +kernel, channelModel.verified (fuel := 32) (by decide +kernel)⟩
 
 #print axioms interface_safe
