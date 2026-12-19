@@ -54,7 +54,14 @@ def variantTest (l : Layout) (e : Term) : List CtorDecl → Option (Option Term)
     if first.isNone && rest.isNone then return none
     return some (.casesOnSum e "#arg" (first.getD (.flag true)) "#tail" (rest.getD (.flag true)))
 
-def choicesFor (l : Layout) (v : TypeItem) (ctors : List CtorDecl) : Option Layout := do
+def extendTags (l : Layout) (constructors : List (String × Tag)) : Option Layout := do
+  let all := constructors ++ l.tags
+  guard (distinct (constructors.map Prod.fst))
+  guard (distinct (["self","Some","None"] ++ (all.map Prod.fst).eraseDups ++ l.labels.map Prod.fst ++
+    l.constants.map Function.key))
+  return {l with tags := all}
+
+def choicesFor (l : Layout) (v : TypeItem) (ctors : List CtorDecl) (prefixName : String) : Option Layout := do
   guard (ctors.length ≥ 2)
   let cs ← ctors.mapM fun c => do
     match c.payload with
@@ -65,17 +72,25 @@ def choicesFor (l : Layout) (v : TypeItem) (ctors : List CtorDecl) : Option Layo
     | _ => tag l.atom l.more c
   let (t,tags) ← alternatives cs
   let key := v.name.text
+  let brand := prefixName ++ key
   let constructors := tags.zipIdx.map fun (c,i) =>
     let side := if tags.length == 2 then some (i == 1) else none
-    (c.name,{c with owner := key, side := side, inject := Term.brand key ∘ c.inject})
-  let all := constructors ++ l.tags
-  guard (distinct (constructors.map Prod.fst))
-  guard (distinct (["self","Some","None"] ++ (all.map Prod.fst).eraseDups ++ l.labels.map Prod.fst ++
-    l.constants.map Function.key))
-  let check ← variantTest l (.unbrand key (.name "#variant")) ctors
+    (c.name,{c with owner := key, side := side, inject := Term.brand brand ∘ c.inject})
+  let l ← extendTags l constructors
+  let check ← variantTest l (.unbrand brand (.name "#variant")) ctors
   return {l with
-    variants := (key,.named key t) :: l.variants,tags := all,
+    variants := (key,.named brand t) :: l.variants,
     payloadChecks := check.toList.map (key,·) ++ l.payloadChecks}
+
+/-- Only explicit aliases of closed nullary variants cross this boundary.
+The alias retains the imported brand and the original injections. -/
+def importVariant (l dep : Layout) (unit key : String) : Option Layout := do
+  let some t@(.named brand _) := dep.variants.lookup key | none
+  guard (brand == unit ++ "::" ++ key)
+  let cs := dep.tags.filter (·.2.owner == key)
+  guard (!cs.isEmpty && cs.all (fun (_,c) => c.field.isNone && c.positional.isEmpty))
+  let l ← extendTags l cs
+  return {l with variants := (key,t) :: l.variants}
 
 /-- A previously declared auxiliary record is registered under its own
 name. Project its fields when generating the enclosing state's bounds. -/
@@ -94,7 +109,8 @@ def recordLayout (l : Layout) (r : StructItem) : Option Layout := do
     records := (key,cols) :: l.records
     payloadChecks := bounds ++ l.payloadChecks}
 
-def environment (h : Frame.Input) (items : List Item) (s : StructItem) : Except Stop Layout := do
+def environment (h : Frame.Input) (items : List Item) (s : StructItem)
+    (imported : Option (String × Layout) := none) (prefixName : String := "") : Except Stop Layout := do
   let atoms := items.filterMap fun
     | .type ⟨k,[],.atoms,_⟩ => some k.text
     | _ => none
@@ -123,7 +139,11 @@ def environment (h : Frame.Input) (items : List Item) (s : StructItem) : Except 
       | .alias (.mk (.range a b incl) _) =>
         let d ← need (.alias key) (bound l a b incl)
         l := {l with ranges := l.ranges ++ [(key,d)]}
-      | .variant cs => l ← need (.datatype key) (choicesFor l v cs)
+      | .variant cs => l ← need (.datatype key) (choicesFor l v cs prefixName)
+      | .alias (.mk (.path ⟨[m,x],_⟩ []) _) =>
+        let some (unit,dep) := imported | throw (.alias key)
+        unless unit == m.text && x.text == key do throw (.alias key)
+        l ← need (.alias key) (importVariant l dep unit key)
       | _ => throw (.alias key)
     | .const c =>
       let f ← need (.constant c.name.text) (lookupConstant l h.given c)

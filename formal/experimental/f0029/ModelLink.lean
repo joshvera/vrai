@@ -1,7 +1,7 @@
 import ModelBlocks
 
-/- One direct parameterized import, used only as the result type of
-entry-unit record projections. The selected model cannot request a
+/- One direct parameterized import for record projections and explicit
+aliases of closed variants. The selected model cannot request a
 refinement, a foreign action or a temporal property. Resolve imported
 constants and aliases in their own layout, before qualifying their
 evidence roots. A qualified type is never an unqualified local type. -/
@@ -38,28 +38,46 @@ def projection (l dep : Layout) (unit : String) (f : FnItem) : Option Function :
   let key := unit ++ "::" ++ dep.owner
   return ⟨f.name.text,[],.named key repr,.brand key (← pack Term.join values)⟩
 
+def fileIn (root unit : String) : String :=
+  (if root == "." then "" else root ++ "/") ++ unit ++ ".spock"
+
+def dependency (h : Frame.Input) (items : List Item) (s : StructItem)
+    (foreignItems : List Item) (dst : StructItem) (u : UseItem) : Except Stop Layout := do
+  if h.domains.isEmpty then
+    let base ← environment h items s
+    let args ← need .units (importBindings h base foreignItems u)
+    let dep ← environment {h with given := args} foreignItems dst
+    unless dep.variants.isEmpty do throw .units
+    return dep
+  -- The primary atom representation is shared only for this explicit binding.
+  let a :: _ := h.domains | throw .units
+  let [.type formal ty _] := u.givens | throw .units
+  unless formal.text == a.name.text && bare ty == some a.name.text do throw .units
+  let dep ← environment {h with domains := [a], given := []} foreignItems dst
+    (prefixName := u.module.file.text ++ "::")
+  unless dep.constants.isEmpty && dep.ranges.isEmpty &&
+    dep.tags.all (fun (_,c) => c.field.isNone && c.positional.isEmpty) do throw .units
+  return dep
+
 def resolveLinked (g : Graph) (f d : SourceFile) (h : Frame.Input) : Except Stop Program := do
   let [u] := f.ast.items.filterMap (fun | .use u => some u | _ => none) | throw .units
   let some main := f.module | throw .units
   let .path := u.imports | throw .units
   let unit := u.module.file.text
-  unless h.domains.isEmpty && u.module.dirs.isEmpty && u.alias.isNone &&
+  unless u.module.dirs.isEmpty && u.alias.isNone &&
       distinct [main,unit] && d.module == some unit &&
-      f.path == g.entry && f.path == g.root ++ "/" ++ main ++ ".spock" &&
-      d.path == g.root ++ "/" ++ unit ++ ".spock" do throw .units
+      f.path == g.entry && f.path == fileIn g.root main &&
+      d.path == fileIn g.root unit do throw .units
   let items := f.ast.items.filter fun | .use _ => false | _ => true
-  let p ← resolveInline items h
   let [s] := items.filterMap (fun | .struct s => some s | _ => none) | throw .declarations
   let [impl] := items.filterMap (fun | .impl i => some i | _ => none) | throw .declarations
-  let base ← environment h items s
-  let l := {base with functions := p.functions,methods := p.methods}
   let foreignItems := d.ast.items
   let [dst] := foreignItems.filterMap (fun | .struct t => some t | _ => none) | throw .units
-  let args ← need .units (importBindings h l foreignItems u)
-  let dep ← environment {h with given := args} foreignItems dst
-  -- The imported data interface consists of a monomorphic record,
-  -- integer range aliases and constants. Keep both owners distinct.
-  unless dst.typeParams.isEmpty && dst.derived.isEmpty && dep.variants.isEmpty do throw .units
+  unless dst.typeParams.isEmpty && dst.derived.isEmpty do throw .units
+  let dep ← dependency h items s foreignItems dst u
+  let p ← resolveInline items h (some (unit,dep))
+  let base ← environment h items s (some (unit,dep))
+  let l := {base with functions := p.functions,methods := p.methods}
   let mut projections := []
   for fn in impl.items do
     if fn.kind == .fn && fn.selfParam.isSome && !p.methods.any (·.key == fn.name.text) then

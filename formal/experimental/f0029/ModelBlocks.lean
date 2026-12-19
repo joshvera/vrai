@@ -195,7 +195,8 @@ def runBlock (l : Layout) (hs : List Helper) (recv : Bool) (state : String) (f :
 /-- Only the requested inline actions and Boolean predicates are roots.
 A non-Boolean property outside these requests cannot substitute for an
 invariant. Calls require a previously resolved declaration. -/
-def resolveInline (items : List Item) (h : Frame.Input) : Except Stop Program := do
+def resolveInline (items : List Item) (h : Frame.Input)
+    (imported : Option (String × Layout) := none) : Except Stop Program := do
   let [s] := items.filterMap (fun
     | .struct s => if s.name.text == h.init.owner.text then some s else none
     | _ => none) | throw .declarations
@@ -208,7 +209,7 @@ def resolveInline (items : List Item) (h : Frame.Input) : Except Stop Program :=
     distinct (globals.map (·.name.text)) && h.init.owner.text == s.name.text &&
     h.next.owner.text == s.name.text && h.init.member.text != h.next.member.text do
     throw .declarations
-  let mut l ← environment h items s
+  let mut l ← environment h items s imported
   let state ← need .declarations (pack Shape.pair (l.columns.map Prod.snd))
   let generated ← need .bounds (stateBounds l s.fields)
   for f in globals do

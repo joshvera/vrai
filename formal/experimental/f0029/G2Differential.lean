@@ -15,9 +15,24 @@ private def duplicated : Layout :=
 #guard (duplicated.tagFor "Done" (some "Other")).isNone
 #guard (duplicated.tagFor "Done" (some "Client")).map Tag.owner == some "Client"
 
+private def rejectBadLink (g : _root_.Surface.Graph) (n : String) : IO Unit := do
+  let [f,d] := g.files | return
+  if (produce {g with files := [f,{d with path := "other/" ++ d.path}]} n).isSome then
+    throw (IO.userError "accepted a dependency outside the selected root")
+  let some h := Frame.selectInput g n | throw (IO.userError "missing frame")
+  let _ :: b :: _ := h.domains | return
+  let [u] := f.ast.items.filterMap (fun | .use u => some u | _ => none)
+    | throw (IO.userError "missing import")
+  let [.type x _ sp] := u.givens | throw (IO.userError "missing type binding")
+  let other := {u with givens := [.type x (.mk (.path ⟨[b.name],sp⟩ []) sp) sp]}
+  let items := f.ast.items.map fun | .use _ => .use other | i => i
+  if (produce {g with files := [{f with ast := ⟨items⟩},d]} n).isSome then
+    throw (IO.userError "accepted a different primary carrier")
+
 def compare (g : _root_.Surface.Graph) (n : String) : IO Unit := do
   let key := g.entry ++ " " ++ n
   let some c := produce g n | throw (IO.userError s!"{key}: replacement refused")
+  rejectBadLink g n
   let .ok _ := _root_.Surface.Check.checkModel g n false
     | throw (IO.userError s!"{key}: plain checker refused")
   let .ok st := _root_.Surface.Check.checkModel g n true
