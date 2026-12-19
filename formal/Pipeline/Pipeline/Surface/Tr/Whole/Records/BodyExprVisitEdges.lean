@@ -2241,18 +2241,24 @@ open BodyHistory.RecordingFrame
 open BodyHistory.Slots (Focus Good)
 open BodyQuant (wantPolicy wantValues wantPassive)
 
+private theorem stampInterval {f : Check.M V} {v r}
+    (run : f.run b = .ok (v,z))
+    (keep : ∀ a : St, Lexical.Keeps (fun t =>
+      t.wantAt = a.wantAt ∧ t.monoWant = a.monoWant) f) :
+    CommittedInterval (wantPolicy r) b z := by
+  refine .checked run ?_
+  intro a x u check
+  exact keep a (s := a) ⟨rfl,rfl⟩ check
+
 /-- The closing loop installs types even at the protected span, but
 neither the ordinary nor the keyed conversion map changes. -/
 theorem joinWant {sites first vs last v r}
     (run : (BodyLayout.Conditions.close sites first vs last).run b = .ok (v,z)) :
     CommittedInterval (wantPolicy r) b z := by
-  refine .checked run ?_
-  intro a x u check
-  have keep : Lexical.Keeps (fun t => t.wantAt = a.wantAt ∧ t.monoWant = a.monoWant)
-      (BodyLayout.Conditions.close sites first vs last) := by
-    unfold BodyLayout.Conditions.close
-    lexical_effect
-  exact keep (s := a) ⟨rfl,rfl⟩ check
+  apply stampInterval run
+  intro a
+  unfold BodyLayout.Conditions.close
+  lexical_effect
 
 /-- Use the shared checker induction for guards, blocks and terminal
 expressions, at the checker's fixed depth for all flattened rows. -/
@@ -2307,6 +2313,19 @@ theorem FinalCheck.recording {policy k a ty last u y}
   | early => exact .refl _
   | current run => exact calls.expr d (Nat.le_refl _) _ _ final run
 
+private theorem stampActive {k : Focus} {v : V} {f : Check.M V}
+    (run : f.run b = .ok (v,z)) (h : Active k b)
+    (keep : Lexical.Keeps (fun t =>
+      t.names = b.names ∧ t.consts = b.consts ∧ t.genericStructs = b.genericStructs ∧
+      t.genericTypes = b.genericTypes ∧ t.genericImpls = b.genericImpls ∧
+      t.builtinImpls = b.builtinImpls ∧ t.model = b.model ∧ t.specs = b.specs ∧
+      t.callables = b.callables ∧ t.units = b.units ∧
+      BodyHistory.Slots.Mode.ofState t = BodyHistory.Slots.Mode.ofState b) f) :
+    Active k z := by
+  obtain ⟨a,c,d,e,g,i,j,l,m,n,mode⟩ :=
+    keep (s := b) ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩ run
+  exact ⟨h.sources.same a c d e g i j l m n,mode.trans h.mode⟩
+
 /-- Closing the chain may stamp the protected span. All sources and
 the recording mode survive, as do both conversion tables. -/
 theorem joinCarries {sites first vs last v} {k : Focus}
@@ -2314,17 +2333,9 @@ theorem joinCarries {sites first vs last v} {k : Focus}
     Carries (wantPolicy k.key) (Active k) b z := by
   intro h
   refine ⟨?_,joinWant run⟩
-  have keep : Lexical.Keeps (fun t =>
-      t.names = b.names ∧ t.consts = b.consts ∧ t.genericStructs = b.genericStructs ∧
-      t.genericTypes = b.genericTypes ∧ t.genericImpls = b.genericImpls ∧
-      t.builtinImpls = b.builtinImpls ∧ t.model = b.model ∧ t.specs = b.specs ∧
-      t.callables = b.callables ∧ t.units = b.units ∧ BodyHistory.Slots.Mode.ofState t = BodyHistory.Slots.Mode.ofState b)
-      (BodyLayout.Conditions.close sites first vs last) := by
-    unfold BodyLayout.Conditions.close
-    lexical_effect
-  obtain ⟨a,c,d,e,f,g,i,j,l,m,mode⟩ :=
-    keep (s := b) ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩ run
-  exact ⟨h.sources.same a c d e f g i j l m,mode.trans h.mode⟩
+  apply stampActive run h
+  unfold BodyLayout.Conditions.close
+  lexical_effect
 
 theorem IfChain.joinInterval {test arm other rows sites last a hint g u m y v} {k : Focus}
     (chain : IfChain other rows sites last)
@@ -2390,5 +2401,28 @@ theorem IfChain.walkJoin {test arm other rows sites last} {k : Focus}
     Walks (wantPolicy k.key) k (Check.exprAt (d+4) (.mk (.if_ test arm (some other)) s) w) := by
   obtain ⟨away,body⟩ := chain.joinBody (w := w) mem room fuel
   exact Walks.exprAtClear (wantValues _) away body
+
+/-- Probes stop before expectedV. Their intrinsic stamp alone keeps
+the conversion tables, even at a span that receives a type. -/
+theorem innerWantWalk {e : SExpr} {k : Focus}
+    (body : Walks (wantPolicy k.key) k (Check.exprBodyAt d e w)) :
+    Walks (wantPolicy k.key) k (Check.exprInnerAt (d+1) e w) := by
+  intro start val stop run h
+  obtain ⟨a,checked⟩ := innerRun run
+  obtain ⟨mid,pre⟩ := body checked h
+  rw [Check.exprInnerAt,StateT.run_bind,checked,BodyHistory.okBind] at run
+  unfold Check.unit Check.err at run
+  refine ⟨stampActive run mid ?_,.seq pre (stampInterval run ?_)⟩
+  · lexical_effect
+  · intro before; lexical_effect
+
+theorem IfChain.walkJoinInner {test arm other rows sites last} {k : Focus}
+    (chain : IfChain other rows sites last) (mem : k.key.span ∈ sites.toList)
+    (room : BodyHistory.Slots.Room k.key.span
+      (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ test arm (some other)) s))) 1)
+    (fuel : d+2 ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprInnerAt (d+3) (.mk (.if_ test arm (some other)) s) w) := by
+  obtain ⟨_,body⟩ := chain.joinBody (w := w) mem room fuel
+  exact innerWantWalk body
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

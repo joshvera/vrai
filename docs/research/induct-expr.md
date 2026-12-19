@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 587
+# F0019 expression induction, #440 checkpoint 588
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 588, branchJoin, intrinsic exits of enclosing conditionals
+
+`IfChain.walkJoinInner` handles the probe path that stops at
+`exprInnerAt`. The same source, mode and conversion table proofs apply
+to both the closing loop and the intrinsic stamp. Neither case requires
+a successful expected-value check.
 
 ### Checkpoint 587, branchJoin, the scan budget excludes conversion at the enclosing check
 
