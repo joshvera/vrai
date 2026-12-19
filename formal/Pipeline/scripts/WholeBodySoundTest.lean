@@ -2923,6 +2923,21 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
   checkTyped (matched nameN) none (.int 11) 15 (start := back)
   IO.println "Checked inferred constant bindings with distinct initializer and tail layouts"
+  let shadow : SStmt := .let_ (.mk (.path ⟨[⟨"x",2025,2026⟩],⟨2025,2026⟩⟩) ⟨2025,2026⟩)
+    none other ⟨2021,2035⟩
+  let replaced : SExpr := .mk (.block (.mk [first,shadow] result ⟨2000,2039⟩)) ⟨2000,2039⟩
+  let setup := { setup with
+    consts := table.consts.insert "N" ⟨default,0,some replaced,0,false⟩
+    constTys := table.constTys.insert "N" .bool }
+  let .ok (_,assigned) := (Check.exprAt 32 replaced (some .bool)).run setup
+    | throw <| IO.userError "the shadowing constant block failed to check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  unless cx.tyAtRec 0 sum.sp == some .int && cx.tyAtRec 0 result.sp == some .bool &&
+      cx.resAtRec 0 ⟨2036,2037⟩ == some (.local_ "x") do
+    throw <| IO.userError "the second x must shadow the integer binding at the tail"
+  checkTyped (matched nameN) none (.bool false) 15 (start := back)
+  IO.println "Checked that a Boolean binding shadows an integer in a constant block"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -6239,6 +6254,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ConstantExit.before,
   ``BodyStmt.Paths.ConstantExit.block,
   ``BodyStmt.Paths.inferredLocalRead,
+  ``BodyStmt.Paths.LocalBindings.extend,
+  ``BodyStmt.Paths.inferredLocalTerm,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

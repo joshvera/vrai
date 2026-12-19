@@ -1573,7 +1573,15 @@ entry at the same address. `ConstantExit.block` removes the scope
 exit and expression wrappers. `inferredLocalRead` uses the expression
 lane's `NameVisit.exitInterval` for the remaining statements and
 recovers the local resolution and layout given a visible checker
-binding. Deriving visibility and the translated variable is separate.
+binding.
+`LocalBindings.extend` tracks only names installed by the checked
+prefix. It preserves distinct names and replaces both the source
+type and the target environment entry on shadowing.
+`inferredLocalTerm` translates a reached read using this agreement,
+including any recorded conversion. The two controls read the first
+integer across a Boolean binding of a different name, then read the
+Boolean when it shadows the integer. Wiring these reads into the
+block induction remains separate.
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
 

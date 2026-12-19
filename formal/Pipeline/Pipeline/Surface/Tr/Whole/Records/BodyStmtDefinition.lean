@@ -2559,6 +2559,92 @@ theorem inferredLocalRead {ss tail w base start cx hint k result stop a arg y}
     rw [← ty]
     exact trace.intrinsicLayout.symm
 
+/-- Agreement for just the names introduced by this constant block.
+A new occurrence of a name replaces its earlier type in both scopes. -/
+def LocalBindings (names : List String) (b : St) (Γ : TyEnv) (c : Cx) : Prop :=
+  ∀ name ∈ names, ∃ ty info τ,
+    BodyBindings.visible b name = some (ty,info) ∧ lay c.st layDepth ty = some τ ∧
+    c.locals.lookup name = some (c.name name) ∧ Γ (c.name name) = some τ
+
+theorem LocalBindings.empty : LocalBindings [] b Γ c := by
+  intro name mem
+  contradiction
+
+theorem LocalBindings.extend {names v u z path pat} {x : Ident}
+    (locals : LocalBindings names b Γ c)
+    (run : (Check.exprAt d e none).run b = .ok (v,u))
+    (write : (Check.letPatternAt d (.mk (.path ⟨[x],path⟩) pat) v.ty v.plain).run u =
+      .ok ((),z))
+    (layout : lay c.st layDepth v.ty = some σ) :
+    LocalBindings (x.text :: names) z (Γ.extend (c.name x.text) σ) (c.bind x.text) := by
+  have post : z = BodyBindings.push u ⟨.source x.text,v.ty,v.plain⟩ := by
+    cases d with
+    | zero => rw [Check.letPatternAt.eq_1] at write; contradiction
+    | succ d => rw [Check.letPatternAt] at write; cases write; rfl
+  subst z
+  intro name mem
+  rw [BodyBindings.visiblePush]
+  change ∃ ty info τ, (if name = x.text then some (v.ty,v.plain) else BodyBindings.visible u name) =
+    some (ty,info) ∧ lay c.st layDepth ty = some τ ∧
+    (c.bind x.text).locals.lookup name = some (c.name name) ∧
+    (Γ.extend (c.name x.text) σ) (c.name name) = some τ
+  by_cases eq : name = x.text
+  · subst name
+    exact ⟨v.ty,v.plain,σ,by simp,layout,by simp [Cx.bind,Cx.bindVar,Cx.name],
+      by simp [TyEnv.extend]⟩
+  obtain ⟨ty,info,τ,seen,decl,found,bound⟩ := locals name ((List.mem_cons.mp mem).resolve_left eq)
+  have ne : c.name name ≠ c.name x.text := fun same =>
+    eq ((String.append_right_inj (c.fn ++ ".")).mp same)
+  refine ⟨ty,info,τ,?_,decl,?_,?_⟩
+  · rw [ite_eq_right eq]
+    unfold BodyBindings.visible at seen ⊢
+    rwa [(BodyExpr.exprPreserves run).1]
+  · simpa only [Cx.bind,Cx.bindVar,Cx.name,List.lookup_cons,beq_eq_false_iff_ne.mpr eq,
+      Bool.false_eq_true,↓reduceIte] using found
+  · change (Γ.extend (c.name x.text) σ) (c.name name) = _
+    rwa [TyEnv.extend,ite_eq_right ne]
+
+open BodyLimits.Failure in
+/-- Translate a read at its actual suffix, using the most recent
+binding in that prefix and the assignment's own resolution table. -/
+theorem inferredLocalTerm {ss tail w base start cx hint k result stop a arg y names outer fuel}
+    (pos : BodyExpr.NameVisit d tail w base start ss fuel cx b (.mk (.path p) s) hint k)
+    (loop : (values d w ss tail).run start = .ok (result,stop))
+    (active : start.record = true) (home : start.cur = q.unit)
+    (exitAt : ConstantExit q stop)
+    (run : (Check.exprAt d (.mk (.path p) s) hint).run b = .ok (arg,y))
+    (input : DefinitionSites q b y (.mk (.path p) s))
+    (seg : p.segments = [a]) (locals : LocalBindings names b Γ cx) (mem : a.text ∈ names)
+    (same : q.toCx = scanCx { cx with met := outer })
+    (pass : visit depth q n (.value (.mk (.path p) s)) = .ok ())
+    (layout : lay cx.st layDepth arg.ty = some σ) :
+    ∃ t, tr n .empty Γ cx (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ i =>
+    obtain ⟨_,_,τ,visible,decl,found,bound⟩ := locals a.text mem
+    obtain ⟨room,clean⟩ := visited .plain pass
+    obtain ⟨hit,eq⟩ := inferredLocalRead pos loop active home exitAt run input seg visible clean
+    rw [same] at room hit eq
+    change cx.resAtRec cx.unit p.span = some (.local_ a.text) at hit
+    change lay cx.st layDepth arg.ty = lay cx.st layDepth _ at eq
+    rw [layout,decl] at eq
+    cases eq
+    obtain ⟨_,read,_,_,target⟩ :=
+      input.root run (pos.progress.record.trans active) same (valueSite pass).1 layout
+    refine visitedValue (c := { cx with met := outer }) (m := cx.met) same pass read target ?_
+    intro j inner enough _ skip
+    change 1 < n - charge cx s at room
+    change n - charge cx s ≤ j at enough
+    change ∃ t, tr j .empty Γ { cx with met := inner } (.mk (.path p) s) = .ok ⟨σ,t⟩
+    have res : ({ cx with met := inner } : Cx).res p.span = .ok (.local_ a.text) := by
+      change cx.res p.span = _
+      rw [Cx.res,hit]; rfl
+    rw [show j = j-2+1+1 by omega,
+      unwrapped (c := cx) (s := s) (mark := inner) .simple skip,trPath,res]
+    simp only [Bind.bind,Except.bind,found]
+    exact BodyLayout.Reads.variable bound
+
 /-- The name slot determines the index. Keep the type's offset even
 when another atom declaration uses the same label. -/
 theorem definitionAtom {tid i}
