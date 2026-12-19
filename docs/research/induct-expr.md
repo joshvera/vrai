@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 577
+# F0019 expression induction, #440 checkpoint 578
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 578, branchJoin, retain saved addresses through the final lookup
+
+`SavedAddress.joinRetained` derives the statement lane’s conditional
+retention condition from a saved address and the checker history after
+the join. `keepTypeConflict` covers later pattern writes to the same
+conflict table. Ordinary writes use the absence of a keyed shadow.
+The gate verifies 1,598 expression axiom reports. Ten named obligations remain.
 
 ### Checkpoint 577, branchJoin, recover row reads from retained join writes
 

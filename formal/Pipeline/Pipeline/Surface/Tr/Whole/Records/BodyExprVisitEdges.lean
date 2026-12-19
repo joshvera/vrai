@@ -2125,4 +2125,43 @@ theorem IfChain.reads {root rows sites last walk first vs alt y σ}
   rw [VisitScan.normalSite,← unmet]
   exact chain.nestedSites scan plain p mem
 
+section JoinWrites
+local instance : LawfulBEq Check.TypeSite where
+  rfl := by intro x; cases x <;> rfl
+  eq_of_beq := by intro a b; cases a <;> cases b <;> intro h <;> first | rfl | contradiction
+
+/-- A later pattern write can add a conflict but cannot erase an
+expression conflict from the shared table. -/
+theorem keepTypeConflict {p} (trail : BodyQuant.PatternTrail b z)
+    (hit : b.typeClash.contains p = true) : z.typeClash.contains p = true := by
+  induction trail with
+  | other _ _ keep => exact keep _ hit
+  | trans _ _ left right => exact right (left hit)
+  | note run =>
+    simp only [Check.notePat,StateT.run_bind,StateT.run_get,pure_bind] at run
+    repeat' first | split at run | cases run
+    all_goals first | exact hit |
+      (simp only [Check.St.afterType]; split <;>
+        first | exact hit | rw [Std.HashSet.contains_insert,hit,Bool.or_true])
+
+/-- Combine the saved address with the suffix of the checker run.
+In the ordinary mode the owner's table must stay empty as well. -/
+theorem SavedAddress.joinRetained {q node}
+    (save : SavedAddress q node z st) (finalState : c.st = st)
+    (unit : z.cur = c.unit) (owner : z.within = some c.key)
+    (later : BodyHistory.Pass.During z st) : Conditional.Retained c z node.sp := by
+  have key := Option.some.inj (owner.symm.trans save.owner)
+  unfold Conditional.Retained
+  dsimp only
+  rw [finalState,← unit,key]
+  split
+  · rename_i mode
+    exact ⟨(save.mono mode).2,keepTypeConflict later.patterns⟩
+  · rename_i off
+    obtain ⟨miss,same⟩ := save.plain (Bool.eq_false_iff.mpr off)
+    simp only [Cx.tyAtRec,finalState,key,miss,same]
+    rfl
+
+end JoinWrites
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
