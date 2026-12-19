@@ -202,6 +202,7 @@ def FallbackWrite (u : Nat) (t : Span) (d : Nat) (b : St) : Prop :=
 /-- In a named call only a qualified constructor lookup through an
 alias can enter an endpoint before the arguments. -/
 def DispatchWrite (u : Nat) (t : Span) (b : St) : Arguments.Call → Prop
+  | .direct => False
   | .method d => RegistrationWrite u t d b ∨ FallbackWrite u t d b
   | .named d => ∃ k, k + 2 ≤ d ∧ AliasWrite u t k b
   | .generic d => RegistrationWrite u t d b

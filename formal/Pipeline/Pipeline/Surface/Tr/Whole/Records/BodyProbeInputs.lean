@@ -31,24 +31,37 @@ private theorem back {loc} (pre : FrameAt loc b a) (steps : TraceAt loc args a z
   obtain ⟨_,_,start,rest⟩ := steps
   exact ⟨_,_,pre.trans start,rest⟩
 
+/-- A direct action lookup qualifies a name but never resolves a
+constructor. A miss leaves the type table unchanged. -/
+theorem directSchedule {call}
+    (run : (Check.actionCallAt (d+1) (.mk (.call (.mk (.path p) sp) args) s)).run b = .ok (call,z))
+    (initial : Index.State (Index.extent b) b) :
+    (call = none ∧ z.tyAt = b.tyAt) ∨
+      (call.isSome = true ∧ Schedule .direct p.span args b z) := by
+  rw [Check.actionCallAt.eq_def] at run
+  dsimp only [Expr.k,Expr.sp] at run
+  obtain ⟨_,_,lookup,rest⟩ := bindRun run
+  obtain ⟨_,_,read,rest⟩ := bindRun rest
+  cases read
+  have same := Early.Safe.qualify (r := b) _ rfl lookup
+  split at rest
+  case h_2 => cases rest; exact .inl ⟨rfl,same⟩
+  obtain ⟨_,_,inputs,post⟩ := bindRun rest
+  obtain ⟨_,_,note,ret⟩ := bindRun post
+  cases ret
+  have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) initial lookup).2.1
+  exact .inr ⟨rfl,checkedArgs (frameAt (Pass.Safe.qualify _) (fun _ => Slots.Safe.qualify _) lookup)
+    (.quiet same) valid (by checker_index) inputs note⟩
+
 theorem directTrace {call}
     (run : (Check.actionCallAt d (.mk (.call (.mk (.path p) sp) args) s)).run b = .ok (some call,z))
     (initial : Index.State (Index.extent b) b) : TraceAt p.span args b z := by
   cases d with
   | zero => rw [Check.actionCallAt] at run; contradiction
   | succ d =>
-    rw [Check.actionCallAt.eq_def] at run
-    dsimp only [Expr.k,Expr.sp] at run
-    obtain ⟨_,_,lookup,rest⟩ := bindRun run
-    obtain ⟨_,_,read,rest⟩ := bindRun rest
-    cases read
-    split at rest <;> try solve | cases rest
-    obtain ⟨_,_,inputs,post⟩ := bindRun rest
-    obtain ⟨_,_,note,ret⟩ := bindRun post
-    cases ret
-    have valid := ((Index.Safe.qualify p) (Index.Extent.refl _) initial lookup).2.1
-    exact back (frameAt (Pass.Safe.qualify _) (fun _ => Slots.Safe.qualify _) lookup)
-      (checkedArgs (kind := .named d) (.refl _) (.quiet rfl) valid (by checker_index) inputs note).trace
+    rcases directSchedule run initial with ⟨bad,_⟩ | ⟨_,schedule⟩
+    · contradiction
+    exact schedule.trace
 
 theorem direct {call}
     (run : (Check.actionCallAt d (.mk (.call (.mk (.path p) sp) args) s)).run b = .ok (some call,z))

@@ -1587,3 +1587,43 @@ argument. It also checks a variant probe followed by a constructor call.
 
 Next, use the same argument window for direct action calls and lift
 the three probe forms through `enabled` and `steps_to`.
+
+### Direct action probes and predicate targets
+
+At whole-bodies `1a4bbc7f2`, the two clients need the same first
+write in `Check.actionCallAt`. For `enabled` only the reference
+update follows the probe. For `steps_to` the target runs between them
+and may revisit an argument slot.
+
+* `BodyStmtProbe.Calls.probeWrite` gives a `CallSite`, signature
+  and final resolution write for a successful probe. Reuse its
+  direct, generic and method cases.
+* On induct-expr `aba407d7e`, `BodyExprRecording.Below.probe` gives
+  `Walks pol k (Check.actionCallAt d e)` under the smaller-depth,
+  passive, value and source hypotheses. It does not locate a first
+  write. On induct-stmt `2eddf32c4`, `BodyStmtApartAction.action`
+  gives `Safe r (Check.actionCallAt d e)` given `Values r d` and
+  `Clear r.sp (.expr e)`. Here the slot can be inside the probe.
+* On induct-records `f4d45856f`, the private
+  `BodyRecordDispatch.probeRoot` derives `Saved sc z e.sp` from
+  a negative probe and a successful value check in a marked region.
+  Neither predicate retries the probe as a value.
+
+`BodyProbeInputs.ActionPredicate.directSchedule` takes valid entry
+indices and a completed direct probe. A miss preserves `tyAt`.
+A hit supplies `Schedule .direct`, excluding pre-argument writes.
+`BodyActionPredicate.enabledWindow` and `stepsWindows` retain the
+checker states at the probe exit and the target exit for the existing
+occurrence proofs and the new first-write proofs. Reference updates
+can change `refs` while preserving `tyAt`.
+
+`BodyEndpointProbeWrite.Written.probeUnder` lifts a write in the
+actual probe slice to `ProbeWrite` in the predicate. Adding
+`stepsInputs` required no edits to `enabledInputs` or the three
+dispatch cases. It cuts at the probe exit and uses the target run
+with expected type `some call.state` for a later write. The layout
+gate checks a fresh target slot and a target revisiting the probe's
+slot. It also rejects an Int target for a Bool
+action and checks a negative lookup skips the arguments.
+
+Next, locate first writes in comprehension and quantifier binders.
