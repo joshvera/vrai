@@ -9,6 +9,31 @@ statement composition conditional on the indicated child hypotheses.
 The selected run supplies the let lookup equations. Neither induction
 asserts whole-model soundness.
 
+## Resume after the F0029 investigation
+
+The code head is `3444d35ea` on `codex/induct-stmt`. The last trace7c
+READY was `97898726c`. The two later commits, `c1c1ad5c8` for local
+projections and `3444d35ea` for tuple elements, are unreviewed. Focused
+Lean checks passed for `BodyStmtDefinition`, `BodyStmtMatch`,
+`BodyStmtSpread`, `BodyStmtProducts`, `BodyStmtMeet` and
+`WholeBodySoundTest` (216 markers, 829 axiom reports).
+
+`BodyStmtFamily.statementCases` still takes `OtherRhs`, shared
+`Expressions`, `Picks.Expressions`, `Picks.KeyChildren`, `Invoke.Cases`,
+`Branches.Forks` and `Branches.Leaves`. The tuple work extends the
+constant definitions used by match scrutinees under `OtherRhs`.
+If the current proof continues, next extend `Paths.LocalUse.value`
+to binary operands reading an earlier let, accounting for checker
+operand order and the other operand's interval.
+
+With typed evidence, reuse the statement inductions, `LocalBindings`,
+layout and translation lemmas, `IfRows.translate` and the executable
+controls. Have each checked occurrence supply the resolved binder,
+operand order, checked type and conversion choice. Use those facts
+in place of reconstructing visits and slot survival from spans.
+Still prove that successful checking produces the evidence and
+that translation respects its scope, layout and fuel.
+
 ## Interface change request for #440, folded exclusive map keys
 
 ICR #11 was accepted and applied in `f7fce1bb`. The reproducer below describes the earlier scanner.
