@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 558
+# F0019 expression induction, #440 checkpoint 559
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 559, nestedBlock, follow the checked suffix through pattern bindings
+
+`LetContext.suffix` inducts on the statement list. Each step uses the
+checked initializer and continues under the actual binding move, with
+one fuel step for a name and two for a destructure. The terminal visit
+also supplies the tail type for every wrapper with the same caller.
+The gate verifies 1,566 expression reports. Eleven named obligations
+remain.
 
 ### Checkpoint 558, nestedBlock, build statement children for both binding forms
 

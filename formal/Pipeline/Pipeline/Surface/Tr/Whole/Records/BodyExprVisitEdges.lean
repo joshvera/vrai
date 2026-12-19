@@ -1781,4 +1781,56 @@ theorem nestedDestructure {Γ : TyEnv} {i p hint t τ σ ann e ss tail m raw} {r
   have eq : c.st = st := (congrArg Cx.st same.symm).trans post.finalState
   exact ⟨r,matched,ready,eq.symm ▸ post,rest⟩
 
+/-- Follow the actual checker suffix and its scan together. Returning
+the tail lookup for every agreeing caller lets each earlier wrapper
+read it before introducing its own pattern locals. The children need no
+assumption on the depth at which statements later consume them. -/
+theorem LetContext.suffix {Γ Φ depth ss tail σ i depthOfChild} {q : ScanCx} {v : V}
+    (ctx : LetContext rs c d b ss tail w)
+    (children : NameChildren rs depth d Φ c b ss tail w n)
+    (smaller : d ≤ depth) (start : Frame st b Γ c)
+    (run : (values d w ss tail).run b = .ok (v,z))
+    (layout : Front.lay st Front.layDepth v.ty = some σ)
+    (checked : ∃ g model, Check.checkModel g model true = .ok st)
+    (selected : roots st = .ok rs)
+    (same : q.toCx = scanCx { c with met := none })
+    (walk : Failure.suffix (i+1) q n false ss tail = .ok ()) :
+    Nested.Children d depthOfChild w tail σ ss b Γ c n ∧
+      ∀ cx, caller cx = caller c → cx.tyAt tail.sp = .ok σ := by
+  induction ss generalizing b c Γ n with
+  | nil => exact children.terminal smaller (ctx.sites .tailValue) start run layout
+  | cons stmt ss ih =>
+    obtain ⟨m,head,rest⟩ := valuesCons run
+    cases stmt with
+    | require | requireLet => contradiction
+    | let_ p ann e s =>
+      obtain ⟨hint,t,rhs⟩ := rhsRun head
+      obtain ⟨a,y,u,read,expr,rfl,pat⟩ := rhs.checked
+      obtain ⟨replay,frame,fresh,slots,⟨raw,slot,compat⟩,τ,child⟩ :=
+        ctx.initializer children smaller start read expr checked selected same walk
+      by_cases simple : Simple p
+      · obtain ⟨x,path,sp,rfl⟩ := simple
+        have post := frame.namedLet fresh pat (start.finalState ▸ child.layout)
+        have move : Move Γ c (n-3) m false (.let_ (.mk (.path ⟨[x],path⟩) sp) ann e s) 1
+            (Γ.extend (c.name x.text) τ) (c.bind x.text) :=
+          .name (by intro h; contradiction) (by intro h; contradiction) post.scope
+        obtain ⟨later,result⟩ := ih (ctx.afterLet head move) (children.afterLet head move)
+          post rest same (VisitScan.bindingHead walk).2
+        exact ⟨nestedName rhs replay child post later,result⟩
+      obtain ⟨room,seen,pass⟩ := VisitScan.patternSuffix same walk simple slot
+      obtain ⟨j,rfl⟩ : ∃ j, n = j+3 := ⟨n-3,by omega⟩
+      have off : u.structLets = false :=
+        (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) expr).structLets.trans
+          ((BodyHistory.Pass.optMap (fun x => (BodyHistory.Pass.step d).tyAt x true b)
+            (.refl b) read).structLets.trans ctx.plain)
+      obtain ⟨r,matched,ready,post,move,more⟩ := children.afterPattern head frame fresh slots
+        off pat simple slot compat child.layout seen
+      have eq := moveCaller move
+      have scan : q.toCx = scanCx { r.cx with met := none } := by
+        rw [same]
+        exact congrArg (fun a => { a with self := none, met := none }) eq.symm
+      obtain ⟨later,result⟩ := ih (ctx.afterLet head move) more post rest scan pass
+      exact ⟨nestedDestructure rhs replay child simple slot compat matched ready post later
+        (result c eq.symm),fun cx callerEq => result cx (callerEq.trans eq.symm)⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
