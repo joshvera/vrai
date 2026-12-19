@@ -1929,4 +1929,48 @@ theorem BodyUse.thenLets {Φ Γ τ test p ss tail other raw mid result u hint y 
   exact congrArg (fun f => f.2.2)
     (afterGuard.advance (BodyHistory.Pass.Safe.enter.progress enter)).modes
 
+/-- Translate the entire first then arm at the joined layout.
+Every recursive use is an expression visit under the checked prefix,
+including the prefix after a tuple pattern. -/
+theorem BodyUse.thenTerm {Φ Γ τ test p ss tail other raw mid result u hint y walk}
+    (here : BodyUse rs (d+2) b (.mk (.if_ test (.mk ss tail p) (some other)) s)
+      w raw mid result z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (first : IfFirst d b w test (.mk ss tail p) other u hint y)
+    (scan : IfScan walk c n test (.mk ss tail p) other)
+    (joined : Front.lay st Front.layDepth y.ty = some τ)
+    (step : ∀ {i a cx v e t k}, d = i+1 → Check.enter.run u = .ok ((),a) →
+      NameVisit i tail hint c a ss (n-1) cx v e t k → ValuePath rs cx i v e t k →
+      ∀ Δ, Descent rs (d+1) Φ Δ cx) :
+    ∃ term, trBlock (n-1) Φ Γ c ss tail = .ok ⟨τ,term⟩ := by
+  obtain ⟨_,_,_,_,_,block⟩ := id first
+  cases d with
+  | zero => rw [Check.blockAt.eq_1] at block; contradiction
+  | succ i =>
+    rw [blockRun] at block
+    obtain ⟨a,m,enter,scope,_⟩ := BodyHistory.scopeRun block
+    obtain ⟨v,_,values,ret⟩ := BodyHistory.bindRun scope
+    cases ret
+    have layout : Front.lay st Front.layDepth v.ty = some τ := by
+      cases ss <;> exact joined
+    have frame := (here.toFrame.transport first.preserves).entered enter
+    have ctx := here.thenLets first scan enter
+    have children : NameChildren rs (i+2) i Φ c a ss tail hint (n-1) := by
+      intro cx v e t k pos
+      have path := VisitPath.ifThen here.path plain rfl first enter pos
+      have history : TypeHistory rs cx := typeHistory here.selected here.scan cx
+      have budget : PathBudget rs cx := (VisitScan.scans here.selected here.scan cx).budgetAt
+      exact ⟨path,TypeHistory.layouts history here.selected budget,step rfl enter pos path⟩
+    obtain ⟨j,q,same,pass⟩ := VisitScan.scannedBlock scan.branch here.path.unmet
+    have suffix : Failure.suffix (j+1) q (n-1) false ss tail = .ok () := by
+      generalize n-1 = fuel at pass ⊢
+      cases fuel with
+      | zero => contradiction
+      | succ => exact pass
+    have inputs := (ctx.suffix (depthOfChild := j+1) children (by omega) frame values layout
+      here.path.checkedModel here.selected same suffix).1
+    rw [here.functions]
+    exact Nested.sequence (here.finalState.symm ▸ frame) values
+      (here.finalState.symm ▸ layout) same suffix inputs
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

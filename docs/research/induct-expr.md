@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 564
+# F0019 expression induction, #440 checkpoint 565
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 565, branchJoin, translate the first then block at the joined layout
+
+`BodyUse.thenTerm` runs the checked suffix induction after the guard.
+It uses the actual scan budget for the first block and the first
+branch’s layout agreement with the join. Name and destructuring
+bindings use the same statement translation. The gate verifies 1,572
+expression reports. Ten named obligations remain.
 
 ### Checkpoint 564, branchJoin, derive the first branch’s binding context
 
