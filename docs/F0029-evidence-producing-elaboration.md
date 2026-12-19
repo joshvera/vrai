@@ -86,12 +86,18 @@ Use the following order for the remaining work.
 | Stage | Required result |
 |---|---|
 | [Parametric pilot](https://github.com/vrai-lang/vrai/issues/517) | Prove one real corpus safety property for every admissible positive N with one generated proof. Refute a failing inductive obligation on the mutant. Keep fair liveness and ranking proofs as separate M7 work. |
-| G0 · [Migration inventory](https://github.com/vrai-lang/vrai/issues/568) | Review three lists. Identify experimental modules ready to move, those needing generalization with each missing piece named, and retiring legacy modules and proofs with the claim or gate that still depends on each. |
+| G0 · [Migration inventory](research/f0029-migration-inventory.md) ([#568](https://github.com/vrai-lang/vrai/issues/568)) | Review three lists. Identify experimental modules ready to move, those needing generalization with each missing piece named, and retiring legacy modules and proofs with the claim or gate that still depends on each. |
 | G1 · [Unified certification driver](https://github.com/vrai-lang/vrai/issues/569) | Build on [strict certification and typed evidence reports](https://github.com/vrai-lang/vrai/issues/566). One opt-in interface chooses or accepts replay, finite certification, induction or parametric induction. Return a certified result, a certified counterexample, a specific unsupported reason or an inconclusive result naming the open obligation. Preserve ordinary Rust performance. |
 | G2 · [M4c](https://github.com/vrai-lang/vrai/issues/548) | Expand to 42 with the unified driver first. Classify every failure and count manual fallbacks separately. |
 | G3 · [M4.5](https://github.com/vrai-lang/vrai/issues/556) | Pass the blind ten-model finite challenge below. Also test generalization on fresh inductive and parametric inputs with user invariants, including failing obligations. Report these separately from the ten. |
 | G4 · [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549) | Close the replacement and compatibility gates below, including [SI-05](https://github.com/vrai-lang/vrai/issues/551), F0028 completeness and preservation, production differential and human review. |
 | G5 · Per-capability graduation | Keep each capability experimental until its own supported scope, breaking control, clean full-corpus CI and applicable review gates are satisfied. Record what graduates and what remains opt-in. |
+
+The [G0 cost comparison](research/f0029-migration-inventory.md#cost-and-decision)
+estimates work through the first production graduation, a second
+parametric safety family and a first fair leads-to proof. The inventory
+also identifies the strict CLI dependency for G1. These estimates leave
+the technical and review gates unchanged.
 
 ### Technical gates and measurements
 
