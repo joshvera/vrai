@@ -4,6 +4,10 @@ import LostUpdateDifferential
 namespace F0029.TwoPhase
 open Machine Machine.Controls LostUpdate.Differential Pipeline
 
+#guard (produce graph "three_rms").isSome
+#guard (produce graph "three_rms").any fun c =>
+  verifyK c.model 32 && (SearchK.search c.model 32).toList.length == 288
+
 def compare (g : _root_.Surface.Graph) :=
   plain g "three_rms" && match produce g "three_rms", reference g "three_rms" with
     | some c, some (t,m) => decide (c.source.plan.state.core = t) && agree c.model m

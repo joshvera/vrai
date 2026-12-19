@@ -274,6 +274,7 @@ experimental-atom runner modules study:
     build TCommitControls
     build Handshake
     build HandshakeControls
+    build TwoPhaseInput
     build TwoPhase
     build TwoPhaseControls
     build Stores
@@ -428,4 +429,20 @@ experimental-suffix runner modules dump out:
     for hit in special:
         print(hit)
     PY
+    done
+
+# Experimental #552 cost comparison. Use the same raw export and machine
+# modules as experimental-atom. Only the last two leaves trust native_decide.
+experimental-certification runner modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in TwoPhaseInput TwoPhase TwoPhaseTree TwoPhaseExternal TwoPhaseChunks \
+        TwoPhaseControls TwoPhaseCertControls TwoPhaseCompiled TwoPhaseCompiledControl; do
+        echo "$module"
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$module.olean" -DwarningAsError=true "$module.lean"
     done

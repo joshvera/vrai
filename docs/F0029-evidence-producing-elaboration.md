@@ -897,6 +897,118 @@ took 8.20 s. No Rust, full Pipeline or CI run. The next checkpoint is
 [certification cost](https://github.com/vrai-lang/vrai/issues/552)
 before expression integration or further widening.
 
+### #552. Certification cost before integration
+
+Independent review of `02cb9d5e1` found no blocker for the eight
+translations and six verdicts. The reviewer independently enumerated
+the two depth-four store prefixes and the full request graph, and
+confirmed the snapshot limit. A follow-up guard now checks the exact
+index and span of a misplaced `next` after three atom declarations.
+
+**Decision requested.** I recommend external search with chunked
+kernel checking (P5) for larger certificates. Retain the current P2
+kernel proof as the two-phase baseline and P4 as an opt-in
+comparison with a separately reported trust boundary. The measured
+benefit comes from splitting the local checks. Moving search alone
+leaves most of the peak intact. This checkpoint leaves the certification
+default and the frontend unchanged.
+
+All paths use the same exported `two_phase.three_rms` graph, manager
+order, single `State::consistent` request at index zero, initial action,
+step and enabled deadlock policy. [P1](../formal/experimental/f0029/TwoPhaseInput.lean)
+constructs the checked input and proves production, typing, labels and
+request retention. The guard checks the lowered model's policy and
+request count without running search. The other processes import that
+module. Every verdict establishes
+`Safe checked.model ∧ checked.source.safe` using the same correspondence
+theorem. [P2](../formal/experimental/f0029/TwoPhase.lean) retains the
+full `three_rms` statement. No verdict relies on the production oracle,
+a state's position in a tree, an expected state count or an assertion
+that the generator found every state.
+
+**Measurements.** Three sequential passes of the direct guarded module
+commands in `experimental-certification` after `experimental-atom`.
+Pinned Lean 4.37.0, one job, 16 GiB guard, warnings as errors. Fresh
+process and output per module, warm dependencies and filesystem caches.
+Wall seconds include imports, elaboration and writing the module.
+RSS is the guard's per-process `peak_bytes` in MiB. Each row gives the
+median and range for that process. Separate controls are excluded from
+the positive rows. P3 and P5 share the tree producer. Count it once in
+each standalone path. Do not add RSS across sequential processes.
+
+| Process | States | Wall (s) | Peak RSS (MiB) |
+|---|---:|---:|---:|
+| P1 · evidence, lowering and typing | 0 | 1.72 (1.67–1.84) | 651.1 (651.0–652.6) |
+| P2 · kernel search and verification | 288 | 14.51 (13.94–14.63) | 8468.3 (8467.4–8468.4) |
+| P3/P5 · external search and quotation | 288 | 0.42 (0.41–0.43) | 512.7 (512.4–512.9) |
+| P3 · kernel checking | 288 | 11.91 (11.88–12.18) | 7762.1 (7761.6–7762.6) |
+| P5 · kernel checking, 8 chunks | 288 | 14.07 (13.72–14.24) | 1706.6 (1706.3–1708.3) |
+| Existing two-phase controls | varies | 4.44 (4.34–4.47) | 557.2 (557.0–557.3) |
+| Certificate controls | varies | 3.11 (2.86–3.11) | 1582.8 (1582.1–1583.3) |
+| P4 · compiled verification | 288 | 0.34 (0.32–0.42) | 484.8 (484.7–485.2) |
+| P4 · compiled control | mutant | 0.42 (0.42–0.44) | 528.4 (528.2–528.6) |
+
+Including P1 and any tree generation, end-to-end wall seconds
+(median and range of paired totals) were 16.35 (15.62–16.35) for P2,
+14.16 (13.97–14.33) for P3, 2.09 (2.06–2.16) for P4 and
+16.16 (15.97–16.38) for P5. The tree module occupied 1,509,336 bytes
+including generator code. The P5 peak was about one fifth of P2.
+Chunking trades repeated reductions for a lower peak. It still retains
+the full tree. These figures do not establish a bound for either store
+or a scaling law for the next cohort.
+
+**Checks and trust.**
+
+* P1 explores zero states. The malformed Boolean payload resolves but
+  fails evidence production. P2 uses `verifyK` at depth 32 and
+  `verifyK_sound`. Depth zero fails closure. Observed search lists are
+  identical, with one initial state, 288 distinct states and 1,145
+  generated successor occurrences. These counts are measurements.
+* The [external producer](../formal/experimental/f0029/TwoPhaseTree.lean)
+  runs `searchSorted` at elaboration time in a separate guarded Lean
+  process. It exports a literal balanced `VTree` as an ordinary module.
+  The [P3 consumer](../formal/experimental/f0029/TwoPhaseExternal.lean)
+  checks the whole tree by kernel reduction and applies
+  `checkTree_sound`. No search proof, compiler axiom, sortedness or
+  generator correctness premise is needed. The certificate itself has
+  no axioms. Removing the start fails the global check. Removing an
+  immediate successor preserves the global check but fails closure.
+* [P5](../formal/experimental/f0029/TwoPhaseChunks.lean) proves two
+  traversal lemmas. The first transfers the list traversal to the tree.
+  The second splits an exhaustive list check into a prefix and its
+  remainder. Seven blocks of 36 and the entire remainder are checked
+  separately. Each `checkAt` searches the **whole** tree, including
+  cross-block edges. The global check and all local checks reassemble
+  the original `checkTree` premise of `checkTree_sound`. Appending an
+  invalid 289th state leaves the first 288 checks true. The kernel proves
+  that the resulting tree cannot pass. The final block has no fixed cap.
+* [P4](../formal/experimental/f0029/TwoPhaseCompiled.lean) uses
+  `verifyN` (sorted search and the same closure check),
+  `native_decide` and `verifyN_sound`. It adds
+  `compiled._native.native_decide.ax_1_1` to the standard
+  `propext`, `Classical.choice`, `Quot.sound` reports of P1, P2, P3
+  and P5. Its computed result depends on the Lean compiler and runtime.
+  The [negative native leaf](../formal/experimental/f0029/TwoPhaseCompiledControl.lean)
+  has its own corresponding compiler axiom. Neither leaf is imported
+  by a kernel verdict. These timings measure compile-time decisions,
+  with no standalone executable benchmark.
+* [Controls](../formal/experimental/f0029/TwoPhaseCertControls.lean)
+  reuse the premature-commit graph. Both verifiers reject it,
+  the original tree fails on the changed transition relation and the
+  consistency violation replays cleanly. The simultaneous-fault control
+  and all earlier two-phase checks still pass. As before the raw export
+  and its decoding into the quoted graph are outside the guarantee.
+  Shared resolution, values and collection primitives remain. No
+  broader production equivalence or F0028 completeness follows.
+
+All 27 measured invocations exited successfully. The nine modules
+contain 21 guards, two additional kernel examples and nine axiom
+reports per pass. Both changed recipes passed dry-run and shell syntax
+checks. The three-domain position control and the existing #551
+specialization controls passed separately. No Rust, full Pipeline,
+CI or human claim review in this experiment. Integration and widening
+to 26 await the certification decision.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
