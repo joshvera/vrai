@@ -4,6 +4,19 @@ import LostUpdateDifferential
 namespace F0029.Stores
 open Machine Machine.Controls LostUpdate.Differential Pipeline
 
+-- The bad entry follows all three domains. Report the original entry
+-- span and the absolute index, even after peeling the atom bindings.
+#guard match snapshot.files with
+  | [f] => match Frame.named f.ast.items "small" with
+    | [m] => match m.entries with
+      | a :: b :: c :: i :: n@(.set _ _ sp) :: rest =>
+        match Frame.read (a :: b :: c :: n :: i :: rest) with
+        | .error e => e == .order 3 sp "init" "next"
+        | .ok _ => false
+      | _ => false
+    | _ => false
+  | _ => false
+
 -- A deadlock-only request is substantive. Disable get responses without
 -- changing the binder that checks their argument shape.
 def blocked := change kv "get_resp" fun f =>
