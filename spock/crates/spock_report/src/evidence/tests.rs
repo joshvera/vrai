@@ -95,7 +95,11 @@ fn engine_pass(keys: &[RequestKey]) -> (Vec<ClaimResult>, Vec<MandatoryResult>) 
 fn engine_mandatory() -> Vec<MandatoryResult> {
     mandatory()
         .into_iter()
-        .map(|obligation| MandatoryResult { obligation, engine: EngineObservation::established() })
+        .map(|obligation| MandatoryResult {
+            obligation,
+            engine: EngineObservation::established(),
+            lean: None,
+        })
         .collect()
 }
 
@@ -966,6 +970,7 @@ fn an_accepted_certificate_does_not_move_to_another_inventory() {
         vec![MandatoryResult {
             obligation: Mandatory::Initialization,
             engine: EngineObservation::established(),
+            lean: None,
         }],
         certification,
     );
@@ -1014,4 +1019,56 @@ fn duplicate_binding_names_do_not_decode() {
     let mut setup = serde_json::to_value(&identity("one_proc").certification).unwrap();
     setup["assumptions"] = serde_json::json!(["compiled evaluation", "compiled evaluation"]);
     assert!(serde_json::from_value::<CertificationSetup>(setup).is_err());
+}
+
+#[test]
+fn the_report_record_keeps_the_lean_observation_tier() {
+    let keys = keys();
+    let report = report_with(&keys, engine_pass(&keys).0, certified_safe(&keys));
+    let value = serde_json::to_value(ReportRecord::of(&report)).unwrap();
+    assert_eq!(value["schema"], "vrai.evidence-report/1");
+    assert_eq!(value["lean_outcome"], "lean_incomplete", "{value}");
+    assert!(value["mandatory"][0].get("lean").is_some(), "{value}");
+}
+
+#[test]
+fn lean_observations_are_shown_as_their_own_tier_and_never_certify() {
+    let keys = safety(&keys());
+    let lean = LeanObservation { status: ClaimStatus::Established, route: EvaluationRoute::Native };
+    let claims = keys
+        .iter()
+        .map(|k| {
+            ClaimResult::new(
+                k.clone(),
+                vec![],
+                EngineObservation::established(),
+                Some(lean.clone()),
+            )
+        })
+        .collect();
+    let mandatory = mandatory()
+        .into_iter()
+        .map(|obligation| MandatoryResult {
+            obligation,
+            engine: EngineObservation::established(),
+            lean: Some(lean.clone()),
+        })
+        .collect();
+    let report = VerificationReport::assemble(
+        identity("one_proc"),
+        inventory(&keys),
+        RunScope::Model,
+        fresh(),
+        claims,
+        mandatory,
+        Certification::NotRequested,
+    )
+    .unwrap();
+    assert_eq!(report.lean_outcome(), LeanOutcome(Aggregate::Complete));
+    assert_eq!(report.lean_outcome().as_str(), "lean_complete");
+    assert_eq!(report.outcome(), CertifiedOutcome(Aggregate::Incomplete));
+    assert_eq!(strict(Ok(&report), CertifiedScope::TypedModel).exit_code(), EXIT_EVIDENCE);
+    let record = ReportRecord::of(&report);
+    assert_eq!(record.lean_outcome, wire::LeanAggregate::LeanComplete);
+    assert_eq!(record.mandatory[0].lean, Some(lean));
 }

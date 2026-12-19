@@ -1250,6 +1250,8 @@ impl ClaimResult {
 pub struct MandatoryResult {
     pub obligation: Mandatory,
     pub engine: EngineObservation,
+    /// A Lean-side observation of the obligation, shown in the Lean observation tier.
+    pub lean: Option<LeanObservation>,
 }
 
 /// Whether the run covered every model of its selection or a filtered subset.
@@ -1290,6 +1292,22 @@ impl EngineOutcome {
             Aggregate::Complete => "engine_complete",
             Aggregate::PartialSafety => "engine_partial_safety",
             Aggregate::Incomplete => "engine_incomplete",
+        }
+    }
+}
+
+/// The Lean observation tier's aggregate (F0023 §4's Lean tier over observations such as
+/// `pipeline props`). It renders as `lean_*` and is shown, never used for a strict exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LeanOutcome(pub Aggregate);
+
+impl LeanOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self.0 {
+            Aggregate::Failure => "lean_failure",
+            Aggregate::Complete => "lean_complete",
+            Aggregate::PartialSafety => "lean_partial_safety",
+            Aggregate::Incomplete => "lean_incomplete",
         }
     }
 }
@@ -1454,6 +1472,24 @@ impl VerificationReport {
             claims: self.claims.iter().map(|c| (self.engine_status(c), true)).collect(),
         };
         EngineOutcome(aggregate(&tier))
+    }
+
+    /// The Lean observation tier: the same aggregation over the Lean observations, with a
+    /// missing observation unchecked.
+    pub fn lean_outcome(&self) -> LeanOutcome {
+        let absent = ClaimStatus::Unchecked(OmissionReason::NotRequested);
+        let lean = |o: Option<&LeanObservation>| o.map_or(absent.clone(), |o| o.status.clone());
+        let mandatory: Vec<ClaimStatus> =
+            self.mandatory.iter().map(|m| lean(m.lean.as_ref())).collect();
+        let tier = Tier {
+            mandatory: mandatory.iter().collect(),
+            claims: self
+                .claims
+                .iter()
+                .map(|c| (lean(c.lean.as_ref()), c.unsupported_dependency().is_none()))
+                .collect(),
+        };
+        LeanOutcome(aggregate(&tier))
     }
 
     pub fn outcome(&self) -> CertifiedOutcome {

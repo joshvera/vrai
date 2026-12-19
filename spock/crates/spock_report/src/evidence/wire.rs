@@ -17,8 +17,9 @@ use crate::evidence::{
 
 /// The schema a certification driver's record carries.
 pub const CERTIFICATION_SCHEMA: &str = "vrai.certification/1";
-/// The schema of the CLI's evidence report, the successor of F0023's `vrai.property-ledger/1`.
-pub const REPORT_SCHEMA: &str = "vrai.property-ledger/2";
+/// The schema of the CLI's evidence report. Its `outcome` counts only accepted certificates, a
+/// departure from F0023 §4 (see docs/evidence-contract.md), so it is not a property-ledger version.
+pub const REPORT_SCHEMA: &str = "vrai.evidence-report/1";
 
 /// A driver's claim about one run, as printed. Untrusted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +110,27 @@ impl From<Aggregate> for EngineAggregate {
     }
 }
 
+/// The Lean observation tier's aggregate on the wire: always `lean_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeanAggregate {
+    LeanFailure,
+    LeanComplete,
+    LeanPartialSafety,
+    LeanIncomplete,
+}
+
+impl From<Aggregate> for LeanAggregate {
+    fn from(aggregate: Aggregate) -> LeanAggregate {
+        match aggregate {
+            Aggregate::Failure => LeanAggregate::LeanFailure,
+            Aggregate::Complete => LeanAggregate::LeanComplete,
+            Aggregate::PartialSafety => LeanAggregate::LeanPartialSafety,
+            Aggregate::Incomplete => LeanAggregate::LeanIncomplete,
+        }
+    }
+}
+
 /// The run's certification as reported. A summary for readers; it is not evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status", deny_unknown_fields)]
@@ -166,6 +188,7 @@ pub struct ClaimRecord {
 pub struct MandatoryRecord {
     pub obligation: Mandatory,
     pub engine: ClaimStatus,
+    pub lean: Option<LeanObservation>,
     pub certified: ClaimStatus,
 }
 
@@ -178,6 +201,8 @@ pub struct ReportRecord {
     pub scope: RunScope,
     pub raw: RawExecution,
     pub engine_outcome: EngineAggregate,
+    /// Lean observations only. Shown beside the comparison; never certification.
+    pub lean_outcome: LeanAggregate,
     /// The certified tier. `complete` here and nowhere else means certified completion.
     pub outcome: Aggregate,
     pub certification: CertificationSummary,
@@ -211,6 +236,7 @@ impl ReportRecord {
             .map(|m| MandatoryRecord {
                 obligation: m.obligation,
                 engine: m.engine.status().clone(),
+                lean: m.lean.clone(),
                 certified: certified_mandatory.clone(),
             })
             .collect();
@@ -220,6 +246,7 @@ impl ReportRecord {
             scope: report.scope(),
             raw: report.raw(),
             engine_outcome: report.engine_outcome().0.into(),
+            lean_outcome: report.lean_outcome().0.into(),
             outcome: report.outcome().0,
             certification: report.certification().into(),
             certified_claims: report.certified_count(),

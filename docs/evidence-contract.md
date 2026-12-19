@@ -1,6 +1,6 @@
 # Verification evidence contract
 
-Status: experimental, behind the `spock_report/experimental-evidence` feature. It implements roadmap §5.2 to §5.5 and keeps the [F0023](F0023-property-ledger.md) aggregation and exit conventions. The CLI does not consume it yet.
+Status: experimental, behind the `spock_report/experimental-evidence` feature. It implements roadmap §5.2 to §5.5. It uses the [F0023](F0023-property-ledger.md) aggregation function and exit conventions, with one departure, described under "Departure from F0023 §4". The CLI's report schema is `vrai.evidence-report/1`. The CLI does not consume it yet.
 
 The contract lives in `spock/crates/spock_report/src/evidence.rs` and `evidence/wire.rs`, outside the search loop. It reads results and never runs a search. Its purpose is to keep a Rust-only success from reading as a certified success.
 
@@ -43,7 +43,8 @@ This is the only constructor of `AcceptedSafety` and `AcceptedReplay`. Neither t
 
 The CLI reads three separate dimensions from the report:
 
-- `engine_outcome()` aggregates the Rust observations and renders as `engine_*`. It is never a strict success.
+- `engine_outcome()` aggregates the Rust observations and renders as `engine_*`. It is never a strict success. A reported engine violation becomes refuted in this tier only through `engine_status()`, when the report's own accepted replay names the same request. The wire record keeps both the promoted status and `engine_reported`.
+- `lean_outcome()` applies the same aggregation to the Lean observations of claims and mandatory obligations, and renders as `lean_*`. It is shown beside the comparison and never decides a strict exit.
 - `outcome()` aggregates the certified tier. Only an accepted certificate establishes or refutes a claim here. An unsupported dependency, such as fairness that failed to translate, keeps a claim from completing.
 - `ClaimResult::comparison()` compares the engine observation with an optional Lean observation. It is computed from those two alone. Agreement certifies nothing, and a certificate does not erase a disagreement.
 
@@ -70,10 +71,19 @@ Run `just evidence-test` for the unit tests and doctests. No CI job runs them ye
 
 ## Decisions for the coordinator
 
-- **Lean observations.** Without an accepted certificate, Lean observations (such as `pipeline props`) feed the comparison only. They never feed `outcome`. This is stricter than F0023 §4, which counts executable Lean observations in its Lean tier.
+- **Lean observations.** Accepted by the coordinator on 2026-12-19. See the next section.
 - **Trust in the caller.** Rust cannot stop a caller from passing a forged `CheckerVerdict` to `accept`. The guarantee assumes the CLI derives the verdict from the checker process it ran itself. Review of the checkpoint 2 CLI must hold that line.
 - **Models with no named requests.** A model with no named requests completes on its certified mandatory obligations alone, following the F0023 §4 rule for stateful models, so strict mode exits 0. The inventory always has at least one mandatory obligation.
 - **Engine completeness.** Strict success also requires `engine_complete`. Without it, the run exits 15.
 - **Scope match.** Scope must match exactly. A source certificate does not yet satisfy a typed requirement.
 - **Grading.** Expectation grading stays in `spock/src/suite/assess.rs` and is not part of this report yet.
 - **Not yet covered.** Run-level aggregation across several models, the evidence cache and rendering are left for later.
+
+## Departure from F0023 §4
+
+F0023 §4 computes one Lean-backed `outcome` from every Lean observation, executable observations included, with the evaluation route recorded. This contract splits that tier in two:
+
+- `outcome` counts only accepted certificates. Those are checker verdicts that `accept` has bound to this run's identity, scope and complete inventory.
+- `lean_outcome` keeps F0023's Lean tier over observations such as `pipeline props`, so nothing F0023 reports today disappears. It is labelled `lean_*` and never makes a strict exit succeed.
+
+The reason is that an executable observation is not bound to the run. It names no invocation, graph digest or inventory, so a stale or crossed observation could turn `outcome` green. The split is stricter and cannot create a false green. Because `outcome` now means something different from `vrai.property-ledger/1`, the report schema is `vrai.evidence-report/1`, not a property-ledger version.
