@@ -10,6 +10,9 @@ def carrier (n : Nat) := list ((List.range n).map atom)
 
 partial def bounds : Cell → List String
   | .pair a b => bounds a ++ bounds b
+  | .table vs => vs.flatMap fun (_,v) => match v with
+    | .tag x ts => [prop x "∈" (list ts)]
+    | _ => []
   | .set v n => ["(∀ i ∈ " ++ v ++ ", i ∈ (" ++ carrier n ++ " : List Val))"]
   | _ => []
 
@@ -38,7 +41,11 @@ structure Condition where
   lemmas : Code := []
   rules : List String := []
 
-def parts := "bothOk, Bool.and_eq_true, decide_eq_true_eq, both_true, and_true, or_left, imp_left, test_true, test_not, test_and, empty_card, _root_.and_true, true_and, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, forall_const"
+def parts :=
+  "bothOk, Bool.and_eq_true, decide_eq_true_eq, both_true, and_true, _root_.and_true, true_and, " ++
+  "or_left, imp_left, test_true, test_not, test_and, empty_card, List.forall_mem_cons, " ++
+  "List.not_mem_nil, false_implies, implies_true, forall_const, negateOk, andOk, orOk, Bool.or_eq_true, " ++
+  "Bool.not_eq_true', Bool.eq_false_iff, ne_eq, every_iff, mem_sortVals"
 
 def suffixId (base : String) (path : List Bool) :=
   base ++ String.join (path.map fun b => if b then "R" else "L")
@@ -64,7 +71,7 @@ partial def condition (n : Nat) (row : Cell) (i : Nat) (path : List Bool)
       let mut es := []
       let mut names := []
       for j in List.range m do
-        let (r,p) ← (← symbolic n ((x,.elt j)::ρ) body).test
+        let (r,p) ← (← symbolic n ((x,.elt (.atom j))::ρ) body).test
         ps := ps ++ [prop (prop (atom j) "∈" s) "→" p]
         let name := "e" ++ toString j
         es := es ++ ["  have " ++ name ++ " : " ++ key ++ " x " ++ atom j ++

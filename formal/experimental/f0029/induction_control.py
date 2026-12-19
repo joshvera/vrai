@@ -26,8 +26,19 @@ def later_start(source: Path, target: Path) -> None:
         selection, selection + "\n    invariants = [State::initially_zero];"))
 
 
+def table_controls(source: Path, directory: Path) -> None:
+    text = source.read_text()
+    write = "self.x.update(p, 1)"
+    if text.count(write) != 1:
+        raise ValueError("unexpected write action")
+    for case, rhs in [("wrong", "0"), ("missing", "self.x[N]")]:
+        (directory / f"{case}.spock").write_text(text.replace(write, f"self.x.update(p, {rhs})"))
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--later-start":
         later_start(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif sys.argv[1] == "--tables":
+        table_controls(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
         control(Path(sys.argv[1]), Path(sys.argv[2]))

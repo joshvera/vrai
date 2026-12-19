@@ -987,6 +987,10 @@ experimental-induction runner modules dump source name out witness="" evidence="
     esac
     if ! check InductionSafety; then
         case "$evidence" in
+            prove)
+                if [[ -z "$witness" ]] && check InductionFault; then
+                    finish "proved initialization, refuted safety at start, preservation unresolved" 0
+                fi ;;
             fault)
                 check InductionFault || finish "unresolved step fault (InductionFault)" 1
                 finish "proved initialization, refuted safety at start, preservation unresolved" 0 ;;
@@ -1074,3 +1078,24 @@ experimental-induction-starts runner modules dump out:
     run later "$out/later.spock" three_data 'starts 6, assertions [(State, initially_zero)], generated 1, deadlock true' \
         "refuted initialization, replayed invariant violation"
     grep -Fx '(1, 0, some ("State", "initially_zero"))' "$out/later/InductionReject.log"
+
+experimental-induction-tables runner modules dump out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" = /private/tmp/* ]]
+    mkdir "$out"
+    specs="$(cd ../../../spock/specs && pwd)"
+    python3 -B induction_control.py --tables "$specs/simple.spock" "$out"
+    run() {
+        just experimental-induction {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} "$2" "$3" "$out/$1"
+        grep -Fx "starts 1, assertions $4, generated 1, deadlock true" "$out/$1/InductionSelect.log"
+        grep -Fx "$5" "$out/$1/result"
+    }
+    ok="proved initialization safety preservation"
+    props='[(State, p_correct), (State, inv)]'
+    run simple "$specs/simple.spock" five "$props" "$ok"
+    run simple_regular "$specs/simple_regular.spock" eight '[(State, p_correct), (State, type_ok), (State, inv)]' "$ok"
+    run wrong "$out/wrong.spock" five "$props" "proved initialization safety, refuted preservation"
+    grep -Fx '(1, some ("State", "inv"))' "$out/wrong/InductionRefute.log"
+    run missing "$out/missing.spock" five "$props" "proved initialization, refuted safety at start, preservation unresolved"

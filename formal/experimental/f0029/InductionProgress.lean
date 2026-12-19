@@ -40,6 +40,15 @@ theorem enabledReturn (r : EvalRes) : enabled (retR r) := by
 
 theorem disabledEmpty : ¬ enabled ([],false) := by simp [enabled, cannot]
 
+theorem enabledCollect {xs : List Val} (f : Val → Outcomes) :
+    enabled (collect f xs) ↔ ∃ v ∈ xs, enabled (f v) := by
+  induction xs with
+  | nil => simp [collect, disabledEmpty]
+  | cons a xs ih => simp [collect, enabledEither, ih]
+
+theorem existsDraw (xs : List Val) : (∃ v, v ∈ xs) ↔ ¬ xs = [] := by
+  cases xs <;> simp
+
 theorem canCollect {xs : List Val} (f : Val → Outcomes) :
     can (collect f xs) ↔ ∃ v ∈ xs, can (f v) := by
   induction xs with

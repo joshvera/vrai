@@ -12,6 +12,7 @@ macro "prove_domain " hh:ident : tactic => `(tactic| (
   all_goals first
   | assumption
   | solve | simp
+  | solve | (revert $hh; simp only [and_imp]; intros; simp [*])
   | (refine ⟨?_, trivial⟩
      intro j hj
      first
@@ -26,6 +27,7 @@ macro "prove_invariant" : tactic => `(tactic| (
   repeat' apply And.intro
   all_goals
     first
+    | decide +kernel
     | (apply subBound; · assumption
        · solve_by_elim -constructor [And.left, And.right]
        decide +kernel)

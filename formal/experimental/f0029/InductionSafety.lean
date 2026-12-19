@@ -45,8 +45,22 @@ theorem live : checked.source.frame.header.deadlock = true →
      apply can_of_enabled (advance_total x h p)
      rw [advance_eq]
      simp only [enabledEither, enabledGuard, enabledReturn, disabledEmpty, negateOk,
+       enabledCollect, mem_sortVals, existsDraw, bothOk, Bool.and_eq_true,
        _root_.and_true, or_true, true_or, or_false]
-     all_goals solve | simp <;> exact Classical.em _)
+     all_goals solve
+     | simp <;> exact Classical.em _
+     -- Use the invariant to discharge nonempty draws. If all ordinary
+     -- guards are blocked, valid tags force the stuttering guard.
+     | revert p
+       simp only [inv, and_imp, decide_eq_true_eq]
+       intros
+       try simp only [*, not_false_eq_true, _root_.and_true]
+       apply Classical.byContradiction
+       intro blocked
+       revert blocked
+       simp only [not_or, and_imp]
+       intros
+       simp_all [dom])
   | intro; seek_progress
 
 theorem safe : Safety checked cols.rep := cols.safety advance_total live

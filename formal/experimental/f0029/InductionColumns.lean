@@ -2,7 +2,7 @@ import InductionRules
 
 /- Untrusted first-order symbolic evaluation. All expressions printed by
 this module have to match the independent interpreter by kernel equality.
-Only fixed syntax and natural positions enter the generated syntax. -/
+Only fixed syntax, numeric literals and positions enter the generated syntax. -/
 namespace F0029.Induction.Columns
 open Machine TypedTLA
 abbrev Build := Except String
@@ -14,25 +14,48 @@ def prop (a op b : String) := "(" ++ a ++ " " ++ op ++ " " ++ b ++ ")"
 def boolR (p : String) := "(.ok (.bool (decide " ++ p ++ ")))"
 def app (f a : String) (b := "") := "(" ++ f ++ " " ++ a ++ " " ++ b ++ ")"
 
+/-- A key is a source value, independent of its position in a table. -/
+inductive Key where
+  | atom (i : Nat)
+  | int (i : Int)
+  deriving BEq
+
+def Key.ofVal : Val → Build Key
+  | .atom i => .ok (.atom i)
+  | .int i => .ok (.int i)
+  | _ => .error "expected an atom or integer key"
+
+def Key.val : Key → Val
+  | .atom i => .atom i
+  | .int i => .int i
+
+def Key.raw : Key → String
+  | .atom i => Columns.atom i
+  | .int i => app "Val.int" ("(" ++ toString i ++ ")")
+
+def atoms (size : Nat) := (List.range size).map Key.atom
+
 inductive Cell where
   | pair (l r : Cell)
-  | table (items : List Cell)
+  | table (items : List (Key × Cell))
   | set (xs : String) (bound : Nat)
-  | elt (i : Nat)
+  | intSet (xs : String)
+  | tag (v : String) (allowed : List String)
+  | elt (key : Key)
   | value (s : String)
   | predicate (r p : String)
-  | range (size : Nat)
+  | range (keys : List Key)
   | choice (p : String) (a b : Cell)
   | card (xs : String)
   | checked (result : String)
 
 partial def Cell.raw : Cell → String
   | .pair l r => app "Val.pair" l.raw r.raw
-  | .table vs => app "Val.map" (list (vs.zipIdx.map fun (v,i) => tuple [atom i,v.raw]))
-  | .set s _ => app "Val.set" s
-  | .elt i => atom i
-  | .value s => s
-  | .range n => app "Val.set" (list ((List.range n).map atom))
+  | .table vs => app "Val.map" (list (vs.map fun (k,v) => tuple [k.raw,v.raw]))
+  | .set s _ | .intSet s => app "Val.set" s
+  | .elt k => k.raw
+  | .value s | .tag s _ => s
+  | .range ks => app "Val.set" (list (ks.map Key.raw))
   | .card xs => "(Val.int (canonSet " ++ xs ++ ").length)"
   | .choice p a b => "(if " ++ p ++ " then " ++ a.raw ++ " else " ++ b.raw ++ ")"
   -- Only return generation may bind the result after proving success.
@@ -41,14 +64,14 @@ partial def Cell.raw : Cell → String
 
 partial def Cell.fields : Cell → List String
   | .pair a b => a.fields ++ b.fields
-  | .table vs => vs.flatMap Cell.fields
-  | .set xs _ => [xs]
+  | .table vs => vs.flatMap fun kv => kv.2.fields
+  | .set xs _ | .intSet xs => [xs]
   | .choice p (.set a _) (.set b _) => ["(if " ++ p ++ " then " ++ a ++ " else " ++ b ++ ")"]
   | a => [a.raw]
 
 def Cell.items : Cell → Build String
-  | .set s _ => .ok s
-  | .range n => .ok (list ((List.range n).map atom))
+  | .set s _ | .intSet s => .ok s
+  | .range ks => .ok (list (ks.map Key.raw))
   | _ => .error "expected a set"
 
 def Cell.test : Cell → Build (String × String)
@@ -67,27 +90,51 @@ def Schema.count (s : Schema) : Shape → Build Nat
   | .named key .atom => (match (s.other.lookup key) with | some v => .ok v | none => .error "unresolved carrier")
   | _ => .error "non-atom carrier"
 
-partial def skeleton (s : Schema) : Shape → Build Cell
-  | .pair l r => return .pair (← skeleton s l) (← skeleton s r)
-  | .map k v => return .table (List.replicate (← s.count k) (← skeleton s v))
-  | .set k => return .set "" (← s.count k)
-  | .seq .. => throw "sequence column"
-  | _ => return .value ""
+-- Candidate values for a nullary sum. The base and preservation proofs
+-- must establish membership. The representation alone implies no such fact.
+def tags : Shape → Build (List String)
+  | .bool => return ["(Val.bool false)"]
+  | .sum l r => return (← tags l).map (app "Val.inl" ·) ++ (← tags r).map (app "Val.inr" ·)
+  | _ => throw "expected a nullary sum"
+
+-- Use the first initializer to propose integer keys, then check exact
+-- representation of every start. Never infer table width from an index.
+partial def skeleton (s : Schema) : Shape → Option Val → Build Cell
+  | .pair l r, some (.pair a b) => return .pair (← skeleton s l a) (← skeleton s r b)
+  | .pair l r, _ => return .pair (← skeleton s l none) (← skeleton s r none)
+  | .map .int v, some (.map entries) => do
+    let keys ← entries.mapM fun (k,_) => do
+      let .int i := k | throw "non-integer key"
+      return Key.int i
+    if keys.isEmpty || keys.eraseDups.length != keys.length then throw "empty or duplicate keys"
+    let cell ← match v with
+      | .named _ t => do pure (Cell.tag "" (← tags t))
+      | .set .int => pure (.intSet "")
+      | _ => skeleton s v none
+    return .table (keys.map (·,cell))
+  | .map k v, _ => do
+    let cell ← skeleton s v none
+    return .table ((atoms (← s.count k)).map (·,cell))
+  | .set k, _ => return .set "" (← s.count k)
+  | .seq .., _ => throw "sequence column"
+  | _, _ => return .value ""
 
 partial def types : Cell → List String
   | .pair a b => types a ++ types b
-  | .table vs => vs.flatMap types
-  | .set .. => ["List Val"]
+  | .table vs => vs.flatMap fun kv => types kv.2
+  | .set .. | .intSet .. => ["List Val"]
   | _ => ["Val"]
 
 partial def fill (v : Cell) : StateM (List String) Cell := do
   match v with
   | .pair a b => return .pair (← fill a) (← fill b)
-  | .table vs => return .table (← vs.mapM fill)
+  | .table vs => return .table (← vs.mapM fun (k,item) => do pure (k, ← fill item))
   | _ =>
     let x := (← get).headD "missingColumn"
     modify List.tail
     if let .set _ n := v then return .set x n
+    if let .intSet _ := v then return .intSet x
+    if let .tag _ ts := v then return .tag x ts
     return .value x
 
 def columns (s : Cell) : Cell :=
@@ -96,7 +143,27 @@ def columns (s : Cell) : Cell :=
     "x" ++ String.join (List.replicate i ".2") ++ (if i+1 = n then "" else ".1")
   (fill s).run' xs
 
+def stateColumns (c : Checked g name) : Build Cell := do
+  return columns (← skeleton (schema c) c.source.plan.state c.source.initial.1.head?)
+
 abbrev Env := List (String × Cell)
+
+-- Substitute only known binder values. Kernel equality of the enclosing
+-- equations must independently confirm each folded key and arithmetic check.
+def fixed (n : Nat) (ρ : Env) (e : Machine.Term) : EvalRes :=
+  e.eval n fun x => match ρ.lookup x with
+    | some (.elt k) => some k.val
+    | _ => none
+
+def keyOf (n : Nat) (ρ : Env) (e : Machine.Term) : Build Key := do
+  let .ok k := fixed n ρ e | throw "dynamic or faulting key"
+  Key.ofVal k
+
+def quantifier (tests : List (String × String)) : Cell :=
+  let (r,p) := tests.foldr (fun (a,b) (r,p) => (app "onBoth" a r, prop b "∧" p))
+    ("(.ok (.bool true))","True")
+  .predicate r p
+
 def binary (op : String) (a b : Cell) : Build Cell := do
   let (r,p) ← a.test
   let (s,q) ← b.test
@@ -120,9 +187,14 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .brand _ a | .ascribe _ a | .unbrand _ a => symbolic n ρ a
   | .inl _ a => return .value (app "Val.inl" (← symbolic n ρ a).raw)
   | .inr _ a => return .value (app "Val.inr" (← symbolic n ρ a).raw)
-  | .primary => return .range n
-  | .carrier _ k => return .range k
-  | .bind x a b => do symbolic n ((x,← symbolic n ρ a)::ρ) b
+  | .primary => return .range (atoms n)
+  | .carrier _ k => return .range (atoms k)
+  | .keys a => do
+    let .table vs ← symbolic n ρ a | throw "keys of non-table"
+    return .range (vs.map Prod.fst)
+  | t@(.bind x a b) => do
+    if let .ok (.set ks) := fixed n ρ t then return .range (← ks.mapM Key.ofVal)
+    symbolic n ((x,← symbolic n ρ a)::ρ) b
   | .join a b => return .pair (← symbolic n ρ a) (← symbolic n ρ b)
   | .left a => do
     let .pair v _ ← symbolic n ρ a | throw "left projection"
@@ -141,14 +213,17 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     return .checked (app "subFrom" (← integer p) v)
   | .index a k => do
     let .table vs ← symbolic n ρ a | throw "expected total map"
-    let .elt i ← symbolic n ρ k | throw "dynamic map index"
-    let some v := vs[i]? | throw "map bound"
+    let key ← keyOf n ρ k
+    -- A missing read in a return must fail when enabled. Leave the
+    -- failure in the step equation and require success under the guard.
+    let some v := vs.lookup key | return .checked "EvalRes.err"
     return v
   | .update a k u => do
     let .table vs ← symbolic n ρ a | throw "update on non-map"
-    let .elt i ← symbolic n ρ k | throw "dynamic update index"
+    let key ← keyOf n ρ k
+    let i := vs.findIdx (·.1 == key)
     if i >= vs.length then throw "update outside domain"
-    return .table (vs.set i (← symbolic n ρ u))
+    return .table (vs.set i (key,← symbolic n ρ u))
   | .select c a b => do
     let (_,p) ← (← symbolic n ρ c).test
     return .choice p (← symbolic n ρ a) (← symbolic n ρ b)
@@ -165,8 +240,8 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
     let r ← (← symbolic n ρ b).items
     return .set ("(canonSet (List.filter (fun z => decide (z ∈ " ++ r ++ ")) " ++ l ++ "))") 0
   | .tabulate x d b => do
-    let .range k ← symbolic n ρ d | throw "non-carrier tabulation"
-    return .table (← (List.range k).mapM fun j => symbolic n ((x,.elt j)::ρ) b)
+    let .range ks ← symbolic n ρ d | throw "non-carrier tabulation"
+    return .table (← ks.mapM fun j => do pure (j, ← symbolic n ((x,.elt j)::ρ) b))
   | .eq a b => do
     let u ← symbolic n ρ a
     let v ← symbolic n ρ b
@@ -177,7 +252,12 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .member a (.range (.piece lo) (.piece hi)) => do
     let xs := app "makeRangeSet" (← integer lo) (← integer hi)
     return primitive (prop (← symbolic n ρ a).raw "∈" xs)
-  | .member a b => return primitive (prop (← symbolic n ρ a).raw "∈" (← (← symbolic n ρ b).items))
+  | .member a b => do
+    let v ← symbolic n ρ a
+    let d ← symbolic n ρ b
+    if let .elt key := v then
+      if let .range ks := d then return primitive (if ks.contains key then "True" else "False")
+    return primitive (prop v.raw "∈" (← d.items))
   | .lt (.piece p) a => do
     let .card xs ← symbolic n ρ a | throw "expected set cardinality"
     return primitive (prop (← integer p) "<" ("((canonSet " ++ xs ++ ").length : Int)"))
@@ -192,14 +272,15 @@ partial def symbolic (n : Nat) (ρ : Env) : Machine.Term → Build Cell
   | .insert a b => return .set (app "canonSet" (prop (← symbolic n ρ a).raw "::" (← (← symbolic n ρ b).items))) 0
   | .card a => return .card (← (← symbolic n ρ a).items)
   | .all x d body => do
-    let .range k ← symbolic n ρ d | throw "dynamic quantifier requires a domain proof"
-    let mut r := "(.ok (.bool true))"
-    let mut p := "True"
-    for i in (List.range k).reverse do
-      let (a,b) ← (← symbolic n ((x,.elt i)::ρ) body).test
-      r := app "onBoth" a r
-      p := prop b "∧" p
-    return .predicate r p
+    match ← symbolic n ρ d with
+    | .range ks =>
+      return quantifier (← ks.mapM fun k => do (← symbolic n ((x,.elt k)::ρ) body).test)
+    | .intSet s =>
+      let arg := "item" ++ toString ρ.length
+      let (r,p) ← (← symbolic n ((x,.value arg)::ρ) body).test
+      return .predicate ("(every (fun " ++ arg ++ " => " ++ r ++ ") (sortVals " ++ s ++ "))")
+        ("(∀ " ++ arg ++ " ∈ " ++ s ++ ", " ++ p ++ ")")
+    | _ => throw "dynamic quantifier requires a domain proof"
   | _ => throw "unsupported expression"
 
 end F0029.Induction.Columns

@@ -8,8 +8,8 @@ partial def resultTerm : Cell → String
   | .choice p a b => "(iteR " ++ boolR p ++ " " ++ resultTerm a ++ " " ++ resultTerm b ++ ")"
   | .pair a b => app "pairR" (resultTerm a) (resultTerm b)
   | .table vs =>
-    let rows := vs.zipIdx.foldr (fun (v,i) tail =>
-      "(pushRow " ++ atom i ++ " " ++ resultTerm v ++ " " ++ tail ++ ")") "(some [])"
+    let rows := vs.foldr (fun (k,v) tail =>
+      "(pushRow " ++ k.raw ++ " " ++ resultTerm v ++ " " ++ tail ++ ")") "(some [])"
     app "finishRows" rows
   | v => app "EvalRes.ok" v.raw
 
@@ -17,7 +17,7 @@ partial def resultTerm : Cell → String
 The step equation still contains the original, possibly failing evaluation. -/
 partial def discharge : Cell → StateM Code Cell
   | .pair a b => return .pair (← discharge a) (← discharge b)
-  | .table vs => return .table (← vs.mapM discharge)
+  | .table vs => return .table (← vs.mapM fun (k,v) => do pure (k, ← discharge v))
   | .checked r => do
     let i := toString (← get).length
     let name := "result" ++ i
@@ -78,11 +78,18 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
       (← transition safety n row ρ (path ++ [true]) b)
   | .over x d body =>
     match ← symbolic n ρ d with
-    | .range m =>
+    | .range ks =>
       let mut acc : TreeProof := ⟨"([],false)",["exact AllResults.empty"],[],0⟩
-      for i in (List.range m).reverse do
+      for i in ks.reverse do
         acc := both (← transition safety n row ((x,.elt i)::ρ) path body) acc
       return acc
+    | .intSet s =>
+      let arg := "drawn" ++ toString ρ.length
+      let child ← transition safety n row ((x,.value arg)::ρ) path body
+      let raw := "(collect (fun " ++ arg ++ " => " ++ child.raw ++ ") (sortVals " ++ s ++ "))"
+      let pre := ["apply AllResults.over", "intro " ++ arg ++ " drawnMem",
+        "rw [mem_sortVals] at drawnMem"]
+      return {child with raw, proof := pre ++ child.proof}
     | .set s m =>
       let key := suffixId "draw" path
       let defn := "def " ++ key ++ " (x : Row) := stepAt checked " ++ toString path ++ " (encode x)"
@@ -92,7 +99,7 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
         "simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, forall_const, _root_.and_true]"]
       let mut total := 0
       for i in List.range m do
-        let child ← transition safety n row ((x,.elt i)::ρ) path body
+        let child ← transition safety n row ((x,.elt (.atom i))::ρ) path body
         let name := key ++ toString i
         let lhs := key ++ " x " ++ atom i
         let hyp := " (member : " ++ atom i ++ " ∈ " ++ s ++ ")"
@@ -104,7 +111,7 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
     | _ => throw "unsupported action binder"
 
 def actions (safety : Bool) (c : Checked g name) : Build (Code × Nat) := do
-  let row := columns (← skeleton (schema c) c.source.plan.state)
+  let row ← stateColumns c
   let tree ← transition safety c.source.size row [("self",row)] [] c.source.plan.next
   return (tree.lemmas ++ equations safety "advance" "checked.source.successors (encode x)" tree,tree.count)
 

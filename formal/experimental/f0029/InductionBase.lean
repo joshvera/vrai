@@ -10,8 +10,8 @@ set_option Elab.async false
 set_option linter.unusedSimpArgs false
 
 run_cmd do
-  let shape ← Lean.ofExcept (Columns.skeleton (Columns.schema checked) checked.source.plan.state)
-  let code ← Lean.ofExcept (Columns.claims checked (Columns.columns shape))
+  let row ← Lean.ofExcept (Columns.stateColumns checked)
+  let code ← Lean.ofExcept (Columns.claims checked row)
   Columns.elaborate code
 
 -- Detect loss of the last row even when the remaining starts all pass.

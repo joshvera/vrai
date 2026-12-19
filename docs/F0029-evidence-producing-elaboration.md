@@ -3125,19 +3125,19 @@ their earlier qualifications.
 ### M6 plan for signed integer state (#557)
 
 **First refusal at `a8c2e08d8`.** [Lost update](../spock/specs/lost_update.spock)
-`one_proc` passed `startsOK`. [`unpack`](../formal/experimental/f0029/InductionClaims.lean#L16-L27)
+`one_proc` passed `startsOK`. [`unpack`](https://github.com/vrai-lang/vrai/blob/a8c2e08d8caf877132a7d74740c7259e7704c6dd/formal/experimental/f0029/InductionClaims.lean#L16-L27)
 reaches `x = 0` before generating the assertion. Its literal printer
 omits `Val.int`. Add one case quoting the signed payload with parentheses.
 Keep the existing `Val` columns, including atom-indexed map entries such
 as `reg[a]`. Require the kernel to reconstruct the exact initial row.
 Test zero, negative values and both signed 64-bit endpoints.
 
-**Smallest step through the write.** Extend [symbolic evaluation](../formal/experimental/f0029/InductionColumns.lean#L105)
+**Smallest step through the write.** Extend [symbolic evaluation](https://github.com/vrai-lang/vrai/blob/a8c2e08d8caf877132a7d74740c7259e7704c6dd/formal/experimental/f0029/InductionColumns.lean#L105)
 with total-map `.len` and addition of a literal to a scalar read.
 Check length against the canonical key domain and normalize finite
 `all` in the antecedent of `no_lost_update`. Thread the actual
 [checked result](../formal/experimental/f0029/ModelSource.lean#L280-L283)
-through [return generation](../formal/experimental/f0029/InductionSteps.lean#L6).
+through [return generation](https://github.com/vrai-lang/vrai/blob/a8c2e08d8caf877132a7d74740c7259e7704c6dd/formal/experimental/f0029/InductionSteps.lean#L6).
 Prove the integer tag and in-range sum under the enabled guard before
 emitting a successful row. An enabled write at `reg[a] = 2^63 - 1`
 must fault. A disabled write must skip the addition.
@@ -3289,7 +3289,7 @@ once, regardless of parameter controls, alternative proofs or archive
 copies. The [frontend census](../formal/experimental/f0029/ModelCensus.lean#L43-L72)
 admits the same 28 selections in 294 current and 264 pinned requests,
 including constrained models. M6 uses the ordinary frontend only.
-The [column generator](../formal/experimental/f0029/InductionColumns.lean#L62-L74)
+The [column generator](https://github.com/vrai-lang/vrai/blob/f201f966675fe702b58e7dc5a56071873b14cd89/formal/experimental/f0029/InductionColumns.lean#L62-L74)
 still requires atom carriers for table keys and set elements, no sequence
 columns and a single initial row for the base proof. Signed literals,
 total map length and checked addition on returns extend the values
@@ -3336,7 +3336,7 @@ progress proof, with no handwritten model Lean or reachable-state search.
 | 2 | Integer-indexed tables | `simple.five` and `simple_regular.eight` | 2 / 5 = 0.40 |
 | 3 | Payloads and message sets | `nbacc_ray97.two` | 1 / 4 = 0.25 |
 
-1. Generalize the [singleton base proof](../formal/experimental/f0029/InductionClaims.lean#L80-L83)
+1. Generalize the [singleton base proof](https://github.com/vrai-lang/vrai/blob/f201f966675fe702b58e7dc5a56071873b14cd89/formal/experimental/f0029/InductionClaims.lean#L80-L83)
    to cover every returned row. Add checked bit subtraction with range
    preservation and a progress rule for complementary guards. Those three
    units target the six starts per handshake. The fourth covers canonical
@@ -3528,6 +3528,108 @@ induction cases and the corrupted-witness checks. Record per-input
 time and memory, proof counts and edits, reuse and outstanding obligations.
 If repeated attempts yield no new evidence, record the limitation and
 smallest reproducer and escalate.
+
+### M6 integer-indexed table results (#557)
+
+**Both unchanged models have inductive source and core safety proofs.**
+Both controls have kernel refutations. The protocol above
+was pushed at `0309d33f1` before implementation. With the previous generator
+all four inputs passed selection and initial observations, then stopped
+at `non-atom carrier`. The new proofs bring M6 to seven unchanged M4a
+selections and one strengthened copy. Twelve of the 20 known-safe
+selections remain outside these groups. The finite verdicts stand.
+
+| Selection or mutation | Kernel outcome | Wall s | CPU s | Peak MiB |
+| --- | --- | ---: | ---: | ---: |
+| `simple.five` | All three obligations, 11 instantiated returns | 8.01 | 7.72 | 1,204.0 |
+| `simple_regular.eight` | All three obligations, 25 instantiated returns | 134.57 | 134.14 | 1,327.3 |
+| Write 0 | Initialization and local safety proved, preservation refuted | 10.53 | 10.16 | 1,325.5 |
+| Read `self.x[N]` | Initialization proved, local safety refuted | 7.39 | 7.07 | 1,204.4 |
+
+**What the kernel checks.** The [generator](../formal/experimental/f0029/InductionColumns.lean)
+pairs each column with its actual integer or atom key. The first
+initializer proposes the ordered keys. Exact reconstruction checks all
+starts. The domain predicate restricts the program counters to their
+declared nullary alternatives. Initialization establishes that predicate
+and each return proves it again. A row has 15 or 24 fields across three
+tables. The generated bounds, every declared invariant, positive-size
+assumption and deadlock check remain active.
+
+The [step generator](../formal/experimental/f0029/InductionSteps.lean)
+instantiates the finite process binder. It evaluates fixed key terms
+with the source interpreter, including checked `(p + N - 1) % N`.
+The kernel checks the observation and successor equations on an
+arbitrary symbolic row. Those equalities include the wrap from 0 to
+4 or 7 and the exact updated maps. A missing key in a returned
+expression contributes `.err` and requires proof of success under its guard.
+
+Simple has two actions per process and a terminating stutter. Regular
+has three per process and the stutter. Regular's sets are symbolic lists.
+`AllResults.over` proves the return for every member, covering both
+values during an overlapping write. For progress, `type_ok` gives a draw
+when needed. If all ordinary actions are blocked, valid tags force all
+processes to be Done. Fault freedom then turns enabledness into a
+successor. For the last read to finish, the left neighbor is already
+Done. The supplied `inv` forces its value to be 1 (the singleton in
+Regular), so the new `y` witnesses `p_correct`. The proof covers these
+two fixed sizes. It makes no every-N claim.
+
+**Controls.** The [fixture builder](../formal/experimental/f0029/induction_control.py)
+edits only the write argument. With 0, the first enabled write leaves
+bounds and `p_correct` true and makes `inv` false at declared occurrence
+1, observation slot 2. [Refutation](../formal/experimental/f0029/InductionRefute.lean)
+checks the clean two-state violation in both semantics. With key 5
+outside 0 through 4, the five write success goals fail. The separate
+[fault proof](../formal/experimental/f0029/InductionFault.lean) checks
+the actual first start, true observations, `([], true)` in both step
+semantics and successful error replay. It refutes local safety and
+both global claims. Preservation stays unattempted on that control.
+Neither negative result relies on a failed proof module. When a witness
+is supplied, the driver still checks its exact singleton start before
+attempting the requested evidence.
+
+**Proof accounting.** Two new explicit lemmas, `enabledCollect` and
+`existsDraw`, and one existing explicit theorem body edited, `live`.
+The shared domain and invariant tactics changed. The existing `fault`
+and `refuted` bodies now use a definition of `atStart` independent of
+witness data. Each positive generates five theorems. Normalization
+changed in `reads`, and `advance_total` and `advance_ok` gained the
+symbolic draw proof. The `base` and `advance_eq` proof scripts remain
+unchanged. Regular needed no separate template. All four inputs used
+the same Lean templates. None required model-specific Lean or imports
+of model proofs. No reachable-state enumeration, native proof decisions
+or SMT. Production, Rust and the finite driver stayed unchanged.
+
+**Reproduction.** Use `experimental-induction-modules` and
+`experimental-induction-tables` with the pilot arguments and a fresh
+output directory. Repeat `experimental-induction-pilot`,
+`experimental-induction-signed` and `experimental-induction-starts`
+in the [justfile](../formal/experimental/f0029/justfile). The nested
+guard slot lock was unavailable in the sandbox. Recipe setup, direct
+`delivery-v2/lane_lean.py` invocations and recipe assertions ran
+separately. Stock Lean 4.37.0 used one worker per process, warnings as
+errors and the 16 GiB guard. Four changed shared modules on prebuilt
+dependencies took 2.23 s wall, 2.08 s CPU and 949.2 MiB peak.
+The table sums guarded phases per input, including failed attempts
+and excluding export and orchestration. Peak
+is the largest per-process RSS. Some regression and table runs overlapped.
+
+All 14 prior outcomes reproduced in 75 phases (76.40 s wall, 72.58 s
+CPU, 1,462.4 MiB peak). All four corrupted witnesses failed at their
+expected obligations. Across the 18 protocol inputs, 90 phases passed
+and six expected attempts failed. All 198 staged files matched the 11
+Lean templates. All 122 successful axiom reports stayed within
+`propext`, `Classical.choice` and `Quot.sound`. The raw inputs matched
+their pre-extension exports byte for byte.
+
+**Remaining cost and scope.** Regular preservation alone took 126.88 s
+wall. A separate profile of one process's three symbolic returns spent
+15.9 of 16.9 seconds in simplification. There are no open positive
+obligations on either input. The generator still needs a fixed nonempty
+integer key list shared across starts and keys evaluable after binder
+substitution. State-dependent indices, growing maps and general payload
+variants remain open. No full Pipeline build or repository-wide axiom
+audit ran.
 
 ### Historical findings and review
 

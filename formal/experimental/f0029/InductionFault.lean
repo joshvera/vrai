@@ -1,4 +1,4 @@
-import InductionSample
+import InductionBase
 namespace F0029.Induction.Run
 open Machine TypedTLA Pipeline
 set_option maxRecDepth 32768
@@ -6,7 +6,9 @@ set_option maxHeartbeats 64000000
 
 -- Localize the error so neither a false predicate nor an unrelated
 -- initialization or predicate fault can stand in for a step fault.
-def atStart := encode expectedStart
+-- Use the actual first row even when no witness was supplied. For explicit
+-- witnesses the driver first proves exact singleton initialization in sample.
+def atStart := checked.source.initial.1.headD (.bool false)
 
 theorem fault :
     checked.source.starts atStart ∧ observed checked atStart = true ∧
