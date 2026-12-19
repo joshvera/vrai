@@ -162,6 +162,46 @@ theorem tailBlockRun {mid raw w pos}
   simp only [values,List.forIn_nil,pure_bind] at tailRun
   exact ⟨_,_,enter,tailRun,leave⟩
 
+open BodyLayout.Conditions in
+/-- A conditional may check the final alternative first. Use the
+frame of that visit, independently of the source order. -/
+theorem DefinitionSites.branch {mid z a u x} (sites : DefinitionSites c b z e)
+    (exit : Finish e mid z) (flag : a.record = b.record)
+    (frame : PartFrame false b mid e a u (.expr x)) : DefinitionSites c a u x := by
+  apply sites.under exit flag
+  intro y cost
+  obtain ⟨whole,part⟩ := frame (pos := y.sp) cost
+  exact ⟨whole,fun n room => (part n room).1 rfl,fun n room => (part n room).2⟩
+
+open BodyLayout.Conditions in
+/-- A block without bindings still enters a scope. Compose the
+frame for the whole branch with the two scope operations. -/
+theorem DefinitionSites.scopedTail {mid z a u x pos start stop}
+    (sites : DefinitionSites c b z e) (exit : Finish e mid z) (flag : a.record = b.record)
+    (frame : PartFrame false b mid e a u (.block (.mk [] x pos)))
+    (enter : Check.enter.run a = .ok ((),start)) (leave : Check.leave.run stop = .ok ((),u)) :
+    DefinitionSites c start stop x := by
+  apply sites.under exit (by cases enter; exact flag)
+  intro y cost
+  have inner : ∀ n, Cost y.sp (walk n (.block (.mk [] x pos))) 1 := by
+    intro n
+    cases n with
+    | zero => intro _ _ bad; contradiction
+    | succ n => rw [blockSites]; exact cost n
+  obtain ⟨whole,part⟩ := frame (pos := y.sp) inner
+  refine ⟨whole,fun n room => (part n room).1 rfl,?_⟩
+  intro n room
+  obtain ⟨_,⟨j,block⟩,keep⟩ := part n room
+  cases j with
+  | zero => obtain ⟨_,_,bad,_⟩ := block; contradiction
+  | succ j =>
+    change Room y.sp (walk (j+1) (.block (.mk [] x pos))) 1 at block
+    rw [blockSites] at block
+    refine ⟨⟨j,block⟩,?_⟩
+    intro k eq
+    obtain ⟨pre,post⟩ := keep (k := k) eq
+    exact ⟨fun h => (Safe.enter (pre h) enter).1,fun h => post (Safe.leave h leave).1⟩
+
 /-- Scope operations preserve both types and conversion slots. The
 block walk consumes one depth step between the expression and tail. -/
 theorem DefinitionSites.tailBlock {mid z raw v w pos a u}
@@ -170,44 +210,31 @@ theorem DefinitionSites.tailBlock {mid z raw v w pos a u}
     (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk [] e pos)) s) w).run b = .ok (raw,mid))
     (enter : Check.enter.run b = .ok ((),a)) (leave : Check.leave.run u = .ok ((),mid)) :
     DefinitionSites c a u e := by
-  apply sites.under (.full ⟨_,.inl run⟩ body) (by cases enter; rfl)
-  intro y cost
-  have inner : ∀ n, Cost y.sp (walk n (.block (.mk [] e pos))) 1 := by
-    intro n
-    cases n with
-    | zero => intro _ _ bad; contradiction
-    | succ n => rw [blockSites]; exact cost n
+  refine sites.scopedTail (pos := pos) (.full ⟨_,.inl run⟩ body) rfl ?_ enter leave
+  intro sp cost
   have steps : ∀ n, walk (n+1) (.expr (.mk (.block (.mk [] e pos)) s)) =
       (do add .expression s; walk n (.block (.mk [] e pos))) := by
     intro n
     rw [BodyLimits.Occurrence.visit]
-  refine ⟨?_,?_,?_⟩
+  constructor
   · intro n
     cases n with
     | zero => intro _ _ bad; contradiction
-    | succ n => rw [steps]; exact Cost.seq growsAdd (inner n)
-  · intro n room eq
-    cases n with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
-    | succ n =>
-      rw [steps] at room
-      obtain ⟨before,_,hit,apart⟩ := (room.split growsAdd (inner n)).1.none growsAdd
-      cases hit
-      change s = y.sp at eq
-      rw [eq] at apart
-      change (pin y.sp :: before).count (pin y.sp) = _ at apart
-      simp at apart
+    | succ n => rw [steps]; exact Cost.seq growsAdd (cost n)
   intro n room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     rw [steps] at room
-    have child := (room.split growsAdd (inner n)).2
-    cases n with
-    | zero => obtain ⟨_,_,bad,_⟩ := child; contradiction
-    | succ n =>
-      rw [blockSites] at child
-      exact ⟨⟨n,child⟩,fun _ => ⟨fun h => (Safe.enter h enter).1,fun h => (Safe.leave h leave).1⟩⟩
+    have split := Room.split room growsAdd (cost n)
+    refine ⟨?_,⟨n,split.2⟩,fun _ => ⟨id,id⟩⟩
+    intro _ eq
+    obtain ⟨before,_,hit,apart⟩ := split.1.none growsAdd
+    cases hit
+    change s = sp at eq
+    rw [eq] at apart
+    change (pin sp :: before).count (pin sp) = _ at apart
+    simp at apart
 
 end
 

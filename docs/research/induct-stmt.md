@@ -1556,6 +1556,13 @@ The translator visits the tail as a value. The controls put the two
 negated products in blocks at thirteen fuel and check the tail `127`
 with a signed byte hint at eight fuel.
 
+The standalone block and a then-block share `DefinitionSites.scopedTail`.
+It transfers a `PartFrame` through entry and exit, preserving the
+recordings of the tail and its descendants. `DefinitionSites.branch`
+does the same for an expression tested or returned by a conditional.
+Both require the frame for the actual checker visit. Deriving those
+frames at each scheduled conditional visit remains open.
+
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the

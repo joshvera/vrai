@@ -6021,6 +6021,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.tailBlockRun,
   ``BodyStmt.Paths.DefinitionSites.tailBlock,
   ``BodyStmt.Paths.tailBlockValue,
+  ``BodyStmt.Paths.DefinitionSites.scopedTail,
+  ``BodyStmt.Paths.DefinitionSites.branch,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
