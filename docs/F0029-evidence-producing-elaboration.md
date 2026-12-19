@@ -2814,6 +2814,110 @@ only. M4a stays at 25/26 full verdicts. The ten fresh inputs for
 [#556](https://github.com/vrai-lang/vrai/issues/556) remain separate.
 Fleet review is pending.
 
+### Finite certification scaling plan after M4b
+
+**Proposal only.** Keep the 1,024-state pilot and its holdout unchanged.
+Test a paged certificate that still proves the existing `checkTree`
+equation. Measure the cost of checking real B-tree states and importing
+the combined proof **before** paying for full enumeration. No driver
+work or additional B-tree run is part of this plan.
+
+**Why a higher cap is insufficient.** The [TLC reference](../spock/specs/tlc_answers.json)
+for `btree.mc` reports 374,727 distinct states, 2,820,091 generated and
+depth 38. That is roughly 366 times the pilot's distinct-state cap.
+The counts are sizing inputs. Neither the number of Lean states nor
+their safety follows from them. The 900 s M4a timeout measured a
+repeated two-implementation differential. It does not time a single
+closure check.
+
+| Existing evidence | Consequence for the next experiment |
+| --- | --- |
+| The pilot checks 723 Simple entries in 52.99 s. P5 checks 2,641 request-store entries in 250.01 s. | At those respective rates, 374,727 entries would take about 7.6 or 9.9 serial hours. This arithmetic illustrates the granularity problem. B-tree throughput is unknown. |
+| The snapshot queue stored 303,966 full keys in 51.59 MiB with 151,391 pending. | Disk search looks plausible. The later snapshot theorem uses an inductive argument. Neither result measures paged kernel checking. |
+| B-tree has two 8 × 4 maps, integers and a split sequence. | The snapshot codec has single-digit lengths and lacks integers and sequences. Measure a lossless encoding first. At 4 KiB per row, keys alone would take 1.43 GiB before indexes, journals or proof terms. |
+
+**Separate the three costs.**
+
+1. **Discovery.** [FiniteSearch](../formal/experimental/f0029/FiniteSearch.lean)
+   keeps all discovered values and reverse paths in memory. Adapt the
+   [snapshot queue](../formal/experimental/f0029/snapshot_storage.py)
+   to store exact, round-tripped values, an expansion cursor and one
+   predecessor per discovered state. Preserve constructor tags, signed
+   values, map and sequence order and full lengths. Commit expansion
+   and new rows atomically. Distinguish a complete zero-successor row
+   when deadlock checking is disabled from a truncated reply. Bind
+   resume to the same graph, selection, policy, encoding and search
+   order. Reconstruct a candidate trace
+   on the first bad observation and require the unchanged kernel replay
+   and classification. A pending frontier gives no safety verdict.
+2. **Quotation and membership.** The pilot reads one JSON artifact and
+   rebuilds a tree from a list. Freeze the discovered values in a
+   balanced tree ordered by Lean's comparison, with named constant
+   subtrees small enough to quote separately. Share identical immutable
+   components by exact value. Build data declarations before proofs so
+   cyclic transitions introduce no cyclic proof imports. Every leaf
+   proof refers to **the same root T**, model and request. SQLite
+   ordering, row IDs and successful external lookups prove nothing.
+3. **Kernel work and composition.** Today's [P5 scheduler](../formal/experimental/f0029/CertificateChunks.lean)
+   reduces slices of a whole list in one invocation. Instead prove
+   `subtree.all (checkAt M T) = true` per subtree. At every join check
+   the separator state too and compose both child equations by the
+   definition of [Tree.all](../formal/Pipeline/Pipeline/Tree.lean).
+   Check every successor by full-value membership in T, including
+   transitions crossing page boundaries. Prove `checkGlobal M T` once
+   for all starts. Recover [checkTree_sound](../formal/Pipeline/Pipeline/Check.lean)
+   and the same typing, loading, nonempty initialization and safety
+   guarantees for source and core via
+   [FiniteVerdict](../formal/experimental/f0029/FiniteVerdict.lean).
+   A collection of successful jobs cannot replace the final theorem.
+   Measure the root import and final assembly separately. Named constants
+   may still retain too much data in each process.
+
+**Decision gates, in order.**
+
+1. Compare the original and paged proofs on two-phase commit, Simple
+   and the request store. Require the same safety guarantees and break
+   a cross-page successor, initial state, separator and last page
+   independently. Reject mismatched roots, stale model bindings and
+   incomplete recovery after an interrupted transaction. Check actual
+   rejection separately from resource failure. Keep the existing
+   simultaneous-fault and B-tree blocked-insert replays.
+2. Close smaller B-tree instances varying the key domain first. On the
+   original constants, cost the existing directed probes for read,
+   update, duplicate insert, each split and high-fan-out Ready states.
+   Include all three assumptions, generated bounds, five named
+   invariants, step faults and enabled deadlock checking. Separate
+   evaluation cost from membership, quotation and import cost. A sample
+   or smaller instance cannot close `btree.mc`.
+3. Double the number of pages at fixed page size and test a cold final
+   import at each scale. Record discovered, expanded and pending counts,
+   successor occurrences and cross-page fraction, bytes per key,
+   temporary and persistent disk peaks, CPU, wall time, peak RSS per
+   phase, largest output file and axioms. Size work by the slowest
+   observed phase and fan-out. Project the full job count, disk and
+   serial cost from those measurements before scheduling the original.
+   Run only if each job including final assembly fits the unchanged
+   16 GiB, 900 CPU-second, 1,080 wall-second and 64 MiB direct output
+   file limits with headroom. Keep lane admission and aggregate guards.
+4. On the unchanged original input, require a fresh kernel rebuild of
+   the composed result or a checked counterexample. Compare counts and
+   investigate differences from TLC separately. A closed cover may
+   include unreachable states. Do not claim an exact reachable count
+   from closure alone. Track zero model-specific Lean separately.
+
+**When to stop.** If import cost grows past the projected budget, stop
+before full enumeration. Smaller leaf jobs cannot cure a root that
+will not load. If evaluation dominates even with bounded imports,
+consider a proved representation via [Pipeline.Rep](../formal/Pipeline/Pipeline/Rep.lean).
+For example, investigate whether value payloads can be abstracted
+while preserving all starts, observations including generated checks,
+faults, enabledness and successor coverage. A model-specific proof
+would count as manual. Either change of approach needs a separate
+decision. On exhaustion or repeated attempts without new evidence,
+return inconclusive with the first unclosed obligation, input, page,
+resource log and reproducer. Retain the stock kernel, independent
+source semantics, F0028 requirements and opt-in Rust boundary.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
