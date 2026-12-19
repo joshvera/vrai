@@ -36,6 +36,11 @@ def reducedAgree (g : _root_.Surface.Graph) (n : String) : Bool := Id.run do
 
 def compareSelection (g : _root_.Surface.Graph) (n : String) (a b : Model) : Bool := Id.run do
   unless samePolicy a b do return false
+  if g.entry == "specs/least_circular_substring.spock" then
+    let i := a.evA (fun _ => none) a.init
+    let j := b.evA (fun _ => none) b.init
+    return !i.2 && !j.2 && !i.1.isEmpty && i.1.length == j.1.length &&
+      (i.1.zip j.1).all (fun (v,w) => decide (v = w) && stepAt a b v)
   let vs := probes g.entry
   if !vs.isEmpty then
     return vs.all (fun v =>

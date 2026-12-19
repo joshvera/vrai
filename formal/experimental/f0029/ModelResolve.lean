@@ -170,7 +170,8 @@ def hint (l : Layout) : Expr → Option Shape
   | .mk (.binary .sub a _) _ => hint l a
   | .mk (.index e _) _ => element (hint l e)
   | .mk (.call (.mk (.path ⟨[f],_⟩) _) _) _ => (l.functions.find? (·.key == f.text)).map Function.result
-  | .mk (.method e m _) _ => if m.text == "update" || m.text == "push" then hint l e else none
+  | .mk (.binary .concat e _) _ => hint l e
+  | .mk (.method e m _) _ => if ["update","push","slice"].contains m.text then hint l e else none
   | .mk (.path ⟨[x],_⟩) _ => l.hints.lookup x.text <|> (l.constants.find? (·.key == x.text)).map Function.result
   | _ => none
 
@@ -409,6 +410,7 @@ def visit : Nat → Reader
       let a ← expression l receiver locals (hint l y) x
       let b ← expression l receiver locals (hint l x) y
       match op with
+      | .concat => return .append a b
       | .add => return .add a b
       | .mul => return .times a b
       | .div => return .quot a b
@@ -456,6 +458,9 @@ def visit : Nat → Reader
       if let .mk (.binary .intersect ..) _ := t then return .card v
       return .len v
     | .mk (.method t m [.mk none k,.mk none v]) _ => do
+      if m.text == "slice" then
+        return .slice (← expression l receiver locals none t)
+          (← expression l receiver locals (some .int) k) (← expression l receiver locals (some .int) v)
       guard (m.text == "update")
       return .update (← expression l receiver locals none t) (← expression l receiver locals none k)
         (← expression l receiver locals (element (hint l t)) v)

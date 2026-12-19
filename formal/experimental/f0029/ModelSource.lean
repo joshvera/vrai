@@ -119,6 +119,7 @@ inductive Term where
   | seqOne (e : Term)
   | append (a b : Term)
   | size (s : Term)
+  | slice (s lo hi : Term)
   | atIndex (s i : Term)
   | update (table key value : Term)
   | len (table : Term)
@@ -206,6 +207,12 @@ def runCalls (body : (Val → EvalRes) → Val → EvalRes) : Nat → Val → Ev
   | 0, _ => .err
   | depth+1, arg => body (runCalls body depth) arg
 
+/-- A half-open sequence interval. Invalid endpoints fault, including
+a reversed interval. Both endpoints may equal the length. -/
+def window (xs : List Val) (lo hi : Int) : EvalRes :=
+  if lo < 0 ∨ hi < lo ∨ xs.length < hi then .err
+  else .ok (.seq ((xs.drop lo.toNat).take (hi - lo).toNat))
+
 def Term.evalIn (n : Nat) (δ : Calls) (ρ : ValEnv) : Term → EvalRes
   | .piece p => p.eval ρ
   | .widen e => e.evalIn n δ ρ
@@ -287,6 +294,10 @@ def Term.evalIn (n : Nat) (δ : Calls) (ρ : ValEnv) : Term → EvalRes
     match s.evalIn n δ ρ with
     | .ok (.seq xs) => .ok (.int xs.length)
     | _ => .err
+  | .slice s lo hi =>
+    match s.evalIn n δ ρ, lo.evalIn n δ ρ, hi.evalIn n δ ρ with
+    | .ok (.seq xs), .ok (.int a), .ok (.int b) => window xs a b
+    | _, _, _ => .err
   | .atIndex s i =>
     match s.evalIn n δ ρ, i.evalIn n δ ρ with
     | .ok (.seq xs), .ok (.int k) =>

@@ -2185,6 +2185,120 @@ uses the pushed traversal with model arguments shared across rows.
 I reused the raw exports and production libraries. I did not rebuild
 Rust, every earlier certificate or the full Pipeline.
 
+### M4 follow-up. Least circular substring
+
+**23/26 full verdicts**, eighteen safe and five clean violations.
+Both sizes now pass the evidence frontend. The small case has a
+kernel safety verdict. Medium has an exact initialization theorem,
+a conditional path theorem and an exhaustive executable comparison.
+Its reachable-state obligation is open. FIFO and B-tree remain
+refused. At `f6180f119` the production checker and translator
+accepted both substring sizes and the evidence frontend refused both
+at `rotation`.
+
+[Resolution](../formal/experimental/f0029/ModelResolve.lean) uses
+the Queens append evidence for `++` and adds one new typed constructor
+for a half-open slice. The [source](../formal/experimental/f0029/ModelSource.lean)
+tests the three invalid endpoint cases. [Lowering](../formal/experimental/f0029/ModelLower.lean)
+proves agreement with the core's positive bounds test. Both [raw
+selections](../formal/experimental/f0029/SubstringInput.lean) load
+the two integer settings and `NIL`. Each requests `type_invariant`
+and `correctness` in that order after generated bounds. Deadlock
+checking is on.
+
+**Small.** The [path checker](../formal/experimental/f0029/CertificatePaths.lean)
+uses a separate kernel decision per start. It checks every predicate,
+step faults, deadlocks under the selected policy and every successor.
+An edge back to the same checked state closes immediately. Every other
+edge requires a smaller positive depth budget. Exhaustion fails.
+`closed` proves local safety and closure of the states with successful
+checks, so induction gives safety for all reachable states. No
+determinism hypothesis is needed. The [quoted inputs](../formal/experimental/f0029/SubstringStarts.lean)
+must equal the entire ordered initialization result with no fault.
+[All 127 paths](../formal/experimental/f0029/SubstringSmall.lean)
+check at budget 96, with an empty remainder proof. `small_safe`
+establishes both core and source safety.
+
+**Medium.** [Generation](../formal/experimental/f0029/SubstringWords.lean)
+proves exact membership of the ternary words by induction. It relates
+the resolved recursive function to extension by every digit, accounting
+for comprehension, canonicalization and flattening. [Initialization](../formal/experimental/f0029/SubstringInit.lean)
+connects this result to the real constants, length draw, staged
+arguments, inlined outer call, remaining production recursion depth
+and initial failure table. `medium_initial` proves that initialization
+cannot fault and characterizes the starts in both directions. The
+empty word witnesses nonemptiness. `medium_global` proves the core
+global obligations. [The remaining premise](../formal/experimental/f0029/SubstringPaths.lean)
+requires a successful path check for every word at every length
+through eight. The kernel closes lengths zero and one only. A direct
+extrapolation of the small check's time per visit to medium gives
+about 20 CPU hours. This is a sizing estimate. A faster option to
+test is a specialized transition function with a theorem relating
+each label to the resolved step.
+
+**Controls and comparison.** [Exiting at the first loop test](../formal/experimental/f0029/SubstringControls.lean)
+leaves rotation zero for the word `10`. Both frontends replay the
+one-move violation of correctness without a fault. The original
+rejects that trace. Other controls cover slice endpoints and type
+errors, fuel exhaustion, a deadlock, a self-loop beside an error
+and a self-loop beside a bad successor. The [executable comparison](../formal/experimental/f0029/SubstringCompare.lean)
+checks every ordered initial value, then walks both machines in
+lockstep until a self-loop, requiring one successor, no error and
+identical true observations at every visit. [Medium](../formal/experimental/f0029/SubstringMediumCompare.lean)
+runs separately. These counts include the final self-loop state
+and do not assert distinctness.
+
+| Selection | Ordered starts | Visits | Longest path in states |
+| --- | ---: | ---: | ---: |
+| Small | 127 | 8,554 | 95 |
+| Medium | 9,841 | 1,007,232 | 131 |
+
+The census checks every ordered start and its first step for both
+sizes. Current and pinned runs each matched 25 selections including
+`die_harder` outside the cohort. Production accepted 274/294 and
+186/264 in both modes. None of the 200 general or 64 focused fuzz
+inputs reached this model fragment.
+
+**Proof cost.** Relative to `f6180f119`, 35 new named theorems
+include four general path lemmas and one slice result. Two existing
+proof bodies changed, `ValueIn.typed` and `ValueIn.preserves`.
+`ValueIn.complete` needed no edit. The two substring conjuncts leave
+the statement of `first_refusals`. No reviewed or production code
+changed.
+
+**Verification.** I syntax-checked the rendered
+[`experimental-substring`](../formal/experimental/f0029/justfile)
+recipe and ran the experimental modules through `delivery-v2/lane_lean.py`
+with Lean 4.37.0, `-j1 -M16384` and warnings as errors. The 21 axiom
+reports use at most `propext`, `Classical.choice` and `Quot.sound`.
+
+| Module | Wall seconds | Peak process RSS in MiB |
+| --- | ---: | ---: |
+| `CertificatePaths` | 0.22 | 293.2 |
+| `SubstringInput` | 5.09 | 1275.8 |
+| `SubstringStarts` | 2.56 | 1808.4 |
+| `SubstringSmall` | 616.12 | 4542.8 |
+| `SubstringWords` | 3.30 | 1693.0 |
+| `SubstringInit` | 12.18 | 1747.3 |
+| `SubstringPaths` | 4.26 | 2320.4 |
+| `SubstringControls` | 13.06 | 2238.8 |
+| `SubstringCompare` | 3.66 | 573.8 |
+| `SubstringMediumCompare` | 487.93 | 592.8 |
+
+The ten modules took 1,148.37 s summed. The 31 frontend and dependency
+leaves took 28.78 s, peaking at 899.1 MiB. The census took 182.12 s.
+Three development probes hit the 16 GiB guard while reducing the
+medium recursive call. Isolating that equation and proving a generic
+call lemma before specializing the depth brought the initialization
+proof down to 1,747.3 MiB.
+
+The 19 additional integration, cohort, Chameneos and Queens checks
+took 92.99 s summed, peaking at 10456.7 MiB. On the earlier
+`e2eb3f9dc` build the 43 additional regressions finished successfully,
+including the full Life and Simple Regular comparisons and the Bosco
+controls. I reused exported raw graphs and built production libraries.
+I did not rebuild Rust, the full Pipeline or all prior certificates.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

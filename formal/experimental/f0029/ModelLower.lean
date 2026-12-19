@@ -52,6 +52,7 @@ def ValueIn.emit (n : Nat) : ValueIn Φ Γ e t → Expr
   | .seqOne a => .seqSingle (a.emit n)
   | .append a b => .seqAppend (a.emit n) (b.emit n)
   | .size a => .seqLen (a.emit n)
+  | .slice a b c => .seqSlice (a.emit n) (b.emit n) (c.emit n)
   | .atIndex a b => .seqIdx (a.emit n) (b.emit n)
   | .update a b c => .mapUpdate (a.emit n) (b.emit n) (c.emit n)
   | .len a => .setCard (.mapDom (a.emit n))
@@ -120,6 +121,7 @@ theorem ValueIn.typed (v : ValueIn Φ Γ e t) : HasTypeM Φ.core Γ.core (v.emit
   | seqOne _ a => exact .seqSingle a
   | append _ _ a b => exact .seqAppend a b
   | size _ a => exact .seqLen a
+  | slice _ _ _ a b c => exact .seqSlice a b c
   | atIndex _ _ a b => exact .seqIdx a b
   | update _ _ _ a b c => exact .mapUpdate a b c
   | len _ a => exact .setCard (.mapDom a)
@@ -256,6 +258,15 @@ theorem runCalls_eq (step : (Val → EvalRes) → Val → EvalRes) (fuel : Nat) 
   | zero => rfl
   | succ _ ih => funext v; rw [TypedTLA.unfold, runCalls, ih]
 
+theorem window_eq (xs : List Val) (lo hi : Int) :
+    (match sliceVals xs lo hi with
+     | some ys => EvalRes.ok (.seq ys)
+     | none => .err) = window xs lo hi := by
+  unfold sliceVals window
+  by_cases valid : 0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ xs.length
+  · rw [ite_eq_left valid,ite_eq_right (by omega)]
+  · rw [ite_eq_right valid,ite_eq_left (by omega)]
+
 theorem ValueIn.preserves (v : ValueIn Φ Γ e t) (δ : FnEnv) :
     evalM machineCfg δ ρ (v.emit n) = e.evalIn n δ ρ := by
   induction v generalizing ρ δ with
@@ -269,6 +280,19 @@ theorem ValueIn.preserves (v : ValueIn Φ Γ e t) (δ : FnEnv) :
     | err => rfl
     | ok x => cases x <;> try rfl
               simp only [canon_idem]
+  | @slice _ _ s _ lo hi _ _ _ hs hl hh =>
+    simp only [emit, evalM, hs, hl, hh, Term.evalIn]
+    cases s.evalIn n δ ρ with
+    | err => rfl
+    | ok v =>
+      cases v <;> try rfl
+      cases lo.evalIn n δ ρ with
+      | err => rfl
+      | ok a =>
+        cases a <;> try rfl
+        cases hi.evalIn n δ ρ with
+        | err => rfl
+        | ok b => cases b <;> first | rfl | exact window_eq _ _ _
   | @atIndex _ _ s _ i _ _ hs hi =>
     simp only [emit, evalM, hs, hi, Term.evalIn]
     cases s.evalIn n δ ρ with

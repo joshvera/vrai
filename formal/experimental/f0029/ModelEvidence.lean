@@ -40,6 +40,8 @@ inductive ValueIn : Signatures → Context → Term → Shape → Type where
   | seqOne : ValueIn Φ Γ a t → ValueIn Φ Γ (.seqOne a) (.seq t)
   | append : ValueIn Φ Γ a (.seq t) → ValueIn Φ Γ b (.seq t) → ValueIn Φ Γ (.append a b) (.seq t)
   | size : ValueIn Φ Γ s (.seq t) → ValueIn Φ Γ (.size s) .int
+  | slice : ValueIn Φ Γ s (.seq t) → ValueIn Φ Γ a .int → ValueIn Φ Γ b .int →
+      ValueIn Φ Γ (.slice s a b) (.seq t)
   | atIndex : ValueIn Φ Γ s (.seq t) → ValueIn Φ Γ i .int → ValueIn Φ Γ (.atIndex s i) t
   | update : ValueIn Φ Γ a (.map k t) → ValueIn Φ Γ b k → ValueIn Φ Γ c t →
       ValueIn Φ Γ (.update a b c) (.map k t)
@@ -162,6 +164,9 @@ def inferIn (Φ : Signatures) (Γ : Context) : (e : Term) → Result Φ Γ e
   | .size s => do
     let ⟨.seq _,v⟩ ← inferIn Φ Γ s | none
     return ⟨_, .size v⟩
+  | .slice s a b => do
+    let ⟨.seq _,v⟩ ← inferIn Φ Γ s | none
+    return ⟨_, .slice v (← expect .int (inferIn Φ Γ a)) (← expect .int (inferIn Φ Γ b))⟩
   | .atIndex s i => do
     let ⟨.seq _,v⟩ ← inferIn Φ Γ s | none
     return ⟨_, .atIndex v (← expect .int (inferIn Φ Γ i))⟩

@@ -35,8 +35,6 @@ def census (file : String) (expected : List (String × String))
 
 def scan (study suffix : String) : IO Unit := do
   let refusals := [("specs/fifo.spock","three_messages"),
-    ("specs/least_circular_substring.spock","small"),
-    ("specs/least_circular_substring.spock","medium"),
     ("specs/btree.spock","mc")]
   -- die_harder is a collateral hit. It does not count toward the 26.
   let expected := [("specs/hanoi.spock","three_disks"),
@@ -53,6 +51,8 @@ def scan (study suffix : String) : IO Unit := do
     ("specs/ewd840.spock","json"),
     ("specs/chameneos.spock","four"),
     ("specs/queens.spock","four"),
+    ("specs/least_circular_substring.spock","small"),
+    ("specs/least_circular_substring.spock","medium"),
     ("specs/die_harder.spock","three_and_five")] ++
     [("specs/kvstore.spock","three_keys"), ("specs/key_value_store.spock","small"),
      ("specs/two_phase.spock","three_rms"), ("specs/asynch_interface.spock","three_data"),
