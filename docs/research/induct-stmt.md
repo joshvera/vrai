@@ -1656,14 +1656,23 @@ and tail proofs use `checkedNames` just as in a standalone block.
 covers children in the product grammar. Local path reads and annotated
 bindings still require separate proofs.
 
-The expression lane's `IfScan.rowTerm` and `IfChain.translate` at
-`3fb5674b7` require `AtTypeScan` in the callable context and an empty
-conversion slot at each translated row. A constant scan uses the
-declaration source (`some c.st`), and `Joined.stamp` supplies a layout
-if a destination is present. Also, `IfChain.translate` needs
-`Frame.owner` (`within = some c.key`), whereas the committed constant
-has `within = none`. The constant proof shares `IfChain` for syntax
-and uses `visitedValue` and `checkedRow` for those different inputs.
+The shared provider is now `BodyExpr.IfRows.translate` from
+`BodyExprIfRows` at expression `97073a854`. Its source and the
+`BodyRecordPatternScope` role-write fix are unchanged from that head.
+`Paths.remainingRows` supplies the assignment scan, `Joined` evidence,
+peeled absence and child translations. It restricts these facts to the
+next row and delegates the terminal to `lastAlternative`. The provider
+alone recurses over the remaining rows, charges each conversion and
+updates the marker. The outer value still uses `checkedRow` for
+its caller's value request.
+
+At expression `3fb5674b7`, `IfChain.translate` required a callable owner
+and a vacant destination. The assignment has `within = none` and
+`Joined.stamp` gives a layout for any recorded destination. The
+shared theorem accepts both contexts. Whole-bodies `a875f065c`
+provides the child scans in `BodyValueBranch`, without translation.
+The previous statement induction at `2cc0f87a4` has been removed.
+No new row schedule, fuel induction or callable proof is needed.
 
 `Peeled.cost` counts the omitted wrapper separately from the visited
 parts and the join stamps, including through nested rows. The selected

@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtDefinitionIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAtomRows
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIfRows
 
 /-! F0019, #440. A constant definition has an ordinary assignment
 visit even when a specialized caller reads the constant. -/
@@ -2030,8 +2031,8 @@ theorem lastAlternative {outer}
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- The original schedule supplies each checked call and joined layout.
-Only translation recurses into the remaining rows, decreasing the scan
-budget and inheriting the marker after each stamped conversion. -/
+IfRows.translate owns the recursion, budget and conversion marker.
+This client restricts the assignment evidence to the next row. -/
 theorem remainingRows {outer rows sites last}
     (chain : BodyExpr.IfChain e rows sites last)
     (names : ∀ r ∈ rows.toList, InferredNames (rowStatements r.2))
@@ -2046,43 +2047,39 @@ theorem remainingRows {outer rows sites last}
       LeafReady q a Γ d (BodyExpr.ifElse last))
     (scan : expected depth q n e = .ok ()) :
     ∃ a, trAt n .empty Γ c σ e = .ok a := by
-  induction chain generalizing c depth n with
-  | last =>
-    have endCheck := checks.alt
-    rw [same] at endCheck
-    exact lastAlternative same absent endCheck (alt same) scan
-  | @more test yes no s rows sites last rest ih =>
-    simp only [Array.toList_append] at names checks tests blocks
-    obtain ⟨ss,yesTail,pos⟩ := yes
-    obtain ⟨cond,body⟩ := checks.row List.mem_cons_self
-    have paid := Binary.expectedRoom scan
-    cases n with
-    | zero => contradiction
-    | succ n =>
-      rw [expectedSucc,Conditional.indirect .branch] at scan
-      apply (BodyExpr.readyOfValue (by simp [Expr.k]) _).2
-      cases depth with
-      | zero => contradiction
-      | succ depth =>
-        obtain ⟨site,room⟩ := valueSite scan
-        obtain ⟨numeric,target⟩ := checks.stamp List.mem_cons_self site
-        rw [same] at numeric target room cond body
-        change charge c s < n at room
-        obtain ⟨src,slot,_⟩ := Option.bind_eq_some_iff.mp numeric
-        refine visitedValue (c := { c with met := outer }) (m := c.met) same scan slot target ?_
-        intro j m enough _ skip
-        change n - charge c s ≤ j at enough
-        let cx := { c with met := m }
-        have typed : cx.tyAt s = .ok σ := markedRead numeric
-        have bound := operandBudget (c := c) same enough
-        rw [show j = j-1+1 by omega]
-        refine checkedRow (c := cx) (names _ List.mem_cons_self) same scan typed skip bound cond body
-          (tests _ List.mem_cons_self same) (blocks _ List.mem_cons_self) ?_
-        have next : Joined q d rows.toList sites.toList last σ :=
-          ⟨fun hit => checks.row (.tail _ hit),checks.alt,fun hit => checks.stamp (.tail _ hit)⟩
-        exact ih (c := cx) (fun r hit => names r (.tail _ hit)) same next
-          (fun h => absent (.more h)) (fun r hit => tests r (.tail _ hit))
-          (fun r hit => blocks r (.tail _ hit)) alt
+  let P : BodyExpr.IfRows.Evidence := fun a _ _ expr rs ps =>
+    q.toCx = scanCx { a with met := outer } ∧
+    Joined q d rs ps last σ ∧
+    (∀ {sp}, Peeled expr sp → q.toCx.wantAtRec q.unit sp = none) ∧
+    (∀ r ∈ rs, InferredNames (rowStatements r.2)) ∧
+    (∀ r ∈ rs, ∀ {u}, q.toCx = scanCx { u with met := outer } → LeafReady q u Γ d r.1) ∧
+    (∀ r ∈ rs, ∀ arg, RowInput r.2 arg → ∀ {u Δ},
+      q.toCx = scanCx { u with met := outer } → LeafReady q u Δ (d-1) arg)
+  refine BodyExpr.IfRows.translate (P := P) chain (by rw [same]; exact ⟨rfl,rfl,rfl⟩) scan
+    ⟨same,checks,absent,names,tests,blocks⟩ ?_ ?_
+  · intro a i j test ss x pos no s rest ps _ here _ site
+    intro k u guard arm _
+    obtain ⟨eq,joined,free,ns,guards,bodies⟩ := here
+    have next : q.toCx = scanCx { u with met := outer } := by
+      dsimp only [u,BodyExpr.IfRows.after]
+      split <;> exact eq
+    obtain ⟨cond,body⟩ := joined.row List.mem_cons_self
+    obtain ⟨read,target⟩ := joined.stamp List.mem_cons_self site
+    rw [next] at cond body
+    obtain ⟨_,_,_,_,run,flag,sites,layout⟩ := cond
+    refine ⟨read,target,(guards _ List.mem_cons_self next).term run flag sites next guard layout,
+      checkedThen (c := u) (ns _ List.mem_cons_self) body next (bodies _ List.mem_cons_self)
+        arm (Binary.expectedRoom guard) (Nat.le_refl k),next,?_,?_,?_,?_,?_⟩
+    · exact ⟨fun hit => joined.row (.tail _ hit),joined.alt,fun hit => joined.stamp (.tail _ hit)⟩
+    · exact fun h => free (.more h)
+    · exact fun r hit => ns r (.tail _ hit)
+    · exact fun r hit => guards r (.tail _ hit)
+    · exact fun r hit => bodies r (.tail _ hit)
+  · intro a i j _ here seen
+    obtain ⟨eq,joined,free,_⟩ := here
+    have endCheck := joined.alt
+    rw [eq] at endCheck
+    exact lastAlternative eq free endCheck (alt eq) seen
 
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 theorem conditionalValue {z v w outer test yes ss pos no rows spans last}

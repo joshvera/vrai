@@ -6292,6 +6292,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.checkedLoop,
   ``BodyStmt.Paths.closedNames,
   ``BodyStmt.Paths.scopedNames,
+  ``BodyExpr.IfRows.assemble,
+  ``BodyExpr.IfRows.translate,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
