@@ -510,6 +510,76 @@ unused predicate, wrong owners, reordered fields, empty domains and a
 request repeated around a different predicate. Both exported models
 produce typed models. Concrete verdicts are the next check.
 
+### M3. Both lost-update verdicts and replay
+
+**Kernel results.** [The two application theorems](../formal/experimental/f0029/LostUpdate.lean)
+start at a [quoted Surface graph](../formal/experimental/f0029/LostUpdateInput.lean).
+They fix the selected model, labels, both action keys, deadlock policy
+and the entire invariant list to the single `State::no_lost_update`
+request. They exhibit successful production and typing. All closed
+decisions use `decide +kernel`. The general
+[verdict proofs](../formal/experimental/f0029/ModelVerdicts.lean)
+apply `verifyK_sound`, `checkTree_reach`, `isTraceB_sound`,
+`replay_violation` and `replay_refutes` to that same model. Search
+fuel is 32. A failed safety check alone establishes no violation.
+
+| Scenario | What is proved |
+|---|---|
+| M3-1 · `one_proc` | Core and source safety. Exactly three reachable states, Read with x = 0, Write with x = 0, Done with x = 1. Register zero throughout. The checked tree bounds the set from above and the concrete trace visits every member. The source invariant is true in each. |
+| M3-2 · `two_procs` | `findBad` returns the specified five states. In time order b reads zero, a reads zero, b writes one, a writes one. Both end Done with x = 1. Replay at index zero gives a reachable violation of that occurrence in source and core, refuting both safety claims. The initial action and every step evaluation are fault-free, all predicates return Booleans and every earlier observation is true. |
+| M3-3 · Discrimination | [Controls](../formal/experimental/f0029/LostUpdateControls.lean) distinguish omission of a middle state, a forged final value, the wrong model or index, a dropped duplicate, swapped entry order, swapped action references, arithmetic overflow, too little search fuel, an altered increment, constant predicates and reversed field layout. Dropping one of two requests still refutes safety and fails the retention test. |
+
+**Boundary.** The Rust parser, export, JSON decoding and quotation identify
+the raw input outside the theorem. The checked-in graph matches the current
+export in all fields except the root directory. Source and core share
+values and primitive collection operations. M3 adds a resolved first-order
+language for this family. It does not yet integrate the separate M1/M2
+conditional and specialization producers. No legacy checker or translation
+is called in the verdict path. General compatibility, the full F0028
+refusal catalog, production fuel and C4 replacement remain open.
+
+**Observed differential.** [The oracle](../formal/experimental/f0029/LostUpdateDifferential.lean)
+uses unmodified `Surface.Check.checkModel` in both modes and recorded
+`Tr.trModel` at the branch base of this step (`fbaa92414`). Both modes
+must accept, both translations must succeed and state types must agree.
+It compares initial outcomes, the search state lists, ordered successors
+and faults, ordered invariant results at every listed state, policy,
+safety verification, failing trace and replay classifications. The two
+searches listed 3 and 13 states. Zero differences on 140 directed
+selections, comprising both originals, five mutations of both models,
+and 64 generated initial-value and increment pairs (seeds 0–63) for both.
+Separately, both reordered-entry cases are accepted by production and
+refused by M3 with `Order`, as anticipated in F0028. This is a coverage
+gap. No claim of identical diagnostics, type recordings or schedules.
+
+| [Census](../formal/experimental/f0029/ModelCensus.lean) input | Plain / recording successes | Compared | Outside M3 |
+|---|---:|---:|---:|
+| Current 294 | 274 / 274 | 2 | 292 |
+| Pinned 264 using today's checker | 186 / 186 | 2 | 262 |
+| Existing fuzz 200 | 113 / 113 | 0 | 200 |
+| Existing focused 64 | 48 / 48 | 0 | 64 |
+
+The same two identities matched in both corpora. Never add those counts.
+No admission credit for skips. The empty fuzz intersection is why the
+directed family is necessary.
+
+**Cost and reproduction.** Six new general proofs and two applications,
+zero edits to earlier proofs. The entire M3 model path adds 46 theorems,
+68 guards and 1,662 lines in 19 Lean modules, including inputs and tests.
+The final guarded rerun took 9.10 s summed module time, peak 621.2 MiB
+with dependencies prebuilt. All 26 axiom reports use at most `propext`,
+`Classical.choice` and `Quot.sound`. The separate scan took 4.94 s,
+peak 580.4 MiB. [Recipes](../formal/experimental/f0029/justfile)
+`experimental-machine` and `experimental-machine-census` take the lane
+runner and module directory. The census also takes the earlier study
+and suffix directories. I checked the recipes with dry runs and shell
+syntax checks and invoked Lean modules directly through the lane runner
+on 4.37.0, one job, 16 GiB cap, warnings fatal for the experiment.
+The additional production dependency `Tr.Model` reports an existing
+unused variable warning at line 47. No Rust changes, full Pipeline build,
+CI, public exposure or reviewed statement changes. Independent M3
+challenge pending.
+
 ### Corpus reachability of [#550](https://github.com/vrai-lang/vrai/issues/550)
 
 **No observed hit.** At `6dba394d6` I traced every write in the

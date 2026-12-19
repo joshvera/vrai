@@ -231,15 +231,39 @@ experimental-machine runner out: (experimental-row-controls runner out)
     mkdir -p "$out/Pipeline/Surface/GenG"
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for module in Surface/Json Pipeline/Surface/GenG/LostUpdate; do
+    for module in Surface/Json Pipeline/Surface/GenG/LostUpdate Pipeline/Surface/Tr/Model; do
         package="${module%%/*}"
         (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
     done
     for module in Frame FrameControls ModelSource ModelSourceControls \
         ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
-        ModelResolve ModelResolveControls ModelCheck ModelMeaning ModelMeaningControls; do
+        ModelResolve ModelResolveControls ModelCheck ModelMeaning ModelMeaningControls \
+        ModelVerdicts LostUpdateInput LostUpdate LostUpdateControls LostUpdateDifferential \
+        Study ModelCensus; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
+
+# Reuse the outputs of experimental-machine, experimental-study and experimental-suffix.
+experimental-machine-census runner modules study suffix:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    suffix={{quote(suffix)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* && "$suffix" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-census.XXXXXX)
+    trap 'rm -f "$scratch/Census.lean"; rmdir "$scratch"' EXIT
+    cd "$scratch"
+    python3 - "$study" "$suffix" <<'PY'
+    import json, sys
+    from pathlib import Path
+    args = ' '.join(json.dumps(p, ensure_ascii=False) for p in sys.argv[1:])
+    Path('Census.lean').write_text(f'import ModelCensus\n#eval F0029.LostUpdate.Differential.scan {args}\n')
+    PY
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true Census.lean
 
 # Supply the lane runner, a completed experimental-row-controls directory,
 # surface_ast_dump from experimental-study, and a fresh /private/tmp directory.
