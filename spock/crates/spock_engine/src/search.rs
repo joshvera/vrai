@@ -680,6 +680,19 @@ pub(crate) fn walk_arms(
     (report, arms.into_inner().expect("the arms"))
 }
 
+#[derive(Clone, Copy)]
+enum ReplayKind<'r> {
+    Ordinary,
+    #[cfg(feature = "experimental-history-goals")]
+    History {
+        entry: ActionId,
+        positions: &'r [usize],
+    },
+    Refusal {
+        entry: &'r ActionId,
+    },
+}
+
 /// What a run of the engine does after the initial states.
 #[derive(Clone, Copy)]
 enum Mode<'r> {
@@ -700,7 +713,7 @@ enum Mode<'r> {
     Reach(&'r crate::walk::Reach<'r>),
     /// Explore nothing: replay a case's inputs from the initial states, checking whether the
     /// model takes each one as the case expects ([`crate::walk::Replay`]).
-    Replay(&'r crate::walk::Replay<'r>, Option<(ActionId, &'r [usize])>),
+    Replay(&'r crate::walk::Replay<'r>, ReplayKind<'r>),
     /// [`Mode::Check`], then a certificate for one of the model's refinements (F0014),
     /// left in the request.
     Certify {
@@ -743,7 +756,24 @@ pub(crate) fn replay(
     backend: Backend,
     replay: &crate::walk::Replay<'_>,
 ) -> Report {
-    checked(program, options, backend, Mode::Replay(replay, None), None, false).0
+    checked(program, options, backend, Mode::Replay(replay, ReplayKind::Ordinary), None, false).0
+}
+
+pub(crate) fn refusal_replay(
+    program: &Program,
+    options: &Options,
+    replay: &crate::walk::Replay<'_>,
+    entry: ActionId,
+) -> Report {
+    checked(
+        program,
+        options,
+        Backend::default(),
+        Mode::Replay(replay, ReplayKind::Refusal { entry: &entry }),
+        None,
+        false,
+    )
+    .0
 }
 
 #[cfg(feature = "experimental-history-goals")]
@@ -758,7 +788,7 @@ pub(crate) fn history_replay(
         program,
         options,
         Backend::default(),
-        Mode::Replay(replay, Some((entry, positions))),
+        Mode::Replay(replay, ReplayKind::History { entry, positions }),
         None,
         false,
     )
@@ -1796,10 +1826,12 @@ fn run(
         &mut heap,
         backend,
         CompileOptions {
-            #[cfg(feature = "experimental-history-goals")]
-            history: match mode {
+            observation: match mode {
+                #[cfg(feature = "experimental-history-goals")]
                 Mode::CoverFrom(seeds) => seeds.probe,
-                Mode::Replay(_, Some((entry, _))) => Some(entry),
+                #[cfg(feature = "experimental-history-goals")]
+                Mode::Replay(_, ReplayKind::History { entry, .. }) => Some(entry),
+                Mode::Replay(_, ReplayKind::Refusal { entry }) => Some(*entry),
                 _ => None,
             },
             arms: arms.is_some(),
@@ -1874,6 +1906,12 @@ fn run(
             .at(program.model.span);
         return (report(0, 0, 0, temporal_error(err)), false, None);
     }
+    // A view or symmetry representative can hide a different answer for
+    // the recorded arguments. Keep all concrete initial states for F0001.
+    if matches!(mode, Mode::Replay(_, ReplayKind::Refusal { .. })) {
+        compiled.symmetry = None;
+        compiled.view = None;
+    }
     let vars = compiled.vars;
     let seen = seen_set(program, &compiled, &store, workers, options.expected_distinct);
     let shared = Shared {
@@ -1899,7 +1937,7 @@ fn run(
             || lowered.cert.is_some(),
         firsts: match mode {
             #[cfg(feature = "experimental-history-goals")]
-            Mode::CoverFrom(_) if compiled.history.is_some() => None,
+            Mode::CoverFrom(_) if compiled.observation.is_some() => None,
             _ if mode.is_cover() => Some(Firsts::new(program.actions.len())),
             _ => None,
         },
@@ -1961,20 +1999,18 @@ fn run(
                         0,
                     ),
                 },
-                (None, Mode::Replay(replay, probes)) => {
-                    match search.replayed(replay, probes.map(|(_, positions)| positions)) {
-                        Ok(()) => (Outcome::Ok, 1),
-                        Err(message) => (
-                            Outcome::Error {
-                                message,
-                                span: None,
-                                trace: Vec::new(),
-                                kind: ErrorKind::Internal,
-                            },
-                            0,
-                        ),
-                    }
-                }
+                (None, Mode::Replay(replay, kind)) => match search.replayed(replay, kind) {
+                    Ok(()) => (Outcome::Ok, 1),
+                    Err(message) => (
+                        Outcome::Error {
+                            message,
+                            span: None,
+                            trace: Vec::new(),
+                            kind: ErrorKind::Internal,
+                        },
+                        0,
+                    ),
+                },
                 (None, _) => search.levels(),
             };
             if let Mode::Reach(reach) = mode
@@ -3164,7 +3200,7 @@ impl<'a> Search<'a, '_> {
     fn history_cover(&mut self, seeds: &crate::history::Seeds<'_>) -> Result<Coverage, String> {
         let shared = self.shared;
         let compiled = shared.compiled;
-        let probe = compiled.history.as_ref().ok_or("missing history probe")?;
+        let probe = compiled.observation.as_ref().ok_or("missing history probe")?;
         let layout = &compiled.code.layout;
         let projection = crate::history::Projection::new(shared.program);
         let mut projected = rustc_hash::FxHashSet::default();
@@ -3560,13 +3596,13 @@ impl<'a> Search<'a, '_> {
     fn replayed(
         &mut self,
         replay: &'a crate::walk::Replay<'a>,
-        probes: Option<&[usize]>,
+        kind: ReplayKind<'_>,
     ) -> Result<(), String> {
         use crate::walk::{Disagreement, Expect};
         let shared = self.shared;
         let vars = shared.compiled.vars;
-        // Every state the model can be in after the inputs so far, as a trace check keeps
-        // them: a case agrees with the model if some behavior does what it expects.
+        // Keep all behaviors matching the prefix. Ordinary replay needs one
+        // surviving behavior, a whole-action refusal must hold on all of them.
         let mut cur: Vec<Vec<Word>> = Vec::new();
         for &init in self.frontiers[0].clone().iter() {
             // SAFETY: every id here came from this set. A packed set unpacks it.
@@ -3575,19 +3611,32 @@ impl<'a> Search<'a, '_> {
         }
         let mut found = None;
         let compiled = shared.compiled;
-        let mut checks = probes.map(|_| Vm::new(&compiled.code, compiled.vars));
-        for (i, expect) in replay.expect.iter().enumerate() {
-            let observation = probes.is_some_and(|indexes| indexes.binary_search(&i).is_ok());
-            let entry = &compiled.next;
+        let refusal = matches!(kind, ReplayKind::Refusal { .. });
+        let prefix = if refusal {
+            let Some((Expect::Refused, prefix)) = replay.expect.split_last() else {
+                return Err("missing final refusal".into());
+            };
+            prefix
+        } else {
+            replay.expect
+        };
+        let mut checks =
+            (!matches!(kind, ReplayKind::Ordinary)).then(|| Vm::new(&compiled.code, compiled.vars));
+        for (i, expect) in prefix.iter().enumerate() {
             #[cfg(feature = "experimental-history-goals")]
+            let observation = matches!(kind, ReplayKind::History { positions, .. }
+                if positions.binary_search(&i).is_ok());
+            #[cfg(not(feature = "experimental-history-goals"))]
+            let observation = false;
             let entry = if observation {
-                compiled.history.as_ref().ok_or("missing replay observation")?
+                compiled.observation.as_ref().ok_or("missing replay observation")?
             } else {
-                entry
+                &compiled.next
             };
             let (mut took, mut refused) = (Vec::new(), Vec::new());
             for state in &cur {
                 let mut to: Vec<Vec<Word>> = Vec::new();
+                let mut excluded = false;
                 for (names, slots) in self.named_successors(state, entry)? {
                     let named =
                         names.iter().any(|(action, args)| (replay.matches)(i, *action, args));
@@ -3597,13 +3646,16 @@ impl<'a> Search<'a, '_> {
                         && !constrained_in(vm, &mut self.heap, compiled, state, &slots)
                             .map_err(|e| e.message)?
                     {
+                        excluded = true;
                         continue;
                     }
                     if named && !to.contains(&slots) {
                         to.push(slots);
                     }
                 }
-                if to.is_empty() {
+                // An enabled but excluded hidden step cannot satisfy Either
+                // by stuttering in a refusal prefix (F0005).
+                if to.is_empty() && !(refusal && excluded) {
                     refused.push(state.clone());
                 }
                 for slots in to {
@@ -3622,6 +3674,25 @@ impl<'a> Search<'a, '_> {
                 break;
             }
             cur = next;
+        }
+        if refusal && found.is_none() {
+            // The final attempt takes no step. Require a positive probe in
+            // each state, independent of constraints on real successors.
+            let entry = compiled.observation.as_ref().ok_or("missing refusal observation")?;
+            let input = prefix.len();
+            let conflict = Disagreement { input, taken: false };
+            if cur.is_empty() {
+                found = Some(conflict);
+            }
+            for state in &cur {
+                let offered = self.named_successors(state, entry)?;
+                if !offered.iter().any(|(names, _)| {
+                    names.iter().any(|(id, args)| (replay.matches)(input, *id, args))
+                }) {
+                    found = Some(conflict);
+                    break;
+                }
+            }
         }
         *replay.found.lock().expect("the replay") = found;
         Ok(())

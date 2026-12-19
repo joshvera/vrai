@@ -484,8 +484,7 @@ pub(crate) struct CompileOptions {
     /// Generated fairness filters in the nonvacuity search. A successful first
     /// alternative must not hide an error in another alternative.
     pub(crate) exhaustive_from: Option<usize>,
-    #[cfg(feature = "experimental-history-goals")]
-    pub(crate) history: Option<ActionId>,
+    pub(crate) observation: Option<ActionId>,
 }
 
 /// Whether the state's struct fields are laid out as their fields (`crate::layout`): not
@@ -522,15 +521,7 @@ pub(crate) fn compile_with_options(
     opts: CompileOptions,
     tiered: bool,
 ) -> R<Compiled> {
-    let CompileOptions {
-        arms,
-        gates,
-        ops,
-        por,
-        exhaustive_from,
-        #[cfg(feature = "experimental-history-goals")]
-        history,
-    } = opts;
+    let CompileOptions { arms, gates, ops, por, exhaustive_from, observation } = opts;
     let model = &program.model;
     for def in &program.types {
         if matches!(def.kind, TypeDefKind::Abstract) {
@@ -573,8 +564,7 @@ pub(crate) fn compile_with_options(
     c.gates = gates;
     let next = c.action_entry(model.next, true)?;
     c.gates = None;
-    #[cfg(feature = "experimental-history-goals")]
-    let history = history.map(|id| c.action_entry(id, true)).transpose()?;
+    let observation = observation.map(|id| c.action_entry(id, true)).transpose()?;
     let log = model.log.map(|id| c.log_entry(id)).transpose()?;
     // Arms are the steps' decisions: the checks below (invariants, properties, constraints)
     // compile none. A recursive function, compiled once below, has its arms whoever calls it.
@@ -646,10 +636,9 @@ pub(crate) fn compile_with_options(
     // Every entry the search, the checks and the liveness check run.
     let predicates =
         [&assumptions, &invariants, &initial, &step_properties, &constraints, &step_constraints];
-    let entries = [init, next].into_iter();
-    #[cfg(feature = "experimental-history-goals")]
-    let entries = entries.chain(history);
-    let entries = entries
+    let entries = [init, next]
+        .into_iter()
+        .chain(observation)
         .chain(log.iter().map(|p| p.entry))
         .chain(
             por_candidates.iter().flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
@@ -674,8 +663,7 @@ pub(crate) fn compile_with_options(
         vars,
         init,
         next,
-        #[cfg(feature = "experimental-history-goals")]
-        history,
+        observation,
         log,
         assumptions,
         types,

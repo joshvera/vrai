@@ -773,29 +773,41 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
 
 // Resolve the recorded identity against the spec being replayed, including
 // duplicate occurrences. A different guard can refuse exactly the same input.
+enum ProbeReplay {
+    Guard(spock_ir::Program),
+    Negated(spock_engine::cover::negated_guards::ReplayProbes),
+}
+
 struct Probes {
-    program: spock_ir::Program,
+    replay: ProbeReplay,
     entries: HashMap<String, spock_engine::cover::RefusalProbe>,
 }
 
 impl Probes {
     fn new(sources: &spock_report::Sources<'_>, family: &str) -> Result<Self, String> {
-        let (program, probes) = match family {
-            "guard" => spock_engine::requires::replay_probes(sources.program),
-            "negated_guard" => spock_engine::cover::negated_guards::replay_probes(sources.program),
+        let (replay, probes) = match family {
+            "guard" => {
+                let (p, probes) = spock_engine::requires::replay_probes(sources.program);
+                (ProbeReplay::Guard(p), probes)
+            }
+            "negated_guard" => {
+                let (p, probes) =
+                    spock_engine::cover::negated_guards::replay_probes(sources.program);
+                (ProbeReplay::Negated(p), probes)
+            }
             _ => return Err(format!("unknown refusal family {family}")),
         };
         let mut keys = Vec::new();
         for probe in &probes {
-            let mut parts = vec![normalize(&program.actions[probe.action.index()].name)];
+            let mut parts = vec![normalize(&sources.program.actions[probe.action.index()].name)];
             for &span in &probe.spans {
                 let text = crate::require_text(sources, span).ok_or("missing guard source text")?;
                 parts.push(canonical(&text));
             }
             keys.push((family, parts));
         }
-        let ids = key_ids(&program.model.name, keys)?;
-        Ok(Self { program, entries: ids.into_iter().zip(probes).collect() })
+        let ids = key_ids(&sources.program.model.name, keys)?;
+        Ok(Self { replay, entries: ids.into_iter().zip(probes).collect() })
     }
 
     fn resolve(
@@ -808,7 +820,7 @@ impl Probes {
         if !matches!(input.expect, CaseExpect::Refused)
             || case.inputs.iter().rev().skip(1).any(|i| matches!(i.expect, CaseExpect::Refused))
             || case.action != input.action
-            || self.program.actions[probe.action.index()].name != input.action
+            || sources.program.actions[probe.action.index()].name != input.action
         {
             return None;
         }
@@ -962,9 +974,8 @@ fn check(args: &CheckArgs) -> ExitCode {
             "negated_guard" => Some(&negated),
             _ => None,
         };
-        // The same behavior must take the prefix and enable this exact
-        // refusal stutter. Absence of a matching ordinary step proves neither
-        // that the arguments belong to the caller domain nor that a guard failed.
+        // Resolve the exact probe. Legacy guard cases look for one witness.
+        // Whole-action refusals require this probe in every compatible state.
         let (target, entry) = if let Some(cache) = cache {
             let probes = match cache.get_or_init(|| Probes::new(&sources, &case.family)) {
                 Ok(probes) => probes,
@@ -978,10 +989,12 @@ fn check(args: &CheckArgs) -> ExitCode {
                 ));
                 continue;
             };
-            expects[last] = spock_engine::walk::Expect::Taken;
-            (&probes.program, Some(entry))
+            if matches!(probes.replay, ProbeReplay::Guard(_)) {
+                expects[last] = spock_engine::walk::Expect::Taken;
+            }
+            (Some(&probes.replay), Some(entry))
         } else {
-            (&program, None)
+            (None, None)
         };
         let matches = |i: usize, action: spock_ir::ActionId, values: &[spock_engine::Value]| {
             let input = &inputs[i];
@@ -1001,7 +1014,11 @@ fn check(args: &CheckArgs) -> ExitCode {
             matches: &matches,
             found: Default::default(),
         };
-        let report = spock_engine::replay(target, &options, &replay);
+        let report = match target {
+            Some(ProbeReplay::Negated(probes)) => probes.replay(&options, &replay),
+            Some(ProbeReplay::Guard(target)) => spock_engine::replay(target, &options, &replay),
+            None => spock_engine::replay(&program, &options, &replay),
+        };
         match &report.outcome {
             spock_engine::Outcome::Ok => {}
             spock_engine::Outcome::Error { message, .. } => {
@@ -1026,6 +1043,13 @@ fn check(args: &CheckArgs) -> ExitCode {
                         last + 1,
                         input.action,
                         Value::Array(input.args.clone())
+                    )
+                } else if matches!(target, Some(ProbeReplay::Negated(_))) {
+                    format!(
+                        "input {} ({} {}) leaves no compatible state for the refusal",
+                        d.input + 1,
+                        input.action,
+                        Value::Array(input.args.clone()),
                     )
                 } else {
                     format!(
