@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 582
+# F0019 expression induction, #440 checkpoint 583
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 583, branchJoin, exclude the inactive conversion table
+
+`SavedAddress.inactiveWant` uses coercion coverage and registry support
+to rule out an ordinary fallback for a generated or synthetic visit and
+a keyed shadow for an ordinary visit. `SavedAddress.plainOfActive`
+reduces the remaining question to the active destination at the saved
+address. The gate verifies 1,607 expression axiom reports. Ten named
+obligations remain.
 
 ### Checkpoint 582, branchJoin, derive retention from the committed expression visit
 

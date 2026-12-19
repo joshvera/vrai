@@ -1486,6 +1486,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IfChain.joinDuring,
     ``IfChain.nodeAt,
     ``VisitPath.joinReads,
+    ``SavedAddress.inactiveWant,
+    ``SavedAddress.plainOfActive,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

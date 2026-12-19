@@ -2193,4 +2193,48 @@ theorem VisitPath.joinReads {test arm other rows sites last a hint g u m y v wal
   obtain ⟨same,_,_,_,saved⟩ := boundary.committed h selected (lift slot)
   exact saved.joinRetained same unit owner (path.afterExit selected body)
 
+/-- The inactive table cannot introduce a conversion at a saved
+address. A generated owner may overlap an ordinary formula signature
+but that signature cannot evaluate its body. -/
+theorem SavedAddress.inactiveWant {q node}
+    (saved : SavedAddress q node z st) (selected : roots st = .ok rs)
+    (typed : CoercionsTyped st) :
+    let p := (z.cur,node.sp.lo,node.sp.hi)
+    if z.inMono || z.synthetic then st.wantAt.get? p = none
+    else st.monoWant.get? (q.key,p) = none := by
+  dsimp only
+  split
+  · rename_i mode
+    have miss : st.tyAt.get? (z.cur,node.sp.lo,node.sp.hi) = none := by
+      cases gen : z.inMono with
+      | false => exact saved.fallback gen mode
+      | true =>
+        apply Classical.byContradiction
+        intro hit
+        have overlap := Registry.formulaOnly selected (saved.overlap gen hit)
+        exact hit (overlap.absent selected (.inl rfl) (BodyQuant.ordinaryRecordings st).1)
+    have absent := mt (typed.1 (z.cur,node.sp.lo,node.sp.hi)) (by simpa using miss)
+    simpa using absent
+  · rename_i off
+    have miss := (saved.plain (Bool.eq_false_iff.mpr off)).1
+    have absent := mt (typed.2 (q.key,z.cur,node.sp.lo,node.sp.hi)) (by simpa using miss)
+    simpa using absent
+
+/-- Only the active destination remains to check at the nested join. -/
+theorem SavedAddress.plainOfActive {q node}
+    (saved : SavedAddress q node z st) (selected : roots st = .ok rs)
+    (typed : CoercionsTyped st) (state : c.st = st)
+    (unit : z.cur = c.unit) (owner : z.within = some c.key)
+    (active : BodyQuant.wantSlot (BodyHistory.Slots.focus
+      (BodyHistory.Slots.Mode.ofState z) node.sp).key st = none) :
+    c.wantAtRec c.unit node.sp = none := by
+  have key := Option.some.inj (owner.symm.trans saved.owner)
+  have other := saved.inactiveWant selected typed
+  rw [Cx.wantAtRec,state,← unit,key]
+  simp only [BodyQuant.wantSlot,BodyHistory.Slots.focus,BodyHistory.Slots.Mode.owner,
+    BodyHistory.Slots.Mode.ofState,saved.owner] at active
+  cases mode : (z.inMono || z.synthetic) <;>
+    simp only [mode,Bool.false_eq_true,↓reduceIte] at active other <;>
+    rw [active,other] <;> rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
