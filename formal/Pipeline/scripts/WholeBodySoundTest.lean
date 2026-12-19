@@ -1961,6 +1961,61 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       none (.bool closed) (start := boolField)
   IO.println "Checked all six binary field paths including inferred widths and range membership"
 
+private def checkLocalProjection (table : Check.St) (subject : SExpr) : IO Unit := do
+  -- let p = ((3,7),true); let v = p.0; -(v.1)
+  let inner : SExpr := .mk (.tuple [.mk (.int 3) ⟨21210,21211⟩,.mk (.int 7) ⟨21212,21213⟩])
+    ⟨21209,21214⟩
+  let pair : SExpr := .mk (.tuple [inner,.mk (.bool true) ⟨21215,21219⟩]) ⟨21208,21220⟩
+  let first : SStmt := .let_ (.mk (.path ⟨[⟨"p",21204,21205⟩],⟨21204,21205⟩⟩)
+    ⟨21204,21205⟩) none pair ⟨21200,21221⟩
+  let p : SExpr := .mk (.path ⟨[⟨"p",21230,21231⟩],⟨21230,21231⟩⟩) ⟨21230,21231⟩
+  let arg : SExpr := .mk (.component p 0 ⟨21232,21233⟩) ⟨21230,21233⟩
+  let second : SStmt := .let_ (.mk (.path ⟨[⟨"v",21226,21227⟩],⟨21226,21227⟩⟩)
+    ⟨21226,21227⟩) none arg ⟨21222,21234⟩
+  let v : SExpr := .mk (.path ⟨[⟨"v",21236,21237⟩],⟨21236,21237⟩⟩) ⟨21236,21237⟩
+  let index : Span := ⟨21238,21239⟩
+  let value := fun (i : Nat) =>
+    let tail : SExpr := .mk (.unary .neg (.mk (.component v i index) ⟨21236,21239⟩)) ⟨21235,21239⟩
+    _root_.Surface.Expr.mk (.block (.mk [first,second] tail ⟨21199,21240⟩)) ⟨21199,21240⟩
+  have _form : BodyStmt.Paths.ScopedDefinition (value 1) := by
+    refine .block (.cons (.cons .nil)) ?_
+    intro ns expr loc
+    dsimp only [first,second] at loc
+    cases loc with
+    | first =>
+      refine .inl (.tuple ?_)
+      intro x mem
+      simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+      rcases mem with eq|eq <;> subst x
+      · refine .tuple ?_
+        intro y mem
+        simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+        rcases mem with eq|eq <;> subst y <;> exact .scalar .integer
+      · exact .scalar .literal
+    | later loc =>
+      cases loc with
+      | first => exact .inr (.component (.read List.mem_cons_self))
+      | later loc =>
+        cases loc
+        exact .inr (.unary (.component (.read List.mem_cons_self)))
+  let seed := { table with
+    consts := table.consts.insert "N" ⟨default,0,some (value 1),0,false⟩
+    constTys := table.constTys.insert "N" .int
+    body := Check.freshBody (.const false), inMono := false, within := none }
+  let .ok (_,assigned) := (Check.exprAt 48 (value 1) (some .int)).run seed
+    | throw <| IO.userError "nested local tuple projections did not check"
+  let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+  let cx := Cx.forCall back 0 "test" "test"
+  unless cx.resAtRec 0 p.sp == some (.local_ "p") && cx.resAtRec 0 v.sp == some (.local_ "v") &&
+      cx.tyAtRec 0 arg.sp == some (.tuple [.int,.int]) && cx.tyAtRec 0 v.sp == cx.tyAtRec 0 arg.sp do
+    throw <| IO.userError "nested projection lost the local resolution or component layout"
+  checkTyped subject none (.int (-7)) (start := back)
+  let .error err := (Check.exprAt 48 (value 2) (some .int)).run seed
+    | throw <| IO.userError "out-of-bounds local projection succeeded"
+  unless err.span == index && err.msg.endsWith "has 2 components" do
+    throw <| IO.userError s!"unexpected local projection diagnostic {err.msg}"
+  IO.println "Checked nested tuple projections on two local constant bindings"
+
 private def checkLocalUnary (table : Check.St) (subject : SExpr) : IO Unit := do
   -- Negate the first name in the second initializer, then read the
   -- second name under two more operators. Each read has its own prefix.
@@ -3033,6 +3088,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   IO.println "Checked a local read in a later constant inference seed with a peeled final block"
   checkScopedRows table (matched nameN)
   checkLocalUnary table (matched nameN)
+  checkLocalProjection table (matched nameN)
   for choose in [true,false] do
     let test : SExpr := .mk (.bool choose) ⟨1936,1941⟩
     let yes : SExpr := .mk (.int 3) ⟨1944,1945⟩

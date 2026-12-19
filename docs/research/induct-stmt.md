@@ -1837,6 +1837,31 @@ argument. The controls check both prefix resolutions and evaluate
 `let x = false; let y = !x; !!y` to true and
 `let x = 6; let y = -x; -(-y)` to −6.
 
+**Tuple projections on local reads**
+
+At whole-bodies `3804edd67`, `BodyExpr.componentRun` in
+`BodyExprProjection` extracts a check of the base at `none` ending at
+the parent body exit, a tuple type and its checked index. At expression
+`aba407d7e`, `ComponentReplay.component` in `BodyExprConversion`
+proves `SingleStep q Φ Γ x (.mk (.component x idx pos) s)` with
+empty locals and no self. That replay loses the prefix. The statement
+proof at `97898726c` already imports the first result and uses
+`BodyStmt.checkedComponent` in `BodyStmtProjection` for the translation.
+
+`SingleChild` replaces `UnaryChild`. Both unary operators and projections
+keep the parent locals and change only the conversion marker. The callback
+transports the checked operand's exit to the requested stop, giving
+`Pass.During` for scoped checks and an `ExitInterval` via `ofFull`
+for local reads. One new proof, `LocalUse.child`, handles the expected
+scan and the latter transport. Seven existing proofs changed,
+`LocalUse.regular`, `LocalUse.value`, `computedValue`, `invertValue`,
+`projectReady`, `ProductDefinition.ready` and `ScopedDefinition.ready`.
+The new `LocalUse.component` case adds no caller premise. The control
+checks both prefix resolutions and the intermediate tuple type in
+`let p = ((3,7),true); let v = p.0; -(v.1)`. It evaluates to −7.
+Changing the last index to 2 fails at that index with a two-component
+diagnostic.
+
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals
 to protect each endpoint's descendants across its sibling and the

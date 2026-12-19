@@ -245,12 +245,13 @@ private theorem operandBudget {j outer}
   rw [same]
   exact Nat.sub_le_sub_right enough 1
 
-/-- The unary checker returns at the end of its operand. The current marker
+/-- A unary operator or projection finishes checking its body at the operand exit.
+The conversion marker
 may change, but a local operand still has the parent's lexical environment. -/
-def UnaryChild (q : ScanCx) (c : Cx) (Γ : TyEnv) (d : Nat) (b : St) (w : Option Check.Ty)
+def SingleChild (q : ScanCx) (c : Cx) (Γ : TyEnv) (d : Nat) (b : St) (w : Option Check.Ty)
     (parent x : SExpr) (σ : Ty) : Prop :=
   ∀ {i m u arg k h}, (Check.exprAt i x none).run b = .ok (arg,u) → DefinitionSites q b u x →
-    (∀ {stop}, BodyExpr.ExitInterval stop d b parent w → BodyExpr.ExitInterval stop i b x none) →
+    (∀ {stop}, BodyExpr.ExitInterval stop d b parent w → Pass.During u stop) →
     expected h q k x = .ok () → lay c.st layDepth arg.ty = some σ →
     ∃ t, trAt k .empty Γ { c with met := m } σ x = .ok t
 
@@ -263,7 +264,7 @@ theorem invertValue {z v w outer x pos}
     (same : q.toCx = scanCx { c with met := outer })
     (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.unary .not x) pos)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (operand : UnaryChild q c Γ d b w (.mk (.unary .not x) pos) x .bool) :
+    (operand : SingleChild q c Γ d b w (.mk (.unary .not x) pos) x .bool) :
     ∃ t, tr n .empty Γ c (.mk (.unary .not x) pos) = .ok ⟨σ,t⟩ := by
   cases depth with
   | zero => contradiction
@@ -302,7 +303,7 @@ theorem invertValue {z v w outer x pos}
       change n - BodyLimits.Failure.charge c pos ≤ j at enough
       let a := { c with met := m }
       obtain ⟨_,term⟩ := operand (m := m) child sub
-        (fun later => .ofFull child (later.after rfl body)) next (by rw [input]; rfl)
+        (fun later => later.after rfl body) next (by rw [input]; rfl)
       have bound := operandBudget (c := c) same enough
       have operand := Fuel.atType bound term
       change trAt (j-1) .empty Γ a .bool x = .ok _ at operand
@@ -331,7 +332,7 @@ theorem computedValue {z v w outer x pos}
     (same : q.toCx = scanCx { c with met := outer })
     (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.unary .neg x) pos)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (operand : UnaryChild q c Γ d b w (.mk (.unary .neg x) pos) x σ) :
+    (operand : SingleChild q c Γ d b w (.mk (.unary .neg x) pos) x σ) :
     ∃ t, tr n .empty Γ c (.mk (.unary .neg x) pos) = .ok ⟨σ,t⟩ := by
   cases depth with
   | zero => contradiction
@@ -356,7 +357,7 @@ theorem computedValue {z v w outer x pos}
       intro j m enough _ skip
       change n - BodyLimits.Failure.charge c pos ≤ j at enough
       obtain ⟨_,term⟩ := operand (m := m) child sub
-        (fun later => .ofFull child (later.after rfl body)) next input
+        (fun later => later.after rfl body) next input
       have bound := operandBudget (c := c) same enough
       rw [show j = j-1+1 by omega]
       exact computedMinus (c := c) (mark := m) skip ordinary unsuffixed numeric shape
@@ -2180,10 +2181,7 @@ theorem projectReady {z v w outer x j js pos}
     (same : q.toCx = scanCx { c with met := outer })
     (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.component x j js) pos)) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ)
-    (operand : ∀ {i mid base a l ρ}, (Check.exprAt i x none).run b = .ok (base,mid) →
-      Pass.During mid z → DefinitionSites q b mid x → q.toCx = scanCx { a with met := outer } →
-      expected (depth-1) q (l+1) x = .ok () → lay a.st layDepth base.ty = some ρ →
-      ∃ t, trAt (l+1) .empty Γ a ρ x = .ok t) :
+    (operand : ∀ {ρ}, SingleChild q c Γ d b w (.mk (.component x j js) pos) x ρ) :
     BodyExpr.Ready n .empty Γ c (.mk (.component x j js) pos) σ := by
   apply BodyExpr.readyOfValue (by simp [Expr.k])
   cases depth with
@@ -2217,19 +2215,8 @@ theorem projectReady {z v w outer x j js pos}
         unfold BodyLayout.valueBudget
         rw [same]
         exact Nat.sub_le_sub_right room 1
-      cases h : BodyLayout.valueBudget q n pos with
-      | zero =>
-        rw [h] at seen
-        obtain ⟨_,err⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := q) (e := x)
-        rw [err] at seen
-        contradiction
-      | succ l =>
-        rw [h] at seen cost
-        obtain ⟨_,_,actual,post⟩ := BodyLayout.expressionInterval run
-        rw [body] at actual
-        cases actual
-        obtain ⟨_,term⟩ := operand (a := { c with met := m }) child post sub same seen ly
-        exact ⟨_,Fuel.atType cost term⟩
+      obtain ⟨_,term⟩ := operand (m := m) child sub (fun later => later.after rfl body) seen ly
+      exact ⟨_,Fuel.atType cost term⟩
 
 theorem tupleReady {z v w outer xs pos}
     (run : (Check.exprAt d (.mk (.tuple xs) pos) w).run b = .ok (v,z))
@@ -2538,9 +2525,10 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
           (Fuel.atType (Nat.succ_le_succ le) term)
   | @component x j js pos baseForm ih =>
     refine projectReady run active sites same pass layout ?_
-    intro i mid base a l ρ child _ sub eq seen ly
-    exact baseForm.atExpected child active sub eq seen ly
-      (fun ok => ih child active sub eq ok ly)
+    intro ρ i m mid base k h child sub _ seen ly
+    have ready : LeafReady q { c with met := m } Γ i x :=
+      ⟨baseForm,fun check flag part ok ty => ih check flag part same ok ty⟩
+    exact ready.term child active sub same seen ly
   | @map xs pos children ih =>
     cases depth with
     | zero => contradiction
@@ -2765,17 +2753,18 @@ theorem inferredLocalTerm {hint stop a arg y names outer cx}
     simp only [Bind.bind,Except.bind,found]
     exact BodyLayout.Reads.variable bound
 
-/-- A local path underneath unary operators still reads the same prefix.
+/-- A local path under unary operators and projections reads the same prefix.
 No integer or bit-vector literal shortcut can consume this operand. -/
 inductive LocalUse (names : List String) : SExpr → Prop where
   | read {a : Ident} {path pos} : a.text ∈ names →
       LocalUse names (.mk (.path ⟨[a],path⟩) pos)
   | unary {op x pos} : LocalUse names x → LocalUse names (.mk (.unary op x) pos)
+  | component {x j js pos} : LocalUse names x → LocalUse names (.mk (.component x j js) pos)
 
 private theorem LocalUse.regular {names} (use : LocalUse names e) :
     BodyLimits.Failure.immediate q e = false := by
   cases use with
-  | read =>
+  | read | component =>
     simp only [BodyLimits.Failure.immediate,Expr.k]
     split <;> first | rfl | (rename_i bad; exact nomatch bad)
   | @unary op x pos child =>
@@ -2784,6 +2773,22 @@ private theorem LocalUse.regular {names} (use : LocalUse names e) :
     | not =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
+
+open BodyLimits.Failure in
+private theorem LocalUse.child {names stop parent w x}
+    (form : LocalUse names x) (interval : BodyExpr.ExitInterval stop d b parent w)
+    (ih : ∀ {i m u arg k h}, BodyExpr.ExitInterval stop i b x none →
+      (Check.exprAt i x none).run b = .ok (arg,u) → DefinitionSites q b u x →
+      visit h q k (.value x) = .ok () → lay c.st layDepth arg.ty = some σ →
+      ∃ t, tr k .empty Γ { c with met := m } x = .ok ⟨σ,t⟩) :
+    SingleChild q c Γ d b w parent x σ := by
+  intro i m y v k h check sub after scan ty
+  cases k with
+  | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom scan)).elim
+  | succ k =>
+    rw [expectedSucc,form.regular] at scan
+    exact (BodyExpr.readyOfValue (by cases form <;> simp [Expr.k])
+      (ih (m := m) (.ofFull check (after interval)) check sub scan ty)).2
 
 open BodyLimits.Failure in
 theorem LocalUse.value {names stop w outer arg u} (use : LocalUse names e)
@@ -2798,15 +2803,15 @@ theorem LocalUse.value {names stop w outer arg u} (use : LocalUse names e)
   induction use generalizing d w arg u c depth n σ with
   | read mem =>
     exact inferredLocalTerm interval active unit exitAt run sites rfl locals mem same pass layout
+  | component base ih =>
+    refine (projectReady run active sites same pass layout ?_).1
+    intro ρ
+    exact base.child interval fun {i m _ _ _ _} post check sub scan ty =>
+      ih (c := { c with met := m }) post check sub locals same scan ty
   | @unary op x pos child ih =>
-    have operand (τ : Ty) : UnaryChild q c Γ d b w (.mk (.unary op x) pos) x τ := by
-      intro i m y v k h check sub after scan ty
-      cases k with
-      | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom scan)).elim
-      | succ k =>
-        rw [expectedSucc,child.regular] at scan
-        exact (BodyExpr.readyOfValue (by cases child <;> simp [Expr.k])
-          (ih (c := { c with met := m }) (after interval) check sub locals same scan ty)).2
+    have operand (τ : Ty) : SingleChild q c Γ d b w (.mk (.unary op x) pos) x τ :=
+      child.child interval fun {i m _ _ _ _} post check sub scan ty =>
+        ih (c := { c with met := m }) post check sub locals same scan ty
     cases op with
     | not => exact invertValue run active sites same pass layout (operand .bool)
     | neg =>
@@ -2908,9 +2913,13 @@ theorem ScopedDefinition.ready {z v w outer} (form : ScopedDefinition e)
   | closed closed => exact closed.ready run active sites same pass layout
   | component base ih =>
     refine projectReady run active sites same pass layout ?_
-    intro i mid arg a l ρ child post sub eq seen ly
-    exact base.atExpected child active sub eq seen ly
-      (fun ok => ih child active sub unit (endAt.before post) eq ok ly)
+    intro ρ i m mid arg k h child sub after seen ly
+    have post := after (BodyExpr.ExitInterval.ofFull run (.refl _))
+    cases k with
+    | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom seen)).elim
+    | succ k =>
+      exact base.atExpected (c := { c with met := m }) child active sub same seen ly
+        (fun ok => ih child active sub unit (endAt.before post) same ok ly)
   | tuple children ih =>
     refine tupleReady run active sites same pass layout ?_
     intro x mem i a u hint arg cx j k τ hit flag sub cur post eq seen ty
