@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 584
+# F0019 expression induction, #440 checkpoint 585
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 585, branchJoin, recording intervals in checker order
+
+`IfSeed.recording`, `LaterBranches.recording` and `FinalCheck.recording`
+track a protected address through the inference seed, the remaining
+guards and arms, and the terminal alternative. An arm used for inference
+is charged once at its original visit. All three proofs use the same
+block policy. The complete conditional interval remains to be composed.
 
 ### Checkpoint 584, branchJoin, preserve both conversion tables at the join
 

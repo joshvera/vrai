@@ -2262,4 +2262,49 @@ theorem wantCalls (k : Focus) (fuel : d+2 ≤ checkDepth) :
   intro mode i le e w _ good
   exact Ordinary.intrinsic (wantPassive _) (wantValues _) mode i (by omega) e w good
 
+/-- Account for the seed at its original position, including when
+the checker took the last alternative before the first guard. -/
+theorem IfSeed.recording {policy k rows last a hint}
+    (seed : IfSeed d b w rows last a hint) (calls : BlockCalls policy k d)
+    (ok : Passive policy) (branches : Good k rows) (final : Good k (ifElse last)) :
+    Carries policy (Active k) b a := by
+  cases seed with
+  | direct => exact .refl _
+  | @search pick _ _ _ _ _ start =>
+    cases pick with
+    | some i =>
+      obtain ⟨_,_,early,_⟩ := start
+      have row : Good k rows[i]! := Good.arrayBang branches ⟨.inl rfl,.inr rfl⟩
+      exact calls.value ok (Nat.le_refl _) _ _ row.2 early
+    | none =>
+      obtain ⟨flag,_,choice⟩ := start
+      cases flag with
+      | true => obtain ⟨rfl,_⟩ := choice; exact .refl _
+      | false =>
+        obtain ⟨_,early,_⟩ := choice
+        exact calls.expr d (Nat.le_refl _) _ _ final early
+
+/-- Guard checks always run. A previously inferred branch contributes
+no second interval in the loop. -/
+theorem LaterBranches.recording {policy k a ty rows u}
+    (later : LaterBranches d b a ty rows u z) (calls : BlockCalls policy k d)
+    (ok : Passive policy) (branches : Good k rows) :
+    Carries policy (Active k) u z := by
+  induction later with
+  | nil => exact .refl _
+  | @cons test arm _ _ _ _ _ _ guard branch _ ih =>
+    have row : Good k (test,arm) := branches _ List.mem_cons_self
+    have start := calls.expr d (Nat.le_refl _) _ _ row.1 guard
+    refine start.trans (Carries.trans ?_ (ih (Good.tail branches)))
+    cases branch with
+    | early => exact .refl _
+    | current run => exact calls.value ok (Nat.le_refl _) _ _ row.2 run
+
+theorem FinalCheck.recording {policy k a ty last u y}
+    (alt : FinalCheck d b a ty last u z y) (calls : BlockCalls policy k d)
+    (final : Good k (ifElse last)) : Carries policy (Active k) u z := by
+  cases alt with
+  | early => exact .refl _
+  | current run => exact calls.expr d (Nat.le_refl _) _ _ final run
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
