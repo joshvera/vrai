@@ -2632,8 +2632,8 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let domain : SExpr := .mk (.range low high inc) ⟨1880,1895⟩
     let value : SExpr := .mk (.binary .in_ probe domain) ⟨1870,1895⟩
     have _covered : BodyStmt.Paths.ProductDefinition value :=
-      .memberRange (.scalar .integer) (.scalar .integer)
-        (.paired (.inr ⟨.add,by intro bad; cases bad⟩) (.scalar .integer) (.scalar .integer))
+      .binary (.scalar .integer) (.interval (.scalar .integer)
+        (.binary (.scalar .integer) (.scalar .integer)))
     let setup := { table with
       consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
       constTys := table.constTys.insert "N" .bool
@@ -2708,6 +2708,29 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         throw <| IO.userError "the intrinsic probe or a set element lost its byte width"
     checkTyped (matched nameN) none (.bool found) (start := back)
   IO.println "Checked computed byte probes and direct set elements in constant membership"
+  let lower : SExpr := .mk (.binary .add (.mk (.int 1) ⟨1860,1861⟩)
+    (.mk (.int 1) ⟨1864,1865⟩)) ⟨1860,1865⟩
+  let upper : SExpr := .mk (.binary .sub (.mk (.int 8) ⟨1870,1871⟩)
+    (.mk (.int 3) ⟨1874,1875⟩)) ⟨1870,1875⟩
+  for closed in [false,true] do
+    let value : SExpr := .mk (.range lower upper closed) ⟨1860,1875⟩
+    have _covered : BodyStmt.Paths.ProductDefinition value :=
+      .interval (.binary (.scalar .integer) (.scalar .integer))
+        (.binary (.scalar .integer) (.scalar .integer))
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" (.set .int)
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some (.set .int))).run setup
+      | throw <| IO.userError "computed range constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    for x in [lower,upper] do
+      unless cx.tyAtRec 0 x.sp == some .int do
+        throw <| IO.userError "computed range lost an integer endpoint"
+    let answer : List TypedTLA.Val := [.int 2,.int 3,.int 4] ++ (if closed then [.int 5] else [])
+    checkTyped (matched nameN) none (.set answer) (start := back)
+  IO.println "Checked computed endpoints of inclusive and exclusive standalone constant ranges"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5969,6 +5992,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.setTerms,
   ``BodyStmt.Paths.ProductDefinition.memberSet,
   ``BodyStmt.Paths.ProductDefinition.binary,
+  ``BodyStmt.Paths.endpointTerms,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

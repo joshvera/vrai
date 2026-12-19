@@ -1728,8 +1728,14 @@ the skipped prefix and the widths of both elements.
 `ProductDefinition.binary` covers every surface binary operator given
 proofs for the two source operands. It recovers the flattened leaves
 from the left operand and the direct membership visits from the right.
-The specialized range-membership constructor also accepts computed
-endpoints beyond the scalar bounds of standalone ranges.
+
+Standalone ranges and range membership share `endpointTerms`. Both
+accept recursive `ProductDefinition` proofs for the bounds. The proof
+uses `BodyExpr.intervalRun` to split the recordings in checker order
+and translates each endpoint at the expected integer type. The
+standalone control checks the recordings for `1 + 1` and `8 - 3` and
+expects exactly `{2, 3, 4}` or `{2, 3, 4, 5}` according to the upper
+boundary.
 
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
