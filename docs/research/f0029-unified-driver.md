@@ -303,6 +303,44 @@ Rust comparisons passed with optimization enabled. Installation resolves
 Python 3.10+ to the interpreter executable. The expanded 47-case installed
 suite still needs a host rerun. Transport doubles confer no proof credit.
 
+### Plan for direct Boolean tests and integer ordering
+
+**Target.** Certify the unchanged `chain_register.safe` by fixed induction
+with all three supplied invariants, no state search, user Lean or SMT.
+Keep the existing four-state replay for `broken_early_ack`. The observed
+finite success leaves the induction requirement open.
+
+| Work | Obligations | Estimated checkpoints |
+|---|---|---:|
+| Boolean fields | Use the checked shape to propose Lean `Bool` columns encoded as `Val.bool`. Reflect direct reads, negation, short-circuit connectives and Boolean writes. Prove exact encoding of every start and closure under every enabled return. | 2–3 |
+| Integer fields and fixed table entries | Encode signed payloads as `Val.int`. Prove tag and signed 64-bit bounds through initialization and preservation. Reflect `<` on successful reads and reuse [operand reversal and negation](../../formal/experimental/f0029/ModelResolve.lean#L452-L468) for the other comparisons. Use core Lean `omega` on linear goals after proving lookup and checked arithmetic succeed. | 3–5 |
+| Guarded actions and regression | Specialize bounded indices and closed constants, including the acknowledgement branch. Check write, forward, acknowledgement and read for fault freedom, preservation and progress where requested. Rerun the installed suite and measure proof edits, wall time and peak RSS under the 16 GiB guard. | 3–5 |
+
+Reuse [Columns](../../formal/experimental/f0029/InductionRules.lean#L8-L51)
+and its existing source obligations. For every well-formed symbolic row,
+the kernel must check that the predicate holds **iff** the independent
+source observations succeed and are true, including generated bounds. Keep
+[evaluation faults](../../formal/experimental/f0029/ModelSource.lean#L262-L290)
+distinct from false. Never assume a tag from the first start or a declared
+range from the type alone. Use the pre-state bounds and the write guard
+to prove the increment fits before reasoning about its result. For a read,
+use `tail_has_acked` and `read_fresh` to prove that `stale_read` stays false.
+
+The hardest case is the last index. Prove the guard false before expanding
+the right side of `&&` or `==>` and before constructing an update at
+`i + 1`. [Step generation](../../formal/experimental/f0029/InductionSteps.lean#L72-L91)
+currently visits the body eagerly. Keep the full source equation so
+reversing the guard or enabling that access exposes the fault.
+
+Budget **8–13 checkpoints** for this fixed-size fragment. First require
+the [indicator](../../formal/experimental/f0029/fixtures/indicator.spock)
+direct and comparison cases to pass. Add a wrong-tag encoding control
+and keep the overflow and enabled out-of-range cases. A failed proof
+alone stays inconclusive.
+Stop on repeated stalls with the first residual goal and reproducer.
+No design decision is needed for this plan. Changing auto selection or
+the certification contract would be a separate decision.
+
 ## One request
 
 Under the `experimental-certified-run` feature, extend `spock check`
