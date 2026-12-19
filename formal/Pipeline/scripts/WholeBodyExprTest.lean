@@ -1448,6 +1448,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``nestedDestructure,
     ``LetContext.suffix,
     ``BodyUse.nestedInputs,
+    ``BodyUse.checkedBlock,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

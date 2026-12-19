@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 560
+# F0019 expression induction, #440 checkpoint 561
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 561, close nestedBlock
+
+`BodyUse.checkedBlock` proves translation at the checked result layout
+for every unmarked block. The sketch now uses this rule directly for
+the entire block case, including empty blocks, annotations and nested
+destructuring. Only visited expressions invoke the induction hypothesis.
+Marked conversions remain under the separate `effectiveMeet` obligation.
+The gate verifies 1,568 expression reports. Ten named obligations remain.
 
 ### Checkpoint 560, nestedBlock, recover statement inputs at block entry
 

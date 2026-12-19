@@ -281,11 +281,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
-    by_cases names : NamedLets c ss
-    · refine ⟨target,rawLayout,go.namedBlock plain reached.toFrame reached.path checked rawLayout names ?_⟩
-      intro i a cx u e t k _ _ _ _
-      exact ⟨TypeHistory.layouts (histories cx) reached.selected (budgets cx),atScope cx⟩
-    · sorry -- [nestedBlock] Nat layout agreement and destructuring pattern and tail reads
+    refine ⟨target,rawLayout,reached.checkedBlock plain ?_⟩
+    intro i a cx u e t k _ _ _ _
+    exact atScope cx
   | match_ x arms =>
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
     exact ⟨target,rawLayout,reached.checkedMatch descend history plain read⟩

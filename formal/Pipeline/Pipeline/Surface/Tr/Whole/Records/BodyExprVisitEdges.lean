@@ -1866,4 +1866,27 @@ theorem BodyUse.nestedInputs {Φ Γ τ p ss tail raw mid result}
     exact ((here.enterLets plain enter).suffix (depthOfChild := i+1) children (Nat.le_succ d)
       (here.toFrame.entered enter) values ty here.path.checkedModel here.selected same pass).1
 
+/-- Translate any unmarked block at its checked result layout.
+Only the recursive expression visits need the induction hypothesis. -/
+theorem BodyUse.checkedBlock {Φ Γ τ p ss tail raw mid result}
+    (here : BodyUse rs (d+1) b (.mk (.block (.mk ss tail p)) s) w raw mid result z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (step : ∀ {i a cx u e t k}, d = i+1 → Check.enter.run b = .ok ((),a) →
+      NameVisit i tail w c a ss n cx u e t k → ValuePath rs cx i u e t k →
+      ∀ Δ, Descent rs d Φ Δ cx) :
+    ∃ term, tr (n+1) Φ Γ c (.mk (.block (.mk ss tail p)) s) = .ok ⟨τ,term⟩ := by
+  cases d with
+  | zero =>
+    have run := here.finish.body
+    rw [Check.exprBodyAt.eq_def] at run
+    change (Check.blockAt 0 (.mk ss tail p) w).run b = .ok (raw,mid) at run
+    rw [Check.blockAt.eq_1] at run
+    contradiction
+  | succ i =>
+    refine here.nestedTerm plain (here.nestedInputs plain ?_)
+    intro a cx u e t k enter pos path
+    have history : TypeHistory rs cx := typeHistory here.selected here.scan cx
+    have budget : PathBudget rs cx := (VisitScan.scans here.selected here.scan cx).budgetAt
+    exact ⟨TypeHistory.layouts history here.selected budget,step rfl enter pos path⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
