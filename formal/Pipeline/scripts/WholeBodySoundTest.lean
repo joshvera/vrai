@@ -2929,6 +2929,18 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let setup := { setup with
     consts := table.consts.insert "N" ⟨default,0,some replaced,0,false⟩
     constTys := table.constTys.insert "N" .bool }
+  have _shadowed : BodyStmt.Paths.ScopedDefinition replaced := by
+    refine .block (.cons (.cons .nil)) ?_
+    intro ns arg loc
+    dsimp only [first,shadow] at loc
+    cases loc with
+    | first => exact .inl (.binary (.binary (.scalar .integer) (.scalar .integer)) (.scalar .integer))
+    | later loc =>
+      cases loc with
+      | first => exact .inl (.scalar .literal)
+      | later loc =>
+        cases loc
+        exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
   let .ok (_,assigned) := (Check.exprAt 32 replaced (some .bool)).run setup
     | throw <| IO.userError "the shadowing constant block failed to check"
   let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
@@ -2954,6 +2966,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       | later loc =>
         cases loc
         exact .inr ⟨_,_,_,rfl,List.mem_cons_self⟩
+  have _copy : BodyStmt.Paths.ScopedDefinition copy := .block (.cons (.cons .nil)) _reads
   let setup := { setup with
     consts := table.consts.insert "N" ⟨default,0,some copy,0,false⟩
     constTys := table.constTys.insert "N" .int }
@@ -6294,6 +6307,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.scopedNames,
   ``BodyExpr.IfRows.assemble,
   ``BodyExpr.IfRows.translate,
+  ``BodyStmt.Paths.ScopedDefinition.term,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

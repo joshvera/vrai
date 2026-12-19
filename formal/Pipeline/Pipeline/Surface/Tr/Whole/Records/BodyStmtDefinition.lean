@@ -2715,6 +2715,30 @@ theorem scopedNames {ss tail w v stop outer}
   · exact (closed.ready run active sites same pass layout).1
   exact inferredLocalTerm atArg loop flag unit exitAt run sites rfl locals mem same pass layout
 
+/-- The local operand case is indexed by the binders preceding it.
+Free names remain outside this case and use the ordinary path work. -/
+inductive ScopedDefinition : SExpr → Prop where
+  | block {ss tail pos s} : InferredNames ss → ScopedInputs ss tail →
+      ScopedDefinition (.mk (.block (.mk ss tail pos)) s)
+
+theorem ScopedDefinition.term {z v w outer} (form : ScopedDefinition e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z e)
+    (unit : b.cur = q.unit) (endAt : ConstantExit q z)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : expected depth q (n+1) e = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ) :
+    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
+  cases form with
+  | block names forms =>
+    rw [BodyLimits.Failure.expectedSucc,Conditional.indirect .block] at pass
+    apply (BodyExpr.readyOfValue (by simp [Expr.k]) ?_).2
+    refine inferredBlockValue names run active sites same pass layout ?_
+    intro i raw mid a u y eq body enter loop leave
+    subst d
+    exact scopedNames forms loop (by cases enter; exact active) (by cases enter; exact unit)
+      (endAt.block run body leave)
+
 /-- The name slot determines the index. Keep the type's offset even
 when another atom declaration uses the same label. -/
 theorem definitionAtom {tid i}
@@ -3029,6 +3053,7 @@ def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Na
     expected depth (home q key item) (k+1) value = .ok () →
     let own := Picks.constantCx { c with met := mark } key item.valueUnit
     ¬ ProductDefinition value →
+    ¬ ScopedDefinition value →
     ¬ MemberDefinition own value σ →
     let base := Picks.constantCx c key item.valueUnit
     ((¬ ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ) →
@@ -3078,6 +3103,11 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     by_cases product : ProductDefinition value
     · exact product.term (d := checkDepth) (c := own) assignment.run
         (active.record.symm.trans assignment.active) sites eq pass (resultLayout read ok numeric)
+    by_cases named : ScopedDefinition value
+    · exact named.term (d := checkDepth) (c := own) assignment.run
+        (active.record.symm.trans assignment.active) sites rfl
+        (ConstantExit.assignment assignment selected (by rw [eq]; exact state))
+        eq pass (resultLayout read ok numeric)
     by_cases member : MemberDefinition own value σ
     · exact member.term assignment selected state rfl ok read eq pass (target member.1)
     have record : BodyLayout.ValueRecording (home q key item) value := by
@@ -3086,7 +3116,7 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
       · rfl
     rw [DefinitionWork] at work
     obtain ⟨terminal,next⟩ :=
-      work same hit free found assigned slot layout length record pass product member
+      work same hit free found assigned slot layout length record pass product named member
     let base := Picks.constantCx c key item.valueUnit
     by_cases nested : ∃ path sp, value = .mk (.path path) sp ∧ ConstantLink base path sp σ
     case neg => exact terminal nested (noTerminalPath (c := base) numeric member nested)

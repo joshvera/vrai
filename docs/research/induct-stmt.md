@@ -1598,8 +1598,12 @@ that visit's fuel and result layout. `closedNames` uses the existing
 product proof. `scopedNames` additionally uses the active assignment's
 unit and exit for a local path. The control checks
 `let x = (1 + 2) + 3` followed by `let y = x` and a read of `y` and rejects `let y = y` in
-the same position. Connecting the scoped callback to assignments
-and the shared conditional theorem remains open.
+the same position. `ScopedDefinition.term` now consumes this callback for standalone
+blocks. `definitionChild` obtains the unit and `ConstantExit` from
+the committed assignment. A scoped block no longer requires a
+`DefinitionWork` terminal translation. The same local read in a
+conditional arm still needs its unit and exit from the scheduled
+arm visit.
 
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
