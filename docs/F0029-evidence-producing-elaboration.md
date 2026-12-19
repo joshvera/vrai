@@ -473,6 +473,43 @@ a mistyped dead branch and a choice that both succeeds and faults. These
 proofs start after name resolution. Raw declaration resolution, whole-model
 typing and both verdicts remain separate obligations.
 
+### M3. Raw declarations and whole-model meaning
+
+[Resolution](../formal/experimental/f0029/ModelResolve.lean) takes the
+selected frame and file. The source fragment has one atom family with
+nonempty distinct labels, three nullary constructors, one record with
+scalar or atom-map fields and an inherent implementation. Its initializer
+constructs a full record. Its dispatcher ranges over the atom domain
+and chooses between two unary action calls. Helpers have one guard and
+a record update. Predicates return Bool. Names, arity, types, binders,
+field positions, arguments, alternatives and the ordered nonempty
+invariant requests come from the graph. Only a closed set of shapes
+resolves. A failed match is an experimental gap, never an F0028 reason
+to refuse an otherwise supported input.
+
+[Checking](../formal/experimental/f0029/ModelCheck.lean) checks every
+helper and predicate, including unrequested declarations. Six proofs
+connect each source index to its declaration and establish production
+for every derivation of a resolved source. Resolution itself is the
+shared definition of source binding and layout. Its agreement with
+production name and layout rules is still open. Inline calls recheck
+the resolved helper under the caller extension. This costs duplicate
+work, but free names are rejected in the callee before insertion.
+
+[Eleven more proofs](../formal/experimental/f0029/ModelMeaning.lean)
+cover whole-model typing, observations by index, initial and successor
+outcomes, reachability relations and `Safe ↔ Source.safe`. The proofs
+consume the indexed derivation directly, with no recovery from recordings
+and no user-supplied correspondence premise. They preserve the policy
+even when deadlock detection is off. No prior proofs edited. The five
+modules add 552 lines and 20 guards, passed in 1.57 s combined, peak
+301.8 MiB. All nine axiom reports use only standard Lean axioms. A
+reject-all resolver failed the positive raw graph control. Mutants cover
+duplicate fields, missing methods, accidental capture, a malformed
+unused predicate, wrong owners, reordered fields, empty domains and a
+request repeated around a different predicate. Both exported models
+produce typed models. Concrete verdicts are the next check.
+
 ### Corpus reachability of [#550](https://github.com/vrai-lang/vrai/issues/550)
 
 **No observed hit.** At `6dba394d6` I traced every write in the

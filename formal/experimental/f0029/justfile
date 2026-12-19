@@ -235,7 +235,9 @@ experimental-machine runner out: (experimental-row-controls runner out)
         package="${module%%/*}"
         (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
     done
-    for module in Frame FrameControls ModelSource ModelSourceControls ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls; do
+    for module in Frame FrameControls ModelSource ModelSourceControls \
+        ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
+        ModelResolve ModelResolveControls ModelCheck ModelMeaning ModelMeaningControls; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
 

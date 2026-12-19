@@ -1,0 +1,133 @@
+import ModelResolve
+import ModelLower
+import Pipeline.Typing
+
+namespace F0029.Machine
+open TypedTLA Pipeline
+
+def Program.lookup (p : Program) (r : Frame.Ref) : Option Term :=
+  if r.owner.text == p.owner then p.predicates.lookup r.member.text else none
+
+def Program.requests (p : Program) : List Frame.Ref → Option (List Term)
+  | [] => some []
+  | r :: rs => do return (← p.lookup r) :: (← p.requests rs)
+
+theorem Program.position {p : Program} (h : p.requests rs = some es) (i : Nat) :
+    (es[i]? = rs[i]?.bind p.lookup) ∧
+    ((es[i]?).isSome = (rs[i]?).isSome) := by
+  induction rs generalizing es i with
+  | nil =>
+    cases Option.some.inj h
+    simp
+  | cons r rs ih =>
+    obtain ⟨x,hx,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨xs,hs,h⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj h
+    cases i with
+    | zero => simp [hx]
+    | succ i => exact ih hs i
+
+/-- Source meaning is defined on selected and resolved declarations. No
+success of the type checker is assumed to interpret a source. -/
+structure Source (g : Surface.Graph) (name : String) where
+  frame : Frame.Checked g name
+  plan : Program
+  invs : List Term
+  declarations : resolve g frame.header = some plan
+  origins : plan.requests frame.header.invs = some invs
+
+variable {g : Surface.Graph} {name : String}
+
+def readSource (g : Surface.Graph) (name : String) : Option (Source g name) := do
+  let f ← (Frame.produce g name).toOption
+  match hd : resolve g f.header with
+  | none => none
+  | some p =>
+    match hi : p.requests f.header.invs with
+    | none => none
+    | some es => some ⟨f,p,es,hd,hi⟩
+
+theorem read_complete (s : Source g name) : readSource g name = some s := by
+  rcases s with ⟨⟨h,origin⟩,p,es,hd,hi⟩
+  obtain ⟨⟨h',_⟩,eq,rfl⟩ := Frame.produce_iff.mpr origin
+  simp [readSource, eq, Except.toOption]
+  dsimp only at hd hi
+  split <;> rename_i e
+  · rw [hd] at e; contradiction
+  cases Option.some.inj (e.symm.trans hd)
+  split <;> rename_i e
+  · rw [hi] at e; contradiction
+  cases Option.some.inj (e.symm.trans hi)
+  rfl
+
+/-- A dependent list carries one derivation at every source position. -/
+inductive Evidence {α : Type} (P : α → Type) : List α → Type where
+  | nil : Evidence P []
+  | cons : P x → Evidence P xs → Evidence P (x :: xs)
+
+def gather {P : α → Type} (f : (x : α) → Option (P x)) :
+    (xs : List α) → Option (Evidence P xs)
+  | [] => some .nil
+  | x :: xs => do return .cons (← f x) (← gather f xs)
+
+theorem Evidence.complete {P : α → Type} {f : (x : α) → Option (P x)}
+    (all : ∀ x (d : P x), f x = some d) (ds : Evidence P xs) : gather f xs = some ds := by
+  induction ds with
+  | nil => rfl
+  | @cons x _ d _ ih => simp [gather, all x d, ih]
+
+abbrev Helpers (t : Ty) (h : Helper) :=
+  Body ((Model.selfTy t).extend h.formal .atom) h.body t
+
+abbrev Predicate (t : Ty) (e : Term) := Value (Model.selfTy t) e .bool
+
+structure Derivation (s : Source g name) where
+  init : Body (fun _ => none) s.plan.init s.plan.state
+  next : Body (Model.selfTy s.plan.state) s.plan.next s.plan.state
+  helpers : Evidence (Helpers s.plan.state) s.plan.helpers
+  predicates : Evidence (Predicate s.plan.state) (s.plan.predicates.map Prod.snd)
+  invs : Evidence (Predicate s.plan.state) s.invs
+
+def checkPred (t : Ty) (e : Term) : Option (Predicate t e) :=
+  expect .bool (infer (Model.selfTy t) e)
+
+def derive (s : Source g name) : Option (Derivation s) := do
+  let t := s.plan.state
+  let i ← check (fun _ => none) t s.plan.init
+  let n ← check (Model.selfTy t) t s.plan.next
+  let hs ← gather (P := Helpers t)
+    (fun h => check ((Model.selfTy t).extend h.formal .atom) t h.body) s.plan.helpers
+  let ps ← gather (checkPred t) (s.plan.predicates.map Prod.snd)
+  let invs ← gather (checkPred t) s.invs
+  return ⟨i,n,hs,ps,invs⟩
+
+theorem derive_complete {s : Source g name} (d : Derivation s) : derive s = some d := by
+  have hc : ∀ e (v : Predicate s.plan.state e), checkPred s.plan.state e = some v := by
+    intro e v
+    simp [checkPred, v.complete, expect]
+  have hh := Evidence.complete (P := Helpers s.plan.state)
+    (f := fun h => check ((Model.selfTy s.plan.state).extend h.formal .atom) s.plan.state h.body)
+    (fun _ d => d.complete) d.helpers
+  simp [derive, d.init.complete, d.next.complete, hh, Evidence.complete hc d.predicates,
+    Evidence.complete hc d.invs]
+
+structure Checked (g : Surface.Graph) (name : String) where
+  source : Source g name
+  proof : Derivation source
+
+def produce (g : Surface.Graph) (name : String) : Option (Checked g name) := do
+  let s ← readSource g name
+  return ⟨s, ← derive s⟩
+
+theorem produce_complete (c : Checked g name) : produce g name = some c := by
+  simp [produce, read_complete c.source, derive_complete c.proof]
+
+theorem produce_iff (s : Source g name) :
+    (∃ c, produce g name = some c ∧ c.source = s) ↔ Nonempty (Derivation s) := by
+  constructor
+  · rintro ⟨c,_,rfl⟩
+    exact ⟨c.proof⟩
+  · rintro ⟨d⟩
+    exact ⟨⟨s,d⟩,produce_complete _,rfl⟩
+
+end F0029.Machine
