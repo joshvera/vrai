@@ -44,7 +44,7 @@ def compareBoth (g : _root_.Surface.Graph) : Bool :=
 #guard compareBoth (constantPredicate graph false)
 #guard compareBoth (counter graph 9223372036854775807 1)
 #guard !agree one.model two.model
-#guard (result (twice graph)).any fun m => !agree m two.model
+#guard (Machine.Controls.result (twice graph)).any fun m => !agree m two.model
 
 -- Order is a visible coverage gap. The reference accepts both models.
 #guard ["one_proc","two_procs"].all fun name =>

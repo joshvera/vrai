@@ -4,8 +4,6 @@ import TypedTLA.TypingM
 namespace F0029.Machine
 open TypedTLA
 
-def Context.core (Γ : Context) : TyEnv := fun x => (Γ x).map Shape.core
-
 theorem Context.core_extend (Γ : Context) (x : String) (t : Shape) :
     (Γ.extend x t).core = Γ.core.extend x t.core := by
   funext y
@@ -15,16 +13,13 @@ theorem Context.core_receiver (t : Shape) :
     (Context.receiver t).core = TyEnv.extend (fun _ => none) "self" t.core :=
   Context.core_extend _ _ _
 
-def cfg : Cfg := { ints := .checked64 }
-
 def atoms : List Nat → Expr
   | [] => .setEmpty
   | k :: ks => .setInsert (.atomLit k) (atoms ks)
 
 def Value.emit (n : Nat) : Value Γ e t → Expr
-  | .name x _ => .var x
-  | .int z => .intLit z
-  | .flag b => .boolLit b
+  | .piece p => p.emit
+  | .widen a => a.emit n
   | .inl _ a => .inl (a.emit n)
   | .inr _ a => .inr (a.emit n)
   | .negate a => .not (a.emit n)
@@ -65,7 +60,6 @@ def Body.emit (n : Nat) : Body Γ a t → Action
   | .call _ x a b => .letAct x (a.emit n) (b.emit n)
   | .either a b => .any [a.emit n, b.emit n]
   | .over x d b => .oneOf x (d.emit n) (b.emit n)
-  | .each x b => .oneOf x (atoms (List.range n)) (b.emit n)
 
 theorem atoms_typed : HasTypeM .empty Γ (atoms ns) (.set .atom) := by
   induction ns with
@@ -74,9 +68,8 @@ theorem atoms_typed : HasTypeM .empty Γ (atoms ns) (.set .atom) := by
 
 theorem Value.typed (v : Value Γ e t) : HasTypeM .empty Γ.core (v.emit n) t.core := by
   induction v with
-  | name _ h => exact .var (by simp [Context.core,h])
-  | int => exact .intLit
-  | flag => exact .boolLit
+  | piece p => exact p.typed
+  | widen _ h => exact h
   | inl _ _ h => exact .inl h
   | inr _ _ h => exact .inr h
   | negate _ h => exact .not h
@@ -120,7 +113,6 @@ theorem Body.typed (b : Body Γ a t) : HasActionTypeM .empty Γ.core (b.emit n) 
   | call _ _ h _ ih => rw [Context.core_extend] at ih; exact .letAct h.typed ih
   | either _ _ l r => exact .anyCons l (.anyCons r .anyNil)
   | over _ d _ h => rw [Context.core_extend] at h; exact .oneOf d.typed h
-  | each _ _ h => rw [Context.core_extend] at h; exact .oneOf atoms_typed h
 
 theorem atoms_eval (ns : List Nat) : evalM cfg .empty ρ (atoms ns) = .ok (.set (domain ns)) := by
   induction ns <;> simp_all [atoms, evalM, domain]
@@ -143,9 +135,6 @@ theorem rows_eq (f : Val → EvalRes) (xs : List Val) : evalMapOfList f xs = row
 theorem collect_eq (f : Val → Outcomes) (xs : List Val) :
     evalAction.evalOneOfList f xs = collect f xs := by
   induction xs <;> simp_all [evalAction.evalOneOfList, collect, together]
-
-theorem number_eq (z : Int) : cfg.ints.chk z = number z := by
-  simp [cfg, IntMode.chk, inI64b, number]
 
 private theorem keepHead (x : Val) (xs : List Val) :
     ∃ ys, dedupSorted (x :: xs) = x :: ys := by
@@ -188,6 +177,7 @@ theorem canon_idem (xs : List Val) : canonSet (canonSet xs) = canonSet xs := by
 theorem Value.preserves (v : Value Γ e t) :
     evalM cfg .empty ρ (v.emit n) = e.eval n ρ := by
   induction v generalizing ρ with
+  | piece p => exact p.preserves
   | @singleton _ a _ v ih =>
     simp only [emit, evalM, ih, Term.eval]
     cases a.eval n ρ <;> rfl
@@ -197,12 +187,12 @@ theorem Value.preserves (v : Value Γ e t) :
     | err => rfl
     | ok x => cases x <;> try rfl
               simp only [canon_idem]
-  | _ => simp_all only [emit, Term.eval, evalM, number_eq, atoms_eval, every_eq, rows_eq] <;> try rfl
+  | _ => simp_all only [emit, Term.eval, evalM, Raw.literal_correct, atoms_eval, every_eq, rows_eq] <;> try rfl
 
 theorem Body.preserves (v : Body Γ a t) :
     evalActionM cfg ρ (v.emit n) = a.run n ρ := by
   induction v generalizing ρ <;>
-    simp_all only [emit, evalActionM, evalActionsM, Step.run, Value.preserves, atoms_eval,
+    simp_all only [emit, evalActionM, evalActionsM, Step.run, Value.preserves,
       collect_eq, together, List.append_nil, Bool.or_false] <;> try rfl
 
 end F0029.Machine

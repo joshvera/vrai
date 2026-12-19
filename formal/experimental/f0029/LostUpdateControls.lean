@@ -21,7 +21,7 @@ def swapRefs (g : Graph) := transform g fun
   | e => e
 
 #guard ["one_proc","two_procs"].all fun n =>
-  (result (swapEntries graph) n).isNone && (result (swapRefs graph) n).isNone
+  (Machine.Controls.result (swapEntries graph) n).isNone && (Machine.Controls.result (swapRefs graph) n).isNone
 
 def twice (g : Graph) := invariants g fun e => [e,e]
 
@@ -30,7 +30,7 @@ def bothRequested (m : Pipeline.Model) : Bool :=
 
 -- A checker that drops the second occurrence still refutes safety.
 -- The retention control has to distinguish it from the intact output.
-#guard (result (twice graph)).any fun m =>
+#guard (Machine.Controls.result (twice graph)).any fun m =>
   let dropped := {m with invs := m.invs.take 1}
   bothRequested m && Pipeline.replayInv dropped bothReadZero 0 && !bothRequested dropped
 
@@ -43,7 +43,7 @@ def bothRequested (m : Pipeline.Model) : Bool :=
 def constantPredicate (g : Graph) (b : Bool) := change g "no_lost_update" fun f =>
   {f with body := .mk [] (.mk (.bool b) f.span) f.span}
 
-#guard (result (constantPredicate graph true)).any fun m =>
+#guard (Machine.Controls.result (constantPredicate graph true)).any fun m =>
   Pipeline.verifyK m 32 && Pipeline.isTraceB m bothReadZero && !Pipeline.replayInv m bothReadZero 0
 #guard (produce (constantPredicate graph false) "two_procs").any fun c =>
   Pipeline.replayInv c.model bothReadZero 0 && !c.clean bothReadZero
@@ -62,17 +62,17 @@ def counter (g : Graph) (start delta : Int) :=
     | .mk (.binary .add x (.mk _ s)) sp => .mk (.binary .add x (.mk (.int delta) s)) sp
     | e => e
 
-#guard (result (counter graph 0 2) "one_proc").any fun m =>
+#guard (Machine.Controls.result (counter graph 0 2) "one_proc").any fun m =>
   !Pipeline.verifyK m 32 && Pipeline.replayInv m (Pipeline.findBad m 32) 0
 
 -- Overflow is a failure but cannot stand in for a named false result.
-#guard (result (counter graph 9223372036854775807 1) "one_proc").any fun m =>
+#guard (Machine.Controls.result (counter graph 9223372036854775807 1) "one_proc").any fun m =>
   let bad := Pipeline.findBad m 32
   !Pipeline.verifyK m 32 && Pipeline.replayErr m bad && !Pipeline.replayInv m bad 0
 
 -- A different declaration order still implements the same algorithm.
-#guard (result (reversed graph) "one_proc").any (Pipeline.verifyK · 32) &&
-  (result (reversed graph)).any fun m =>
+#guard (Machine.Controls.result (reversed graph) "one_proc").any (Pipeline.verifyK · 32) &&
+  (Machine.Controls.result (reversed graph)).any fun m =>
     Pipeline.replayInv m (Pipeline.findBad m 32) 0 && !Pipeline.isTraceB m bothReadZero
 
 end F0029.LostUpdate.Controls

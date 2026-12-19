@@ -64,6 +64,6 @@ def compareAt (g : _root_.Surface.Graph) (n : String) (fuel : Nat) : Bool :=
 #guard compareAt dirty "small" 4
 #guard [(kv,"three_keys"),(snapshot,"small")].all fun (g,n) =>
   let tiny := relabel g (·.take 1)
-  compareAt tiny n 32 && (result tiny n).any fun m => verifyK m 32
+  compareAt tiny n 32 && (Machine.Controls.result tiny n).any fun m => verifyK m 32
 
 end F0029.Stores

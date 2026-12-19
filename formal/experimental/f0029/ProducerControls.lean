@@ -156,6 +156,10 @@ def conflicts := [15, 16, 17, 18, 21, 22, 23, 25, 26, 27]
 #print axioms Checked.origin
 #print axioms locals_put
 #print axioms Checked.scoped
+#print axioms arms_exact
+#print axioms Checked.reproduce
+#print axioms Hints.order
+#print axioms Reads.witness
 #print axioms arms_complete
 #print axioms Reads.complete
 #print axioms produce_iff

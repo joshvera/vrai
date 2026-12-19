@@ -44,6 +44,12 @@ def alternatives : List Tag → Option (Shape × List Tag)
     let tail := ts.map fun tag => {tag with inject := Term.inr a.arg ∘ tag.inject}
     return (.sum a.arg t,head :: tail)
 
+structure Family where
+  graph : Graph
+  owner : String
+  member : String
+  index : Nat
+
 /- Resolve names and positions independently of the evidence checker.
 Leading atom domains, variant declarations and a nonempty record, possibly
 nested in a single field, with one non-generic inherent implementation. -/
@@ -58,6 +64,7 @@ structure Layout where
   columns : List (String × Shape) := []
   functions : List Function := []
   tests : List (String × Term) := []
+  family : Option Family := none
 
 def bare : TypeExpr → Option String
   | .mk (.path ⟨[id],_⟩ []) _ => some id.text
@@ -127,8 +134,8 @@ def hint (l : Layout) : Expr → Option Shape
 /-- Closed variant names and single-field constructors. A pun must
 resolve to a local. The payload annotation comes from the declaration. -/
 def literal (l : Layout) (locals : List String) : Expr → Option Term
-  | .mk (.path ⟨[x],_⟩) _ => do
-    if locals.contains x.text then return .name x.text
+  | e@(.mk (.path ⟨[x],_⟩) _) => do
+    if locals.contains x.text then return .piece (.inline e)
     let c ← l.tags.lookup x.text
     guard (c.field.isNone && c.positional.isEmpty)
     return c.inject (.flag false)
@@ -138,12 +145,11 @@ def literal (l : Layout) (locals : List String) : Expr → Option Term
     let v ← match value with
       | none => do
         guard (locals.contains k.text)
-        some (Term.name k.text)
-      | some (.mk (.bool b) _) => some (.flag b)
-      | some (.mk (.int z) _) => some (.int z)
-      | some (.mk (.path ⟨[y],_⟩) _) => do
+        some (.piece (.inline (Raw.path k k.span k.span)))
+      | some e@(.mk (.bool _) _) | some e@(.mk (.int _) _) => some (.piece (.inline e))
+      | some e@(.mk (.path ⟨[y],_⟩) _) => do
         guard (locals.contains y.text)
-        some (.name y.text)
+        some (.piece (.inline e))
       | _ => none
     return c.inject (.ascribe c.arg v)
   | _ => none
@@ -152,12 +158,52 @@ def nonemptySet (head : Term) : List Term → Term
   | [] => .singleton head
   | x :: xs => .insert head (nonemptySet x xs)
 
+/-- Select by file, declaration and member before binding any actual.
+The provider reads the signature, substitutes T and proves the origin. -/
+def target (l : Layout) (owner member : Ident) (arg : TypeExpr) : Option Target := do
+  let f ← l.family
+  guard (owner.text == f.owner && member.text == f.member)
+  let q : Raw.Provider.Instance :=
+    { unit := 0, file := f.graph.entry, item := f.index, owner := owner.text,
+      member := 0, name := member.text, argument := arg }
+  match h : Raw.Provider.prepare (Raw.Provider.specialize f.graph) q with
+  | none => none
+  | some c => some ⟨f.graph,q,c,Raw.Provider.prepare_iff.mp h⟩
+
+def bindInstance (l : Layout) (t : Target) (args : List Term) (want : Option Shape) : Option Term := do
+  guard (args.length == t.context.body.params.length)
+  let stages ← (t.context.body.params.zip args).mapM fun
+    | (.mk x ty _,a) => do
+      guard (variableName l x.text)
+      let k ← Raw.Provider.scalar ty
+      return (x.text, Term.ascribe (ofScalar k) a)
+  let body := Term.piece (.instanceBody t)
+  let body := if want == some .int && t.context.dst == .nat then Term.widen body else body
+  let useArgs := stages.foldr (fun (x,_) b => Term.bind x (.name ("#arg." ++ x)) b) body
+  return stages.foldr (fun (x,a) b => Term.bind ("#arg." ++ x) a b) useArgs
+
+-- This is a grammar partition, never a fallback after a type failure.
+-- A model-only child (e.g. a map or field) needs structural composition.
+def shared (l : Layout) (xs : List String) : Expr → Bool
+  | .mk (.path ⟨[x],_⟩) _ => xs.contains x.text
+  | .mk (.int _) _ | .mk (.bool _) _ | .mk (.unary .neg (.mk (.int _) _)) _
+  | .mk (.seq []) _ | .mk (.seq [.mk (.int _) _]) _ => true
+  | .mk (.block (.mk [] e _)) _ => shared l xs e
+  | .mk (.block (.mk [.let_ (.mk (.path ⟨[x],_⟩) _) none a _] b _)) _ =>
+    variableName l x.text && shared l xs a && shared l (x.text :: xs) b
+  | .mk (.if_ g (.mk [] a _) (some b)) _ =>
+    shared l xs g && shared l xs a && shared l xs b
+  | _ => false
+
+mutual
 /-- Resolve a helper in the callee's scope, before inserting it into
 the caller. Never let a free name accidentally capture the dispatcher. -/
 def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Option Shape) :
     Expr → Option Term
-  | .mk (.bool b) _ => some (.flag b)
-  | .mk (.int z) _ => some (.int z)
+  | e@(.mk (.bool _) _) | e@(.mk (.int _) _) | e@(.mk (.unary .neg _) _)
+  | e@(.mk (.block _) _) | e@(.mk (.seq _) _) => do
+    guard (shared l locals e)
+    return .piece (.inline e)
   | e@(.mk (.path ⟨[x],_⟩) _) => do
     if x.text == "None" then
       let some (.sum .bool t) := want | none
@@ -220,9 +266,16 @@ def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Opt
     let (x,d) ← binder l b
     guard (k.text == x)
     return .tabulate x d (← expression l receiver (x :: locals) (element want) e)
-  | .mk (.if_ cond (.mk [] yes _) (some (.mk (.block (.mk [] no _)) _))) _ => do
+  | e@(.mk (.if_ cond (.mk [] yes _) (some (.mk (.block (.mk [] no _)) _))) _) => do
+    if shared l locals e then return .piece (.inline e)
     return .select (← expression l receiver locals none cond) (← expression l receiver locals want yes)
       (← expression l receiver locals want no)
+  | e@(.mk (.if_ ..) _) => do
+    guard (shared l locals e)
+    return .piece (.inline e)
+  | .mk (.call (.mk (.genericPath ⟨[owner],_⟩ [ty] (some member)) _) args) _ => do
+    let t ← target l owner member ty
+    bindInstance l t (← actuals l receiver locals args) want
   | .mk (.call (.mk (.path ⟨[id],_⟩) _) []) _ => do
     let f ← l.functions.find? (·.key == id.text)
     guard f.params.isEmpty
@@ -247,6 +300,13 @@ def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Opt
     return .casesOnSum (← expression l receiver locals none e) "#none"
       (← expression l receiver locals want b) x.text (← expression l receiver (x.text :: locals) want a)
   | _ => none
+
+def actuals (l : Layout) (receiver : Bool) (xs : List String) : List Arg → Option (List Term)
+  | [] => some []
+  | .mk none e :: rest => do
+    return (← expression l receiver xs none e) :: (← actuals l receiver xs rest)
+  | _ => none
+end
 
 def assignments (l : Layout) (receiver : Bool) (locals : List String)
     (fields : List (Ident × Option Expr)) : Option Step := do
@@ -492,6 +552,18 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
   guard (a.text == h.carrier.text && !h.labels.isEmpty && distinct (h.labels.map (·.text)))
   let ⟨types,tags,items⟩ ← variants a.text moreDomains items
   guard (distinct (["self","Some","None"] ++ tags.map Prod.fst))
+  let (family,items) ← match items with
+    | .struct ⟨id,[binder],[field],[],_⟩ :: .impl d :: tail => do
+      let [method] := d.items | none
+      let [x] := d.typeParams | none
+      guard (id.text == d.ty.text && !method.isSpec && !method.name.text.isEmpty &&
+        !field.name.text.isEmpty && !binder.text.isEmpty && bare field.ty == some binder.text &&
+        d.tyArgs.map bare == [some x.text] && d.bounds.isEmpty && d.traitPath.isNone &&
+        d.traitArgs.isEmpty && method.kind == .fn && method.selfParam.isNone &&
+        method.typeParams.isEmpty && bare method.ret == some x.text && (Raw.Provider.scalar method.ret).isNone)
+      let f : Family := ⟨g,id.text,method.name.text,h.more.length + types.length + 2⟩
+      some (some f,tail)
+    | rest => some (none,rest)
   let .struct ⟨s,[],fields,[],_⟩ :: rest := items | none
   let (outer,stateName,rest) ← match rest with
     | .struct ⟨r,[],[f],[],_⟩ :: tail => do
@@ -504,9 +576,9 @@ def resolve (g : Graph) (h : Frame.Header) : Option Program := do
   let .impl ⟨[],[],none,[],owner,[],fs,_⟩ :: more := rest | none
   guard (owner.text == stateName && more.all fun | .model _ => true | _ => false)
   guard (distinct ([a.text,stateName,"Self","Bool","Int","Map","Set"] ++
-    ["Option"] ++ moreDomains.map Prod.fst ++ types.map Prod.fst ++ (outer.map Prod.snd).toList))
+    ["Option","Nat"] ++ (family.map Family.owner).toList ++ moreDomains.map Prod.fst ++ types.map Prod.fst ++ (outer.map Prod.snd).toList))
   let l : Layout := {atom := a.text, variants := types, owner := stateName, outer := outer,
-                     tags := tags, fields := fields.map (·.name.text), more := moreDomains}
+                     tags := tags, fields := fields.map (·.name.text), more := moreDomains, family := family}
   guard (distinct l.fields)
   let columns ← fields.mapM (fun f => fieldShape l f.ty)
   let state ← pack Shape.pair columns

@@ -1,21 +1,13 @@
-import ModelSource
+import ModelPiece
 
 namespace F0029.Machine
 open TypedTLA
 
-abbrev Context := String → Option Shape
-
-def Context.extend (Γ : Context) (x : String) (t : Shape) : Context :=
-  fun y => if y = x then some t else Γ y
-
-def Context.receiver (t : Shape) := Context.extend (fun _ => none) "self" t
-
 /-- Expression evidence is indexed by the exact resolved source term,
 before lowering, and the full lexical context at this occurrence. -/
 inductive Value : Context → Term → Shape → Type where
-  | name (x : String) : Γ x = some t → Value Γ (.name x) t
-  | int (z : Int) : Value Γ (.int z) .int
-  | flag (b : Bool) : Value Γ (.flag b) .bool
+  | piece : Piece Γ s t → Value Γ (.piece s) t
+  | widen : Value Γ a .nat → Value Γ (.widen a) .int
   | inl (u : Shape) : Value Γ a t → Value Γ (.inl u a) (.sum t u)
   | inr (t : Shape) : Value Γ a u → Value Γ (.inr t a) (.sum t u)
   | negate : Value Γ a .bool → Value Γ (.negate a) .bool
@@ -62,7 +54,6 @@ inductive Body : Context → Step → Shape → Type where
       Body Γ (.call method x k a b) t
   | either : Body Γ a t → Body Γ b t → Body Γ (.either a b) t
   | over (x : String) : Value Γ d (.set k) → Body (Context.extend Γ x k) a t → Body Γ (.over x d a) t
-  | each (x : String) : Body (Context.extend Γ x .atom) a t → Body Γ (.each x a) t
 
 abbrev Result (Γ : Context) (e : Term) := Option (Σ t, Value Γ e t)
 
@@ -71,12 +62,10 @@ def expect (t : Shape) (r : Result Γ e) : Option (Value Γ e t) := do
   if h : u = t then some (h ▸ v) else none
 
 def infer (Γ : Context) : (e : Term) → Result Γ e
-  | .name x =>
-    match eq : Γ x with
-    | none => none
-    | some t => some ⟨t, .name x eq⟩
-  | .int z => some ⟨_, .int z⟩
-  | .flag b => some ⟨_, .flag b⟩
+  | .piece s => do
+    let ⟨_,v⟩ ← elaboratePiece Γ s
+    return ⟨_,.piece v⟩
+  | .widen a => do return ⟨_, .widen (← expect .nat (infer Γ a))⟩
   | .inl t a => do
     let ⟨_, v⟩ ← infer Γ a
     return ⟨_, .inl t v⟩
@@ -178,17 +167,10 @@ def check (Γ : Context) (t : Shape) : (b : Step) → Option (Body Γ b t)
   | .over x d a => do
     let ⟨.set k, v⟩ ← infer Γ d | none
     return .over x v (← check (Γ.extend x k) t a)
-  | .each x a => do return .each x (← check (Γ.extend x .atom) t a)
 
 theorem Value.complete (v : Value Γ e t) : infer Γ e = some ⟨t,v⟩ := by
   induction v with
-  | name x h =>
-    simp only [infer]
-    split
-    · simp_all
-    · rename_i eq
-      cases Option.some.inj (eq.symm.trans h)
-      rfl
+  | piece p => simp [infer, p.complete]
   | _ => simp_all [infer, expect]
 
 theorem Body.complete (v : Body Γ a t) : check Γ t a = some v := by

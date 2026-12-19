@@ -36,7 +36,7 @@ def catches (g : _root_.Surface.Graph) :=
 
 -- Check the two projections independently on states where they differ.
 def distinguishes (g : _root_.Surface.Graph) (rdy ack : Bool) :=
-  (result g "three_data").any fun m =>
+  (Machine.Controls.result g "three_data").any fun m =>
     let test x y b :=
       let s := TypedTLA.Val.pair (.atom 0) (.pair (.int x) (.int y))
       decide (observations m s = [.ok (.bool b)])
@@ -72,10 +72,10 @@ def duplicates (g : _root_.Surface.Graph) :=
 
 #guard [flat,nested].all fun g => compare (duplicates g)
 
-#guard (result (fieldType nested "chan" fun
+#guard (Machine.Controls.result (fieldType nested "chan" fun
   | .mk _ s => .mk (.path ⟨[⟨"Bool",s⟩],s⟩ []) s) "three_data").isNone
-#guard (result (change nested "send" fun f => {f with params := []}) "three_data").isNone
-#guard (result (methods flat (·.filter fun f => f.name.text != "rcv")) "three_data").isNone
+#guard (Machine.Controls.result (change nested "send" fun f => {f with params := []}) "three_data").isNone
+#guard (Machine.Controls.result (methods flat (·.filter fun f => f.name.text != "rcv")) "three_data").isNone
 
 def blocked (g : _root_.Surface.Graph) := change g "send" fun f =>
   match f.body with
@@ -83,7 +83,7 @@ def blocked (g : _root_.Surface.Graph) := change g "send" fun f =>
   | _ => f
 
 #guard [flat,nested].all fun g =>
-  compare (blocked g) && (result (blocked g) "three_data").any fun m =>
+  compare (blocked g) && (Machine.Controls.result (blocked g) "three_data").any fun m =>
     let tr := findBad m 32
     !verifyK m 32 && replayDead m tr && !replayInv m tr 0 && !replayErr m tr
 
@@ -100,7 +100,7 @@ def bounds (g : _root_.Surface.Graph) (key : String) (seed : Nat) := fieldType g
   let a := seed % 4
   let b := seed / 4
   let input := bounds (bounds g "rdy" a) "ack" b
-  compare input && (result input "three_data").any fun m =>
+  compare input && (Machine.Controls.result input "three_data").any fun m =>
     verifyK m 32 == (a == 2 && b == 2)
 
 end F0029.Handshake

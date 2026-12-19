@@ -14,7 +14,7 @@ def inScope := Context.extend closed "q" .atom
 #guard (expect .bool (infer closed (.all "q" .primary (.eq missing (.int 2))))).isSome
 #guard (expect .int (infer closed maxPlus)).isSome
 
-def invoked : Step := .each "p" (.call "read" "q" .atom (.name "p") (.give missing))
+def invoked : Step := .over "p" .primary (.call "read" "q" .atom (.name "p") (.give missing))
 #guard (check closed .int invoked).isSome
 #guard (check closed .int (.require (.flag false) (.give missing))).isNone
 #guard (check closed .int (.either invoked (.give (.flag true)))).isNone

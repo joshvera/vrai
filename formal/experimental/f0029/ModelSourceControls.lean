@@ -11,7 +11,7 @@ def maxPlus := Term.add (.int 9223372036854775807) (.int 1)
 #guard (Term.len table).eval 2 empty == .ok (.int 2)
 #guard missing.eval 2 (empty.extend "q" (.atom 2)) == .err
 #guard (Step.require (.flag false) (.give maxPlus)).run 2 empty == ([], false)
-#guard (Step.each "p" (.either (.give (.name "p")) (.give maxPlus))).run 2 empty ==
+#guard (Step.over "p" .primary (.either (.give (.name "p")) (.give maxPlus))).run 2 empty ==
   ([.atom 0, .atom 1], true)
 
 end F0029.Machine

@@ -10,7 +10,7 @@ def evaluate (n : Nat) (b : Step) : Option Outcomes := do
 #guard evaluate 2 invoked == some ([.int 2, .int 2], false)
 #guard evaluate 2 (.either invoked (.give maxPlus)) == some ([.int 2, .int 2], true)
 #guard evaluate 2 (.give (.len table)) == some ([.int 2],false)
-#guard evaluate 0 (.each "p" (.give maxPlus)) == some ([],false)
+#guard evaluate 0 (.over "p" .primary (.give maxPlus)) == some ([],false)
 #guard evaluate 2 (.give (.len (.update table (.int 1) (.int 2)))) == none
 
 #print axioms Context.core_extend

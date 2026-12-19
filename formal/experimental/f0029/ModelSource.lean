@@ -1,5 +1,5 @@
 import Frame
-import TypedTLA.Mode
+import ModelScalar
 
 /-! Independent interpretation of the resolved fragment. Resolution orders
 fields by declaration and binds each call argument to its formal. No
@@ -11,7 +11,7 @@ open TypedTLA
 /-- Source types keep the identity of each declaration. Only lowering
 forgets names. The distinguished atom domain is the first binding. -/
 inductive Shape where
-  | bool | int | atom
+  | bool | int | nat | atom | seqInt
   | named (key : String) (repr : Shape)
   | pair (left right : Shape)
   | sum (left right : Shape)
@@ -21,7 +21,8 @@ inductive Shape where
 
 def Shape.core : Shape → Ty
   | .bool => .bool
-  | .int => .int
+  | .int | .nat => .int
+  | .seqInt => .seq .int
   | .atom => .atom
   | .named _ t => t.core
   | .pair t u => .pair t.core u.core
@@ -29,12 +30,52 @@ def Shape.core : Shape → Ty
   | .set t => .set t.core
   | .map k t => .map k.core t.core
 
+def ofScalar : Raw.Scalar → Shape
+  | .int => .int
+  | .nat => .nat
+  | .bool => .bool
+
+def ofRaw : Raw.Ty → Shape
+  | .scalar k => ofScalar k
+  | .seqInt => .seqInt
+
+def Shape.scalar? : Shape → Option Raw.Scalar
+  | .int => some .int
+  | .nat => some .nat
+  | .bool => some .bool
+  | _ => none
+
+/-- The generic request is selected from the actual file and member.
+It survives resolution, along with the instantiated lexical scope. -/
+structure Target where
+  graph : Surface.Graph
+  key : Raw.Provider.Instance
+  context : Raw.Provider.Context
+  origin : Raw.Provider.Origin (Raw.Provider.specialize graph) key context
+
+inductive Site where
+  | inline (e : Surface.Expr)
+  | instanceBody (target : Target)
+
+def Site.raw : Site → Surface.Expr
+  | .inline e => e
+  | .instanceBody t => t.context.body.value
+
+def Site.hint : Site → Option Raw.Ty
+  | .inline _ => none
+  | .instanceBody t => some (.scalar t.context.dst)
+
+def Site.eval (ρ : ValEnv) : Site → EvalRes
+  | .inline e => Raw.observeRaw (fun _ => false) false ρ e
+  | .instanceBody t =>
+    Raw.observeRaw (Raw.naturals t.context.env) (Raw.natHint (some (.scalar t.context.dst)))
+      ρ t.context.body.value
+
 /-- After resolution field positions are paths in a right-nested record.
 An atom binder ranges over the selected declaration's labels in order. -/
 inductive Term where
-  | name (x : String)
-  | int (n : Int)
-  | flag (b : Bool)
+  | piece (site : Site)
+  | widen (x : Term)
   | inl (other : Shape) (x : Term)
   | inr (other : Shape) (x : Term)
   | negate (x : Term)
@@ -70,16 +111,17 @@ inductive Term where
   | all (x : String) (d body : Term)
   | tabulate (x : String) (d body : Term)
 
+-- Generated leaves use the same expression producer as source leaves.
+def Term.name (x : String) := Term.piece (.inline (Raw.path ⟨x,default⟩ default default))
+def Term.int (z : Int) := Term.piece (.inline (.mk (.int z) default))
+def Term.flag (b : Bool) := Term.piece (.inline (.mk (.bool b) default))
+
 inductive Step where
   | give (state : Term)
   | require (condition : Term) (tail : Step)
   | call (method formal : String) (param : Shape) (argument : Term) (body : Step)
   | either (first second : Step)
   | over (x : String) (domain : Term) (body : Step)
-  | each (x : String) (body : Step)
-
-def number (z : Int) : EvalRes :=
-  if -9223372036854775808 ≤ z ∧ z ≤ 9223372036854775807 then .ok (.int z) else .err
 
 def domain : List Nat → List Val
   | [] => []
@@ -101,9 +143,8 @@ def rows (f : Val → EvalRes) : List Val → Option (List (Val × Val))
     | _, _ => none
 
 def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
-  | .name x => match ρ x with | some v => .ok v | none => .err
-  | .int z => number z
-  | .flag b => .ok (.bool b)
+  | .piece p => p.eval ρ
+  | .widen e => e.eval n ρ
   | .inl _ a => match a.eval n ρ with | .ok v => .ok (.inl v) | .err => .err
   | .inr _ a => match a.eval n ρ with | .ok v => .ok (.inr v) | .err => .err
   | .negate a => match a.eval n ρ with | .ok (.bool b) => .ok (.bool (!b)) | _ => .err
@@ -152,7 +193,7 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
     | _ => .err
   | .sub a b =>
     match a.eval n ρ, b.eval n ρ with
-    | .ok (.int x), .ok (.int y) => number (x-y)
+    | .ok (.int x), .ok (.int y) => Raw.literal (x-y)
     | _, _ => .err
   | .range a b =>
     match a.eval n ρ, b.eval n ρ with
@@ -160,7 +201,7 @@ def Term.eval (n : Nat) (ρ : ValEnv) : Term → EvalRes
     | _, _ => .err
   | .add a b =>
     match a.eval n ρ, b.eval n ρ with
-    | .ok (.int x), .ok (.int y) => number (x+y)
+    | .ok (.int x), .ok (.int y) => Raw.literal (x+y)
     | _, _ => .err
   | .index a b =>
     match a.eval n ρ, b.eval n ρ with
@@ -239,6 +280,5 @@ def Step.run (n : Nat) (ρ : ValEnv) : Step → Outcomes
     match d.eval n ρ with
     | .ok (.set xs) => collect (fun v => b.run n (ρ.extend x v)) (sortVals xs)
     | _ => ([],true)
-  | .each x b => collect (fun v => b.run n (ρ.extend x v)) (sortVals (domain (List.range n)))
 
 end F0029.Machine

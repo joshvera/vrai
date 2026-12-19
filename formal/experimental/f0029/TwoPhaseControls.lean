@@ -38,18 +38,18 @@ def decision (v : _root_.Surface.Expr → _root_.Surface.Expr) :=
 
 def flipped := decision fun | .mk _ s => .mk (.bool false) s
 
-#guard (result flipped "three_rms").any fun m => verifyK m 32 && !agree m checked.model
+#guard (Machine.Controls.result flipped "three_rms").any fun m => verifyK m 32 && !agree m checked.model
 #guard compare flipped
 
 def wrongType := decision fun | .mk _ s => .mk (.int 1) s
-#guard (readSource wrongType "three_rms").isSome && (result wrongType "three_rms").isNone &&
+#guard (readSource wrongType "three_rms").isSome && (Machine.Controls.result wrongType "three_rms").isNone &&
   !plain wrongType "three_rms" && (reference wrongType "three_rms").isNone
 
 def wrongField := LostUpdate.Controls.changeRecord graph "tm_commit" "tm_state" fun
   | .mk (.struct p [] [(k,e)] none) s => .mk (.struct p [] [({k with text := "missing"},e)] none) s
   | e => e
 
-#guard (result wrongField "three_rms").isNone && !plain wrongField "three_rms"
+#guard (Machine.Controls.result wrongField "three_rms").isNone && !plain wrongField "three_rms"
 
 -- A declaration with the same sum encoding as a different variant
 -- must stay distinct until checks finish. The unused declaration is harmless.
@@ -67,12 +67,12 @@ def mixed := LostUpdate.Controls.changeRecord aliasLayout "init" "tm_state" fun
   | e => e
 
 #guard plain aliasLayout "three_rms" && !plain mixed "three_rms"
-#guard (result mixed "three_rms").isNone
+#guard (Machine.Controls.result mixed "three_rms").isNone
 #guard compare aliasLayout
 
 -- A wrong payload can otherwise look well typed when both operands
 -- of equality use the same erroneous argument type.
-def malformed := Term.inr .bool (.ascribe .bool (.int 1))
+def malformed := Machine.Term.inr .bool (.ascribe .bool (.int 1))
 #guard (infer (fun _ => none) (.eq malformed malformed)).isNone
 #guard (infer (fun _ => none) (.union (.singleton (.int 1)) (.emptySet .bool))).isNone
 
@@ -100,7 +100,7 @@ def faultAtViolation := change premature "tm_abort" fun f =>
     {f with body := .mk [.require guard' s] e b}
   | _ => f
 
-#guard (result (relabel premature (·.take 2)) "three_rms").any fun m =>
+#guard (Machine.Controls.result (relabel premature (·.take 2)) "three_rms").any fun m =>
   let tr := findBad m 32
   (produce (relabel faultAtViolation (·.take 2)) "three_rms").any fun c =>
     replayInv c.model tr 0 && replayErr c.model tr && !c.clean tr

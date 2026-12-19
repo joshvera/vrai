@@ -235,8 +235,8 @@ experimental-machine runner out: (experimental-row-controls runner out)
         package="${module%%/*}"
         (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
     done
-    for module in Frame FrameControls ModelSource ModelSourceControls \
-        ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
+    for module in Frame FrameControls ModelScalar ModelSource ModelSourceControls \
+        ModelPiece ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls \
         ModelResolve ModelResolveControls ModelCheck ModelMeaning ModelMeaningControls \
         ModelVerdicts SurfaceQuote LostUpdateInput LostUpdate LostUpdateControls LostUpdateDifferential \
         Study ModelCensus; do
@@ -280,6 +280,51 @@ experimental-atom runner modules study:
     build Stores
     build StoreControls
     build StoreSearch
+
+# Use the study exporter and the guarded experimental-machine dependencies.
+experimental-integration runner modules study:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    study={{quote(study)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$study" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+    scratch=$(mktemp -d /private/tmp/f0029-integration.XXXXXX)
+    trap 'rm -f "$scratch/Integrated.spock" "$scratch/IntegratedInput.lean"; rmdir "$scratch"' EXIT
+    python3 - "$study" "$scratch" <<'PY'
+    import json, subprocess, sys
+    from pathlib import Path
+    study, scratch = map(Path, sys.argv[1:])
+    template = Path('Integrated.spock').read_text()
+    def variant(old, new):
+        if template.count(old) != 1:
+            raise ValueError(old)
+        return template.replace(old, new)
+    def export(name, source):
+        (scratch / 'Integrated.spock').write_text(source)
+        line = subprocess.check_output([study / 'surface_ast_dump', 'Integrated.spock'], cwd=scratch, text=True).strip()
+        row = json.loads(line)
+        if row['models'] != ['checked'] or list(row['lowered']) != ['checked']:
+            raise ValueError(name)
+        out.write(f'def IntegratedInput.{name} : String := ' + json.dumps(line, ensure_ascii=False) + '\n')
+    with (scratch / 'IntegratedInput.lean').open('w') as out:
+        export('text', template)
+        export('bad', variant('count: 2,', 'count: 3,'))
+        export('fault', variant('count: 2,', 'count: -1,'))
+        # The caller's p is true, even when the callee's p will be false.
+        export('staged', variant('tick(self)', 'tick(self, p: Bool, x: Int)')
+               .replace('self.tick()', 'self.tick(true, 9)')
+               .replace('self.done, true, self.count', 'self.done, p, self.count'))
+        export('localValue', variant('count: 2,', 'count: { let x = 2; if true { x } else { 0 } },'))
+    PY
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd "$scratch" && build IntegratedInput)
+    build Integrated
+    build IntegratedControls
 
 # Reuse the outputs of experimental-machine, experimental-study and experimental-suffix.
 experimental-machine-census runner modules study suffix:

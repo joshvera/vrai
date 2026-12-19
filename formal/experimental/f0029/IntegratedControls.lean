@@ -1,0 +1,94 @@
+import Integrated
+import LostUpdateDifferential
+
+namespace F0029.Integrated
+open Machine Machine.Controls LostUpdate.Differential Surface
+
+def compare (g : Graph) :=
+  plain g "checked" && match produce g "checked", reference g "checked" with
+    | some c, some (t,m) => decide (c.source.plan.state.core = t) && agree c.model m
+    | _,_ => false
+
+def refused (g : Graph) := (produce g "checked").isNone && !plain g "checked" &&
+  (reference g "checked").isNone
+
+#guard [graph, inconsistent, negative].all compare
+#guard !agree good.model bad.model && !agree good.model fault.model
+#guard !Pipeline.replayInv good.model witness 0 && !Pipeline.replayErr good.model stuck
+#guard !fault.clean stuck && !Pipeline.replayInv fault.model stuck 0 && bad.clean witness
+
+elab "staged_input%" : term => quoteGraph IntegratedInput.staged
+elab "local_input%" : term => quoteGraph IntegratedInput.localValue
+
+def staged : Graph := staged_input%
+def localValue : Graph := local_input%
+
+-- Caller p is true on the first step. Binding the callee's p = false
+-- before reading that argument would change count from 2 to 0.
+#guard [staged, localValue].all fun g =>
+  compare g && (produce g "checked").any fun c => agree good.model c.model
+
+-- x is still in the caller. Renaming the callee's formal leaves a free
+-- read in its body, which must fail even in this particular caller.
+def captured := change staged "select_value" fun f =>
+  {f with params := f.params.map fun
+    | .mk x t sp => .mk (if x.text == "x" then {x with text := "z"} else x) t sp}
+
+#guard (readSource captured "checked").isSome && refused captured
+
+def changeCall (edit : Ident → Ident → List Arg → Ident × Ident × List Arg) :=
+  LostUpdate.Controls.changeRecord graph "tick" "count" fun
+    | .mk (.call (.mk (.genericPath ⟨[o],p⟩ ts (some m)) u) args) s =>
+      let (o',m',args') := edit o m args
+      .mk (.call (.mk (.genericPath ⟨[o'],p⟩ ts (some m')) u) args') s
+    | e => e
+
+#guard refused (changeCall fun o m a => ({o with text := "State"},m,a))
+#guard refused (changeCall fun o m a => (o,{m with text := "missing"},a))
+#guard refused (changeCall fun o m a => (o,m,a.tail))
+#guard refused (changeCall fun o m a => (o,m,a.reverse))
+
+def negativeLiteral := change graph "select_value" fun f =>
+  {f with body := .mk [] (.mk (.unary .neg (.mk (.int 1) ⟨121,122⟩)) ⟨120,122⟩) f.span}
+
+#guard (readSource negativeLiteral "checked").isSome && refused negativeLiteral
+
+-- Swap the two type arguments at the call sites. Neither the shared
+-- declaration span nor the identical core result layouts can tell them apart.
+def swapped := change graph "tick" fun f =>
+  match f.body with
+  | .mk [] (.mk (.struct path tys fields base) sp) s =>
+    let fs := fields.map fun (id,e) => (id,e.map fun
+      | .mk (.call (.mk (.genericPath p [.mk (.path ⟨[x],q⟩ []) r] m) u) args) v =>
+        let k := {x with text := if x.text == "Int" then "Nat" else "Int"}
+        .mk (.call (.mk (.genericPath p [.mk (.path ⟨[k],q⟩ []) r] m) u) args) v
+      | a => a)
+    {f with body := .mk [] (.mk (.struct path tys fs base) sp) s}
+  | _ => f
+
+#guard compare swapped && (produce swapped "checked").any fun c =>
+  !agree good.model c.model && Pipeline.replayErr c.model [state 2 0 false] &&
+  decisions c.proof.next == [expected .int [], expected .nat [(143,144)]]
+
+-- Vary both the selected arm and the signed value in the same exported
+-- raw AST. Include a negative x in an unselected arm and near the bounds.
+def varied (z : Int) (takeX : Bool) :=
+  let g := changeCall fun o m args =>
+    let args := match args with
+      | [a,.mk none (.mk _ sp),b] => [a,.mk none (.mk (.bool takeX) sp),b]
+      | _ => args
+    (o,m,args)
+  LostUpdate.Controls.changeRecord g "init" "count" fun
+    | .mk _ s => .mk (.int z) s
+
+def counts : List Int :=
+  [-9223372036854775808, 9223372036854775807] ++
+    (List.range 31).map fun n => Int.ofNat ((17*n+3)%31) - 15
+
+#guard counts.all fun z => [true,false].all fun q => compare (varied z q)
+
+#guard (produce (varied (-1) false) "checked").any fun c =>
+  let tr := state 0 (-1) true :: stuck
+  Pipeline.replayInv c.model tr 0 && c.clean tr && !Pipeline.replayErr c.model stuck
+
+end F0029.Integrated

@@ -27,9 +27,9 @@ def channelModel : Checked nested "three_data" :=
 
 /-- Both fields must be checked, even when there are no explicit requests.
 The outer record in Channel has just one field and erases to its contents. -/
-def bits : Term :=
-  let tail := Term.right (.name "self")
-  let bit := Term.range (.int 0) (.int 1)
+def bits : Machine.Term :=
+  let tail := Machine.Term.right (.name "self")
+  let bit := Machine.Term.range (.int 0) (.int 1)
   .conj (.member (.left tail) bit) (.member (.right tail) bit)
 
 structure Verified (c : Checked g "three_data") : Prop where

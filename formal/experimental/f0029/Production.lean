@@ -67,6 +67,101 @@ sufficiently large counters. It is never supplied to the checker. -/
 def Produced (n : Nat) (Γ : Env) (w : Option Ty) (e : Expr) (t : Ty) (i : Input t.shape) :=
   ∃ c : Checked Γ w e t, produce n Γ w e = some ⟨t, c⟩ ∧ c.plan.source = i
 
+theorem arms_exact (c : Checked Γ (some (.scalar .bool)) g (.scalar .bool))
+    (l : Checked Γ wa a u) (r : Checked Γ wb b v) (o : Order w a u v wa wb)
+    (ha : produce n Γ wa a = some ⟨u,l⟩) (hb : produce n Γ wb b = some ⟨v,r⟩) :
+    arms w a b p s c (produce n Γ) = combine p s c l r o := by
+  cases o <;> rename_i h <;> unfold arms <;> split <;> rename_i hh
+  all_goals first | exact absurd (h.symm.trans hh) (by decide) | simp [ha,hb]
+
+/-- Reproduce every derivation exactly, including the check order. This
+keeps checker success out of the model's expression evidence. -/
+theorem Checked.reproduce (c : Checked Γ w e t) :
+    ∀ n ≥ depth e, produce n Γ w e = some ⟨t,c⟩ := by
+  induction c with
+  | int _ ok | bool _ ok | one _ ok =>
+    rintro (_|n) hn
+    · cases hn
+    rw [produce]; unfold step; simp [ok]
+  | nat _ ok =>
+    rintro (_|n) hn
+    · cases hn
+    rw [produce]; unfold step; simp [Fits, ok]
+  | neg _ ok lo hi =>
+    rintro (_|n) hn
+    · cases hn
+    rw [produce]; unfold step; dsimp only; rw [dite_eq_left (And.intro ok (And.intro lo hi))]
+  | negZero | nil =>
+    rintro (_|n) hn
+    · cases hn
+    rfl
+  | localVar _ _ hit ok | narrow _ hit =>
+    rintro (_|n) hn
+    · cases hn
+    rw [produce]
+    unfold step path
+    dsimp only
+    rw [lookup]
+    split
+    · rename_i miss
+      rw [hit] at miss
+      contradiction
+    · rename_i found
+      cases Option.some.inj (found.symm.trans hit)
+      first | rfl | rw [dite_eq_left ok]; rfl
+  | block _ ih =>
+    rintro (_|n) hn
+    · cases hn
+    rw [produce]; unfold step; simp [ih n (Nat.le_of_succ_le_succ hn)]
+  | bind _ _ _ ia ib =>
+    rintro (_|n) hn
+    · cases hn
+    have h := Nat.max_le.mp (Nat.le_of_succ_le_succ hn)
+    rw [produce]; unfold step binding; simp [ia n h.1, ib n h.2]
+  | same g a b o ig ia ib | left g a b o ig ia ib | right g a b o ig ia ib =>
+    rintro (_|n) hn
+    · cases hn
+    have h := Nat.max_le.mp (Nat.le_of_succ_le_succ hn)
+    have k := Nat.max_le.mp h.2
+    rw [produce]
+    unfold step branch
+    simp [ig n h.1, arms_exact g a b o (ia n k.1) (ib n k.2), combine]
+    rfl
+
+theorem Hints.order (h : Hints w a u v wa wb) : Nonempty (Order w a u v wa wb) := by
+  cases h with
+  | first src => exact ⟨.first (Bool.eq_false_iff.mpr (mt delayed_iff.mp src))⟩
+  | later src => exact ⟨.later (delayed_iff.mpr src)⟩
+
+theorem Reads.witness (h : Reads Γ w e t i) :
+    ∃ c : Checked Γ w e t, c.plan.source = i := by
+  induction h with
+  | int ok => exact ⟨.int _ ok,rfl⟩
+  | nat ok => exact ⟨.nat _ ok,rfl⟩
+  | neg ok lo hi => exact ⟨.neg _ ok lo hi,rfl⟩
+  | negZero => exact ⟨.negZero,rfl⟩
+  | bool ok => exact ⟨.bool _ ok,rfl⟩
+  | localVar hit ok => exact ⟨.localVar _ _ hit ok,rfl⟩
+  | narrow hit => exact ⟨.narrow _ hit,rfl⟩
+  | nil => exact ⟨.nil,rfl⟩
+  | one ok => exact ⟨.one _ ok,rfl⟩
+  | block _ ih =>
+    obtain ⟨a,rfl⟩ := ih
+    exact ⟨.block a,rfl⟩
+  | bind _ _ ia ib =>
+    obtain ⟨a,rfl⟩ := ia
+    obtain ⟨b,rfl⟩ := ib
+    exact ⟨.bind _ a b,rfl⟩
+  | fork _ _ _ hints z ig ia ib =>
+    obtain ⟨c,rfl⟩ := ig
+    obtain ⟨a,rfl⟩ := ia
+    obtain ⟨b,rfl⟩ := ib
+    obtain ⟨o⟩ := hints.order
+    cases z with
+    | same => exact ⟨.same c a b o,rfl⟩
+    | left => exact ⟨.left c a b o,rfl⟩
+    | right => exact ⟨.right c a b o,rfl⟩
+
 theorem arms_complete (c : Checked Γ (some (.scalar .bool)) g (.scalar .bool))
     (ha : Produced n Γ wa a u i) (hb : Produced n Γ wb b v j)
     (o : Hints w a u v wa wb) (z : Join u v t i j l r) (p s : Span) :
@@ -75,113 +170,17 @@ theorem arms_complete (c : Checked Γ (some (.scalar .bool)) g (.scalar .bool))
       d.plan.source = .branch c.plan.source l r := by
   obtain ⟨ca, ea, rfl⟩ := ha
   obtain ⟨cb, eb, rfl⟩ := hb
-  cases o with
-  | first src =>
-    have h := Bool.eq_false_iff.mpr (mt delayed_iff.mp src)
-    unfold arms
-    split
-    · cases z with
-      | same => exact ⟨.same c ca cb (.first h), by simp [ea, eb, combine], rfl⟩
-      | left => exact ⟨.left c ca cb (.first h), by simp [ea, eb, combine], rfl⟩
-      | right => exact ⟨.right c ca cb (.first h), by simp [ea, eb, combine], rfl⟩
-    · rename_i bad
-      rw [h] at bad
-      contradiction
-  | later src =>
-    have h := delayed_iff.mpr src
-    unfold arms
-    split
-    · rename_i bad
-      rw [h] at bad
-      contradiction
-    · cases z with
-      | same => exact ⟨.same c ca cb (.later h), by simp [ea, eb, combine], rfl⟩
-      | left => exact ⟨.left c ca cb (.later h), by simp [ea, eb, combine], rfl⟩
-      | right => exact ⟨.right c ca cb (.later h), by simp [ea, eb, combine], rfl⟩
+  obtain ⟨order⟩ := o.order
+  rw [arms_exact c ca cb order ea eb]
+  cases z with
+  | same => exact ⟨.same c ca cb order,by simp [combine],rfl⟩
+  | left => exact ⟨.left c ca cb order,rfl,rfl⟩
+  | right => exact ⟨.right c ca cb order,rfl,rfl⟩
 
 theorem Reads.complete (h : Reads Γ w e t i) :
     ∀ n ≥ depth e, Produced n Γ w e t i := by
-  induction h with
-  | int ok =>
-    rintro (_|n) hn
-    · cases hn
-    exact ⟨.int _ ok, by rw [produce]; unfold step; simp [ok], rfl⟩
-  | nat ok =>
-    rintro (_|n) hn
-    · cases hn
-    exact ⟨.nat _ ok, by rw [produce]; unfold step; simp [Fits, ok], rfl⟩
-  | neg ok lo hi =>
-    rintro (_|n) hn
-    · cases hn
-    exact ⟨.neg _ ok lo hi, by rw [produce]; unfold step; dsimp only; rw [dite_eq_left (And.intro ok (And.intro lo hi))], rfl⟩
-  | negZero =>
-    rintro (_|n) hn
-    · cases hn
-    exact ⟨.negZero, rfl, rfl⟩
-  | bool ok =>
-    rintro (_|n) hn
-    · cases hn
-    exact ⟨.bool _ ok, by rw [produce]; unfold step; simp [ok], rfl⟩
-  | localVar hit ok =>
-    rintro (_|n) hn
-    · cases hn
-    refine ⟨.localVar _ _ hit ok, ?_, rfl⟩
-    rw [produce]
-    unfold step path
-    dsimp only
-    rw [lookup]
-    split
-    · rename_i miss
-      rw [hit] at miss
-      contradiction
-    · rename_i found
-      cases Option.some.inj (found.symm.trans hit)
-      rw [dite_eq_left ok]
-      rfl
-  | narrow hit =>
-    rintro (_|n) hn
-    · cases hn
-    refine ⟨.narrow _ hit, ?_, rfl⟩
-    rw [produce]
-    unfold step path
-    dsimp only
-    rw [lookup]
-    split
-    · rename_i miss
-      rw [hit] at miss
-      contradiction
-    · rename_i found
-      cases Option.some.inj (found.symm.trans hit)
-      rfl
-  | nil =>
-    rintro (_|n) hn
-    · cases hn
-    exact ⟨.nil, rfl, rfl⟩
-  | one ok =>
-    rintro (_|n) hn
-    · cases hn
-    exact ⟨.one _ ok, by rw [produce]; unfold step; simp [ok], rfl⟩
-  | block _ ih =>
-    rintro (_|n) hn
-    · cases hn
-    obtain ⟨a, ha, rfl⟩ := ih n (Nat.le_of_succ_le_succ hn)
-    exact ⟨.block a, by rw [produce]; unfold step; simp [ha], rfl⟩
-  | bind _ _ ia ib =>
-    rintro (_|n) hn
-    · cases hn
-    have bounds := Nat.max_le.mp (Nat.le_of_succ_le_succ hn)
-    obtain ⟨a, ha, rfl⟩ := ia n bounds.1
-    obtain ⟨b, hb, rfl⟩ := ib n bounds.2
-    exact ⟨.bind _ a b, by rw [produce]; unfold step binding; simp [ha, hb], rfl⟩
-  | fork hg hl hr o z ig ia ib =>
-    rename_i p s
-    rintro (_|n) hn
-    · cases hn
-    have bounds := Nat.max_le.mp (Nat.le_of_succ_le_succ hn)
-    have children := Nat.max_le.mp bounds.2
-    obtain ⟨c, hc, rfl⟩ := ig n bounds.1
-    obtain ⟨d, hd, eq⟩ := arms_complete c (ia n children.1) (ib n children.2) o z p s
-    exact ⟨d, by rw [produce]; unfold step branch; simp [hc, hd]; rfl, eq⟩
+  obtain ⟨c,rfl⟩ := h.witness
+  exact fun n hn => ⟨c,c.reproduce n hn,rfl⟩
 
 /-- Success at the structural bound iff a source derivation exists, with
 the same type and interpretation (including all narrowing sites). -/
