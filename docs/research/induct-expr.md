@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 594
+# F0019 expression induction, #440 checkpoint 595
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,30 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 595, branchJoin, every direct statement boundary
+
+Pilot 6 of 30. `Boundary.joinVacant` also covers guards and
+require-let patterns. An action return of a conditional is excluded by
+the existing checker dispatch in `Ordinary`. No new obligations.
+Ten remain. A conditional below another expression is not yet a
+direct boundary. Next connect direct vacancy to the row callbacks.
+
+For the two suffix applications, the exact prefix step is
+`BodyStmt.Want.LocalRules.head` in `BodyStmtWindow` at `fd2011adf`
+(checked disjoint head to `Across`). The same module supplies
+`Want.remaining` for a disjoint suffix. `Want.Window.sides` cuts only
+at the RHS span, which cannot select a nested join. The provider
+`JoinSuffix.vacant` in `BodyExprVisitEdges` combines those intervals
+with `ordinarySuffixRun` from `BodySlotSuffix` and `Want.boundary`
+from `BodyStmtBoundary`. The interval allows lexical changes with
+the same caller and protects one destination. Instantiate it twice to
+cover both lookup tables. The failed direct use of the original
+`blockWantVacant` left the fallback table unconstrained for an
+instance. The new proof uses the inactive mode for that table.
+
+The earlier [fuzz run](https://github.com/vrai-lang/vrai/actions/runs/50428730192)
+at `97073a854` reported no unknown disagreement across 800 programs.
 
 ### Checkpoint 594, branchJoin, held-out final value
 

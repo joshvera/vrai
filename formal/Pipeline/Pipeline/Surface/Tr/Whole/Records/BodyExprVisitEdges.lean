@@ -2557,4 +2557,56 @@ theorem IfChain.tailVacant {g model Γ test arm other rows sites last}
     ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none :=
   fun _ mem => JoinSuffix.vacant history selected path (chain.operand mem).finalValue
 
+/-- A require and a require-let have the same selected expression.
+Only the latter checks a pattern after the expression. -/
+theorem JoinOperand.guard {sp xs tail e} (operand : JoinOperand s e)
+    (p : Option _root_.Surface.Pattern) :
+    JoinSuffix s true (d+1) b
+      ((match p with | none => .require e sp | some pat => .requireLet pat e sp) :: xs) tail := by
+  let i := checkDepth-1
+  have first : Cost s (statements i
+      (match p with | none => .require e sp | some pat => .requireLet pat e sp)) 1 := by
+    cases p <;> rw [statements]
+    · exact operand.cost i
+    · exact Cost.seq growsVisit (operand.cost i)
+  constructor
+  · rw [suffixCons]; exact Cost.seq first growsSuffix
+  intro mode z out ret depth trace room
+  rw [suffixCons] at room
+  let k := focus mode s
+  have rules := Want.localRules k
+  have step {hint} := operand.walk (hint := hint) (mode := mode) (i := i) (j := checkDepth-6) (by decide)
+  have eq : d = checkDepth-6+4 := Nat.succ.inj depth
+  subst d
+  cases trace with
+  | cons _ head more =>
+    obtain ⟨node,rest⟩ := room.split first growsSuffix
+    refine Carries.trans ?_ (Want.remaining rules depth more (rest.none growsSuffix))
+    · cases p <;> rw [statements] at node
+      · cases head with
+        | guard run => exact step node run
+      · cases head with
+        | matching run pat miss =>
+          obtain rfl := BodyStmt.missingState miss
+          exact (step (node.split growsVisit (operand.cost i)).2 run).trans
+            (Walks.guardPattern (wantPassive _) (wantValues _) rules.bound _ (by decide) _ _ _ pat)
+
+/-- Every direct conditional boundary supplies vacancy. An action
+return dispatches a conditional as control flow, never as Ordinary. -/
+theorem Boundary.joinVacant {g model test arm other rows sites last}
+    (history : History g model st) (selected : roots st = .ok rs)
+    (pos : Boundary rs c d b (.mk (.if_ test arm (some other)) s) w)
+    (chain : IfChain other rows sites last) :
+    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none := by
+  cases pos with
+  | binding path => exact chain.letVacant history selected path
+  | predicate path => exact chain.tailVacant history selected path
+  | matching path =>
+    exact fun _ mem => JoinSuffix.vacant history selected path ((chain.operand mem).guard (some _))
+  | action site =>
+    cases site with
+    | guard path =>
+      exact fun _ mem => JoinSuffix.vacant history selected path ((chain.operand mem).guard none)
+    | returned _ ordinary _ => exact False.elim ordinary
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
