@@ -2038,4 +2038,61 @@ theorem IfScan.rowTerm {walk test ss tail p no Φ Γ σ}
   exact (readyOfValue (by rintro ⟨_,h⟩; cases h)
     ⟨_,BodyStmt.valueIf p s plain read guard branch rest⟩).2
 
+/-- Translate a flattened suffix in source order. The child proofs can
+use the entire consumed prefix and remaining schedule, including the
+seed interval. Only translation and scan budgets decrease at each row. -/
+theorem IfChain.translate {root rows sites last a ty start finish alt walk Φ Γ σ}
+    (chain : IfChain root rows sites last)
+    (checks : LaterBranches d b a ty rows.toList start finish)
+    (final : FinalCheck d b a ty last finish z alt)
+    (entry : Frame st start Γ c)
+    (scan : AtTypeScan walk c n root)
+    (reads : ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ)
+    (children : ∀ {pre spans test ss tail p no pos rest ps u mid post x i k},
+      RowTail root pre spans (.mk (.if_ test (.mk ss tail p) (some no)) pos) →
+      IfChain no rest ps last → LaterBranches d b a ty pre start u →
+      Frame st u Γ c → (Check.exprAt d test (some .bool)).run u = .ok (x,mid) →
+      Frame st mid Γ c → BranchCheck d b a ty (.mk ss tail p) mid post →
+      LaterBranches d b a ty rest.toList post finish →
+      i = walk - pre.length - 1 → k = n - 2 * pre.length - 2 →
+      IfScan i c k test (.mk ss tail p) no →
+      (∃ t, trAt k Φ Γ c .bool test = .ok t) ∧
+      (∃ t, trBlockAt k Φ Γ c σ ss tail = .ok t))
+    (terminal : ∀ {pre spans i k}, RowTail root pre spans last → FinalElse last →
+      LaterBranches d b a ty pre start finish → Frame st finish Γ c →
+      FinalCheck d b a ty last finish z alt →
+      i = walk - pre.length → k = n - 2 * pre.length →
+      AtTypeScan i c k last → ∃ t, trAt k Φ Γ c σ last = .ok t) :
+    ∃ t, trAt n Φ Γ c σ root = .ok t := by
+  suffices loop : ∀ {other rs qs pre spans u i k},
+      IfChain other rs qs last → RowTail root pre spans other →
+      LaterBranches d b a ty pre start u → LaterBranches d b a ty rs.toList u finish →
+      i = walk - pre.length → k = n - 2 * pre.length → AtTypeScan i c k other →
+      (∀ p ∈ qs.toList, c.wantAtRec c.unit p = none ∧ c.tyAt p = .ok σ) →
+      ∃ t, trAt k Φ Γ c σ other = .ok t from
+    loop chain .here .nil checks rfl rfl scan reads
+  clear chain
+  intro other rs qs pre spans u i k suffix
+  induction suffix generalizing pre spans u i k with
+  | last stop =>
+    intro path before after depth fuel seen _
+    cases after
+    exact terminal path stop before (before.transport entry) final depth fuel seen
+  | @more test arm no pos rest ps last tail ih =>
+    intro path before after depth fuel seen read
+    obtain ⟨ss,t,p⟩ := arm
+    simp only [Array.toList_append,List.cons_append,List.nil_append] at after read
+    cases after with
+    | cons guard branch more =>
+      have frame := before.transport entry
+      have mid := frame.transport (exprPreserves guard)
+      obtain ⟨plain,typed⟩ := read pos (by simp)
+      apply IfScan.rowTerm seen plain typed
+      intro row
+      obtain ⟨testTerm,armTerm⟩ := children path tail before frame guard mid branch more
+        (congrArg (· - 1) depth) (congrArg (· - 2) fuel) row
+      refine ⟨testTerm,armTerm,ih final children terminal (.next path) (before.snoc guard branch) more
+        (by simp; omega) (by simp; omega) row.tail ?_⟩
+      exact fun q mem => read q (by simp [mem])
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

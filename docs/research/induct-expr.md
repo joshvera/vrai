@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 575
+# F0019 expression induction, #440 checkpoint 576
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 576, branchJoin, translate a flattened conditional suffix
+
+For nested statement rows, `BodyExpr.IfScan.rowTerm` in
+`BodyExprVisitEdges.lean` works with any function environment and no
+expression path. It needs an unmarked row, its type read, an expected-type
+scan and the three child terms. `IfChain.translate` iterates it over the
+checked schedule. The guard and block callbacks see a `RowTail`, the
+checked prefix and suffix, the entry and post-guard frames, and exact
+budgets. `BranchCheck.framed` and `FinalCheck.framed` in
+`BodyExprCoverage.lean` select the seed or current entry for the child.
+
+This proves composition. The expression application still needs nested
+reads, child visits and the stripped terminal case. The gate verifies
+1,594 expression axiom reports. Ten named obligations remain.
 
 ### Checkpoint 575, branchJoin, keep syntax and checker prefixes aligned
 
