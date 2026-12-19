@@ -1545,3 +1545,45 @@ no new dispatch cases. The layout controls distinguish cold and cached
 extension calls and imported aliases, including the skipped arithmetic
 prefix in each unit. Generic calls still need the earlier type argument
 and instantiation interval that `PreparedAt` hides.
+
+### Generic call instantiation
+
+At `24ccf86d2`, the common `PreparedAt` result let a client protect
+a slot outside the type arguments. It hid the state between qualification
+and instantiation. A cache hit still visits every type argument before
+looking up the instance.
+
+The neighboring proof modules give useful but different facts.
+
+* At expr `97073a854`, `BodyExprRecording.Below.genericAt` gives
+  `Walks pol k (Check.instGenericAt d key ts pos)` under the shallower
+  induction, passive and value rules, and `Good k ts`. A first write
+  can be inside those type arguments.
+* At stmt `08668cd28`, `BodyStmtApartAction.genericParts` gives a clear
+  occurrence for each type argument from a clear generic head. The
+  existing `Slots` projection in `BodyGenericCall.entered` already
+  supplies that implication for protecting a value argument.
+* At records `f4d45856f`, `BodyRecordDispatch.ValueDispatch.generic`
+  bounds resolution writes under callable uniqueness and an action
+  signature. A negative probe can register a value method before
+  any resolution is written.
+
+`BodyArgumentOrder.GenericSchedule` keeps the two runs in
+`Instantiated` and the subsequent `Schedule`. The value checker and
+`BodyProbeInputs.specializedSchedule` supply it from the checker run
+and valid entry indices. A probe without a generic struct can also
+return immediately with the type table unchanged. A failed lookup
+after instantiation has no value visits.
+
+`BodyEndpointCallWrite.Written.genericSchedule` uses the existing
+`Written.generic` on instantiation, `Written.arguments` on dispatch and
+the same `Written.callArgument` as a named call. Adding the probe client
+required one proof covering a missing struct, a non-definition result,
+a missing action and a successful dispatch. It required zero edits to
+the value client or the shared first-write
+proof. The layout gate checks fresh and cached calls with separate
+chains in the type argument, declaration field, signature and value
+argument. It also checks a variant probe followed by a constructor call.
+
+Next, use the same argument window for direct action calls and lift
+the three probe forms through `enabled` and `steps_to`.

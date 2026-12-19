@@ -2647,6 +2647,40 @@ open _root_.Surface in
       .mk [] (num 512) ⟨510,514⟩,⟨477,514⟩,[]⟩
     let imp : _root_.Surface.ImplItem := ⟨[⟨"A",458,459⟩],[],none,[],⟨"Cell",461,465⟩,
       [.mk (.path ⟨[⟨"A",466,467⟩],⟨466,467⟩⟩ []) ⟨466,467⟩],[put],⟨452,516⟩⟩
+    -- Give the type argument, declaration field, result and value
+    -- argument disjoint chains. Only the first two belong to instantiation.
+    let bounded := {cell with fields := [⟨⟨"a",596,597⟩,range 602,⟨596,611⟩⟩]}
+    let base := {start with
+      genericStructs := start.genericStructs.insert "Cell" (bounded,0)
+      genericImpls := .ofList [("Cell",[(0,{imp with items := [{put with selfParam := none}]})])]}
+    let head := _root_.Surface.Expr.mk
+      (.genericPath ⟨[⟨"Cell",612,616⟩],⟨612,616⟩⟩ [range 620] (some ⟨"put",632,635⟩)) ⟨612,635⟩
+    let applied := _root_.Surface.Expr.mk (.call head [.mk none (sum 642)]) ⟨612,648⟩
+    let probe := Check.actionCallAt 60 applied
+    let value := Check.exprBodyAt 61 applied none
+    let (selected,first) ← IO.ofExcept (probe.run base |>.mapError (·.msg))
+    let some row := first.types[0]? | throw <| IO.userError "generic probe skipped instantiation"
+    let key := row.name ++ "::put"
+    let check (st : Check.St) (fresh entered : Bool) : IO Unit := do
+      unless st.types.size == 1 && st.pending.map (·.key) == [key] &&
+          slot st (sum 624) == some .int && (slot st head).isNone && (slot st applied).isNone &&
+          slot st (sum 606) == (if fresh then some .int else none) &&
+          slot st (sum 504) == (if fresh then some .int else none) &&
+          slot st (sum 642) == (if entered then some .int else none) &&
+          st.resAt.get? (0,612,616) == (if entered then some (.fn key) else none) &&
+          [624,606,504,642].all (fun i => (st.tyAt.get? (0,i,i+3)).isNone) do
+        throw <| IO.userError s!"wrong generic writes (action={isAction}, fresh={fresh}, entered={entered})"
+    unless selected.isSome == isAction do throw <| IO.userError "wrong generic probe result"
+    check first true isAction
+    let cached := {first with tyAt := {}, resAt := {}}
+    let (retry,replayed) ← IO.ofExcept (probe.run cached |>.mapError (·.msg))
+    unless retry.isSome == isAction do throw <| IO.userError "generic probe changed on cache hit"
+    check replayed false isAction
+    if !isAction then
+      let (_,direct) ← IO.ofExcept (value.run base |>.mapError (·.msg))
+      let (_,afterProbe) ← IO.ofExcept (value.run cached |>.mapError (·.msg))
+      check direct true true
+      check afterProbe false true
     let fresh := {recordState with genericImpls := .ofList [("Cell",[(0,imp)])]}
     let (result,first) ← IO.ofExcept ((Check.actionCallAt 60 call).run fresh |>.mapError (·.msg))
     unless result.isSome == isAction && (slot first arg).isSome == isAction &&
@@ -2705,6 +2739,22 @@ open _root_.Surface in
         (slot st (sum 184)).isNone do
       throw <| IO.userError s!"qualified call confused alias and argument writes (cached={cached})"
   IO.println "Checked named constructor writes across units with and without a cached alias"
+  let tag : _root_.Surface.TypeItem := ⟨⟨"Tag",650,653⟩,[⟨"T",654,655⟩],
+    .variant [⟨⟨"Box",660,663⟩,.positional [range 666],⟨660,676⟩⟩],⟨645,678⟩⟩
+  let owner := {start with genericTypes := start.genericTypes.insert "Tag" (tag,0)}
+  let head := _root_.Surface.Expr.mk
+    (.genericPath ⟨[⟨"Tag",680,683⟩],⟨680,683⟩⟩ [range 686] (some ⟨"Box",698,701⟩)) ⟨680,701⟩
+  let construct := _root_.Surface.Expr.mk (.call head [.mk none (sum 702)]) ⟨680,708⟩
+  let (none,miss) ← IO.ofExcept ((Check.actionCallAt 60 construct).run owner |>.mapError (·.msg))
+    | throw <| IO.userError "variant resolved as an action"
+  unless miss.types.isEmpty && miss.tyAt.isEmpty && miss.resAt.isEmpty do
+    throw <| IO.userError "negative probe instantiated a variant"
+  let (_,tagged) ← IO.ofExcept ((Check.exprBodyAt 61 construct none).run miss |>.mapError (·.msg))
+  unless tagged.resAt.get? (0,680,683) == some (.ctor (.def_ 0) 0) && tagged.pending.isEmpty &&
+      [670,690,702].all (fun i => slot tagged (sum i) == some .int &&
+        (tagged.tyAt.get? (0,i,i+3)).isNone) do
+    throw <| IO.userError "generic variant lost a declaration, type argument or payload write"
+  IO.println "Checked generic instantiation, registration and arguments across action probes and cache hits"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3986,7 +4036,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Safe.expectTy, ``Early.Safe.addRef, ``Early.Safe.scalarType?,
     ``Arguments.Schedule.trace, ``Arguments.methodSchedule, ``Arguments.namedSchedule,
     ``Early.Written.dispatch, ``Early.Written.arguments, ``Early.Written.methodInputs,
-    ``Early.Written.namedInputs,
+    ``Early.Written.callArgument, ``Early.Written.namedInputs,
+    ``Arguments.Instantiated.frame, ``Arguments.GenericSchedule.prepared,
+    ``Arguments.genericSchedule, ``ActionPredicate.specializedSchedule,
+    ``Early.Written.instantiated, ``Early.Written.genericSchedule,
+    ``Early.Written.genericInputs, ``Early.Written.genericProbe,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

@@ -481,29 +481,57 @@ def PreparedAt (loc : Span) (ts : List TypeExpr) (args : List Arg) (b z : St) : 
   ∃ a, Pass.Progress true b a ∧
     (∀ {names} {k : FocusAt names}, Good k ts → State k b → State k a) ∧ TraceAt loc args a z
 
-private theorem instantiate {key : String} {ts : List TypeExpr} {sp : Span}
-    {g : Check.Ty → M V} {u : St} {v}
-    (progress : Pass.Progress true b u)
-    (start : ∀ {names} {k : FocusAt names}, State k b → State k u)
+/-- Both the value checker and an action probe qualify the generic
+head and instantiate its type arguments before method registration.
+Keep the exact interval, even when the instance was already cached. -/
+def Instantiated (d : Nat) (p : _root_.Surface.Path) (ts : List TypeExpr)
+    (sp : Span) (b a : St) : Prop :=
+  ∃ key h ty, (Check.qualify p).run b = .ok (key,h) ∧
+    (Check.instGenericAt d key ts sp).run h = .ok (ty,a)
+
+variable {p : _root_.Surface.Path} {ts : List TypeExpr} {sp : Span}
+
+theorem Instantiated.frame (inst : Instantiated d p ts sp b a)
+    (valid : Index.State (Index.extent b) b) :
+    Pass.Progress true b a ∧ Index.State (Index.extent a) a ∧
+      ∀ {names} {k : FocusAt names}, Good k ts → State k b → State k a := by
+  obtain ⟨_,_,_,lookup,run⟩ := inst
+  have ready := ((Index.Safe.qualify p) (Index.Extent.refl _) valid lookup).2.1
+  have pre := (Pass.Safe.qualify p).progress (b := true) lookup
+  refine ⟨pre.trans (((Pass.step d).instGenericAt _ _ _).progress run),
+    ((Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) ready run).2.1,?_⟩
+  intro names k clean state
+  exact ((Slots.step d).instGenericAt _ _ _ clean (Slots.Safe.qualify p state lookup).1 run).1
+
+def GenericSchedule (d : Nat) (p : _root_.Surface.Path) (ts : List TypeExpr)
+    (sp : Span) (args : List Arg) (b z : St) : Prop :=
+  ∃ a, Instantiated d p ts sp b a ∧ Schedule (.generic d) p.span args a z
+
+theorem GenericSchedule.prepared (h : GenericSchedule d p ts sp args b z)
+    (valid : Index.State (Index.extent b) b) : PreparedAt p.span ts args b z := by
+  obtain ⟨a,inst,rest⟩ := h
+  obtain ⟨pre,_,keep⟩ := inst.frame valid
+  exact ⟨a,pre,keep,rest.trace⟩
+
+private theorem instantiate {key : String} {g : Check.Ty → M V} {u : St} {v}
+    (lookup : (Check.qualify p).run b = .ok (key,u))
     (valid : Index.State (Index.extent u) u)
     (run : (Check.instGenericAt d key ts sp >>= g).run u = .ok (v,z))
-    (rest : ∀ t n, Index.Good n t → Schedules (.generic d) loc n args (g t)) : PreparedAt loc ts args b z := by
+    (rest : ∀ t n, Index.Good n t → Schedules (.generic d) p.span n args (g t)) :
+    GenericSchedule d p ts sp args b z := by
   obtain ⟨t,_,first,last⟩ := bindRun run
   obtain ⟨_,ok,good⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid first
-  refine ⟨_,progress.trans (((Pass.step d).instGenericAt _ _ _).progress first),?_,
-    (rest t _ good (Index.Extent.refl _) ok last).trace⟩
-  intro names k clean state
-  exact ((Slots.step d).instGenericAt _ _ _ clean (start state) first).1
+  exact ⟨_,⟨_,_,_,lookup,first⟩,rest t _ good (Index.Extent.refl _) ok last⟩
 
 set_option maxHeartbeats 1500000 in
 set_option maxRecDepth 4096 in
-theorem genericAt {p : _root_.Surface.Path} {ts mem sp w v}
+theorem genericSchedule {p : _root_.Surface.Path} {ts mem sp w v}
     (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
-      .ok (v,z)) (valid : Index.State (Index.extent b) b) : PreparedAt p.span ts args b z := by
+      .ok (v,z)) (valid : Index.State (Index.extent b) b) :
+    GenericSchedule d p ts sp args b z := by
   rw [Check.callExprAt.eq_def] at run
   dsimp only [_root_.Surface.Expr.k, _root_.Surface.Expr.sp] at run
   obtain ⟨key,_,first,rest⟩ := bindRun run
-  have start := (Pass.Safe.qualify p).progress (b := true) first
   have ok := ((Index.Safe.qualify p) (Index.Extent.refl _) valid first).2.1
   have _ih := Index.step d
   have _eff := Pass.step d
@@ -516,12 +544,17 @@ theorem genericAt {p : _root_.Surface.Path} {ts mem sp w v}
     cases read
     split at last
     case isFalse => contradiction
-    refine instantiate start (fun h => (Slots.Safe.qualify p h first).1) ok last ?_
-  case' isTrue => refine instantiate start (fun h => (Slots.Safe.qualify p h first).1) ok more ?_
+    refine instantiate first ok last ?_
+  case' isTrue => refine instantiate first ok more ?_
   all_goals
     intro t m good
     repeat' argument_step
     done
+
+theorem genericAt {p : _root_.Surface.Path} {ts mem sp w v}
+    (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
+      .ok (v,z)) (valid : Index.State (Index.extent b) b) : PreparedAt p.span ts args b z :=
+  (genericSchedule run valid).prepared valid
 
 theorem generic {p : _root_.Surface.Path} {ts mem sp w v}
     (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
