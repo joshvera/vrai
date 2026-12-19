@@ -238,7 +238,8 @@ reader, never taken from the caller), where the inputs came from (a sampled seed
 directed schedule), the inputs, and the failure: class, step and the checked
 trace. Only conformance failures are recorded: a check that could not finish
 (a part of the model that fails to evaluate) is a `spec` failure, not a
-conformance one. Reading refuses another version (format 1 bound no
+conformance one. Every check of a run, the coverage recheck included, is
+against that loaded program: nothing reads the spec a second time. Reading refuses another version (format 1 bound no
 digests, so it is recorded again rather than migrated), an inputs digest
 that is not that of the inputs, unknown fields, a step or
 trace length that disagrees with the inputs, and a trace line that does not

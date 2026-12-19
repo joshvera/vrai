@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use spock_trace::Coverage;
 use spock_trace::drive::{Adapter, Applied, Drive, DriverError, Failure, Input};
-use spock_trace::recording::{Build, Captured, Origin, Recording, Replaying, Verdict};
+use spock_trace::recording::{Build, Captured, Recording, Replaying, Verdict};
 
 const SPEC: &str = "tests/drive/divides.spock";
 
@@ -91,33 +91,28 @@ impl Adapter for Incremented {
     }
 }
 
-/// #562 R1 review: the coverage recheck reloads the spec. A reload that fails is a checker
-/// error, not a conformance failure of a run that conformed, and is never recorded as one.
+/// #562 R1 review, then R3: the coverage recheck once reloaded the spec, and a reload that
+/// failed was taken for a conformance failure. The recheck now checks against the program the
+/// drive loaded, so a spec removed after the load can't change what a conforming run is.
 #[test]
-fn a_coverage_recheck_that_cannot_reload_the_spec_is_not_conformance() {
+fn a_coverage_recheck_does_not_read_the_spec_again() {
     let dir = std::env::temp_dir().join(format!("spock-cover-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let spec = dir.join("counter.spock");
     let gone = dir.join("counter.spock.gone");
     std::fs::copy("tests/counter.spock", &spec).unwrap();
     let spec_path = spec.to_str().unwrap().to_string();
-    let failed = Drive::new(&spec_path, Some("two"))
-        .steps(1)
-        .seeds(0..1)
-        .coverage(Coverage::default())
-        .run(|| {
-            // The drive loaded the spec already: only the recheck reads it again.
-            std::fs::rename(&spec, &gone).map_err(|e| DriverError::Broken(e.to_string()))?;
-            Ok(Incremented(false))
-        })
-        .unwrap_err();
-    std::fs::rename(&gone, &spec).unwrap();
-    assert_eq!(failed.failure, Failure::Spec, "{failed}");
-    assert!(failed.message.contains("can't read"), "{}", failed.message);
-    let made =
-        Recording::of(&spec_path, Some("two"), build(), Origin::Sampled { seed: 0 }, &failed);
-    assert!(made.is_err(), "{made:?}");
+    let result =
+        Drive::new(&spec_path, Some("two")).steps(1).seeds(0..1).coverage(Coverage::default()).run(
+            || {
+                // The drive loaded the spec already: nothing after this may read it.
+                std::fs::rename(&spec, &gone).map_err(|e| DriverError::Broken(e.to_string()))?;
+                Ok(Incremented(false))
+            },
+        );
     std::fs::remove_dir_all(&dir).unwrap();
+    let report = result.unwrap_or_else(|failed| panic!("{failed}"));
+    assert_eq!(report.steps, 1);
 }
 
 /// #562 R3 review: a recording binds the spec the drive was checked against. Here the spec
@@ -150,4 +145,28 @@ fn a_recording_binds_the_spec_the_drive_loaded() {
     let replayed = recording.replay(&under, || Ok(Counter(0)));
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(replayed.is_err(), "replayed under another spec than it failed against: {replayed:?}");
+}
+
+/// #562 R3 review: the coverage recheck checks the run against the program the drive loaded,
+/// not the spec file as it is after the run. Here `start` swaps the by-one spec for a by-three
+/// one after the drive loaded it: the by-one counter conforms to what it was driven against.
+#[test]
+fn the_coverage_recheck_uses_the_program_the_drive_loaded() {
+    let dir = std::env::temp_dir().join(format!("spock-cover-loaded-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = dir.join("divides.spock");
+    let by_one = std::fs::read_to_string(SPEC).unwrap();
+    let by_three = by_one.replace("x: self.x + 1", "x: self.x + 3");
+    std::fs::write(&spec, &by_one).unwrap();
+    let spec_path = spec.to_str().unwrap().to_string();
+    let result =
+        Drive::new(&spec_path, Some("m")).steps(1).seeds(0..1).coverage(Coverage::default()).run(
+            || {
+                std::fs::write(&spec, &by_three).map_err(|e| DriverError::Broken(e.to_string()))?;
+                Ok(Counter(0))
+            },
+        );
+    std::fs::remove_dir_all(&dir).unwrap();
+    let report = result.unwrap_or_else(|failed| panic!("{failed}"));
+    assert_eq!(report.steps, 1);
 }

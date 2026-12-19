@@ -19,7 +19,7 @@ use spock_report::{Sources, TraceFile};
 use crate::{AsTrace, Trace};
 
 /// What a rejection calls an in-memory trace, which has no file.
-const TRACE: &str = "the trace";
+pub(crate) const TRACE: &str = "the trace";
 
 /// Coverage requirements checked against a single [`Matched`] trace, a [`DirReport`], or an
 /// accumulated [`CoverageSuite`].
@@ -710,14 +710,19 @@ fn check_text(
     let program = spock_types::load_all(&path, &source, model).map_err(|errors| {
         Rejected::error(spock_report::diagnostics(&errors, &path, &source, false))
     })?;
-    let sources = Sources {
-        spec: &path,
-        source: &source,
-        program: &program,
-        files: &spock_report::Disk,
-        color: false,
-    };
-    check_loaded(&sources, trace_label, text, &spock_engine::trace::unchecked(&program))
+    check_program(&path, &source, &program, trace_label, text)
+}
+
+/// Checks `text` against a program already loaded from `path`, whose entry text is `source`.
+pub(crate) fn check_program(
+    path: &str,
+    source: &str,
+    program: &spock_ir::Program,
+    trace_label: &str,
+    text: &str,
+) -> Result<Matched, Rejected> {
+    let sources = Sources { spec: path, source, program, files: &spock_report::Disk, color: false };
+    check_loaded(&sources, trace_label, text, &spock_engine::trace::unchecked(program))
 }
 
 fn check_loaded(

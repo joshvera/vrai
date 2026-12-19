@@ -147,11 +147,22 @@ impl spock_types::Files for Reading {
 /// spelling of it (which may be absolute) for a module outside that folder. A drive computes
 /// it from the very bytes it loads, once ([`crate::drive::Failed::spec_digest`]).
 pub fn spec_digest(spec: &str, model: Option<&str>) -> Result<String, String> {
-    load(spec, model).map(|(_, digest)| digest)
+    load(spec, model).map(|loaded| loaded.digest)
+}
+
+/// A spec's model as a drive loaded it: everything the drive checks against comes from here,
+/// so nothing it decides reads the spec from disk a second time.
+pub(crate) struct Loaded {
+    pub(crate) program: spock_ir::Program,
+    /// The [`spec_digest`] of the bytes `program` was built from.
+    pub(crate) digest: String,
+    /// The entry file's path and text, for rendering a check against `program`.
+    pub(crate) path: String,
+    pub(crate) source: String,
 }
 
 /// Loads `spec`'s `model` as a drive does, and the [`spec_digest`] of the bytes it read.
-pub(crate) fn load(spec: &str, model: Option<&str>) -> Result<(spock_ir::Program, String), String> {
+pub(crate) fn load(spec: &str, model: Option<&str>) -> Result<Loaded, String> {
     let resolved = resolve_spec_path(Path::new(spec));
     let path = resolved.display().to_string();
     let source =
@@ -175,7 +186,8 @@ pub(crate) fn load(spec: &str, model: Option<&str>) -> Result<(spock_ir::Program
     files.dedup();
     let entry = [b"".as_slice(), source.as_bytes()];
     let modules = files.iter().flat_map(|(name, text)| [name.as_bytes(), text.as_bytes()]);
-    Ok((program, digest("spock-recording/2 spec", entry.into_iter().chain(modules))))
+    let digest = digest("spock-recording/2 spec", entry.into_iter().chain(modules));
+    Ok(Loaded { program, digest, path, source })
 }
 
 /// Where a recording's inputs came from.
