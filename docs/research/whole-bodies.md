@@ -1863,3 +1863,71 @@ forms leave the body table empty and record one wrapper type.
 
 Next, exclude the non-value forms from successful expression
 checks and assemble the expression dispatch.
+
+### F0029 pause and #440 resume point
+
+The proof head on `codex/whole-bodies` is `6c17a694b`. The commit
+containing this note is the parked head and changes only this log.
+The last READY milestone was `adc383abd` for `selectedCases`.
+The 32 subsequent proof commits through the dispatch are unreviewed.
+Resume only after the F0029 architecture decision.
+
+`BodyEndpointDispatchWrite.declarationFirstWrite` takes the checker
+phases, selected roots and an occupied ordinary type slot after
+declarations. It gives a real full expression check at depth `d+3`
+with valid entry indices, a valid expectation and `FirstWrite`.
+`Written.firstWrite` also accepts intrinsic probes. `Written.bodyWrite`
+dispatches every expression constructor before the wrapper stamp.
+It preserves the distinction between operand visits, type visits,
+lazy registration, fallback lookup and final conditional stamps.
+A guarded match can be checked in an earlier declaration even though
+the scanner refuses it as a selected value. `Written.guardedInputs`
+keeps the actual guard or result check, scrutinee or pattern alias.
+It does not yet supply a full sibling-preservation slice.
+
+The shared providers are `BodyValueArms.loop` and
+`BodyArmSlots.ValueArms.inferRun` for plain and guarded matches,
+and `BodyValueDescent.ValueRecording.callBodyForm` for full and
+body-only calls. The latter requires a successful body check and
+exclusion of the two action predicates. The former proves that
+inference leaves state unchanged and returns an index from the input.
+On induct-expr `aba407d7e`, induct-stmt `97898726c`, induct-quant
+`4d5a8f26c` and induct-records `f4d45856f`,
+`BodyExprRecording.guardedMatchOperands` proves a preservation
+judgment given an induction hypothesis and recording policy.
+It does not expose the visit at which an empty slot was filled.
+
+The remaining inputs to `BodyLayout.families` on this branch are
+
+1. `BodyLayout.Remaining` for computed range endpoints. If continuing
+   this proof, next descend recursively from `declarationFirstWrite`
+   to a source occurrence. Close lazy registration and fallback
+   writes, lift nested visits and exclude earlier writes to skipped
+   arithmetic prefixes by occurrence uniqueness. Connect that
+   absence to `IntegerVisit.chain`, then finish the other computed
+   endpoints. The dispatch alone does not prove their translation.
+2. `BodySound.Expressions` for reached expression cases and negative
+   action probes, including the expression, record and quantified
+   child proofs from the family lanes.
+3. `BodySound.Remainder` via `BodyStmt.remainder`, which needs
+   `LetLookups`, `RhsChildren`, `ActionLetChildren` and
+   `PendingChildren`. The guard composition already uses Expressions.
+   Assemble `checkedSound` and its completeness corollary only after
+   those providers are connected. Public statement review is separate.
+
+If elaboration emits typed evidence, retain checked root selection,
+the source witnesses for limits, layout construction, the scope and
+continuation invariants of Reached, and the translation lemmas for
+each construct. Have the checker supply the declaration owner and
+substitution, occurrence, original and expected types, conversions,
+resolution, pattern decision and ordered child evidence. Mark folded
+operands and unwritten prefixes explicitly. Reuse the first-write
+controls to check correspondence with the old checker. Direct evidence
+could replace the inverse search through checker state and repeated
+slot-survival proofs, provided it accounts for declaration visits and
+the translator consumes the same observations.
+
+Focused Lean 4.37 checks passed through the lane runner for the
+changed modules and both scripts. The layout script matched 75
+markers and 1,451 axiom reports. The visit script matched 83 markers
+and 1,043 reports. No full build or new review was requested.
