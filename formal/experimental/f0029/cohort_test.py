@@ -53,7 +53,7 @@ def corruptions(root: Path, case: Case) -> None:
         proc = subprocess.run([str(root / "spock"), "check", str(root / case.entry),
                                "--model", case.model, "--experimental-certify"], capture_output=True)
         require(summarize([score(case, proc, 1)])["automated"] == 1, "lost intact report")
-        for mutation in ("truncate", "conclusion", "metrics", "phase", "rows"):
+        for mutation in ("truncate", "conclusion", "metrics", "phase", "filter", "rows"):
             r = json.loads(proc.stdout)
             evidence = r["artifact"]["evidence"]
             conclusion = r["evidence"]["conclusion"]
@@ -68,6 +68,9 @@ def corruptions(root: Path, case: Case) -> None:
                 r["verification"][0]["peak_bytes"] = -1
             elif mutation == "phase":
                 r["verification"][0]["phase"] = "FiniteGenerate"
+            elif mutation == "filter":
+                r["verification"][0]["phase"] = ("FiniteVerify" if "constraints" in case.mandatory
+                                                  else "FilteredVerify")
             else:
                 r["evidence"]["mandatory"][0]["status"] = "refuted"
             bad = subprocess.CompletedProcess(proc.args, proc.returncode, json.dumps(r).encode(), b"")
@@ -113,6 +116,8 @@ def controls(installation: Path, root: Path) -> None:
     else:
         raise RuntimeError("overwrote a previous run")
     corruptions(root, sample)
+    corruptions(root, Case("filtered.spock", "one_proc", "control", "atoms",
+                           sample.invariants, ("constraints", *sample.mandatory)))
     refusal_round(root)
     print("cohort controls passed, disposable transport only")
 

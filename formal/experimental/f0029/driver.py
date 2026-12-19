@@ -131,6 +131,21 @@ def run_leaf(work: Path, leaf: str, *, module: bool = False, proposing: bool = F
     return {"phase": leaf, "wall": status["wall"], "peak_bytes": status["peak_bytes"]}
 
 
+def constraint_refs(q: dict) -> list[list[str]]:
+    """The filtered producer admits a single inline selection and a final constraint list."""
+    files = q["surface"]["files"]
+    require(len(files) == 1, "expected one constrained unit")
+    models = [item["Model"] for item in files[0]["ast"]["items"]
+              if "Model" in item and item["Model"]["name"]["text"] == selection(q)]
+    require(len(models) == 1 and models[0]["base"] is None, "expected one constrained selection")
+    entry = models[0]["entries"][-1]["Set"]
+    require(entry["key"]["text"] == "constraints", "missing final constraints")
+    refs = [[seg["text"] for seg in ref["kind"]["Path"]["segments"]]
+            for ref in entry["value"]["kind"]["Seq"]]
+    require(refs and all(len(ref) == 2 for ref in refs), "expected qualified state constraints")
+    return refs
+
+
 def inventory(q: dict, summary: dict) -> None:
     """Map the kernel subject to every ordered occurrence and effective setting."""
     require(summary["entry"] == q["surface"]["entry"] and summary["selection"] == selection(q),
@@ -144,6 +159,10 @@ def inventory(q: dict, summary: dict) -> None:
                 and key["model"] == q["identity"]["model"] and not key["specialization"]
                 and key["name"] == f"{owner}::{member}", f"wrong invariant {i}")
     mandatory = ["initialization", "type_checks"]
+    if "constraints" in summary:
+        require("constraints" in q["mandatory"] and summary["constraints"] == constraint_refs(q),
+                "wrong state constraints or occurrence order")
+        mandatory.append("constraints")
     if summary["deadlock"]:
         mandatory.append("deadlock")
     if summary["assumptions"]:
@@ -234,7 +253,8 @@ def propose(work: Path, q: dict, witness: str | None) -> dict:
     else:
         require(witness is None, "unexpected witness")
         inductive = strategy(q) in ("inductive", "parametric")
-        run_leaf(work, "DriverProbe" if inductive else "FiniteGenerate")
+        generator = "FilteredGenerate" if "constraints" in q["mandatory"] else "FiniteGenerate"
+        run_leaf(work, "DriverProbe" if inductive else generator)
         result = decode((work / "proposal.json").read_bytes())
         if result["outcome"] == "unsupported":
             return dict(conclusion=dict(status="unsupported", reason=result["reason"], affected=[]),
@@ -265,7 +285,7 @@ def verify(work: Path, q: dict, artifact: dict) -> tuple[dict, list]:
         payload.pop("carrier")
         phases = ["InductionSelect", "ParametricInput", "DriverReplay"]
     else:
-        phases = ["FiniteVerify"]
+        phases = ["FilteredVerify" if "constraints" in q["mandatory"] else "FiniteVerify"]
     (work / "candidate.json").write_bytes(encode(payload))
     metrics = [run_leaf(work, leaf, module=leaf != phases[-1]) for leaf in phases]
     summary = decode((work / "claim.json").read_bytes())

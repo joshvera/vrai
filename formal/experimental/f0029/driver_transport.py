@@ -29,14 +29,22 @@ def guard(args: list, *, cwd: Path, capture_output: bool) -> subprocess.Complete
     cause = dict(invariant=dict(owner="State", member="no_lost_update", occurrence=0, slot=0))
     outcome = 0
     message = b""
-    if leaf == "FiniteGenerate":
+    if leaf in ("FiniteGenerate", "FilteredGenerate"):
         # Opaque stand-in for a tree. Only the test double treats this as evidence.
         proposal.write_text(json.dumps({"outcome": "candidate"}))
         evidence = (dict(failure=dict(reason=cause, trace=states)) if mode == "replay" else
                     dict(closure=dict(states=states)))
         artifact = dict(surface=raw, selection=model, evidence=evidence)
         (cwd / "candidate.json").write_text(json.dumps(artifact))
-    elif leaf == "FiniteVerify":
+    elif leaf in ("FiniteVerify", "FilteredVerify"):
+        if leaf == "FilteredVerify":
+            filters = [["State", "admits"]]
+            if mode == "filter-name":
+                filters = [["State", "terminated"]]
+            if mode == "filter-count":
+                filters *= 2
+            if mode != "filter-missing":
+                scope["constraints"] = filters
         if json.loads((cwd / "candidate.json").read_text())["surface"] != raw:
             raise ValueError("transport changed the candidate graph")
         if mode == "drift":
@@ -101,7 +109,7 @@ def corrupt_reports(result: dict, pending: dict, rejected: dict) -> None:
 
 
 def cases(installed: Path, root: Path) -> None:
-    from driver_cases import SPECS, check, contains, expect
+    from driver_cases import SPECS, check, contains, expect, filtered_fixture
 
     cli = root / "spock"
     shutil.copyfile(installed / "spock", cli)
@@ -122,6 +130,13 @@ def cases(installed: Path, root: Path) -> None:
     result = check(cli, source, "one_proc", 0)
     expect(result["evidence"]["method"], "finite_closure")
     expect(result["verification"][0]["phase"], "FiniteVerify")
+    filtered = filtered_fixture(root, "self.x == 0")
+    constrained = check(cli, filtered, "one_proc", 0)
+    expect(constrained["verification"][0]["phase"], "FilteredVerify")
+    for change in ("filter-name", "filter-count", "filter-missing"):
+        mode.write_text(change)
+        check(cli, filtered, "one_proc", 150)
+    mode.write_text("normal")
     fixed = check(cli, source, "one_proc", 0, strategy="inductive")
     expect(fixed["evidence"]["method"], "induction")
     mode.write_text("open")

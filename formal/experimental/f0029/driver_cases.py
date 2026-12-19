@@ -34,6 +34,53 @@ def check(cli: Path, source: Path, model: str, exit_code: int, *options: str,
     return result
 
 
+def filtered_fixture(out: Path, predicate: str) -> Path:
+    source = (SPECS / "lost_update.spock").read_text()
+    path = out / "filtered.spock"
+    path.write_text(source.replace("    fn terminated",
+                                  f"    fn admits(self) -> Bool {{ {predicate} }}\n\n    fn terminated")
+                    .replace("    deadlock = false;",
+                             "    deadlock = false;\n    constraints = [State::admits];"))
+    return path
+
+
+def filtered_cases(cli: Path, out: Path) -> None:
+    capped = check(cli, SPECS / "fifo.spock", "three_messages", 15)
+    expect(capped["evidence"]["conclusion"]["status"], "inconclusive")
+    safe = check(cli, filtered_fixture(out, "self.x == 0"), "one_proc", 0)
+    expect(len(safe["artifact"]["evidence"]["closure"]["states"]), 2)
+    expect(safe["verification"][0]["phase"], "FilteredVerify")
+    expect([m["status"] for m in safe["evidence"]["mandatory"] if m["subject"] == "constraints"],
+           ["established"])
+    source = filtered_fixture(out, "self.x <= 2")
+    failure = check(cli, source, "two_procs", 1)
+    expect(failure["evidence"]["claims"][0]["status"], "refuted")
+    artifact = failure["artifact"]
+    witness = out / "filtered.json"
+    witness.write_text(json.dumps(artifact))
+    check(cli, source, "two_procs", 1, "--witness", str(witness))
+    # This trace still refutes the plain model but ends outside the selected constraint.
+    excluded = filtered_fixture(out, "exists p: Proc { self.pc[p] != Done }")
+    withheld = check(cli, excluded, "two_procs", 15)
+    contains(withheld["evidence"]["conclusion"]["obligation"], "excluded successor")
+    original = artifact["surface"]
+    artifact["surface"] = json.loads(subprocess.check_output(
+        [cli.parent / "proof-only" / "surface_ast_dump", excluded.name], cwd=out))
+    witness.write_text(json.dumps(artifact))
+    check(cli, excluded, "two_procs", 150, "--witness", str(witness))
+    source = filtered_fixture(out, "self.x <= 2")
+    artifact["surface"] = original
+    del artifact["evidence"]["failure"]["trace"][1]
+    witness.write_text(json.dumps(artifact))
+    check(cli, source, "two_procs", 150, "--witness", str(witness))
+    for predicate, reason in [
+        ("self.x > 0", "no admitted initial"),
+        ("1 / self.x == 1", "initial constraint fault"),
+    ]:
+        result = check(cli, filtered_fixture(out, predicate), "two_procs", 15)
+        contains(result["evidence"]["conclusion"]["obligation"], reason)
+
+
 def finite_cases(cli: Path, out: Path) -> None:
     source = SPECS / "lost_update.spock"
     safe = check(cli, source, "one_proc", 0)
@@ -57,8 +104,7 @@ def finite_cases(cli: Path, out: Path) -> None:
     check(cli, source, "one_proc", 150, "--witness", str(witness))
     limited = check(cli, source, "one_proc", 15, "--max-distinct", "1")
     expect(limited["evidence"]["conclusion"]["status"], "inconclusive")
-    refusal = check(cli, SPECS / "fifo.spock", "three_messages", 15)
-    expect(refusal["evidence"]["conclusion"]["status"], "unsupported")
+    filtered_cases(cli, out)
     variants(out)
     for name, model, why in [
         ("bounds", "three_data", "generated"),

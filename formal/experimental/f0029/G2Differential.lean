@@ -1,4 +1,5 @@
 import FiniteFiles
+import ModelConstraints
 import Pipeline.Surface.Tr.Model
 
 /- An observational test only. No certificate imports the reference frontend. -/
@@ -43,7 +44,10 @@ private def rejectBadLink (g : _root_.Surface.Graph) (n : String) : IO Unit := d
 
 def compare (g : _root_.Surface.Graph) (n : String) : IO Unit := do
   let key := g.entry ++ " " ++ n
-  let some c := produce g n | throw (IO.userError s!"{key}: replacement refused")
+  let (a,ty,load) ← match produce g n, produceConstrained g n with
+    | some c,none => pure (c.model,c.source.plan.state.core,c.load)
+    | none,some c => pure (c.model,c.source.base.plan.state.core,c.base.load)
+    | _,_ => throw (IO.userError s!"{key}: expected exactly one producer")
   rejectBadLink g n
   let .ok _ := _root_.Surface.Check.checkModel g n false
     | throw (IO.userError s!"{key}: plain checker refused")
@@ -51,11 +55,11 @@ def compare (g : _root_.Surface.Graph) (n : String) : IO Unit := do
     | throw (IO.userError s!"{key}: recording checker refused")
   let .ok r := Pipeline.Surface.Tr.trModel st
     | throw (IO.userError s!"{key}: reference translation refused")
-  let a := c.model
   let b := r.M
   let closed := fun (m : Model) => m.assumes.map (m.ev (fun _ => none))
-  unless a.plain && b.plain && a.deadlock == b.deadlock && decide (r.S = c.source.plan.state.core) &&
-      c.load == .ready && decide (closed a = closed b) && a.invs.length == b.invs.length do
+  unless {a with constraints := []}.plain && {b with constraints := []}.plain &&
+      a.constraints.length == b.constraints.length && a.deadlock == b.deadlock && decide (r.S = ty) &&
+      load == .ready && decide (closed a = closed b) && a.invs.length == b.invs.length do
     throw (IO.userError s!"{key}: policy, type or assumptions")
   let initial := a.evA (fun _ => none) a.init
   unless !initial.2 && !initial.1.isEmpty && decide (initial = b.evA (fun _ => none) b.init) do
@@ -65,13 +69,20 @@ def compare (g : _root_.Surface.Graph) (n : String) : IO Unit := do
     | "stale_shrink.spock" => 5
     | "spanning.spock" | "echo.spock" => 32
     | _ => 1
-  let states := (SearchK.search a depth).toList
-  unless !states.isEmpty && decide (states = (SearchK.search b depth).toList) do
+  let frontier := fun (m : Model) =>
+    if m.plain then (SearchK.search m depth).toList
+    else (Tree.search Val.cmp (succsC m) (sortVals (initsC m)) depth).toList
+  let states := frontier a
+  unless !states.isEmpty && decide (states = frontier b) do
     throw (IO.userError s!"{key}: frontier")
   for v in states do
     let observe := fun (m : Model) => m.invs.map (m.ev (Model.env v))
     unless decide (observe a = observe b) && decide (a.evA (Model.env v) a.next = b.evA (Model.env v) b.next) do
       throw (IO.userError s!"{key}: predicate or successor mismatch")
+    unless a.constraints.isEmpty do
+      for w in v :: (a.evA (Model.env v) a.next).1 do
+        let tests := fun (m : Model) => (m.stateIn w,(m.constraints ++ m.invs).map (m.ev (Model.env w)))
+        unless decide (tests a = tests b) do throw (IO.userError s!"{key}: state constraint mismatch")
   IO.println s!"{key}: {initial.1.length} starts, compared {states.length} states"
 
 #eval show IO Unit from do

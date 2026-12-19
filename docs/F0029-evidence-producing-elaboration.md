@@ -135,6 +135,12 @@ the state cap and 17 were unsupported. One of 16 new selections earned
 credit. The [ranked frontend work](research/f0029-g2.md#ranked-frontend-work)
 separates shared blockers from the raw refusal categories.
 
+The [frontend rerun](research/f0029-g2.md#filtered-requests-and-17-row-rerun)
+covered all 17 former refusals without changing the cohort. Guarded
+components verified two closures and one replay. Fourteen reached the cap.
+Use a fresh installed run for automated credit. Keep the bounded
+follow-up on fixed induction separate from automatic strategy selection.
+
 ### Technical gates and measurements
 
 | Milestone | Acceptance criterion | Measurement specific to this milestone |

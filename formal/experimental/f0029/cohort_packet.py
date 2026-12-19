@@ -26,7 +26,9 @@ def assumptions(surface: dict, selection: str) -> list[str]:
 def verify_report(result: dict) -> int:
     """Check internal consistency only. A digest cannot authenticate the producer."""
     phases = result["verification"]
-    require(len(phases) == 1 and phases[0]["phase"] == "FiniteVerify", "wrong verifier phases")
+    mandatory = [r["subject"] for r in result["evidence"]["mandatory"]]
+    expected_phase = "FilteredVerify" if "constraints" in mandatory else "FiniteVerify"
+    require(len(phases) == 1 and phases[0]["phase"] == expected_phase, "wrong verifier phases")
     phase = phases[0]
     peak, wall = phase["peak_bytes"], phase["wall"]
     require(set(phase) == {"phase", "wall", "peak_bytes"}
@@ -35,7 +37,6 @@ def verify_report(result: dict) -> int:
             "invalid verifier measurements")
     report, artifact = result["evidence"], result["artifact"]
     requests = [r["subject"] for r in report["claims"]]
-    mandatory = [r["subject"] for r in report["mandatory"]]
     surface = artifact["surface"]
     request = dict(identity=report["identity"], surface=surface, domain=report["domain"],
                    limits=result["limits"], requests=requests, mandatory=mandatory,

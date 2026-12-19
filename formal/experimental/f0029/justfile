@@ -1198,7 +1198,8 @@ experimental-driver-modules runner modules:
     [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$modules" != *:* ]]
     version=$(cat ../../TypedTLA/lean-toolchain)
     lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
-    for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator; do
+    for leaf in DriverInput ParametricMap ParametricLogic ParametricGenerator \
+        ModelConstraintInput ModelConstraints FilteredVerdict; do
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true \
             -o "$modules/$leaf.olean" "$leaf.lean"
     done
@@ -1218,10 +1219,10 @@ experimental-driver-install runner modules dump cli out:
     dir="$out/proof-only"
     mkdir "$dir"
     cp {{quote(dump)}} "$dir/surface_ast_dump"
-    cp driver.py Finite{Generate,Verify}.lean "$dir/"
+    cp driver.py Finite{Generate,Verify}.lean Filtered{Generate,Verify}.lean "$dir/"
     cp Driver{Select,Probe,Result,Universal,Replay}.lean Induction{Input,Base,Safety,Advance}.lean \
         Parametric{Input,Base,Step}.lean "$dir/"
-    for leaf in DriverInput FiniteSearch InductionProgress ParametricGenerator; do
+    for leaf in DriverInput FiniteSearch FilteredVerdict InductionProgress ParametricGenerator; do
         test -f "$modules/$leaf.olean"
     done
     cp -R "$modules" "$dir/modules"
