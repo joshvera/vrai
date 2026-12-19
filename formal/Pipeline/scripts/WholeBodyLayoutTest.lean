@@ -2606,6 +2606,38 @@ open _root_.Surface in
       (tagged.tyAt.get? (0,184,187)).isNone && (slot tagged variant).isNone do
     throw <| IO.userError "incorrect alias endpoint or variant wrapper stamp"
   IO.println "Checked generic record, shorthand constant, explicit field, spread and variant writes"
+  let some owner := out.types[0]? | throw <| IO.userError "missing Cell instance"
+  let getter := owner.name ++ "::extra"
+  let member := owner.name ++ "::put"
+  let fieldState := {recordState with derived := [(0,"extra",getter,.int)]}
+  for (name,expected) in [("b",none),("extra",some (Check.Res.fn getter))] do
+    let access := _root_.Surface.Expr.mk (.field update ⟨name,425,430⟩) ⟨334,430⟩
+    let (_,st) ← IO.ofExcept ((Check.exprBodyAt 60 access none).run fieldState |>.mapError (·.msg))
+    unless slot st update == some (.def_ 0) && slot st (sum 383) == some .int &&
+        (st.tyAt.get? (0,383,386)).isNone && (st.tyAt.get? (0,425,430)).isNone &&
+        st.resAt.get? (0,425,430) == expected do
+      throw <| IO.userError s!"field {name} changed receiver stamps or chose the wrong getter"
+  let arg := sum 438
+  let call := _root_.Surface.Expr.mk (.method update ⟨"put",432,435⟩ [.mk none arg]) ⟨334,444⟩
+  let ps : List Check.Ty := [.def_ 0,.int]
+  let methodState := {recordState with callables := start.callables.insert member (.fn ps .int)}
+  let (none,probe) ← IO.ofExcept ((Check.actionCallAt 60 call).run methodState |>.mapError (·.msg))
+    | throw <| IO.userError "value method unexpectedly resolved as an action"
+  unless slot probe update == some (.def_ 0) && slot probe (sum 383) == some .int &&
+      (probe.tyAt.get? (0,383,386)).isNone && (slot probe arg).isNone &&
+      (probe.resAt.get? (0,432,435)).isNone do
+    throw <| IO.userError "negative probe lost a receiver write or entered a value argument"
+  let (_,value) ← IO.ofExcept ((Check.exprBodyAt 61 call none).run probe |>.mapError (·.msg))
+  let actionState := {recordState with callables := start.callables.insert member (.action ps (.def_ 0))}
+  let (some _,action) ← IO.ofExcept ((Check.actionCallAt 60 call).run actionState |>.mapError (·.msg))
+    | throw <| IO.userError "missing action dispatch"
+  for st in [value,action] do
+    unless slot st update == some (.def_ 0) && slot st (sum 383) == some .int &&
+        slot st arg == some .int && (st.tyAt.get? (0,383,386)).isNone &&
+        (st.tyAt.get? (0,438,441)).isNone && (slot st call).isNone &&
+        st.resAt.get? (0,432,435) == some (.fn member) do
+      throw <| IO.userError "method dispatch lost a receiver or argument, or stamped a skipped prefix"
+  IO.println "Checked stored and derived fields, action receivers and value retry after a negative probe"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3877,6 +3909,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Valid.constantStart, ``Early.Written.constructorLookup, ``Early.AliasWrite.source,
     ``Early.Written.generic, ``Early.Written.recordHeader, ``Early.Written.pathLookup,
     ``Early.Written.fieldVisits, ``Early.Written.recordInputs,
+    ``NamedDispatch.NameSlice.field, ``NamedDispatch.NameSlice.receiver,
+    ``Early.Safe.derivedField, ``Early.Safe.noteRes, ``Early.Written.fieldInput,
+    ``Early.Written.methodReceiver, ``Early.Written.actionReceiver,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

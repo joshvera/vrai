@@ -1456,3 +1456,32 @@ Exercise changed initializer values, stale sites, dropped guards, swapped
 arms and lost predicates against the real statements. Include both sides of
 each budget boundary and the recursive variant in `ci/tr_refused_cases.txt`.
 Run the theorem and axiom audit under `lean-full`.
+
+## First writes in receivers
+
+For an ordinary type slot empty at entry and occupied at exit (`Written u t b z`),
+both a value method body at depth `d+2` and a successful action probe at
+`d+1` need the same split. The receiver writes it (`ChildWrite`), or the
+slot is still empty when argument dispatch begins (`AfterReceiver`).
+The latter retains the inferred value, its index bound, progress and the
+argument interval. Dispatch may check implementation headers before arguments.
+Neither case assumes a translated environment.
+
+The search at `a875f065c` found both schedules in the records proof directory.
+`BodyArgumentOrder.Arguments.methodAt` and `BodyProbeInputs.ActionPredicate.methodTrace`
+give an actual `exprAt d x none` followed by `Arguments.TraceAt f.span args`
+from a valid checker entry. `BodyNameArgument` now exposes that receiver's
+`NameSlice` to name preservation and first-write localization. The
+`BodyNameField` slice likewise serves both clients. The type proof uses only
+the slice's interval. A getter may write a resolution, while its type table
+stays unchanged.
+
+The adjacent results have different conclusions. At expr `fd2011adf`,
+`BodyQuantMethods.methodReceiver` gives the receiver run alone. At stmt
+`61a0f0755`, `BodyStmtSilent.ensure` preserves `monoRes`, which does not
+exclude type writes. At records `f4d45856f`, `BodyRecordNegative.actionReceiverVisit`
+requires an already successful scan. None supplies the first type writer.
+In `BodyEndpointReceiverWrite`, adding the successful action case after the
+value case required one application of the existing action schedule, zero
+edits to the value proof and no second receiver traversal. The layout gate
+exercises both, including a failed probe before a value retry.

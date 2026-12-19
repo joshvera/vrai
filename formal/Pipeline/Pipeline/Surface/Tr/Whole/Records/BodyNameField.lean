@@ -16,10 +16,11 @@ variable {b a u z : St} {e x : Expr} {sp s loc : Span} {kind : ExprKind}
   {ts : List TypeExpr} {w : Option Check.Ty} {v : V} {d : Nat} {c : ScanCx}
 
 
-theorem ChildVisit.field : ChildVisit (.mk (.field x f) s) x := by
-  intro d b v w z valid _ body
-  obtain ⟨_,_,first,later,safe⟩ := FieldVisit.checkAt body
-  refine NamePiece.full ⟨⟨.refl _,later,rfl,valid,?_⟩,?_⟩ first Index.Good.none
+theorem NameSlice.field (valid : Index.State (Index.extent b) b)
+    (later : Pass.During u z)
+    (safe : ∀ {names} {k : FocusAt names}, k.named f.span → State k u → State k z) :
+    NameSlice b z (.mk (.field x f) s) b u x := by
+  refine ⟨⟨.refl _,later,rfl,valid,?_⟩,?_⟩
   · intro y cost
     refine ⟨?_,?_,?_⟩
     · intro m
@@ -67,5 +68,10 @@ theorem ChildVisit.field : ChildVisit (.mk (.field x f) s) x := by
       rw [same]
       exact away.none ByRole.growsAdd
     exact safe clean.name (site.keep same here state)
+
+theorem ChildVisit.field : ChildVisit (.mk (.field x f) s) x := by
+  intro d b v w z valid _ body
+  obtain ⟨_,_,first,later,safe⟩ := FieldVisit.checkAt body
+  exact NamePiece.full (NameSlice.field valid later safe) first Index.Good.none
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch
