@@ -2918,6 +2918,75 @@ return inconclusive with the first unclosed obligation, input, page,
 resource log and reproducer. Retain the stock kernel, independent
 source semantics, F0028 requirements and opt-in Rust boundary.
 
+### M6 feasibility protocol for [#557](https://github.com/vrai-lang/vrai/issues/557)
+
+This pilot runs ahead of M4c and B-tree scaling. The milestone ordering
+outside the pilot stays unchanged. Commit this protocol before implementing
+the generator. Keep the finite driver frozen at `c081d96ce`. This is an
+experimental stock-kernel test. No SMT, native proof decisions, reachable
+state enumeration, model-specific Lean, imported model proofs or changes
+to ordinary Rust checking. No invariant discovery.
+
+**Inputs in order.** Use the unchanged Surface exporter and the general
+evidence frontend. The user supplies Boolean methods in the ordered
+`invariants` list. Try their conjunction itself as the inductive assertion.
+Include representation facts for total maps and finite carrier membership
+only when their initialization and preservation are also proved. Do not
+assume an action is enabled, an evaluation succeeds or an arbitrary
+`Val` is a well-formed record.
+
+1. [Snapshot store](../spock/specs/key_value_store.spock), `small`.
+   Prove the two clauses of `State::tx_lifecycle` on the original two
+   keys, two values and three transactions. Cover open, add, update,
+   remove, rollback and close, including merge and missed-write
+   notification. Deadlock checking stays on.
+2. Negative control on a separate copy. Append a second Boolean method
+   `State::no_open` with body `self.tx.is_empty()` and include it after
+   the original invariant. It holds initially. Opening the first ID
+   should break preservation at the second occurrence. Require a
+   kernel-checked precondition, actual step and false postcondition
+   with the occurrence identified. A failed tactic or a rejected
+   input alone is insufficient. Failure of induction in general
+   does not establish reachability.
+3. [Transaction commit](../spock/specs/tcommit.spock), `three_rms`.
+   Reuse the same machinery for `State::consistent` and the original
+   three managers. Include prepare, commit and abort. Respect the
+   disabled deadlock check. No new model case in the generator.
+
+**Fixed target fragment.** First-order records, finite atom domains,
+nullary variants and options, total and nested maps over those domains,
+sets, field selection and record updates, lookup, point update,
+tabulation, literals, membership, union, intersection, difference,
+emptiness, equality and disequality, Boolean connectives, implication,
+conditionals and universal quantification over carriers or a state set.
+Use the existing resolved nonrecursive helpers, lets, requirements,
+finite choice and returned states. Instantiate finite binders or split
+symbolic conditions as needed. No listing of concrete state assignments,
+BFS, bounded histories or hand-coded step or invariant equations.
+Unsupported forms and missing proof rules must identify the affected
+obligation. This list specifies the attempt, not achieved coverage.
+
+**Required output per input.** Derive obligations from the selected
+checked graph, keeping every generated and declared observation.
+
+- Initialization requires successful loading and assumptions, fault-free
+  nonempty initialization and the assertion on **every** start.
+- Preservation quantifies over arbitrary states satisfying the assertion
+  and every actual successor. Account for all action branches, guards
+  and binders. Record the failing predicate or remaining universal goal.
+- Safety requires all observations true without faults, step fault freedom
+  and progress wherever required. Reusing the asserted predicate for
+  its own observation leaves the other checks mandatory.
+
+Compose these facts by induction to obtain source and core safety
+only when all are proved. Count the three parent obligations separately
+from subgoals and witnesses. Record the proof rules reused, edits and
+new theorems, guarded time, peak RSS, axiom reports, unresolved goals
+and zero-enumeration and model-specific Lean counts. Preserve the 16 GiB
+guard. If attempts repeat without new evidence, stop that approach,
+record the smallest failing obligation, reproducer and cost, and escalate.
+Try the other input independently. A partial result cannot certify safety.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
