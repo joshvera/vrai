@@ -2691,6 +2691,20 @@ open _root_.Surface in
       (changed.tyAt.get? (0,550,553)).isNone && (changed.tyAt.get? (0,556,559)).isNone do
     throw <| IO.userError "built-in update lost an argument or stamped its skipped prefix"
   IO.println "Checked ordinary method registration, cached extension lookup and built-in argument writes"
+  let callee := _root_.Surface.Expr.mk
+    (.path ⟨[⟨"Relay",570,575⟩,⟨"Some",577,581⟩],⟨570,581⟩⟩) ⟨570,581⟩
+  let ctor := _root_.Surface.Expr.mk (.call callee [.mk none (sum 582)]) ⟨570,588⟩
+  for cached in [false,true] do
+    let caller := {setup with
+      aliasTys := if cached then setup.aliasTys.insert "leaf::R" inner else setup.aliasTys}
+    let (result,st) ← IO.ofExcept ((Check.exprBodyAt 61 ctor none).run caller |>.mapError (·.msg))
+    unless result.ty == inner && st.resAt.get? (0,570,581) == some (.ctor inner 1) &&
+        (slot st callee).isNone && (slot st ctor).isNone && slot st (sum 582) == some .int &&
+        (st.tyAt.get? (0,582,585)).isNone && (st.tyAt.get? (1,184,187)).isNone &&
+        st.tyAt.get? (1,184,189) == (if cached then none else some .int) &&
+        (slot st (sum 184)).isNone do
+      throw <| IO.userError s!"qualified call confused alias and argument writes (cached={cached})"
+  IO.println "Checked named constructor writes across units with and without a cached alias"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -3972,6 +3986,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Safe.expectTy, ``Early.Safe.addRef, ``Early.Safe.scalarType?,
     ``Arguments.Schedule.trace, ``Arguments.methodSchedule, ``Arguments.namedSchedule,
     ``Early.Written.dispatch, ``Early.Written.arguments, ``Early.Written.methodInputs,
+    ``Early.Written.namedInputs,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

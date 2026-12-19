@@ -1504,3 +1504,44 @@ from the read-only lookups around it. The layout control erases an endpoint
 slot after registration and checks that a cached probe does not recreate it.
 Ordinary value dispatch still needs the corresponding distinction for
 `pureMethodAt`, which can search implementations on built-in types.
+
+### First writes before and inside call arguments
+
+The two clients need the same ordered argument interval. A method
+can first write an ordinary type during implementation registration.
+A named call can first write one while resolving a qualified constructor
+through an alias. Both need the exact entry and exit of the writing
+visit, including when the source span is shared.
+
+The closest existing results in `Whole/Records` have different conclusions.
+
+* At expr `97073a854`, `BodyExprRecording.Below.pureMethod` and
+  `Below.selfCall` give `Walks pol k` from the smaller-depth induction,
+  `Passive` and `ValueRules`. They do not isolate the writing interval.
+* At stmt `08668cd28`, `BodyStmtRoleMethod.methodSteps` uses `Bounds`,
+  `Tables` and child `SiteWalk` proofs at three depths to preserve
+  pattern observations. It does not distinguish lazy type writes.
+* At records `f4d45856f`, `BodyRecordDispatch.ValueDispatch.selfCall`
+  gives progress and the final `noteRes` under callable uniqueness,
+  a competing action signature and a later checker interval. Neither
+  signature assumption is available during an earlier declaration fill.
+
+At `67e396f55`, `BodyArgumentOrder.Arguments.methodAt` gave a receiver
+and a `TraceAt`. Its frames permit registration. The strengthened
+`methodSchedule` and `namedSchedule` at `d1175f5c9` retain the setup runs,
+the ordered arguments and equality of the ordinary type table after
+the arguments. The input state needs valid indices. Named calls also
+need a valid expected type and exclude the two action predicates.
+References and resolutions can still change. The existing trace
+clients project from this one traversal.
+
+`BodyEndpointReceiverWrite.Written.arguments` cuts that schedule at
+the first occupied slot. `Written.methodInputs` reuses the action
+argument proof and keeps the actual `ensureMonoAt` or `pureMethodAt`
+run for later descent. With that proof fixed, adding
+`BodyEndpointCallWrite.Written.namedInputs` changed zero existing
+proofs. It required one new child-window proof for the path head and
+no new dispatch cases. The layout controls distinguish cold and cached
+extension calls and imported aliases, including the skipped arithmetic
+prefix in each unit. Generic calls still need the earlier type argument
+and instantiation interval that `PreparedAt` hides.
