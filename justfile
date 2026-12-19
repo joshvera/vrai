@@ -625,6 +625,10 @@ experimental-spec-controls:
 negated-guards-test:
     cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
 
+# Generated cases and whole-action refusal replay through the CLI (#541).
+negated-guards-cli-test:
+    cd spock && cargo test --locked -p spock-cli --test check negated_guards::
+
 # Hosted engine-perf checks out both revisions independently of the measurement code.
 paired-engine-perf:
     #!/usr/bin/env bash

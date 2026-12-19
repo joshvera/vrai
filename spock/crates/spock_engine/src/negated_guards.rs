@@ -52,11 +52,29 @@ pub fn cover(
     crate::cover::cover_selected(program, options, families, true)
 }
 
+/// The original transition and a separate observation of offered refusals.
+pub struct ReplayProbes {
+    program: Program,
+    observation: ActionId,
+}
+
+impl ReplayProbes {
+    /// Match the final refused input against the selected probe entry and
+    /// arguments in every state admitted by the prefix.
+    pub fn replay(&self, options: &Options, replay: &crate::walk::Replay<'_>) -> Report {
+        crate::search::refusal_replay(&self.program, options, replay, self.observation)
+    }
+}
+
 /// Rebuild only supported whole-action refusal probes in their original
 /// caller domains. A missing or unsupported goal cannot validate an old case.
-pub fn replay_probes(program: &Program) -> (Program, Vec<crate::cover::RefusalProbe>) {
+pub fn replay_probes(program: &Program) -> (ReplayProbes, Vec<crate::cover::RefusalProbe>) {
     let mut out = program.clone();
-    let probes = augment(program, &mut out)
+    let (goals, body) = project(program, &mut out);
+    let mut observation = program.actions[program.model.next.index()].clone();
+    observation.body = body.unwrap_or(Step::Stop);
+    let observation = push(&mut out, observation, "@refusals");
+    let probes = goals
         .into_iter()
         .filter_map(|g| {
             Some(crate::cover::RefusalProbe {
@@ -66,7 +84,7 @@ pub fn replay_probes(program: &Program) -> (Program, Vec<crate::cover::RefusalPr
             })
         })
         .collect();
-    (out, probes)
+    (ReplayProbes { program: out, observation }, probes)
 }
 
 pub(super) struct Goal {
@@ -76,6 +94,17 @@ pub(super) struct Goal {
 }
 
 pub(super) fn augment(original: &Program, out: &mut Program) -> Vec<Goal> {
+    // Coverage searches real steps and refusal stutters together. Replay
+    // must never enumerate one in place of the other.
+    let (goals, body) = project(original, out);
+    if let Some(body) = body {
+        let ordinary = &mut out.actions[original.model.next.index()].body;
+        *ordinary = Step::Any(vec![std::mem::replace(ordinary, Step::Stop), body]);
+    }
+    goals
+}
+
+fn project(original: &Program, out: &mut Program) -> (Vec<Goal>, Option<Step>) {
     let mut goals = Vec::new();
     let mut entries = Vec::new();
     for action in requires::refusal_inputs(original) {
@@ -90,13 +119,13 @@ pub(super) fn augment(original: &Program, out: &mut Program) -> Vec<Goal> {
         }
         goals.push(Goal { action, spans, entry });
     }
-    let bound = requires::bind_refusals(original, out, &entries);
+    let (bound, body) = requires::project_refusals(original, out, &entries);
     for goal in &mut goals {
         if goal.entry.is_ok() && !bound.contains(&goal.action) {
             goal.entry = Err(Unsupported::EffectInCaller);
         }
     }
-    goals
+    (goals, body)
 }
 
 fn effect(p: &Program, step: &Step) -> bool {

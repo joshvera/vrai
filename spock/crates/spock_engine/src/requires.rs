@@ -499,14 +499,14 @@ pub(crate) fn refusal_inputs(program: &Program) -> impl Iterator<Item = ActionId
 
 /// Project the original next as a sibling of the ordinary search, so even
 /// operations in next itself cannot occur on a synthetic path.
-pub(crate) fn bind_refusals(
+pub(crate) fn project_refusals(
     original: &Program,
     program: &mut Program,
     entries: &[(ActionId, ActionId)],
-) -> HashSet<ActionId> {
+) -> (HashSet<ActionId>, Option<Step>) {
     let mut bound = HashSet::new();
     if entries.is_empty() {
-        return bound;
+        return (bound, None);
     }
     let next = original.model.next.index();
     let mut body = original.actions[next].body.clone();
@@ -517,11 +517,8 @@ pub(crate) fn bind_refusals(
         made: HashMap::new(),
         refusals: Some(&mut bound),
     };
-    if wraps.project(&mut body, &[LocalId(0)]) {
-        let ordinary = &mut program.actions[next].body;
-        *ordinary = Step::Any(vec![std::mem::replace(ordinary, Step::Stop), body]);
-    }
-    bound
+    let projected = wraps.project(&mut body, &[LocalId(0)]).then_some(body);
+    (bound, projected)
 }
 
 /// The actions `step` binds.
