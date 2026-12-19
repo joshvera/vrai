@@ -182,6 +182,47 @@ of source rules and, for executions, the compiler and runtime. Parsing
 and export precede the theorem. No SMT, Mathlib, full Pipeline build,
 hosted differential, Rust checks or benchmark in M1.
 
+### M1 follow-up. Shared declaration provider
+
+[Provider](../formal/experimental/f0029/Provider.lean) reads a declaration
+by a source selector and request. It derives fresh locals, checks duplicate
+parameters and decodes scalar types before calling M1's unchanged
+`compile`. Neither checking nor lowering takes a row callback. The
+source claim is relative to the same raw selection and scalar decoding
+rules. It does not assert equivalence with production name resolution.
+
+**Six shared obligations** took 154 lines including definitions and proofs.
+`scope_iff` relates rebuilding locals to the declarative parameter list.
+`prepare_iff` binds the selected source, locals and declared type together.
+`provide_iff` gives both directions of acceptance. `fits_shape` and
+`declared_shape` justify the declared core layout even where a Nat is
+returned as Int. The latter adds one induction over source rules.
+`provided` derives provenance, a source witness, declared typing and
+bidirectional evaluation agreement, including faults. It reuses the
+M1 structural bound, source and scope proofs.
+
+**Callable first.** [Callable](../formal/experimental/f0029/Callable.lean)
+adds an eight-line selector for a concrete inherent associated function
+and one proof, `callable_origin`. It traces the result to the file, item,
+impl owner, member position and name, actual formals, result syntax and
+body tail. The raw graph index is a source file position. The owner
+selects the declaration and hence the signature. The producer does not
+need a callable-specific conditional adapter. No self parameter, trait,
+generic, outer statement list, whole-graph validation or dispatch proof
+is covered. [Controls](../formal/experimental/f0029/CallableControls.lean)
+use positional values for testing. The theorem is for all runtime
+environments, without a theorem about argument evaluation.
+
+At M1 base `f75e0cb5f`, this adds 47 callable lines and 75 test lines
+beyond the shared module. Fifteen guards passed. Two owners share
+the same name, body, spans and arguments. Returning a selected negative
+Int through Nat faults under A and returns −1 through Int under B.
+The other paths return 5. Wrong owner, item, name, file, unit, member,
+duplicate, missing or mistyped parameter, wrong return and action
+all fail. Seven new theorems, zero previous proof edits, zero new
+conditional translation proofs. The three additional guarded Lean
+checks took 0.71 s summed wall time and peaked at 273.0 MiB.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

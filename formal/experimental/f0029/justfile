@@ -156,3 +156,15 @@ experimental-foundation runner out: (experimental-elaboration runner out)
     for module in Slice SliceProof Raw Producer Production ProducerControls; do
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
+
+# Rebuild M1, then the consumers against the same unpatched imports.
+experimental-consumers runner out: (experimental-foundation runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in Provider Callable CallableControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
