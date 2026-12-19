@@ -80,6 +80,7 @@ describe('a violated invariant', () => {
     const character = source.split('\n')[line].indexOf('ok(');
     assert.deepEqual(result.findings.map(f => f.location), [{
       kind: 'declaration',
+      file: join(dir, 'main.spock'),
       selected: 'ok',
       range: { start: { line, character }, end: { line, character: character + 2 } },
     }]);
@@ -94,22 +95,44 @@ describe('a violated invariant', () => {
     assert.equal(result.kind === 'violation' && result.expected, true);
   });
 
-  test('in an imported module is shown on the file, with no invented location', async () => {
+  test('targets the imported declaration despite an entry namesake, then clears after repair', async () => {
     const dir = fixture({
       'lib.spock': LIB,
-      'main.spock': `use lib;\n${model().replaceAll('State::', 'lib::State::')}`,
+      'main.spock': `use lib;\n${LIB}\n${model().replaceAll('State::', 'lib::State::')}`,
     });
-    const [result] = done(await runCheck({ spock, file: join(dir, 'main.spock') }));
+    const file = join(dir, 'main.spock');
+    const [result] = done(await runCheck({ spock, file }));
     assert.equal(result.kind, 'violation');
     if (result.kind !== 'violation') return;
-    assert.deepEqual(result.findings.map(f => f.location), [{ kind: 'file', module: 'lib.spock' }]);
+    const line = LIB.split('\n').findIndex(l => l.includes('fn ok'));
+    const character = LIB.split('\n')[line].indexOf('ok(');
+    assert.deepEqual(result.findings.map(f => f.location), [{
+      kind: 'declaration', file: join(dir, 'lib.spock'), selected: 'ok',
+      range: { start: { line, character }, end: { line, character: character + 2 } },
+    }]);
+    assert.deepEqual(result.trace[0].failures, result.findings);
+    writeFileSync(join(dir, 'lib.spock'), BOUNDED);
+    assert.deepEqual(done(await runCheck({ spock, file })), [{ kind: 'clean', model: 'm' }]);
+  });
+
+  test('rejects a changed import even on a clean run', async () => {
+    for (const lib of [LIB, BOUNDED]) {
+      const dir = fixture({ 'lib.spock': lib, 'main.spock': `use lib;\n${model().replaceAll('State::', 'lib::State::')}` });
+      const result = await runCheck({ spock: wrapper('echo "// edit" >> lib.spock'), file: join(dir, 'main.spock') });
+      assert.equal(result.kind, 'stale', JSON.stringify(result));
+    }
   });
 });
 
 describe('a clean report', () => {
-  test('is never shown as safe: it carries no source identity (#559)', async () => {
+  test('needs a complete published receipt and an existing empty artifact', async () => {
     const dir = fixture({ 'main.spock': BOUNDED + model() });
-    assert.deepEqual(done(await runCheck({ spock, file: join(dir, 'main.spock') })), [{ kind: 'unbound', model: 'm' }]);
+    const file = join(dir, 'main.spock');
+    for (const mutation of ['rm "$d"', 'printf "truncated" >> "$d"', 'echo "interrupted" >&2', 'kill -KILL $$']) {
+      const result = await runCheck({ spock: wrapper(`${DIAGNOSTICS_PATH}; ${mutation}`), file });
+      assert.equal(result.kind, 'failed', `${mutation}: ${JSON.stringify(result)}`);
+    }
+    assert.deepEqual(done(await runCheck({ spock, file })), [{ kind: 'clean', model: 'm' }]);
   });
 
   test('must name the requested spec', async () => {
@@ -333,4 +356,56 @@ test('the manifest gates the command behind the experimental setting, off by def
   assert.equal(manifest.contributes.configuration.properties['spock.experimental.check'].default, false);
   const command = manifest.contributes.commands.find((c: { command: string }) => c.command === 'spock.checkModel');
   assert.equal(command.enablement, 'config.spock.experimental.check');
+});
+// Mutate only the publication boundary of a real CLI run. Recompute the outer
+// digest so tests of the inner evidence cannot pass on a checksum failure.
+function alteredPublication(edit: string): string {
+  const path = join(work, `publication${counter++}.cjs`);
+  writeFileSync(path, `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const { readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const path = args[args.indexOf('--diagnostics-json') + 1];
+const child = spawnSync(${JSON.stringify(spock)}, args, { encoding: 'utf8' });
+const receipt = JSON.parse(child.stderr.trim().split('\\n').pop());
+let data = readFileSync(path, 'utf8');
+${edit}
+writeFileSync(path, data);
+receipt.sha256 = require('node:crypto').createHash('sha256').update(data).digest('hex');
+process.stdout.write(child.stdout);
+console.error(JSON.stringify(receipt));
+process.exitCode = child.status;
+`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+describe('publication identity', () => {
+  for (const [label, mutation] of Object.entries({
+    'another invocation': 'receipt.invocation = "0".repeat(64)',
+    'another destination': 'receipt.path += ".old"',
+    'a different exit': 'receipt.suite_exit += 1',
+    'a crossed report': 'receipt.reports[0].sha256 = "0".repeat(64)',
+    'a different graph': 'receipt.reports[0].graph = "0".repeat(64)',
+    'a conflicting model': 'receipt.reports[0].model = "other"',
+    'a wrong count': 'receipt.findings += 1',
+    'a missing final newline': 'data = data.trimEnd()',
+    'a different report index': 'data = data.replace(/"report_index":0/, \'"report_index":1\')',
+    'a failed publication': 'receipt.outcome = "failed"',
+    'a success with findings': 'receipt.reports[0].status = "success"',
+  })) {
+    test(`rejects ${label}`, async () => {
+      const dir = fixture({ 'main.spock': LIB + model() });
+      const result = await runCheck({ spock: alteredPublication(mutation), file: join(dir, 'main.spock') });
+      assert.notEqual(result.kind, 'done', JSON.stringify(result));
+    });
+  }
+
+  test('rejects a missing complete record even when the remaining JSON is valid', async () => {
+    const dir = fixture({ 'main.spock': LIB + model() + model().replace('model m', 'model n') });
+    const file = join(dir, 'main.spock');
+    assert.equal(done(await runCheck({ spock, file })).length, 2);
+    const result = await runCheck({ spock: wrapper(`${DIAGNOSTICS_PATH}; sed -n '1p' "$d" > "$d.cut"; mv "$d.cut" "$d"`), file });
+    assert.equal(result.kind, 'failed', JSON.stringify(result));
+  });
 });
