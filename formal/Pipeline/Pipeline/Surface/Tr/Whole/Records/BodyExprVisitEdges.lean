@@ -2307,4 +2307,47 @@ theorem FinalCheck.recording {policy k a ty last u y}
   | early => exact .refl _
   | current run => exact calls.expr d (Nat.le_refl _) _ _ final run
 
+/-- Closing the chain may stamp the protected span. All sources and
+the recording mode survive, as do both conversion tables. -/
+theorem joinCarries {sites first vs last v} {k : Focus}
+    (run : (BodyLayout.Conditions.close sites first vs last).run b = .ok (v,z)) :
+    Carries (wantPolicy k.key) (Active k) b z := by
+  intro h
+  refine ⟨?_,joinWant run⟩
+  have keep : Lexical.Keeps (fun t =>
+      t.names = b.names ∧ t.consts = b.consts ∧ t.genericStructs = b.genericStructs ∧
+      t.genericTypes = b.genericTypes ∧ t.genericImpls = b.genericImpls ∧
+      t.builtinImpls = b.builtinImpls ∧ t.model = b.model ∧ t.specs = b.specs ∧
+      t.callables = b.callables ∧ t.units = b.units ∧ BodyHistory.Slots.Mode.ofState t = BodyHistory.Slots.Mode.ofState b)
+      (BodyLayout.Conditions.close sites first vs last) := by
+    unfold BodyLayout.Conditions.close
+    lexical_effect
+  obtain ⟨a,c,d,e,f,g,i,j,l,m,mode⟩ :=
+    keep (s := b) ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩ run
+  exact ⟨h.sources.same a c d e f g i j l m,mode.trans h.mode⟩
+
+theorem IfChain.joinInterval {test arm other rows sites last a hint g u m y v} {k : Focus}
+    (chain : IfChain other rows sites last)
+    (seed : IfSeed d b w (#[(test,arm)] ++ rows) last a hint)
+    (guard : (Check.exprAt d test (some .bool)).run a = .ok (g,u))
+    (block : (Check.blockAt d arm hint).run u = .ok (y,m))
+    (body : (Check.exprBodyAt (d+2) (.mk (.if_ test arm (some other)) s) w).run b = .ok (v,z))
+    (fuel : d+2 ≤ checkDepth) (testOk : Good k test) (armOk : Good k arm)
+    (more : Good k rows) (final : Good k (ifElse last)) :
+    Carries (wantPolicy k.key) (Active k) b z := by
+  have calls := wantCalls k fuel
+  have all : Good k (#[(test,arm)] ++ rows) := by
+    change Good k (#[(test,arm)] ++ rows).toList
+    simp only [Array.toList_append,List.cons_append,List.nil_append]
+    intro row mem
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact ⟨testOk,armOk⟩
+    exact more _ later
+  obtain ⟨_,_,_,_,_,later,alt,close⟩ := chain.replay seed guard block body
+  exact (seed.recording calls (wantPassive _) all final).trans <|
+    (calls.expr d (Nat.le_refl _) _ _ testOk guard).trans <|
+    (calls.value (wantPassive _) (Nat.le_refl _) _ _ armOk block).trans <|
+    (later.recording calls (wantPassive _) more).trans <|
+    (alt.recording calls final).trans (joinCarries close)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
