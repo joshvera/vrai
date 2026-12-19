@@ -505,7 +505,7 @@ model m {
     assert_eq!(err.message, "module base::net has no item `Nope`");
 }
 
-#[cfg(not(feature = "experimental-upstream"))]
+#[cfg(not(any(feature = "experimental-upstream", feature = "experimental-ghost-carriers")))]
 #[test]
 fn an_unused_import_cannot_hide_an_excluded_declaration() {
     for (decl, message) in [

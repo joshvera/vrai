@@ -664,16 +664,25 @@ history-flat:
 history-carriers:
     cd spock && cargo +1.97 test --locked -p spock_types --test ghost_carriers --test effects --test traits
     cd spock && cargo +1.97 test --locked -p spock_types --lib effects::cases::
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --lib effects::cases::
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test ghost_carriers
-    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost --test ghost_carriers
-    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-ghost-carriers,experimental-upstream --test ghost --test ghost_carriers
+    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-ghost-carriers --test ghost_carriers
     cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits
+
+# P0. Each experimental flag admits only its own syntax, alone and combined.
+admission-test:
+    cd spock && cargo +1.97 test --locked -p spock_types --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test admission
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
+    cd spock && cargo +1.97 test --locked -p spock_engine --test admission
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test admission
 
 # F0027 M2. Resolve ghost reads and pin legacy program serialization.
 history-goals-test:
     cd spock && cargo +1.97 test --locked -p spock_types --test history_goals
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test history_goals --test traits
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test history_goals --test traits
     cd spock && cargo +1.97 test --locked -p spock_ir
     cd spock && cargo +1.97 test --locked -p spock_check --test cache
     cd spock && cargo +1.97 test --locked -p spock_engine --lib past::

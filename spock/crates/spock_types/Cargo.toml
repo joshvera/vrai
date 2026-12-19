@@ -9,6 +9,8 @@ repository.workspace = true
 
 [features]
 experimental-certified-run = []
+# Ghost carriers and the `covers` setting, which the history family needs and nothing else.
+experimental-ghost-carriers = []
 # Development comparison only. Source agreement for these forms is pending.
 experimental-upstream = []
 

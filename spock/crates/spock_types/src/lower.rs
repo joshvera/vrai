@@ -848,7 +848,9 @@ pub(super) fn units<'a>(
     traits::validate_enumerations(&units)?;
     // Check declarations across the resolved graph, including uninstantiated bodies.
     // Existing generic structs, traits and impls do not declare function type parameters.
-    if !cfg!(feature = "experimental-upstream") {
+    let ghost = cfg!(feature = "experimental-ghost-carriers");
+    let generic_functions = cfg!(feature = "experimental-upstream");
+    if !ghost || !generic_functions {
         for unit in &units {
             for item in &unit.file.items {
                 let functions = match item {
@@ -860,7 +862,9 @@ pub(super) fn units<'a>(
                             .iter()
                             .map(|f| &f.name)
                             .chain(s.derived.iter().map(|f| &f.name));
-                        if let Some(name) = names.find(|n| n.text.starts_with('#')) {
+                        if let Some(name) = names.find(|n| n.text.starts_with('#'))
+                            && !ghost
+                        {
                             return Err(Diagnostic::new(name.span, "unsupported ghost fields")
                                 .in_file(&unit.path));
                         }
@@ -868,7 +872,9 @@ pub(super) fn units<'a>(
                     }
                     _ => continue,
                 };
-                if let Some(f) = functions.iter().find(|f| !f.type_params.is_empty()) {
+                if !generic_functions
+                    && let Some(f) = functions.iter().find(|f| !f.type_params.is_empty())
+                {
                     return Err(Diagnostic::new(f.name.span, "unsupported generic functions")
                         .in_file(&unit.path));
                 }
@@ -1386,7 +1392,7 @@ const SETTINGS: &[&str] = &[
     "init",
     "next",
     "assumptions",
-    #[cfg(feature = "experimental-upstream")]
+    #[cfg(feature = "experimental-ghost-carriers")]
     "covers",
     "invariants",
     "inductive",
@@ -1505,7 +1511,7 @@ impl<'a> Lowerer<'a> {
         self.check_trait_impls().map_err(one)?;
         self.declare_specs().map_err(one)?;
         // Linearity checks run as bodies are lowered, before final monomorphization.
-        if cfg!(feature = "experimental-upstream") {
+        if cfg!(feature = "experimental-ghost-carriers") {
             self.ghost_ops =
                 self.ghost_operations(&self.trait_effects(resolved).map_err(one)?).map_err(one)?;
         }
@@ -7674,8 +7680,11 @@ impl<'a> Lowerer<'a> {
                         *requests = self.contracts(value)?;
                         continue;
                     }
-                    if key.text == "covers" && !cfg!(feature = "experimental-upstream") {
-                        return err(key.span, "`covers` requires the experimental-upstream feature");
+                    if key.text == "covers" && !cfg!(feature = "experimental-ghost-carriers") {
+                        return err(
+                            key.span,
+                            "`covers` requires the experimental-ghost-carriers feature",
+                        );
                     }
                     if !SETTINGS.contains(&key.text.as_str()) {
                         return err(

@@ -10,6 +10,7 @@ exclude = ["examples/spock_check_dst.rs"]
 
 [features]
 # Comparison tests only. spock_types is a dev-dependency.
+experimental-ghost-carriers = ["spock_types/experimental-ghost-carriers"]
 experimental-upstream = ["spock_types/experimental-upstream"]
 
 [dependencies]
