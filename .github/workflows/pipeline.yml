@@ -186,7 +186,7 @@ jobs:
         run: python3 -B -OO ci/match_guards_test.py
       - name: Compare Result and struct patterns with both Spock VM profiles (#158)
         run: |
-          (cd spock && cargo +1.97 build --release --locked -p spock-cli --features spock_types/experimental-upstream --target-dir target/result-patterns)
+          (cd spock && cargo +1.97 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns)
           python3 -B -OO ci/result_patterns_test.py
       # Preserve the two input sets. In particular, the diff must never see
       # the extra examples, while props checks for stray graphs among them.
