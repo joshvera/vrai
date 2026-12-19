@@ -2642,6 +2642,125 @@ comparisons. The timeout is inconclusive. A larger closure check needs
 a different strategy before another attempt. Keep this limitation with
 the cohort counts for review.
 
+### M4b. Finite certification pilot for [#558](https://github.com/vrai-lang/vrai/issues/558)
+
+**Before the independent input.** The protocol at `691ac53c8` predates
+the driver. The eight designated existing selections all produced their
+expected verdicts with zero model-specific Lean. Two further safe
+variants and five new negative variants also needed zero model-specific
+Lean. No frontend changes, existing proof edits or changes to Rust.
+The pilot retests eight of the 25 full M4a verdicts. It adds no new
+corpus verdict. The independent author's selection is a separate gate
+before M4c. It also stays outside the later blind ten-model challenge.
+
+**What the kernel checks.** In [FiniteVerdict](../formal/experimental/f0029/FiniteVerdict.lean),
+`Certified` records successful production for the actual graph and
+selection, core typing, successful loading on both sides, nonempty
+fault-free initialization and a result. A closed tree gives `Safe`
+by `checkTree_sound` and source safety by preservation. The entries
+need not be minimal or all reachable. A violation proves the trace in
+both semantics, no earlier bad observation, the final diagnosis,
+specific replay and the negation of both safety claims. Trace lists
+put the final state first. Check step faults, then all predicate faults,
+then the first false predicate, then enabled deadlock. A named failure
+checks the original occurrence, owner and member, core slot after the
+generated check and fault freedom. A generated failure and a deadlock
+also require clean replay. Fault reports identify the phase and, for a
+predicate, the slot. They make no claim to locate the failing subterm.
+
+[FiniteGenerate](../formal/experimental/f0029/FiniteGenerate.lean) calls
+an untrusted bounded BFS. Its JSON candidate contains the raw Surface
+export, selection and either values for a tree or a classified trace.
+[FiniteVerify](../formal/experimental/f0029/FiniteVerify.lean) reads
+the requested input separately, checks a typed JSON round trip and
+input equality, quotes data and recomputes production. The same
+template proves selection membership and `Certified` on each run.
+It uses the P5 chunk proof for a tree and kernel reduction for a trace.
+The file decoder, exporter, quotation, summary and orchestration remain
+outside the theorem. The theorem starts at the quoted Surface AST.
+This establishes finite safety or its refutation in the experimental
+semantics. It gives no temporal result or general production equivalence.
+
+The verifier's transitive source imports, including the leaf itself,
+cover 36 experiment modules and 57 other repository modules. Generation
+uses 37 and 57 respectively. Neither imports a cohort proof or generated
+corpus graph. Verification does not import `FiniteSearch`. The pilot
+module directory contained no experimental model proofs. The four
+new named proofs are `replay_sound`, `certify`, the reusable `verified`
+template and the regression-only `rejected` template. There are 334 new
+Lean lines including 24 for rejection. All successful template checks
+reported only `propext`, `Classical.choice` and `Quot.sound`.
+
+**Observed results.** All expected properties below are `State`
+members. A pair of indices gives the zero-based source occurrence
+and core slot. A count for a safe result is tree entries, for a
+violation it is trace states. Times are per guarded invocation in
+seconds. Peak is the larger process peak in MiB. Bytes include the
+export in the untrusted candidate. These are local observations,
+excluding export, build and orchestration.
+
+| Input and selection | Expected and verified | Count | Search | Verify | Peak | Bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| lost_update.one_proc | safe, no_lost_update | 3 | 0.31 | 1.05 | 665 | 17,743 |
+| tcommit.three_rms | safe, consistent | 34 | 0.33 | 2.30 | 1,391 | 26,407 |
+| asynch_interface.three_data | safe, generated check only | 12 | 0.32 | 0.77 | 623 | 9,167 |
+| channel.three_data | safe, generated check only | 12 | 0.31 | 1.10 | 641 | 11,620 |
+| simple.five | safe, generated check, p_correct and inv | 723 | 0.73 | 52.99 | 3,653 | 641,668 |
+| lost_update.two_procs | clean failure of no_lost_update (0,0) | 5 | 0.33 | 1.09 | 691 | 18,792 |
+| hanoi.three_disks | clean failure of not_solved (0,1) | 8 | 0.32 | 1.40 | 894 | 17,561 |
+| missionaries_and_cannibals.three_each | clean failure of solution (0,0) | 12 | 0.34 | 3.06 | 1,766 | 22,317 |
+| simple.five, N changed from 5 to 3 | safe, same predicates | 51 | 0.41 | 5.60 | 2,133 | 53,323 |
+| asynch_interface.three_data, remove d3 | safe, generated check only | 8 | 0.44 | 1.05 | 608 | 8,664 |
+
+The largest tree used 12 chunks. Deadlock checking is disabled on
+lost_update and tcommit in this table. It is enabled on the other
+inputs. Both simple runs checked `n_assump`. Changing N to zero
+failed loading at assumption 0 and yielded no verdict. The pilot cap
+is 1,024 distinct states including initial states. With cap 1,
+lost_update.one_proc exceeded it during expansion and the asynchronous
+interface exceeded it during initialization. Both were inconclusive.
+The generic frame refused fifo.three_messages as unsupported. Its
+existing dedicated constrained-state proof remains manual.
+
+**Classification and rejection.** The [regression harness](../formal/experimental/f0029/finite_cases.py)
+checks 31 cases, including the ten rows above. Setting rdy to 2 broke
+the generated bound in two states. Enabling deadlock on one_proc found
+a terminal state in three. Initializing x to the signed maximum led to
+a step fault in two. Overflow in the property gave a slot-0 predicate
+fault in three. A false slot 0 and overflowing slot 1 at the same
+initial state gave a slot-1 fault. Both intact artifacts for lost_update
+passed rechecking with search skipped.
+
+All ten corruptions failed verification with a nonzero exit, an
+inconclusive receipt and no claim file. Changing the graph or selection
+failed at input binding. For the other eight, [FiniteReject](../formal/experimental/f0029/FiniteReject.lean)
+separately proved `ready = true` and `accepts = false`. They drop a
+required successor, skip a trace step, change the named member, change
+the occurrence, change the core slot, relabel a clean violation as a
+step fault, relabel an overflow as a property failure or suppress the
+simultaneous fault. The first prototype wrote a success summary after
+a failed tactic. The fix checks the proof's axioms before writing
+metadata and publishes a verdict only after successful process exit.
+Two guard process samples timed out during member and graph corruption
+tests. Both checks were rerun in fresh directories under the same guard.
+The interrupted attempts supply no rejection evidence.
+
+**Reproduction.** Use the opt-in recipes in the experiment justfile.
+`experimental-finite` takes the lane runner and an empty absolute
+module directory. `experimental-certified` takes that runner and
+directory, the existing `surface_ast_dump` from `experimental-study`,
+an absolute source path, selection and a fresh output path under
+`/private/tmp`. Optional arguments are the state cap and an absolute
+candidate path for independent recheck. `experimental-pilot` takes the
+runner, modules, exporter and a fresh output path. Only the harness
+knows the regression names. The pilot used the M4a dependency objects
+and checked the new modules with stock Lean 4.37.0, one thread,
+warnings as errors and the unchanged 16 GiB lane guard. The sandbox
+requires direct lane invocations for slot locking. The recipes were
+dry-run and their export, guarded checks, receipt generation and
+regression assertions executed separately. The nested recipe launch,
+full Pipeline and repository-wide axiom audit were not run.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

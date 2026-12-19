@@ -766,6 +766,112 @@ experimental-btree runner modules:
         build "$module"
     done
 
+# Build the finite pilot without importing a cohort proof. Supply a fresh directory.
+experimental-finite runner modules: (experimental-row-controls runner modules)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    build() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"
+    }
+    (cd ../../Surface && build Surface/Json)
+    for module in Frame ModelScalar ModelSource ModelPiece ModelEvidence ModelLower ModelInputs \
+        ModelResolve ModelDeclarations ModelBlocks ModelLink ModelCheck ModelMeaning ModelVerdicts \
+        ModelLoad CertificateTree CertificateChunks SurfaceQuote FiniteVerdict FiniteFiles FiniteSearch; do
+        build "$module"
+    done
+
+# Use experimental-finite and surface_ast_dump from experimental-study.
+# Supply absolute paths and a fresh output directory. Recheck skips generation.
+experimental-certified runner modules dump source name out limit="1024" recheck="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    dump={{quote(dump)}}
+    source={{quote(source)}}
+    name={{quote(name)}}
+    out={{quote(out)}}
+    limit={{quote(limit)}}
+    recheck={{quote(recheck)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$dump" = /* ]]
+    [[ "$source" = /* && "$out" = /private/tmp/* && "$limit" =~ ^[0-9]+$ ]]
+    [[ -z "$recheck" || "$recheck" = /* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    mkdir "$out"
+    cp FiniteGenerate.lean FiniteVerify.lean "$out/"
+    printf '%s' "$name" > "$out/selection"
+    printf '%s' "$limit" > "$out/limit"
+    (cd "$(dirname "$source")" && "$dump" "$(basename "$source")") > "$out/surface.json"
+    cd "$out"
+    if [[ -n "$recheck" ]]; then
+        cp "$recheck" candidate.json
+    fi
+    # A failed runner never publishes a verdict, even if a partial output exists.
+    lane() {
+        python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true "$1.lean" > "$1.log" 2>&1
+    }
+    failed=""
+    if [[ -z "$recheck" ]] && ! lane FiniteGenerate; then
+        failed=FiniteGenerate
+    elif [[ -f candidate.json ]] && ! lane FiniteVerify; then
+        failed=FiniteVerify
+    fi
+    python3 - "$failed" <<'PY'
+    from pathlib import Path
+    import json, sys
+
+    def read(path):
+        return json.loads(Path(path).read_text())
+
+    failed = sys.argv[1]
+    report = None
+    if failed:
+        log = Path(failed + ".log").read_text()
+        reason = "kernel did not verify candidate" if failed == "FiniteVerify" else "candidate generation failed"
+        for line in log.splitlines():
+            if line.startswith('{"exit":'):
+                reason = json.loads(line).get("stop_reason") or reason
+        if "malformed artifact or wrong input" in log:
+            reason = "malformed artifact or wrong input"
+        report = {"outcome": "inconclusive", "reason": reason, "log": failed + ".log"}
+    elif Path("candidate.json").is_file():
+        claim = read("claim.json")
+        status = {"closure": "certified safe", "failure": "certified violation"}[claim.pop("candidate")]
+        report = {"outcome": status, **claim}
+    else:
+        report = read("proposal.json")
+        if report["outcome"] not in ("unsupported", "inconclusive"):
+            raise ValueError("missing candidate")
+    result = json.dumps(report, ensure_ascii=False)
+    Path("result.json").write_text(result + "\n")
+    print(result)
+    sys.exit(1 if failed else 0)
+    PY
+
+# For semantic corruption controls, prove the checker returned false on a ready input.
+experimental-rejection runner modules folder:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    modules={{quote(modules)}}
+    folder={{quote(folder)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$modules" = /* && "$folder" = /private/tmp/* ]]
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    cp FiniteReject.lean "$folder/"
+    cd "$folder"
+    python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -DwarningAsError=true FiniteReject.lean > FiniteReject.log 2>&1
+
+# Regression harness only. The finite driver does not read these cases.
+experimental-pilot runner modules dump out:
+    python3 -B finite_cases.py {{quote(runner)}} {{quote(modules)}} {{quote(dump)}} {{quote(out)}}
+
 # Optional #552 comparisons. Only the last two leaves trust native_decide.
 experimental-certification-comparison runner modules:
     #!/usr/bin/env bash
