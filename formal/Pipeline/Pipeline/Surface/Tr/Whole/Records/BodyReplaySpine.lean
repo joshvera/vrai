@@ -19,6 +19,15 @@ inductive Position (flat : Prop) (op : BinaryOp) : Expr → Expr → Expr → Pr
   | prior {l r x y : Expr} {s : Span} (same : flat) (inside : Position flat op l r y) :
       Position flat op (.mk (.binary op l r) s) x y
 
+/-- A folded prefix may keep its checker depth, but the selected
+operand is always a strict subexpression of the binary source. -/
+theorem Position.smaller (pos : Position flat op l r x) :
+    sizeOf x < sizeOf (Expr.mk (.binary op l r) s) := by
+  induction pos generalizing s with
+  | first | last => simp only [Expr.mk.sizeOf_spec, ExprKind.binary.sizeOf_spec]; omega
+  | @prior l r x y t _ _ ih =>
+    exact Nat.lt_trans (ih (s := t)) (by simp only [Expr.mk.sizeOf_spec, ExprKind.binary.sizeOf_spec]; omega)
+
 theorem Position.descend (flat : Prop) (other : op ≠ .in_)
     (path : ChildPath i (.job c n (.value (.mk (.binary op l r) s))) j leaf)
     (gap : Frontier err j leaf) :

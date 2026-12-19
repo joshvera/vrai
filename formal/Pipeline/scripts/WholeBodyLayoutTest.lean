@@ -2970,6 +2970,46 @@ open _root_.Surface in
           (root :: skipped).all (fun x => (slot body x).isNone) do
         throw <| IO.userError s!"{Check.opText op} wrote a skipped prefix or missed an operand"
   IO.println "Checked first writes at arithmetic operands across flattened and typed chains"
+  -- Compare all three exits. Only the intrinsic and full checks
+  -- record the wrapper. Even a folded chain must record every leaf.
+  let check (op : _root_.Surface.BinaryOp) (l r : SExpr) (ty : Check.Ty)
+      (children : List SExpr) : IO Unit := do
+    let root := bin op l r
+    let visits := children.map (·.sp)
+    for (work,wrapper) in [(Check.exprBodyAt 40 root none,false),
+        (Check.exprInnerAt 41 root none,true),(Check.exprAt 42 root none,true)] do
+      let (v,st) ← IO.ofExcept (work.run start |>.mapError (·.msg))
+      let seen := st.typed.toList.map fun (_,sp,_) => sp
+      let expected := if wrapper then visits ++ [root.sp] else visits
+      unless v.ty == ty && seen == expected && (slot st root == if wrapper then some ty else none) &&
+          children.all (fun child => (slot st child).isSome) do
+        throw <| IO.userError s!"wrong {Check.opText op} write order {repr seen}, expected {repr expected}"
+  for op in [_root_.Surface.BinaryOp.add,.sub,.mul,.div,.rem] do
+    check op (bin op a b) c .int [a,b,c]
+  let flag (x : SExpr) := _root_.Surface.Expr.mk (.bool true) x.sp
+  for op in [_root_.Surface.BinaryOp.and,.or,.implies,.eq,.ne] do
+    let left := bin op (flag a) (flag b)
+    let prior := if op == .and || op == .or then [] else [left]
+    check op left (flag c) .bool ([flag a,flag b] ++ prior ++ [flag c])
+  let byte := _root_.Surface.Expr.mk (.bitVec "1u8") ⟨15,18⟩
+  for op in [_root_.Surface.BinaryOp.lt,.le,.gt,.ge,.xor,.shl,.shr] do
+    let bits := op == .xor || op == .shl || op == .shr
+    check op a byte (if bits then .bv false 8 else .bool) [byte,a]
+  let wrap (seq : Bool) (x : SExpr) :=
+    _root_.Surface.Expr.mk (if seq then .seq [x] else .set [x]) ⟨x.sp.lo-1,x.sp.hi+1⟩
+  for op in [_root_.Surface.BinaryOp.union,.intersect,.concat] do
+    let seq := op == .concat
+    let xs := wrap seq a
+    let ys := wrap seq b
+    let zs := wrap seq c
+    check op (bin op xs ys) zs (if seq then .seq .int else .set .int) [a,xs,b,ys,c,zs]
+  check .in_ a (wrap false b) .bool [a,b,wrap false b]
+  let invalid := bin .xor a (.mk (.int 1) b.sp)
+  let .error bad := (Check.exprAt 42 invalid none).run start
+    | throw <| IO.userError "xor accepted untyped Int operands"
+  unless bad.span == invalid.sp && bad.msg.contains "doesn't apply" do
+    throw <| IO.userError s!"unexpected xor rejection: {bad.msg}"
+  IO.println "Checked body, intrinsic and full write order for all 21 binary operators"
 
 open _root_.Surface in
 #eval show IO Unit from do
@@ -4245,6 +4285,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.singleInput, ``Early.Written.joined,
     ``Early.Written.indexInputs, ``Early.Written.rangeInputs,
     ``Early.Written.orderedPair, ``Early.Written.logical, ``Early.Written.membership,
+    ``StatementSlot.Position.smaller, ``Early.Written.binary,
+    ``Early.ChildWrite.finish, ``Early.Written.binaryValue,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,

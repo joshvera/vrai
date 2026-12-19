@@ -1791,3 +1791,41 @@ logical operators, both membership orders, Int and u8 literal sets,
 and rejection at the first out-of-range literal.
 
 Next, combine the operator cases into exhaustive binary descent.
+
+### Exhaustive binary descent
+
+At whole-bodies `13f01a1b7`, the first-write proofs cover individual
+operator families. The expression induction needs a smaller child at
+the actual checker exit. A declaration may supply just the body
+run, while an operand supplies a full or intrinsic `ValueRun`.
+
+* On induct-stmt `4c86c0085`, `BodyStmtDefinition.ProductDefinition.binary`
+  builds the parent from definitions of both operands. Here the
+  parent check supplies the evidence for one operand.
+* On induct-expr `aba407d7e`, `BodyExprConstantArithmetic.ConstantNumber.binary`
+  gives both numeric children from a constant layout and arithmetic
+  operator. On induct-quant `4d5a8f26c`, `BodyQuantArithmetic.ChainInputs`
+  indexes an arithmetic spine by its accumulator and translated
+  environment. Neither is available at the first type write.
+* On induct-records `f4d45856f`, `BodyRecordModel.temporalBinary`
+  preserves `ModelInputs` across a temporal check. Ordinary expression
+  checking also has reverse visits and intrinsic probes.
+
+`BodyEndpointChainWrite.Written.binary` uses the existing
+`BodyValueDescent.ValueRecording.Paired.binary` classification after
+separating membership. Given a successful body check, valid entry
+indices, a good expectation and an empty-to-occupied slot, it yields
+`∃ x, Position (Flattens op) op l r x ∧ ChildWrite u t b z e x`.
+Adding membership and direct comparisons required no changes to
+the chain proofs or the classification. `BodyReplaySpine.Position.smaller`
+proves strict source size decrease even across a left fold that
+keeps its checker depth.
+
+`Written.binaryValue` applies that result at both full and intrinsic
+exits. It returns the wrapper's actual `RootWrite` or a smaller
+operand with the slice extended through the wrapper by
+`ChildWrite.finish`. The layout gate checks all 21 operators at
+all three exits and rejects xor on Int operands.
+
+Next, distinguish scalar leaves from ordinary and generic path
+lookups that can enter declaration types.

@@ -293,4 +293,79 @@ theorem Written.arithmetic (hit : Written u t b z) (valid : Valid b)
       rw [eq] at same
       cases op <;> contradiction
 
+/-- Use the checker families to describe when the left operand can
+itself be a skipped accumulator. Implication always visits both sides. -/
+def Flattens (op : BinaryOp) : Prop :=
+  BodyExpr.Arithmetic op ∨ Chain.Typed op ∨ (BodyExpr.Logical op ∧ op ≠ .implies)
+
+private theorem directStop (direct : Direct op l) (flat : Flattens op) :
+    ∀ x y sp, l ≠ .mk (.binary op x y) sp := by
+  rintro x y sp rfl
+  rcases flat with arith | typed | ⟨logic,_⟩
+  · cases arith <;> contradiction
+  · cases typed <;> contradiction
+  · rcases logic with rfl | rfl | rfl <;> contradiction
+
+/-- Locate a real visit for every operator. Neither the operator
+classification nor the selected position is a caller premise. -/
+theorem Written.binary (hit : Written u t b z) (valid : Valid b)
+    (good : Index.Good (extent b) w)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ x, Position (Flattens op) op l r x ∧ ChildWrite u t b z (.mk (.binary op l r) s) x := by
+  by_cases member : op = .in_
+  · subst op
+    rcases hit.membership valid body with left | right
+    · refine ⟨_,.first ?_,left⟩
+      rintro (arith | typed | ⟨logic,_⟩)
+      · cases arith
+      · cases typed
+      · rcases logic with h | h | h <;> contradiction
+    exact ⟨_,.last,right⟩
+  cases ValueRecording.Paired.binary (l := l) (r := r) member with
+  | logic logic =>
+    have eq : Flattens op = (op ≠ .implies) := by
+      apply propext
+      refine ⟨?_,fun h => .inr (.inr ⟨logic,h⟩)⟩
+      rintro (arith | typed | ⟨_,h⟩) rfl
+      · cases arith
+      · cases typed
+      · exact h rfl
+    rw [eq]
+    exact hit.logical valid logic body
+  | arithmetic kind _ =>
+    rw [eq_true (show Flattens op from .inl kind)]
+    exact hit.arithmetic valid good (.arithmetic kind) body
+  | chain kind =>
+    rw [eq_true (show Flattens op from .inr (.inl kind))]
+    obtain ⟨_,run⟩ := Chain.checked kind body
+    exact hit.typedChain valid good kind run
+  | direct ordinary =>
+    obtain ⟨_,run⟩ := ordinary.defaultRun body
+    rcases hit.defaultPair valid good run with left | right
+    · exact ⟨_,.first (directStop ordinary),left⟩
+    exact ⟨_,.last,right⟩
+
+theorem ChildWrite.finish (child : ChildWrite u t b a e x) (run : ValueRun d b e w z)
+    (body : (Check.exprBodyAt d e w).run b = .ok (v,a)) : ChildWrite u t b z e x := by
+  obtain ⟨_,_,_,_,part,good,visit,hit⟩ := child
+  exact ⟨_,_,_,_,part.finish run body,good,visit,hit⟩
+
+/-- At a full or intrinsic check, either the wrapper recorded the
+first type or a strictly smaller operand did. Keep the original
+parent exit in the slice even when expectedV narrowed the result. -/
+theorem Written.binaryValue (hit : Written u t b z) (valid : Valid b)
+    (good : Index.Good (extent b) w) (run : ValueRun d b (.mk (.binary op l r) s) w z) :
+    (∃ raw a m, (Check.exprBodyAt d (.mk (.binary op l r) s) w).run b = .ok (raw,a) ∧
+      (Check.exprInnerAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (raw,m) ∧
+      RootWrite u t b a m (.mk (.binary op l r) s) raw) ∨
+    ∃ x, Position (Flattens op) op l r x ∧ sizeOf x < sizeOf (Expr.mk (.binary op l r) s) ∧
+      ChildWrite u t b z (.mk (.binary op l r) s) x := by
+  obtain ⟨_,_,_,body,inner,_,child | root⟩ := hit.value run
+  · cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ =>
+      obtain ⟨_,pos,write⟩ := child.binary valid good body
+      exact .inr ⟨_,pos,pos.smaller,write.finish run body⟩
+  exact .inl ⟨_,_,_,body,inner,root⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.Early
