@@ -128,11 +128,20 @@ fn report_with(
     claims: Vec<ClaimResult>,
     certification: Certification,
 ) -> VerificationReport {
+    report_with_exit(keys, claims, certification, 0)
+}
+
+fn report_with_exit(
+    keys: &[RequestKey],
+    claims: Vec<ClaimResult>,
+    certification: Certification,
+    exit: i32,
+) -> VerificationReport {
     VerificationReport::assemble(
         identity("one_proc"),
         inventory(keys),
         RunScope::Model,
-        fresh(),
+        RawExecution { exit, cached: false },
         claims,
         engine_mandatory(),
         certification,
@@ -295,7 +304,7 @@ fn a_certified_violation_fails_the_model_and_keeps_the_raw_violation() {
         EngineObservation::reported_violation(violation.clone()),
         None,
     );
-    let report = report_with(&keys, claims, certification);
+    let report = report_with_exit(&keys, claims, certification, 12);
     assert_eq!(report.outcome(), CertifiedOutcome(Aggregate::Failure));
     assert_eq!(report.certified_status(&report.claims()[0]), ClaimStatus::Refuted);
     assert!(report.contradictions().is_empty());
@@ -901,4 +910,26 @@ fn a_certificate_over_an_incomplete_engine_run_is_not_strict_success() {
         strict(Ok(&report), CertifiedScope::TypedModel),
         StrictVerdict::Incomplete(CertifiedOutcome(Aggregate::Complete), RunScope::Model)
     );
+}
+
+// ---- review of 363949e8e -----------------------------------------------------------------------
+
+#[test]
+fn a_failing_raw_engine_exit_is_never_strict_success() {
+    let keys = safety(&keys());
+    for exit in [10, 11, 12, 13, 20, 150, 7] {
+        let (claims, mandatory) = engine_pass(&keys);
+        let report = VerificationReport::assemble(
+            identity("one_proc"),
+            inventory(&keys),
+            RunScope::Model,
+            RawExecution { exit, cached: false },
+            claims,
+            mandatory,
+            certified_safe(&keys),
+        )
+        .unwrap();
+        let verdict = strict(Ok(&report), CertifiedScope::TypedModel);
+        assert_ne!(verdict.exit_code(), EXIT_CERTIFIED, "raw exit {exit}: {verdict:?}");
+    }
 }

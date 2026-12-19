@@ -1444,6 +1444,26 @@ impl VerificationReport {
             .collect()
     }
 
+    /// Whether the engine's raw exit is an answer that the certification can stand beside: a
+    /// pass or budget stop beside a safety certificate, the replayed predicate's own exit
+    /// beside a certified violation, and any engine answer beside a refusal.
+    fn raw_exit_consistent(&self) -> bool {
+        const ANSWERS: [i32; 6] = [0, 10, 11, 12, 13, spock_engine::report::BUDGET_STOP];
+        let exit = self.raw.exit;
+        match &self.certification {
+            _ if !ANSWERS.contains(&exit) => false,
+            Certification::Safe(_) => exit == 0 || exit == spock_engine::report::BUDGET_STOP,
+            Certification::Violation(replay) => match replay.key.kind {
+                ClaimKind::Invariant => exit == 12,
+                ClaimKind::StepProperty => exit == 13,
+                _ => false,
+            },
+            Certification::NotRequested
+            | Certification::Unsupported(_)
+            | Certification::Inconclusive(_) => true,
+        }
+    }
+
     /// The certified claims among the named requests, for "n of m named claims certified".
     pub fn certified_count(&self) -> usize {
         self.claims.iter().filter(|c| self.certified_status(c).is_established()).count()
@@ -1524,7 +1544,15 @@ pub enum StrictFailure {
     Error(EvidenceError),
     NotCertified,
     CachedExecution,
-    Scope { expected: CertifiedScope, found: CertifiedScope },
+    /// The engine's own exit contradicts the certificate or is not an answer (spock exits 10
+    /// to 13 for a violation, 20 for a budget stop and 150 for an error).
+    Execution {
+        exit: i32,
+    },
+    Scope {
+        expected: CertifiedScope,
+        found: CertifiedScope,
+    },
     Contradictions(Vec<Contradiction>),
 }
 
@@ -1557,6 +1585,9 @@ pub fn strict(
     if !contradictions.is_empty() {
         return failure(StrictFailure::Contradictions(contradictions));
     }
+    if !report.raw_exit_consistent() {
+        return failure(StrictFailure::Execution { exit: report.raw.exit });
+    }
     match report.certification.scope() {
         Some(found) if found != scope => {
             return failure(StrictFailure::Scope { expected: scope, found });
@@ -1573,7 +1604,9 @@ pub fn strict(
     let engine_complete = report.engine_outcome().0 == Aggregate::Complete;
     match (outcome.0, report.scope) {
         (Aggregate::Failure, _) => StrictVerdict::CertifiedViolation,
-        (Aggregate::Complete, RunScope::Model) if engine_complete => StrictVerdict::Certified,
+        (Aggregate::Complete, RunScope::Model) if engine_complete && report.raw.exit == 0 => {
+            StrictVerdict::Certified
+        }
         (_, scope) => StrictVerdict::Incomplete(outcome, scope),
     }
 }
