@@ -3701,6 +3701,61 @@ nonemptiness and the local counter/register implication. The global
 all-Done implication and existential witness still need a separate
 argument, especially on the last read.
 
+### M6 named fields in preservation (#557)
+
+**Regular preservation fell from 126.88 s to 13.94 s wall**
+(126.77 to 13.91 s CPU).
+Simple fell from 3.56 to 1.77 s wall. The
+[return proof](../formal/experimental/f0029/InductionSteps.lean#L57-L77)
+now derives fresh local names from the input width and destructures
+a product after stating the post-row invariant. A singleton needs no
+split. This changes the generated preservation proof at each return,
+including nested draw proofs. No new theorem, existing explicit
+theorem body edit, model-specific Lean or change to the obligations.
+The unchanged-index lemma remains a possible later optimization.
+
+The baseline is the guarded run at `d558d5aa5`. The comparison reran
+the table, pilot, signed and multiple-start recipes described above,
+then the same four corrupted witnesses. All source exports, selections,
+witnesses, phase exit codes and verdicts matched. Each row sums guarded
+wall seconds and reports the largest process RSS in MiB. The final
+four rows cover only witness checks on already built bases. These
+are single measurements. Small timing differences include scheduling
+and guard overhead.
+
+| Input | Outcome in both runs | Before s | After s | Before MiB | After MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Snapshot store | Safe | 19.51 | 12.69 | 1364.6 | 1380.6 |
+| Snapshot + `no_open` | Preservation refuted | 13.82 | 13.30 | 1462.4 | 1459.1 |
+| Transaction commit | Safe | 3.72 | 3.61 | 1074.8 | 1075.8 |
+| Lost update, strengthened | Safe | 4.06 | 4.11 | 1056.0 | 1054.1 |
+| Lost update, original | Substitution refutes preservation | 4.25 | 4.15 | 1048.3 | 1053.5 |
+| Enabled overflow | Step fault replay | 4.76 | 4.51 | 1051.0 | 1049.7 |
+| Maximum, disabled write | Safe | 4.16 | 4.26 | 1056.7 | 1053.9 |
+| Register −1 | Safe | 4.08 | 4.02 | 1055.1 | 1055.3 |
+| Minimum register | Safe | 4.20 | 4.45 | 1055.5 | 1058.0 |
+| Two processes | Violation replay | 3.67 | 3.98 | 1088.5 | 1092.6 |
+| Asynch interface | Safe | 2.87 | 3.05 | 991.8 | 995.3 |
+| Channel | Safe | 2.84 | 3.19 | 1010.8 | 1013.0 |
+| Consensus | Safe | 2.84 | 3.32 | 994.0 | 1012.9 |
+| Handshake + `initially_zero` | Initialization refuted | 1.62 | 1.66 | 615.1 | 618.2 |
+| Simple | Safe | 8.01 | 6.03 | 1204.0 | 1203.2 |
+| Simple Regular | Safe | 134.57 | 21.20 | 1327.3 | 1494.0 |
+| Wrong write | Preservation refuted | 10.53 | 8.64 | 1325.5 | 1326.4 |
+| Missing key | Step fault replay | 7.39 | 7.58 | 1204.4 | 1205.3 |
+| Corrupt start | Rejected at sample | 0.76 | 0.90 | 1036.7 | 1038.9 |
+| Corrupt post-state | Rejected at substitution | 1.55 | 1.76 | 1035.1 | 1037.6 |
+| Corrupt trace | Rejected at replay | 1.85 | 1.98 | 1084.0 | 1086.4 |
+| False fault | Rejected at fault check | 1.93 | 1.98 | 1035.0 | 1037.2 |
+
+The 18 protocol inputs fell from 236.89 to 113.75 s summed wall and
+231.67 to 108.37 s CPU. Regular's peak rose by 166.7 MiB. All runs
+stayed inside the 16 GiB limit. All 96 phases matched, including six
+expected failed proof attempts. All 122 successful axiom reports passed
+the allowlist. Setup, direct guarded invocations and recipe assertions
+ran separately as above, with prebuilt dependencies. No full Pipeline
+build or repository-wide axiom audit.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)

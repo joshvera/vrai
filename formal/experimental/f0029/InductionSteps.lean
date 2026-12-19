@@ -54,6 +54,14 @@ def equations (safety : Bool) (key lhs : String) (tree : TreeProof) (hyps := "")
       "  try simp only [pickSet]\n  try\n  " ++ simplify ++ "\n  " ++
       String.intercalate "\n  " tree.proof]
 
+-- Once the post-row has been stated, expose the input fields as locals.
+-- This keeps the simplifier from repeatedly reducing long projection chains.
+def nameFields (row : Cell) : String :=
+  let width := (types row).length
+  if width < 2 then "" else
+    let names := (List.range width).map fun i => "col" ++ toString i
+    "rcases x with ⟨" ++ String.intercalate ", " names ++ "⟩; "
+
 partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path : List Bool)
     (act : Machine.Step) : Build TreeProof := do
   match act with
@@ -66,7 +74,7 @@ partial def transition (safety : Bool) (n : Nat) (row : Cell) (ρ : Env) (path :
       (if safety then ["exact AllResults.give trivial"] else
       ["refine giveRow cols " ++ next ++ " ?_ ?_",
        "· change dom " ++ next ++ "; prove_domain h",
-       "· change inv " ++ next ++ "; prove_invariant"]),[],1⟩
+       "· change inv " ++ next ++ "; " ++ nameFields row ++ "prove_invariant"]),[],1⟩
   | .require a b =>
     let (r,_) ← (← symbolic n ρ a).test
     let sub ← transition safety n row ρ path b
