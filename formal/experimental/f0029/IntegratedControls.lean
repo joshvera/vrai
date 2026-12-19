@@ -55,6 +55,32 @@ def badActual := LostUpdate.Controls.changeRecord parametric "tick" "count" fun
 
 #guard (readSource badActual "checked").isSome && refused badActual
 
+-- The action let has a Nat result, but is absent from the method's
+-- formal parameter list. The Int arm still determines a scalar join.
+elab "joined_input%" : term => quoteGraph IntegratedInput.joined
+
+def joined : Graph := joined_input%
+
+#guard compare joined && (produce joined "checked").any fun c =>
+  agree good.model c.model && Pipeline.verifyK c.model 32 && Pipeline.isTraceB c.model path
+
+-- A guard introduced by a model binder need not be a formal. The
+-- later singleton seeds the earlier empty arm in this shared subtree.
+def laterSeed : Bool := Id.run do
+  let l : Layout := {atom := "User", variants := [], owner := "State",
+                     outer := none, tags := [], fields := []}
+  let b := Raw.path ⟨"b",default⟩ default default
+  let last := Expr.mk (.seq [.mk (.int 1) default]) default
+  let e := Raw.branch b (.mk (.seq []) default)
+    (.mk (.block (.mk [] last default)) default) default default
+  let some v := expression l false ["b"] none e | return false
+  let Γ := Context.extend (fun _ => none) "b" .bool
+  let some c := Machine.expect .seqInt (infer Γ v) | return false
+  let run := fun x => TypedTLA.evalM cfg .empty (fun _ => some (.bool x)) (c.emit 1)
+  return run true == .ok (.seq []) && run false == .ok (.seq [.int 1])
+
+#guard laterSeed
+
 def changeCall (edit : Ident → Ident → List Arg → Ident × Ident × List Arg) :=
   LostUpdate.Controls.changeRecord graph "tick" "count" fun
     | .mk (.call (.mk (.genericPath ⟨[o],p⟩ ts (some m)) u) args) s =>

@@ -324,6 +324,9 @@ experimental-integration runner modules study:
             export(f'less{limit}', variant(old, test))
         export('parametric', variant('x: Int) -> T', 'x: T) -> T')
                .replace('self.done, true, self.count', 'self.done, true, 2'))
+        call = 'Pick::<Nat>::select_value(self.done, true, self.count)'
+        export('joined', variant('count: ' + call, 'count: if true { n } else { 0 }')
+               .replace('tick(self) -> State {', 'tick(self) -> State { require true; let n = ' + call + ';'))
     PY
     build() {
         python3 -B "$runner" --lean-path "$modules" "$lean" -j1 -M16384 -o "$modules/$1.olean" -DwarningAsError=true "$1.lean"

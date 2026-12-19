@@ -207,6 +207,19 @@ def shared (l : Layout) (xs : List String) : Expr → Bool
     shared l xs g && shared l xs a && shared l xs b
   | _ => false
 
+-- Look at result arms, never at the guard. A scalar destination,
+-- a scalar formal, a literal or a sequence rules out a nominal result.
+-- A let-bound name can then participate even without a declared type.
+-- A choice of unclassified names alone stays in the model language.
+def sharedResult (scalars : List String) : Expr → Bool
+  | .mk (.path ⟨[x],_⟩) _ => scalars.contains x.text
+  | .mk (.if_ _ (.mk [] a _) (some b)) _ => sharedResult scalars a || sharedResult scalars b
+  | .mk (.block (.mk [] e _)) _ => sharedResult scalars e
+  | .mk (.block (.mk [.let_ (.mk (.path ⟨[x],_⟩) _) none _ _] b _)) _ =>
+    sharedResult (x.text :: scalars) b
+  | .mk (.int _) _ | .mk (.bool _) _ | .mk (.unary .neg _) _ | .mk (.seq _) _ => true
+  | _ => false
+
 mutual
 /-- Resolve a helper in the callee's scope, before inserting it into
 the caller. Never let a free name accidentally capture the dispatcher. -/
@@ -282,7 +295,8 @@ def expression (l : Layout) (receiver : Bool) (locals : List String) (want : Opt
     guard (k.text == x)
     return .tabulate x d (← expression (l.shadow [x]) receiver (x :: locals) (element want) e)
   | e@(.mk (.if_ cond (.mk [] yes _) (some (.mk (.block (.mk [] no _)) _))) _) => do
-    if shared l l.scalarNames e then return .piece (.inline e)
+    if shared l locals e && ((want.bind Shape.scalar?).isSome || sharedResult l.scalarNames e) then
+      return .piece (.inline e)
     return .select (← expression l receiver locals none cond) (← expression l receiver locals want yes)
       (← expression l receiver locals want no)
   | e@(.mk (.if_ ..) _) => do
