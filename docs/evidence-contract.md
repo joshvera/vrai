@@ -74,7 +74,7 @@ Run `just evidence-test` for the unit tests, doctests and strict CLI controls. T
 
 It prints one JSON object: `verdict`, `exit`, `invocation`, `files` (the source graph, relative to the root), `evidence` (`vrai.evidence-report/1`), `engine` (the search's exit and public report) and `error`.
 
-Not yet bound: binding values (a strict run selects no bindings, and the artifact's `bindings` digest is not checked independently). Controls run against process doubles for the checker. The real Lean checker runs only in `formal/experimental/certified`'s `gate`.
+Not yet bound: binding values (a strict run selects no bindings, and the artifact's `bindings` digest is not checked independently). The spock-cli controls run against process doubles for the checker. `just strict-gate OUT` in `formal/experimental/certified` builds the real tool set and runs the strict path with the compiled Lean checker: an accepted pass exits 0, an accepted violation 1, and a packet the checker refuses (an explicit `expect = ok`) 150 where the legacy path exits 0. Hosted lean-full runs only the legacy `gate`.
 
 ## Identity
 
