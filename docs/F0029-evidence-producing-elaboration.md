@@ -99,6 +99,13 @@ parametric safety family and a first fair leads-to proof. The inventory
 also identifies the strict CLI dependency for G1. These estimates leave
 the technical and review gates unchanged.
 
+**G1 checkpoint 1.** The [approved proof-only policy and report boundary](research/f0029-unified-driver.md#checkpoint-1-fixed-instance-report-boundary)
+allow an opt-in kernel proof without a Rust search. Keep #566 strict
+unchanged. The report distinguishes finite closure from replay, gives
+the semantic scope and records that Rust search did not run. The tests
+exercise process observations. No model has been certified through the
+new interface yet.
+
 ### Technical gates and measurements
 
 | Milestone | Acceptance criterion | Measurement specific to this milestone |

@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::wire::{self, CertificationRecord, ReportRecord};
 use super::*;
 
+mod proof_only;
+
 fn digest(c: char) -> Digest {
     Digest::parse(&c.to_string().repeat(64)).unwrap()
 }

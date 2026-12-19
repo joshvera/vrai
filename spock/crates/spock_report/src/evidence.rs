@@ -14,6 +14,7 @@
 //! engine and Lean observations alone and never feeds the certified outcome; [`Certification`]
 //! never changes what the comparison says.
 
+pub mod proof_only;
 pub mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};

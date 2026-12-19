@@ -8,16 +8,49 @@ are proposals. This draft leaves the [G0 inventory](f0029-migration-inventory.md
 the frozen finite pilot and the [graduation gates](../F0029-evidence-producing-elaboration.md#implementation-plan)
 unchanged.
 
-**Decision for review before implementation.** [#566's strict rule](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock_report/src/evidence.rs#L1758-L1799)
+**Approved execution policy.** [#566's strict rule](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock_report/src/evidence.rs#L1758-L1799)
 requires a complete Rust engine run with exit 0 for success. Its
 [raw exit check](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock_report/src/evidence.rs#L1620-L1647)
 also rejects a certificate with no engine exit. Induction needs no
 reachable-state search and one finite engine run cannot cover every N.
-Keep that rule for every existing invocation. Propose a separate
-`proof_only` execution policy for G1, selected up front, bound into the
+Keep that rule for every existing invocation. G1 uses a separate opt-in
+`proof_only` execution policy, selected up front, bound into the
 request and printed in the result. Report the engine as `not_run` with
 no exit. Never manufacture a pass or switch policies after a budget stop.
-The new policy needs approval before it can award an engine-free pass.
+Identify the verifier and the proof method on every certified result.
+
+### Checkpoint 1. Fixed-instance report boundary
+
+The [experimental report module](../../spock/crates/spock_report/src/evidence/proof_only.rs)
+adds a separate `vrai.certification/2` candidate and a write-only
+`vrai.evidence-report/2` result. Only `assess` constructs the report.
+The scope is `surface_and_core` for one instance. A finite proposal
+can yield either `finite_closure` or `replay`. A replay request can
+only refute a named safety goal. Both require a successful verifier
+process. The CLI must supply its actual exit, stdout and the digest of
+the bytes sent. The verifier's statement must bind that digest, the
+exact candidate, all ordered requests and mandatory checks. In
+particular, changing an unrefuted sibling invalidates a replay receipt.
+The checker must derive the conclusion, including the slot and trace
+digest, from the theorem it verified. Echoing proposal data is unsafe.
+
+The [tests](../../spock/crates/spock_report/src/evidence/tests/proof_only.rs)
+construct process observations at this boundary. They establish no
+new model verdict. The CLI, verifier invocation and pins, automatic
+strategy selection, unnamed targets, induction and families remain to
+be integrated. The interface below describes the complete target.
+
+**Verification.** The blind protocol was committed at `691ac53c8`.
+After integrating #566, the baseline experimental report suite passed
+60 tests. The new crossed-inventory control first accepted a replay
+after an unrelated request's specialization changed. Binding the whole
+inventory closed that gap. The single-crate guarded equivalents of
+`evidence-test` passed 71 report tests (including ten new unit tests
+and one compile-fail doctest) and 11 strict CLI unit plus 11 strict
+CLI integration tests. The unit filter excluded 53 unrelated CLI tests.
+Nine default-feature report tests passed separately. The strict
+integration tests use process doubles. The real Lean gate and ordinary
+Rust performance comparison remain open.
 
 ## One request
 
@@ -103,8 +136,8 @@ by a success line in its log.
 
 Start from the [strict CLI](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/spock/crates/spock/src/certified_strict.rs)
 and [typed contract](https://github.com/vrai-lang/vrai/blob/cd6d7eb87/docs/evidence-contract.md)
-on main at `cd6d7eb87`. They are absent from the pilot branch at
-`cf51ec4b9`. Keep the current v1 readers and strict tests intact.
+on main at `cd6d7eb87`, integrated on this branch at `69f8bd3f5`.
+Keep the current v1 readers and strict tests intact.
 
 1. **Freeze the expected request in the CLI.** Reuse `RunIdentity`,
    `RequestInventory` and `RequestKey`. Bind a fresh invocation, entry,
