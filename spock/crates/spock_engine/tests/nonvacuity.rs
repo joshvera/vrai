@@ -168,6 +168,38 @@ fn closure_is_not_evidence_of_an_antecedent_hit() {
 }
 
 #[test]
+fn quantified_domains_cannot_hide_implications_beside_a_witness() {
+    let source = format!(
+        "{MACHINE}
+        fn flag() -> Bool {{ false ==> false }}
+        fn indirect() -> Bool {{ flag() }}
+        model direct {{ ..repaired; properties = [
+            all b in {{false ==> false}} {{ always(State::one ==> State::one) }}
+        ]; }}
+        model nested {{ ..repaired; properties = [
+            State::later, eventually(all b in {{indirect()}} {{ State::one }})
+        ]; }}
+        model existential {{ ..repaired; properties = [
+            State::later, exists b in {{indirect()}} {{ State::one }}
+        ]; }}"
+    );
+    for model in ["direct", "nested", "existential"] {
+        let analysis = check(&common::load(&source, model), 1, 100);
+        let Analysis::Complete { machine_closed: true, triggers, .. } = &analysis else {
+            panic!("{model}: {analysis:?}");
+        };
+        assert!(
+            triggers.iter().any(|t| t.status == Activation::Witnessed),
+            "{model}: {analysis:?}"
+        );
+        assert_eq!(analysis.policy(), Policy::Inconclusive, "{model}: {analysis:?}");
+        assert_eq!(analysis.coverage(), Coverage::Unsupported);
+        assert_eq!(triggers.len(), 2);
+        assert!(triggers.iter().any(|t| t.status == Activation::Unsupported));
+    }
+}
+
+#[test]
 fn a_witness_does_not_cover_an_empty_sibling_domain() {
     let source = MACHINE.replace(
         "all i in 1..=3 { leads_to(fn(s: State) { s.n == i }, State::one) }",

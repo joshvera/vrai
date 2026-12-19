@@ -645,6 +645,7 @@ fn nonvacuity_can_reject_a_successful_proof() {
         &dir,
         "nonvacuity.spock",
         r#"
+fn hidden_flag() -> Bool { false ==> false }
 struct State { n: Int }
 impl State {
     action init() -> State { State { n: 0 } }
@@ -668,6 +669,10 @@ model base {
 model stuck { ..base; fairness = [weakly_fair(State::escape)]; }
 model vacuous { ..base; properties = [State::unreachable]; }
 model hit { ..base; properties = [State::reachable]; }
+model domain_case {
+    ..base;
+    properties = [all b in {hidden_flag()} { always(State::zero ==> State::zero) }];
+}
 model helper_case { ..base; properties = [State::hidden]; }
 model history_case { ..base; properties = [State::history_trigger]; }
 model bounded_case { ..base; properties = [State::bounded_trigger]; }
@@ -699,6 +704,19 @@ model no_trigger { ..base; properties = [State::history_only, State::bounded_onl
         assert_eq!(json["passed"], false);
         assert_eq!(out.status.code(), Some(15), "{out:?}");
     }
+    let mixed = run("domain_case", &[flag, "--ignore-expect", "--json"]);
+    let json: Value = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(json["outcome"]["kind"], "proved", "{json}");
+    let diag = &json["nonvacuity"];
+    assert_eq!(diag["machine_closed"], true, "{json}");
+    let rows = diag["triggers"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["status"] == "witnessed"), "{json}");
+    assert_eq!(mixed.status.code(), Some(15), "{json}");
+    assert_eq!(diag["policy"], "inconclusive");
+    assert_eq!(diag["coverage"], "unsupported");
+    assert_eq!(json["passed"], false);
+    assert!(rows.iter().any(|row| row["status"] == "unsupported"), "{json}");
+
     let plain = run("no_trigger", &[flag, "--ignore-expect", "--json"]);
     let json: Value = serde_json::from_slice(&plain.stdout).unwrap();
     assert_eq!(json["outcome"]["kind"], "proved");
