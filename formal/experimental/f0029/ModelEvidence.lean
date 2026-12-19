@@ -1,0 +1,108 @@
+import ModelSource
+
+namespace F0029.Machine
+open TypedTLA
+
+abbrev variant := Ty.sum .bool (.sum .bool .bool)
+
+/-- Expression evidence is indexed by the exact resolved source term,
+before lowering, and the full lexical context at this occurrence. -/
+inductive Value : TyEnv → Term → Ty → Type where
+  | name (x : String) : Γ x = some t → Value Γ (.name x) t
+  | int (z : Int) : Value Γ (.int z) .int
+  | flag (b : Bool) : Value Γ (.flag b) .bool
+  | tag (i : Tag) : Value Γ (.tag i) variant
+  | join : Value Γ a t → Value Γ b u → Value Γ (.join a b) (.pair t u)
+  | left : Value Γ a (.pair t u) → Value Γ (.left a) t
+  | right : Value Γ a (.pair t u) → Value Γ (.right a) u
+  | eq : Value Γ a t → Value Γ b t → Value Γ (.eq a b) .bool
+  | implies : Value Γ a .bool → Value Γ b .bool → Value Γ (.implies a b) .bool
+  | add : Value Γ a .int → Value Γ b .int → Value Γ (.add a b) .int
+  | index : Value Γ a (.map .atom t) → Value Γ b .atom → Value Γ (.index a b) t
+  | update : Value Γ a (.map .atom t) → Value Γ b .atom → Value Γ c t →
+      Value Γ (.update a b c) (.map .atom t)
+  | len : Value Γ a (.map .atom t) → Value Γ (.len a) .int
+  | all (x : String) : Value (TyEnv.extend Γ x .atom) a .bool → Value Γ (.all x a) .bool
+  | tabulate (x : String) : Value (TyEnv.extend Γ x .atom) a t →
+      Value Γ (.tabulate x a) (.map .atom t)
+
+inductive Body : TyEnv → Step → Ty → Type where
+  | give : Value Γ a t → Body Γ (.give a) t
+  | require : Value Γ a .bool → Body Γ b t → Body Γ (.require a b) t
+  | call (method x : String) : Value Γ a .atom → Body (TyEnv.extend Γ x .atom) b t →
+      Body Γ (.call method x a b) t
+  | either : Body Γ a t → Body Γ b t → Body Γ (.either a b) t
+  | each (x : String) : Body (TyEnv.extend Γ x .atom) a t → Body Γ (.each x a) t
+
+abbrev Result (Γ : TyEnv) (e : Term) := Option (Σ t, Value Γ e t)
+
+def expect (t : Ty) (r : Result Γ e) : Option (Value Γ e t) := do
+  let ⟨u,v⟩ ← r
+  if h : u = t then some (h ▸ v) else none
+
+def infer (Γ : TyEnv) : (e : Term) → Result Γ e
+  | .name x =>
+    match eq : Γ x with
+    | none => none
+    | some t => some ⟨t, .name x eq⟩
+  | .int z => some ⟨_, .int z⟩
+  | .flag b => some ⟨_, .flag b⟩
+  | .tag i => some ⟨_, .tag i⟩
+  | .join a b => do
+    let ⟨_, l⟩ ← infer Γ a
+    let ⟨_, r⟩ ← infer Γ b
+    return ⟨_, .join l r⟩
+  | .left a => do
+    let ⟨.pair _ _, v⟩ ← infer Γ a | none
+    return ⟨_, .left v⟩
+  | .right a => do
+    let ⟨.pair _ _, v⟩ ← infer Γ a | none
+    return ⟨_, .right v⟩
+  | .eq a b => do
+    let ⟨t, l⟩ ← infer Γ a
+    return ⟨_, .eq l (← expect t (infer Γ b))⟩
+  | .implies a b => do
+    return ⟨_, .implies (← expect .bool (infer Γ a)) (← expect .bool (infer Γ b))⟩
+  | .add a b => do
+    return ⟨_, .add (← expect .int (infer Γ a)) (← expect .int (infer Γ b))⟩
+  | .index a b => do
+    let ⟨.map .atom _, v⟩ ← infer Γ a | none
+    return ⟨_, .index v (← expect .atom (infer Γ b))⟩
+  | .update a b c => do
+    let ⟨.map .atom t, v⟩ ← infer Γ a | none
+    return ⟨_, .update v (← expect .atom (infer Γ b)) (← expect t (infer Γ c))⟩
+  | .len a => do
+    let ⟨.map .atom _, v⟩ ← infer Γ a | none
+    return ⟨_, .len v⟩
+  | .all x a => do
+    return ⟨_, .all x (← expect .bool (infer (Γ.extend x .atom) a))⟩
+  | .tabulate x a => do
+    let ⟨_, v⟩ ← infer (Γ.extend x .atom) a
+    return ⟨_, .tabulate x v⟩
+
+def check (Γ : TyEnv) (t : Ty) : (b : Step) → Option (Body Γ b t)
+  | .give a => do return .give (← expect t (infer Γ a))
+  | .require a b => do return .require (← expect .bool (infer Γ a)) (← check Γ t b)
+  | .call key x a b => do
+    return .call key x (← expect .atom (infer Γ a)) (← check (Γ.extend x .atom) t b)
+  | .either a b => do return .either (← check Γ t a) (← check Γ t b)
+  | .each x a => do return .each x (← check (Γ.extend x .atom) t a)
+
+theorem Value.complete (v : Value Γ e t) : infer Γ e = some ⟨t,v⟩ := by
+  induction v with
+  | name x h =>
+    simp only [infer]
+    split
+    · simp_all
+    · rename_i eq
+      cases Option.some.inj (eq.symm.trans h)
+      rfl
+  | _ => simp_all [infer, expect]
+
+theorem Body.complete (v : Body Γ a t) : check Γ t a = some v := by
+  induction v with
+  | give h => simp [check, h.complete, expect]
+  | require h _ ih | call _ _ h _ ih => simp [check, h.complete, expect, ih]
+  | _ => simp_all [check]
+
+end F0029.Machine

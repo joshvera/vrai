@@ -222,6 +222,23 @@ experimental-frame runner out:
         python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
     done
 
+experimental-machine runner out: (experimental-row-controls runner out)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runner={{quote(runner)}}
+    out={{quote(out)}}
+    [[ "$runner" = /*/delivery-v2/lane_lean.py && "$out" = /* ]]
+    mkdir -p "$out/Pipeline/Surface/GenG"
+    version=$(cat ../../TypedTLA/lean-toolchain)
+    lean="$HOME/.elan/toolchains/leanprover--lean4---${version##*:}/bin/lean"
+    for module in Surface/Json Pipeline/Surface/GenG/LostUpdate; do
+        package="${module%%/*}"
+        (cd "../../$package" && python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" "$module.lean")
+    done
+    for module in Frame FrameControls ModelSource ModelSourceControls ModelEvidence ModelEvidenceControls ModelLower ModelLowerControls; do
+        python3 -B "$runner" --lean-path "$out" "$lean" -j1 -M16384 -o "$out/$module.olean" -DwarningAsError=true "$module.lean"
+    done
+
 # Supply the lane runner, a completed experimental-row-controls directory,
 # surface_ast_dump from experimental-study, and a fresh /private/tmp directory.
 experimental-suffix runner modules dump out:

@@ -1,0 +1,25 @@
+import ModelEvidence
+import ModelSourceControls
+
+namespace F0029.Machine
+open TypedTLA
+
+def closed : TyEnv := fun _ => none
+def inScope := TyEnv.extend closed "q" .atom
+#guard (expect .int (infer inScope missing)).isSome
+#guard (infer closed missing).isNone
+#guard (infer closed (.eq (.tag .first) (.int 0))).isNone
+#guard (infer closed (.implies (.flag false) maxPlus)).isNone
+#guard (infer inScope (.update table (.name "q") (.tag .first))).isNone
+#guard (expect .bool (infer closed (.all "q" (.eq missing (.int 2))))).isSome
+#guard (expect .int (infer closed maxPlus)).isSome
+
+def invoked : Step := .each "p" (.call "read" "q" (.name "p") (.give missing))
+#guard (check closed .int invoked).isSome
+#guard (check closed .int (.require (.flag false) (.give missing))).isNone
+#guard (check closed .int (.either invoked (.give (.flag true)))).isNone
+#guard (check closed .int (.call "read" "q" (.int 0) (.give missing))).isNone
+
+#print axioms Value.complete
+#print axioms Body.complete
+end F0029.Machine

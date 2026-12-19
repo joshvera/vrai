@@ -81,7 +81,7 @@ separate unless a dependency changes.
 | M2 · Compositional lowering | Use one provider for a callable body and a constant assignment. Derive child order, conversion presence and absence, scope, layout and fuel. Prove typed output and preservation. Hold out one specialization or probe and add it without weakening earlier results. | New obligations for the held-out case, existing proofs disturbed, remaining legacy reads and exact boundary failures. |
 | M3 · First complete model | Derive both `lost_update` outcomes from general frontend proofs, including the one-process safety case and two-process violation with replay. Keep model-specific facts separate from reusable proofs. | Origins and order of retained requests, reachable behavior, failing trace and mutants killed, including swapped actions and dropped duplicate. |
 | M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Run the production differential below as each family widens, including all previous families. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
-| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
+| M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
 
 At **every** milestone report the semantic guarantees and residual
 premises, formerly necessary obligations eliminated, new obligations
@@ -448,6 +448,30 @@ model. Require a fault-free trace where both processes read zero and
 the retained invariant is false. Neither existing hand-built core
 models nor verdicts from the old checker establish this connection.
 No end-to-end verdict is claimed at this checkpoint.
+
+### M3. Expression and action preservation
+
+[Source rules](../formal/experimental/f0029/ModelSource.lean) interpret
+resolved field positions, three nullary constructors, atom quantification,
+map comprehension, lookup, update and length, checked addition, equality,
+implication, requirements, strict calls and ordered choices. They share
+values, environments and finite collection operations with the core.
+[Checking](../formal/experimental/f0029/ModelEvidence.lean) returns trees
+indexed by source term, scope and type. Two completeness proofs build
+evidence for every derivation. [Lowering](../formal/experimental/f0029/ModelLower.lean)
+consumes it. Two typing and two preservation theorems hold for arbitrary
+contexts, environments and domain sizes. They preserve faults as well as
+candidate order and multiplicity. Nine supporting proofs include
+idempotence of set canonicalization for map length.
+
+This adds 15 proofs and 22 controls in 460 lines, with no edits to earlier
+proofs. The six new modules passed individually under the lane guard in
+2.61 s combined, peak 298.5 MiB. Seven axiom reports contain only standard
+Lean axioms or none. The `experimental-machine` recipe uses the M1 arguments.
+Controls include overflow, short circuiting, disabled guards, rejection of
+a mistyped dead branch and a choice that both succeeds and faults. These
+proofs start after name resolution. Raw declaration resolution, whole-model
+typing and both verdicts remain separate obligations.
 
 ### Corpus reachability of [#550](https://github.com/vrai-lang/vrai/issues/550)
 
