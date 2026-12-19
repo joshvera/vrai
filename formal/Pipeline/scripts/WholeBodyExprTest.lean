@@ -1495,6 +1495,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``FinalCheck.recording,
     ``joinCarries,
     ``IfChain.joinInterval,
+    ``IfChain.joinBody,
+    ``IfChain.walkJoin,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

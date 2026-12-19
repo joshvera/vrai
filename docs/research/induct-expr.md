@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 586
+# F0019 expression induction, #440 checkpoint 587
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 587, branchJoin, the scan budget excludes conversion at the enclosing check
+
+`IfChain.joinBody` spends the one allowed occurrence on the nested
+stamp and proves disjointness of every child in the actual checker run.
+`IfChain.walkJoin` also covers the final expected-value check at the
+outer span. This proves a local interval. The committed history outside
+that interval still has to exclude active writes before `joinReads`
+can drop its unmarked-span premise. Ten obligations remain.
 
 ### Checkpoint 586, branchJoin, conversion interval through the closing loop
 

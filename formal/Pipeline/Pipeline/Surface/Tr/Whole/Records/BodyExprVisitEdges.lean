@@ -2350,4 +2350,45 @@ theorem IfChain.joinInterval {test arm other rows sites last a hint g u m y v} {
     (later.recording calls (wantPassive _) more).trans <|
     (alt.recording calls final).trans (joinCarries close)
 
+open BodyHistory BodyHistory.Slots
+
+/-- Spending the occurrence on a flattened join excludes every other
+visit at that span, including conversion of the enclosing expression. -/
+theorem IfChain.joinBody {test arm other rows sites last} {k : Focus}
+    (chain : IfChain other rows sites last) (mem : k.key.span ∈ sites.toList)
+    (room : Room k.key.span
+      (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ test arm (some other)) s))) 1)
+    (fuel : d+2 ≤ checkDepth) :
+    k.clear s ∧ Walks (wantPolicy k.key) k (Check.exprBodyAt (d+2) (.mk (.if_ test arm (some other)) s) w) := by
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    rw [BodyLimits.Occurrence.visit] at room
+    obtain ⟨outer,children⟩ := room.split growsAdd
+      (Cost.seq growsVisit (Cost.seq growsVisit (chain.stampCost mem)))
+    obtain ⟨guard,rest⟩ := children.split growsVisit (Cost.seq growsVisit (chain.stampCost mem))
+    obtain ⟨block,suffix⟩ := rest.split growsVisit (chain.stampCost mem)
+    obtain ⟨more,final⟩ := chain.stampChildren (k := k) mem suffix
+    have testOk : Good k test := child.expr (d := n) fun _ => guard.none growsVisit
+    have armOk : Good k arm := child.block (d := n) fun _ => block.none growsVisit
+    refine ⟨fun _ => (outer.none growsAdd).add,?_⟩
+    intro start value stop run
+    obtain ⟨j,u,hint,y,depth,first,_⟩ := valueChainRun run
+    cases Nat.succ.inj depth
+    obtain ⟨a,g,m,⟨rs,ps,term,actual,seed⟩,checked,branch⟩ := first
+    obtain ⟨same,_,endEq⟩ := chain.shared.unique actual.shared
+    have rsEq : rows = rs := Array.toList_inj.mp same
+    subst rs
+    rw [endEq] at final
+    exact actual.joinInterval seed checked branch run fuel testOk armOk more final
+
+theorem IfChain.walkJoin {test arm other rows sites last} {k : Focus}
+    (chain : IfChain other rows sites last) (mem : k.key.span ∈ sites.toList)
+    (room : Room k.key.span
+      (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ test arm (some other)) s))) 1)
+    (fuel : d+2 ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprAt (d+4) (.mk (.if_ test arm (some other)) s) w) := by
+  obtain ⟨away,body⟩ := chain.joinBody (w := w) mem room fuel
+  exact Walks.exprAtClear (wantValues _) away body
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
