@@ -2865,7 +2865,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   unless cx.tyAtRec 0 other.sp == some .bool && (cx.tyAtRec 0 prior.sp).isNone &&
       (cx.wantAtRec 0 prior.sp).isNone do
     throw <| IO.userError "the second binding or skipped arithmetic prefix has the wrong recording"
-  checkTyped (matched nameN) none (.int 6) (start := back)
+  checkTyped (matched nameN) none (.int 6) 15 (start := back)
   IO.println "Checked a constant block with two bindings and an unrecorded arithmetic prefix"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
@@ -6172,6 +6172,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ProductDefinition.branch,
   ``BodyStmt.Paths.remainingRows,
   ``BodyStmt.Paths.DefinitionSites.namedInput,
+  ``BodyStmt.Paths.inferredScan,
+  ``BodyStmt.Paths.inferredTerm,
+  ``BodyStmt.Paths.inferredSequence,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

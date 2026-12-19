@@ -1599,6 +1599,98 @@ theorem membershipValue {outer z v w l r}
         exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
           (Fuel.atType (Nat.succ_le_succ le) term)
 
+open BodyLimits.Failure in
+/-- The block spends one unit on the name. Only the initializer
+spends a second unit on trLetValue. The suffix keeps that unit. -/
+theorem inferredScan {x : Ident} {path pat pos ss tail}
+    (scan : suffix depth q n false
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) none e pos :: ss) tail = .ok ()) :
+    visit depth q (n-1-1) (.value e) = .ok () ∧
+    suffix depth q (n-1) false ss tail = .ok () := by
+  rw [operandsRun ⟨by simp,by simp⟩ .none] at scan
+  obtain ⟨_,first,rest⟩ := BodyLimits.splitRun scan
+  refine ⟨?_,rest⟩
+  simp only [operands,Bool.false_eq_true,↓reduceIte] at first
+  obtain ⟨_,rhs,_⟩ := BodyLimits.splitRun first
+  exact rhs
+
+open BodyLimits.Failure in
+/-- Infer the layout from this initializer's recorded type. The
+enclosing block result only fixes its tail, never this binding. -/
+theorem inferredTerm {z v outer}
+    (run : (Check.exprAt d e none).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z e)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : visit depth q (n-1) (.value e) = .ok ())
+    (child : LeafReady q c Γ d e) :
+    ∃ τ, lay c.st layDepth v.ty = some τ ∧
+      ∃ t, trLetValue n .empty Γ c none e = .ok ⟨τ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ i =>
+    obtain ⟨site,room⟩ := valueSite pass
+    have input : SiblingSite q d false e v.ty :=
+      ⟨_,_,_,_,.inl run,active,sites,fun _ _ => rfl⟩
+    obtain ⟨τ,layout,_⟩ := input.read site
+    rw [same] at layout
+    change lay c.st layDepth v.ty = some τ at layout
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      obtain ⟨t,term⟩ := (child.2 run active sites pass layout).1
+      exact ⟨_,layout,letTerm (w := none) ⟨layout,n,rfl,t,term⟩ rfl⟩
+
+/-- Name-only blocks whose initializers use inference. -/
+inductive InferredNames : List SStmt → Prop where
+  | nil : InferredNames []
+  | cons {x : Ident} {path pat e pos ss} : InferredNames ss →
+      InferredNames (.let_ (.mk (.path ⟨[x],path⟩) pat) none e pos :: ss)
+
+open BodyLimits.Failure in
+/-- Each child is tied to the checker state at its translation position.
+The tail alone inherits the block hint. -/
+theorem inferredSequence {ss tail w v z outer}
+    (names : InferredNames ss)
+    (run : (values d w ss tail).run b = .ok (v,z))
+    (layout : lay c.st layDepth v.ty = some σ)
+    (same : q.toCx = scanCx { c with met := outer })
+    (scan : suffix depth q n false ss tail = .ok ())
+    (children : ∀ {cx a x t k}, BodyExpr.NameVisit d tail w c b ss n cx a x t k →
+      a.record = true ∧ (∀ Δ, LeafReady q cx Δ d x) ∧
+      ∃ y u, (Check.exprAt d x t).run a = .ok (y,u) ∧ DefinitionSites q a u x) :
+    ∃ t, trBlock n .empty Γ c ss tail = .ok ⟨σ,t⟩ := by
+  induction names generalizing b c Γ n with
+  | nil =>
+    rw [BodyLimits.Failure.empty] at scan
+    simp only [values,List.forIn_nil,pure_bind] at run
+    obtain ⟨active,ready,_,_,actual,sites⟩ := children .tailValue
+    rw [run] at actual
+    cases actual
+    cases depth with
+    | zero => contradiction
+    | succ i =>
+      have room := (valueSite (d := i) (e := tail) scan).2
+      cases n with
+      | zero => contradiction
+      | succ n =>
+        obtain ⟨_,term⟩ := ((ready Γ).2 run active sites scan layout).1
+        exact ⟨_,valueNil term⟩
+  | @cons x path pat e pos ss _ ih =>
+    obtain ⟨_,head,rest⟩ := valuesCons run
+    obtain ⟨pass,later⟩ := inferredScan scan
+    obtain ⟨active,ready,_,_,actual,sites⟩ :=
+      children (.rhs (.direct (by intro _ _ h; cases h)) rfl)
+    obtain ⟨j,rfl⟩ : ∃ j, n = j+1 := by
+      cases depth with
+      | zero => contradiction
+      | succ i =>
+        have := (valueSite (d := i) (e := e) pass).2
+        exact ⟨n-1,by omega⟩
+    obtain ⟨τ,_,_,term⟩ := inferredTerm (n := j) actual active sites same pass (ready Γ)
+    obtain ⟨_,done⟩ := ih (n := j) (Γ := Γ.extend (c.name x.text) τ)
+      (c := c.bind x.text) rest layout same later (fun sub => children (.later head sub))
+    exact ⟨_,valueName path pat pos term done⟩
+
 open BodyLayout BodyLimits.Failure Conditional.Recording in
 private theorem checkedTail {x pos j}
     (h : Checked q d c.st x σ) (ready : LeafReady q c Γ d x)

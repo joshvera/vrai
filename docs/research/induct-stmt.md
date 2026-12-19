@@ -1570,6 +1570,14 @@ This covers recording. General translation of named blocks remains open.
 `DefinitionSites.branch` transfers the frame for an expression tested
 or returned by a conditional.
 
+For unannotated names, `inferredScan` splits the block scan at the
+checked binding. The initializer gets two fewer units and the suffix
+gets one fewer. `inferredTerm` recovers the initializer layout from
+the type slot using `SiblingSite.read`. `inferredSequence` composes
+these translations with `valueName`, extending the environment only
+after translating the initializer. It takes child facts indexed by
+the actual `NameVisit`.
+
 [BodyStmtDefinitionIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtDefinitionIf.lean)
 derives those frames from `Conditional.Schedule`. After each prefix,
 the visited parts and the remaining calls form a permutation of the
