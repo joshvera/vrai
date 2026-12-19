@@ -423,3 +423,47 @@ theorem atPath {actual} (p : Phases h) (selected : BodyLimits.roots st = .ok rs)
   exact VisitPrefix.through (P := fun _ => Has key ty) (fun _ => prefixRules key ty) start path
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.ConstantCache
+
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
+open _root_.Surface
+open _root_.Surface.Check (St)
+open BodyHistory
+
+/-- The entry determines the type substitution and receiver for a
+nested annotation. Name resolution uses the locked declaration indexes. -/
+def CallableScope (st : St) (key : String) (b : St) : Prop :=
+  ∃ entry, BodyEntry.entryAt st key = .ok entry ∧
+    b.tySubst = entry.tySubst ∧ b.selfTy? = entry.selfTy? ∧
+    BodyStmt.Log.indexes true st = BodyStmt.Log.indexes true b
+
+namespace CallableScope
+variable {st b : St} {key : String}
+
+theorem advance {α} {f : Check.M α} (safe : BodyStmt.Log.Safe f) :
+    Lexical.Keeps (CallableScope st key) f := by
+  rintro s ⟨entry,start,sub,self,tables⟩ _ _ run
+  have log := safe.run run
+  exact ⟨entry,start,log.subst.trans sub,log.self.trans self,tables.trans log.tables.symm⟩
+
+theorem steps (st : St) (key : String) : VisitPrefix.Step (CallableScope st key) where
+  enter := advance (BodyStmt.Log.Safe.enter)
+  leave := advance (BodyStmt.Log.Safe.leave)
+  scopedPath := fun a => advance (BodyStmt.Log.Safe.scopedPath a)
+  defOf := fun a => advance (BodyStmt.Log.Safe.defOf a)
+  expectTy := fun a b c => advance (BodyStmt.Log.Safe.expectTy a b c)
+  derivedField := fun a b => advance (BodyStmt.Log.Safe.derivedField a b)
+  tyAt := fun n a => advance ((BodyStmt.Log.step n).tyAt a)
+  exprAt := fun n a b => advance ((BodyStmt.Log.step n).exprAt a b)
+  exprInnerAt := fun n a b => advance ((BodyStmt.Log.step n).exprInnerAt a b)
+  blockAt := fun n a b => advance ((BodyStmt.Log.step n).blockAt a b)
+  patternAt := fun n a b c => advance ((BodyStmt.Log.step n).patternAt a b c)
+  instGenericAt := fun n a b c => advance ((BodyStmt.Log.step n).instGenericAt a b c)
+  resolveCtorAt := fun n a b => advance ((BodyStmt.Log.step n).resolveCtorAt a b)
+  pathExprAt := fun n a b => advance ((BodyStmt.Log.step n).pathExprAt a b)
+  binaryValuesAt := fun n a b c d => advance ((BodyStmt.Log.step n).binaryValuesAt a b c d)
+  pairAt := fun n a b => advance ((BodyStmt.Log.step n).pairAt a b)
+  pairRhsAt := fun n a b => advance ((BodyStmt.Log.step n).pairRhsAt a b)
+  letPatternAt := fun n a b c => advance ((BodyStmt.Log.step n).letPatternAt a b c)
+
+end CallableScope
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -982,6 +982,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantCache.boundary,
     ``VisitPrefix.through,
     ``ConstantCache.prefixRules,
+    ``CallableScope.advance,
+    ``CallableScope.steps,
     ``ConstantCache.atPath,
     ``ConstantCache.atAssignment,
     ``ConstantCache.afterValues,
