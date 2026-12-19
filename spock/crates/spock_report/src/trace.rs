@@ -401,7 +401,8 @@ impl Run<'_> {
                 vec![format!("the spec takes {action} here only as {}", or_list(&calls))]
             }
             Why::Ops(lists) => {
-                let action = event.action.as_ref().map_or_else(String::new, |(id, _)| name(*id));
+                let action =
+                    event.action.as_ref().map_or_else(|| "next".to_owned(), |(id, _)| name(*id));
                 let lists: Vec<String> = lists
                     .iter()
                     .map(|ops| {
