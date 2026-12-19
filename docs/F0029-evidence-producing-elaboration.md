@@ -3756,6 +3756,37 @@ the allowlist. Setup, direct guarded invocations and recipe assertions
 ran separately as above, with prebuilt dependencies. No full Pipeline
 build or repository-wide axiom audit.
 
+### M6 payloads and message sets protocol (#557)
+
+Freeze [`nbacc_ray97.two`](../spock/specs/nbacc_ray97.spock) at
+`eb152480a` and the three independent edits below before changing the
+generator. Keep N = 2, the natural-number assumption, all 16 initial
+rows, the generated observation at slot 0 and deadlock checking.
+The original does not request `validity`.
+
+| Input | Required stock-kernel result |
+| --- | --- |
+| Original | Prove initialization, preservation and local safety including progress, then source and core safety. |
+| Receipt assertion | Add only `State::received` and request it. Its body is `all p: Proc { all m in self.rcvd[p] { m in self.sent } }`. Prove the same result including this declaration at slot 1. |
+| Invalid sender | From the original, replace only `YesFrom(p)` in the send with `YesFrom(3)`. Initialization must pass. Refute preservation with a clean, enabled first send that falsifies the generated bound. Check a two-state replay at slot 0 and refute safety in both semantics. Do not invent a declared occurrence. |
+| Unsent receipt | From the receipt assertion copy, change only the receive union to `(self.rcvd[p] \| more) \| {YesFrom(p), NoFrom(p)}`. Initialization must pass. The first step receives both but sends at most one. Require true generated bounds, false `received` at occurrence 0 and a clean two-state violation refuting preservation and both safety claims. |
+
+Both payload alternatives carry the actual sender in 1 through 2.
+Preserve the distinction between the previous receive set for abort
+and the updated set for commit. Cover every subset of sent minus
+received and both choices of the new detector bit. Prove progress
+with an available choice, including when there is nothing to deliver.
+A proof failure or refusal cannot satisfy a negative control.
+
+Use the same templates from raw Surface on all four inputs. No
+model-specific Lean, model proof imports, reachable-state enumeration,
+SMT or native proof decisions. Keep the 16 GiB lane guard, standard
+three-axiom allowlist, independent source semantics and frozen finite
+driver. Recheck all 18 prior outcomes and four corrupted witnesses.
+Report return and proof counts, edits, guarded costs and any open
+obligations. If repeated attempts bring no new evidence, record the
+first blocked obligation and reproducer and escalate.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
