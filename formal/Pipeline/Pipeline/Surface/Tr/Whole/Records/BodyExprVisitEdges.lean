@@ -1310,4 +1310,35 @@ theorem NameChildren.terminal {Γ : TyEnv} {Φ : FnTyEnv} {tail : SExpr} {i dept
   rw [← go.functions]
   exact go.child smaller path start run (fun _ _ _ _ => layout)
 
+/-- Project annotation and conversion checks at any let, including
+the statement after a tuple binding. The scan's declaration source
+must be retained in addition to the underlying translation context. -/
+theorem VisitScan.initializerReads {ss tail p}
+    (block : Scanned (d+1) c n (.block false (.mk ss tail p))) :
+    NameReads c ss := by
+  have context : ∃ q : ScanCx, Failure.visit (d+1) q n (.block false (.mk ss tail p)) = .ok () ∧
+      q.toCx = c ∧ ∀ te e t, Failure.Fits q false te e t →
+        AtDeclaration c te t ∧ PlainReplay c te e t := by
+    refine ⟨_,block,rfl,?_⟩
+    rintro te e t ⟨src,z,found,checked,replay⟩
+    exact ⟨⟨src,z,found,checked⟩,replay⟩
+  obtain ⟨q,walk,same,decl⟩ := context
+  obtain ⟨_,_,rest⟩ := splitRun walk
+  change Failure.suffix d q n false ss tail = .ok () at rest
+  intro pat te e sp mem
+  obtain ⟨pre,post,rfl⟩ := List.append_of_mem mem
+  obtain ⟨⟨_,accepted,rhs,_⟩,_⟩ :=
+    VisitScan.bindingHead (BodyLayout.suffixAfter (xs := pre) rest)
+  cases accepted with
+  | @some _ t fit =>
+    obtain ⟨source,read⟩ := decl _ _ _ fit.1
+    refine ⟨t,source,read,?_⟩
+    intro nested plain src hit
+    have nat := (Bool.and_eq_true_iff.mp nested).2
+    simp only [Failure.rhs,nat,↓reduceIte,Failure.destinationRun] at rhs
+    rw [same,ite_eq_left (by simp [nested,plain])] at rhs
+    simp only [typed,hit] at rhs
+    obtain ⟨_,ok,_⟩ := splitRun rhs
+    exact ⟨c,ok⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
