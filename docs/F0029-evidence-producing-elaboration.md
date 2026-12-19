@@ -1009,6 +1009,165 @@ specialization controls passed separately. No Rust, full Pipeline,
 CI or human claim review in this experiment. Integration and widening
 to 26 await the certification decision.
 
+### #552. Model checking with expression evidence
+
+**Certification decision.** P5 is approved for larger experimental
+certificates. The independent reviewer of the cost checkpoint at
+`70ed4cc92` was the in-session agent `m3_review`. It verified the 27
+receipts and independently counted 288 states, 1,145 successor
+occurrences and 509 edges across blocks. The first scaling target is
+the 2,641-state request store with bounded memory under
+[#553](https://github.com/vrai-lang/vrai/issues/553). Leap and slean
+benchmarks are backlog under [#554](https://github.com/vrai-lang/vrai/issues/554).
+Keep the 16 GiB guard and full `checkTree_sound` conclusion.
+
+**Integration at `0ad3775c7`, corrected through `4a06494f2`.**
+[Resolution](../formal/experimental/f0029/ModelResolve.lean) selects the
+actual file, implementation item, owner, member index, method and raw
+type argument. The M2 provider instantiates the signature and carries
+its `Origin` witness. Arguments evaluate in caller scope before any
+formal is bound. The method body sees only the instantiated parameters.
+The [model derivation](../formal/experimental/f0029/ModelPiece.lean)
+holds the M1 `Raw.Checked` trees for scalar leaves, shared subexpressions,
+scalar arguments and specialized bodies. `Piece.emit` consumes those
+trees. `Piece.provided` proves exact agreement of the emitted expression
+with standalone M2 at the same request.
+
+* [Completeness](../formal/experimental/f0029/Production.lean) factors
+  through `Reads.witness` and `Checked.reproduce`. Each source derivation
+  has evidence, and the producer reconstructs each evidence tree exactly
+  at any sufficient depth. `piece_iff` connects this to the model.
+  The derivation has no premise requiring that the producer succeeded.
+* [Preservation](../formal/experimental/f0029/ModelScalar.lean) uses
+  direct evaluation of raw expressions in an arbitrary model value
+  environment. It handles missing and wrongly shaped values, shadowing,
+  short circuiting and failed narrowing. `Plan.typedM` extends typing
+  from the scalar scope to the model context. The old expression results
+  still apply in their own typed environments.
+* [Lowering](../formal/experimental/f0029/ModelLower.lean) erases the
+  distinction between Nat and Int after checking the conversion sites.
+  Variant names and additional atom domains remain distinct through
+  checking even with identical core layouts. The earlier fix at
+  `d603e4010` still admits the unused same-layout declaration and refuses
+  the mixed constructor. Model-only selections remain structural.
+  The duplicate scalar literal and lookup rules, private copy of the
+  arithmetic configuration, redundant literal lemma and special
+  primary-domain action binder are gone. The latter uses `over`.
+
+**Closed applications.** The [program](../formal/experimental/f0029/Integrated.spock)
+was accepted by production and refused by the pre-integration model
+frontend. The [kernel proofs](../formal/experimental/f0029/Integrated.lean)
+now start from its quoted graph. They fix the initializer, dispatcher,
+default deadlock checking and the sole `State::consistent` occurrence at
+index zero. The actual next-action evidence records item 2, member 0,
+two rows starting at offsets 120 and 136, and a narrowing at `[143,144)`
+only for `Pick<Nat>::select_value`. The same `x` in the Int specialization
+has no conversion. Both calls execute at each step.
+
+| Initial count | Kernel result, tuples in execution order |
+|---|---|
+| 2 | Source and core safe. Exactly (2,0,false), (2,−1,true), (7,7,true) reachable. |
+| 3 | Both safety claims refuted. Exact clean replay from (3,0,false) to (3,−1,true) with the requested predicate false and no error. |
+| −1 | The initial predicate holds. The next action faults with no successors. Error replay succeeds, invariant replay fails and both safety claims are refuted. |
+
+**Held-out comparison at `e5e0f1d25`.** Replace the predicate with
+`Pick::<Nat>::select_value(false, true, self.count) < Pick::<Int>::select_value(false, true, limit)`.
+Production accepted both limits. On `0ad3775c7` both frames resolved,
+both model productions failed and both positive guards failed.
+[After adding strict numeric comparison](../formal/experimental/f0029/IntegratedOrder.lean)
+the kernel proves the same exact reachable set and safety for limit 8.
+At limit 7 it proves clean replay of the three-state path and refutes
+both safety claims at equality. Substitution of a Boolean operand fails
+checking. This adds a model operator over specialized calls. The
+standalone M1 grammar is unchanged.
+
+| Change | New obligations | Existing proof bodies edited |
+|---|---|---|
+| Integration | 4 production lemmas, 9 for scalar meaning and typing, 10 for scope and model pieces, 4 application theorems | 7. `arms_complete`, `Reads.complete`, `Value.complete`, `Value.typed`, `Value.preserves`, `Body.typed`, `Body.preserves`. Removed `number_eq` in favor of `Raw.literal_correct`. |
+| Strict comparison | Three induction cases for completeness, typing and preservation. Two new application theorems and no new supporting theorem. | One line in `Value.typed`. Existing tactics discharge the other two cases. 13 added lines in four general modules. |
+| Review correction | Three cases for the new argument site, no new theorem | `Site.includes`, `Site.core_result`, `Piece.preserves`. No change to the verdict proofs. |
+
+**Independent challenge.** `m3_review` found the loss of a
+process-valued conditional in `lost_update` at `e5e0f1d25`. A separate
+probe found the same regression for a quantified manager in transaction
+commit. Name membership alone sent both to the scalar checker. Both
+[process](../formal/experimental/f0029/LostUpdateDifferential.lean) and
+[manager](../formal/experimental/f0029/TCommitControls.lean) controls
+failed before the correction. Routing now uses declared scalar parameters
+and removes shadowed names. Both production modes, both lost-update
+verdicts, the original replay and the manager comparison pass.
+The review also identified missing hints on specialized arguments.
+An exported variant with formal `x: T` reproduced refusal of a literal
+2 at a Nat call. The destination now reaches the caller's expression
+producer. A negative literal is rejected and the already-natural
+formal requires no body conversion. Field puns and explicit range
+endpoints retain their intervals. Generated invariant terms keep
+synthetic spans to preserve the exact handshake requirement.
+
+At `9ba36d1af` the same reviewer found an overcorrection. Restricting
+whole conditionals to formal names lost a Nat from an action `let`.
+The exported program with `let n = Pick::<Nat>::select_value(...)` and
+`if true { n } else { 0 }` reproduced that refusal. `4a06494f2` uses
+the scalar destination or a result arm to identify a shared join.
+The safe path and both nominal regressions pass together. A separate
+test evaluates both outcomes of an empty-sequence arm whose later
+sibling supplies the type, with a model-local Boolean guard.
+
+**Evidence and limits.** The [integration controls](../formal/experimental/f0029/IntegratedControls.lean)
+compare nine exported programs, a swap of the two specializations and
+66 signed-value and branch variants against production. They also
+exercise caller capture, argument order and arity, wrong owner and member,
+negative literals, a wrong comparison type and a fault in an unselected
+arm. The original #551 controls pass. SI-05 remains an M5 requirement.
+The [census](../formal/experimental/f0029/ModelCensus.lean) again found
+eight matches among 294 current and eight among 264 pinned selections,
+with no disagreements. It skipped 286 and 256 respectively, plus all
+200 general fuzz and 64 focused selections. The two stores use depth
+four for the census, the other six use 32. All six verdicts and both
+store translation theorems hold. Full request-store closure and
+agreement on 2,641 states remain executable observations.
+
+The fragment admits one generic struct with a single inherent associated
+function returning its type parameter. It handles scalar arguments with
+known caller formals and structurally composes richer model operations.
+Choices of unclassified names with no scalar destination stay structural.
+The evidence checker never retries a failed scalar check as a model
+selection. General dispatch, arbitrary conversions at model boundaries
+and production equivalence remain open. Raw parsing, export and quotation
+are outside the kernel claim. Source and target share resolution, value
+representations and collection primitives. Rust execution, opt-in
+certification, the reviewed claims and the frozen interface are unchanged.
+
+**Verification at `4a06494f2`.** Use the
+[experimental recipes](../formal/experimental/f0029/justfile).
+`experimental-integration` takes the lane runner, modules from
+`experimental-machine` and the exporter from `experimental-study`.
+I ran the exporter block and individual module commands with pinned
+Lean 4.37.0 through `delivery-v2/lane_lean.py`, one thread, 16 GiB
+guard and warnings as errors. I reused built dependencies and the
+original cohort export. Both changed recipes passed dry-run and shell
+syntax checks.
+
+* The 56 tracked modules from M1/M2, model checking, the cohort,
+  integration and kernel certificate paths passed. They contain 242
+  guards, 126 named theorems including three private ones, two examples
+  and 89 axiom reports. All reports use only the three standard axioms
+  above or a subset. Latest successful receipts total 99.94 s with a
+  peak of 8,468.1 MiB for P2. The three integration modules took
+  7.99 s combined and peaked at 644.6 MiB. These are module checks,
+  including proofs and controls, with generated inputs timed separately.
+* The `experimental-machine-census` driver passed in 8.17 s. The two
+  isolated P4 comparison leaves also passed with their existing extra
+  compiler axioms. No Rust build or full Pipeline build was run.
+  GitHub's [review workflow](https://github.com/vrai-lang/vrai/actions/runs/50454435513)
+  passed. It supplies no human claim signature.
+* Relative to `70ed4cc92`, the integration code and fixtures add 1,160
+  lines and remove 203 across 23 files. The in-session reviewer
+  `m3_review` marked `4a06494f2` READY on the code and focused receipts
+  after both corrections. The reviewer did not rerun Lean or review
+  this final audit. The separate scalar35 milestone review is pending.
+  The next checkpoint is #553 before widening to 26 models.
+
 ### Historical findings and review
 
 The [investigation through 6edf251b7](https://github.com/vrai-lang/vrai/tree/6edf251b7)
