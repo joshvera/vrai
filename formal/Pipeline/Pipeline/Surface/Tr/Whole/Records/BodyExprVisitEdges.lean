@@ -1604,25 +1604,9 @@ variable {a : St} {ss : List SStmt} {tail : SExpr} {v : V} {t : Option Check.Ty}
 
 /-- Bindings after a selected RHS may allocate additional generic
 instances. Both lookup caches retain the entries already installed. -/
-theorem valueCaches (run : (values d w ss tail).run b = .ok (v,z)) : Annotation.Caches b z := by
-  have h := step d
-  have log := Log.step d
-  induction ss generalizing b with
-  | nil =>
-    simp only [values,List.forIn_nil,pure_bind] at run
-    exact .checked (h.exprAt _ _) (log.exprAt _ _) run
-  | cons stmt _ ih =>
-    obtain ⟨_,head,rest⟩ := valuesCons run
-    cases stmt with
-    | require | requireLet => contradiction
-    | let_ =>
-      obtain ⟨_,_,⟨_,_,_,read,expr,_,pat⟩⟩ := rhsRun head
-      have ann : Annotation.Caches b _ :=
-        ⟨(Pass.optMap (fun x => h.tyAt x true b) (.refl b) read).during.toTables,
-          (Log.optMap (fun x => log.tyAt x true b) (.refl b) read).instances⟩
-      have rhs := Annotation.Caches.checked (h.exprAt _ _) (log.exprAt _ _) expr
-      have bind := Annotation.Caches.checked (h.letPatternAt _ _ _) (log.letPatternAt _ _ _) pat
-      exact ann.trans (rhs.trans (bind.trans (ih rest)))
+theorem valueCaches (run : (values d w ss tail).run b = .ok (v,z)) : Annotation.Caches b z :=
+  let post := ExitHistory.values run
+  ⟨post.toTables,post.instances⟩
 
 theorem LetPosition.caches (pos : LetPosition d tail w b ss a e t)
     (run : (values d w ss tail).run b = .ok (v,z)) : Annotation.Caches a z := by
@@ -1657,5 +1641,71 @@ theorem LetPosition.blockCaches {p start} (pos : LetPosition d tail w b ss a e t
   exact (pos.caches body).trans (.checked Pass.Safe.leave Log.Safe.leave exit)
 
 end LetCaches
+
+/-- Join the checked position's suffix to the enclosing block's
+exit. This includes the complete interval from annotation to model. -/
+theorem BodyUse.letCaches {Φ Γ τ p ss tail raw mid result a u e t}
+    (here : BodyUse rs (d+2) b (.mk (.block (.mk ss tail p)) s) w raw mid result z (n+1) Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),a))
+    (pos : LetPosition d tail w a ss u e t) :
+    Annotation.Caches u st := by
+  have post := here.path.exitHistory here.selected here.finish.body
+  have run := here.finish.body
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.blockAt (d+1) (.mk ss tail p) w).run b = .ok (raw,mid) at run
+  exact (pos.blockCaches enter run).trans ⟨post.toTables,post.instances⟩
+
+/-- Facts needed before choosing the next initializer's translation
+route. They are fixed by block entry and advance at each binding. -/
+structure LetContext (rs : RequestRoots st) (c : Cx) (d : Nat) (b : St)
+    (ss : List SStmt) (tail : SExpr) (w : Option Check.Ty) : Prop where
+  sites : LetSites rs c d b ss tail w
+  caches : ∀ {a e t}, LetPosition d tail w b ss a e t → Annotation.Caches a st
+  scope : CallableScope st c.key b
+  reads : NameReads c ss
+  plain : b.structLets = false
+  fresh : c.met = none
+
+theorem BodyUse.enterLets {Φ Γ τ p ss tail raw mid result a}
+    (here : BodyUse rs (d+2) b (.mk (.block (.mk ss tail p)) s) w raw mid result z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (enter : Check.enter.run b = .ok ((),a)) :
+    LetContext rs c d a ss tail w := by
+  have path := here.path
+  have seen := (VisitScan.scans here.selected here.scan c).visits path
+  obtain ⟨depth,block⟩ := VisitScan.blockScan seen plain
+  have reads : NameReads c ss := by
+    cases depth with
+    | zero => contradiction
+    | succ => exact VisitScan.initializerReads block
+  have off : b.structLets = false := congrArg (fun f => f.2.2) (path.facts here.selected).modes
+  exact ⟨path.anchored.letSites enter,fun pos => here.letCaches enter pos,
+    path.enterScope here.selected enter,reads,
+    (BodyHistory.Pass.Safe.enter.run (b := true) enter).structLets.trans off,path.unmet⟩
+
+theorem LetContext.afterLet {Γ Δ next cost j ss p ann e tail}
+    (ctx : LetContext rs c d b (.let_ p ann e s :: ss) tail w)
+    (head : (binding d (.let_ p ann e s)).run b = .ok ((),z))
+    (move : Move Γ c j z false (.let_ p ann e s) cost Δ next) :
+    LetContext rs next d z ss tail w := by
+  have same := congrArg Cx.met (moveCaller move)
+  refine ⟨LetSites.afterLet ctx.sites head move,fun pos => ctx.caches (.later head pos),
+    ctx.scope.afterLet head move,NameReads.afterLet ctx.reads move,?_,same.trans ctx.fresh⟩
+  exact (headEffect (step := false) (stmt := .let_ p ann e s) (d := d) head).structLets.trans ctx.plain
+
+theorem LetContext.initializer {Γ Φ p ann e ss tail depth hint a i} {v : V} {q : ScanCx}
+    (ctx : LetContext rs c d b (.let_ p ann e s :: ss) tail w)
+    (children : NameChildren rs depth d Φ c b (.let_ p ann e s :: ss) tail w n)
+    (smaller : d ≤ depth) (start : Frame st b Γ c)
+    (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (hint,a))
+    (run : (Check.exprAt d e hint).run a = .ok (v,z))
+    (checked : ∃ g model, Check.checkModel g model true = .ok st)
+    (selected : roots st = .ok rs)
+    (same : q.toCx = scanCx { c with met := none })
+    (walk : Failure.suffix i q n false (.let_ p ann e s :: ss) tail = .ok ()) :
+    BodyStmt.Replay c ann e hint ∧ Frame st z Γ c ∧ MatchScope c ∧ TupleTargets c ∧
+      (∃ raw, c.checkTy e.sp = .ok raw ∧ Check.compatible raw v.ty = true) ∧
+      ∃ σ, BodyStmt.LetChild .empty Γ c (n-1) e hint v.ty σ := by
+  exact LetSites.initializer ctx.sites children smaller start annotation run checked selected ctx.reads
+    ctx.scope (ctx.caches (.rhs annotation)) ctx.fresh same walk
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
