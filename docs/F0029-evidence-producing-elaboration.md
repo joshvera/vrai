@@ -80,13 +80,20 @@ separate unless a dependency changes.
 | M1 · Foundational elaborator | From arbitrary raw inputs in the covered grammar, derive structural evidence, correspondence to the original source and lexical scope agreement. Prove production from independent source premises and inversion of successful checks. No supplied matching source tree, checker-success premise for completeness, or client-provided scope proof. Reject bad dead arms and wrong bindings. | Covered rules, producer premises discharged, erased and retained decisions, actual successes and discriminating refusals. Review the missing producer theorem at 30–40 proof checkpoints. If inadequate, revise B before widening. |
 | M2 · Compositional lowering | Use one provider for a callable body and a constant assignment. Derive child order, conversion presence and absence, scope, layout and fuel. Prove typed output and preservation. Hold out one specialization or probe and add it without weakening earlier results. | New obligations for the held-out case, existing proofs disturbed, remaining legacy reads and exact boundary failures. |
 | M3 · First complete model | Derive both `lost_update` outcomes from general frontend proofs, including the one-process safety case and two-process violation with replay. Keep model-specific facts separate from reusable proofs. | Origins and order of retained requests, reachable behavior, failing trace and mutants killed, including swapped actions and dropped duplicate. |
-| M4 · Corpus widening | Establish the 8, 26 and 42 candidate cohorts in sequence, then cover the remaining language under the F0028 stages. Each input gets a proved result or a justified first refusal. Run the production differential below as each family widens, including all previous families. | Count identities once, report the pinned 264 and current corpus separately, with refusals, missing requests, unproved results and active coverage per family. |
+| M4a · [First 26](https://github.com/vrai-lang/vrai/issues/548) | Expand from eight to 26. Close the B-tree frontend gap. Rebuild every cohort module and certificate at one revision before the pilot. | Give the revision, checked modules, verdicts, partials, first refusals, memory, time and trust. Keep initial safety separate from full safety. |
+| M4b · [Finite certification pilot](https://github.com/vrai-lang/vrai/issues/558) | A generic driver using the stock kernel certifies five existing safe models and replays three existing violations at the correct property and fault classification. It also handles changed constants and domain sizes without generator changes, and certifies one unseen supported model supplied by an independent author. No model-specific Lean, frontend edits or imports of existing model-specific proof modules. Reject corrupted certificates and traces. | Report identities, expected and observed outcomes, changes to the inputs, provenance of the holdout, transitive imports, checked evidence, rejection controls, resources and automation counts. |
+| M4c · [Expansion to 42](https://github.com/vrai-lang/vrai/issues/548) | Try the driver first on **every** new selection, then cover the remaining language under the F0028 stages. Record each driver failure as unsupported syntax, resource limit, missing generic machinery or model-specific reasoning. A hand-written fallback never counts as automated. | Count identities once and distinguish driver results, failures by class, manual results and open obligations. Report the pinned 264 and current corpus separately, including refusals, missing requests, unproved results and coverage per family. |
 | M4.5 · [Automated certification](https://github.com/vrai-lang/vrai/issues/556) | After the 42-model cohort and before M5, pass the blind ten-model challenge below with the opt-in driver. | Per round report certification coverage, models requiring zero model-specific Lean, peak RSS, wall time, artifact size and trusted assumptions. |
 | M5 · Production replacement | Establish compatibility or explicitly reviewed changes for the register. Prove general specialization independence as **SI-05** ([#551](https://github.com/vrai-lang/vrai/issues/551)). Adding an unrelated well-formed specialization while leaving the original declaration and its dependencies unchanged must preserve the original specialization’s translation semantics. Account for values, faults, refusals and model verdicts at the original requests. Tests for isolated, combined, reordered and repeated instances and the three #551 corruptions supplement the general theorem. SI-05 remains open. Repeat the full corpus and seeded fuzz verdict differential against production with no unresolved differences. Complete the F0028 gates for the exposed scope, obtain human review and remove obsolete dependencies before deleting recovery code. Require breaking controls and clean full-corpus CI before public exposure. | Item-by-item disposition, remaining call sites, signature status, independence theorem and #551 mutation results, per-family comparison totals and differences, end-to-end costs and disabled-path Rust comparison. |
 | M6 · [User-supplied inductive invariants](https://github.com/vrai-lang/vrai/issues/557) | Fix supported invariant and expression families before implementation. Generate initialization, step preservation and safety obligations from surface invariants. Discharge them with checked proofs and report each unresolved obligation. Invariant discovery is outside scope. | Count generated, discharged and open obligations by family. Exercise failing obligations. Use the hand proofs for Bakery, Bosco, Chameneos and the snapshot store as references. |
 | M7 · [Parametric verification](https://github.com/vrai-lang/vrai/issues/517) | Link user-supplied invariants and rankings to the source and prove safety and fair liveness for every N in a documented family, one family at a time, in Lean without SMT. Prove one corpus model and reject a noninductive mutant with the failing obligation. | Report quantified parameters, domain restrictions, fairness assumptions, ranking and invariant obligations, counterexamples and trust per family. Count finite instances separately. |
 
-M4 expands the corpus. M4.5 establishes automated **finite** certification
+M4 proceeds in order from M4a through M4c. Each input gets a proved
+result or a justified account of the first refusal or unresolved
+obligation. Repeat the production differential below on all previous
+families as each family widens. The pilot holdout is separate from the
+blind ten-model challenge. Commit the challenge protocol before writing
+the shared driver. M4.5 establishes automated **finite** certification
 before [M5 production replacement](https://github.com/vrai-lang/vrai/issues/549).
 Neither M6 nor M7 blocks M4.5 or M5. M7 does not block M6. All earlier
 completeness, preservation, review and compatibility requirements remain
@@ -98,9 +105,36 @@ failure or open obligation and resource measurements. Escalate for a
 decision before spending more effort on it. Keep the input in the counts
 and continue independent work.
 
-**M4.5 protocol and driver.** Commit the protocol before building the
-driver. Freeze the integrated frontend and publish the grammar and resource
-envelope before an independent model author prepares ten unseen models.
+**M4b pilot.** Use the same opt-in finite path on every input. Start
+from the raw Surface export and selected model, without a model-name
+dispatch table. Search and quotation can propose evidence. Require the
+stock kernel to check the selected input, typing, loading, preservation
+and actual closure or trace. Check initial nonemptiness, all generated
+and declared predicates, ordered occurrence indices, enabled deadlock
+policy and faults. Keep false predicates distinct from errors and
+deadlocks. Check earlier observations and fault freedom when claiming
+an invariant violation. Bind the result to the input and refuse mismatched
+evidence. Inspect transitive imports. Use separate inputs for the changed
+constants, changed domain and independent holdout, outside the five and
+three counts. Report failures and exact checks even if the pilot misses
+its target. Keep the F0028 gates and human review for production.
+
+**Blind protocol for [#556](https://github.com/vrai-lang/vrai/issues/556).**
+This is a separate round after M4c. Before authoring, record the frontend
+and driver commits, accepted source grammar, command, toolchain, evidence
+format and fixed resource limits. Freeze both commits for the round.
+An independent author records a manifest of ten fresh in-scope inputs
+with hashes, expected verdicts and properties or faults before the
+implementer sees the suite. Cover each required feature below, with both
+positive and negative outcomes. Exclude pilot and development examples.
+No tuning after reveal. Run every input in a clean directory with the
+same driver, save artifacts and resource logs, and record failures even
+when the expected property is proved by other means. A separate reviewer
+rechecks the artifacts against the frozen sources and corrupts at least
+one valid safety certificate and one trace. Verify that the corruptions
+fail for the intended semantic reason. Failure of the independent check
+also fails the round.
+
 The set exercises concurrency, collections, generic functions, multiple
 starts, conversions, generated predicates and deliberate violations. Fix
 the expected outcomes before the run. Keep every model in the denominator
@@ -110,7 +144,7 @@ frontend changes. Independently check the artifacts and verify rejection
 of corrupted certificates and traces. Minimize each failure into a
 regression, repair the general abstraction and repeat on a fresh holdout.
 
-An experimental flag selects a driver that chooses a strategy, generates
+**M4.5 driver.** An experimental flag selects a driver that chooses a strategy, generates
 the certificate or trace and checks it with stock Lean, reusing the
 integrated frontend, [chunked checking](https://github.com/vrai-lang/vrai/issues/553)
 and replay. Ordinary Rust checking stays unchanged. Return one of four
@@ -2524,6 +2558,89 @@ same guarded runner. Five new named theorems, zero existing proof-body
 edits. The `first_refusals` statement now retains only the truncated EWD
 graph. All five axiom reports use only `propext`, `Classical.choice`
 and `Quot.sound`.
+
+### M4a. Single-revision rebuild for [#548](https://github.com/vrai-lang/vrai/issues/548)
+
+**Result at [7ea87af8e](https://github.com/vrai-lang/vrai/commit/7ea87af8e6a0f1c5854c7e6785301455f9615392).**
+The 23 full verdicts reviewed at `c6b223e16`, medium substring and
+FIFO were checked together. Of 26 selections there are 20 safety
+results, five violations with replay, and one partial, B-tree. The
+violations are Lost Update with two processes, Hanoi with three and
+five disks, Missionaries and Cannibals and Queens. Initial safety at
+B-tree and violations in controls do not increase the count. The
+rebuild adds and edits zero proof bodies. **0/25** full verdicts used
+zero model-specific Lean. The three most recent batches each needed
+hand-written Lean. These are finite safety results for the requests
+previously listed. Temporal claims and production equivalence stay open.
+
+**Procedure.** The [run ledger](research/f0029-m4a-rebuild.tsv) records
+each module, exit status, time, peak process RSS, object size and counts
+of axiom reports and warnings. A fresh directory held every object,
+including production dependencies. Regenerating `AtomInputs`,
+`CohortInputs` and `IntegratedInput` from the study export and integration
+fixture yielded byte-identical files. The existing export binary and
+corpus were reused. No Rust build ran. The source and justfile hashes
+were checked again at the end. The only concurrent edits were to the
+roadmap in this document.
+
+The sandbox denied the guard's slot lock when launched indirectly from
+`just experimental-machine`, before any Lean work. The rebuild called
+the individual `delivery-v2/lane_lean.py` commands directly in dependency
+order, using pinned Lean 4.37.0, `-j1`, `-M16384`, fresh `-o` outputs
+and `-DwarningAsError=true` on experimental and generated modules. At
+most three independent processes ran concurrently under the normal
+guard. The recipes in the [experimental justfile](../formal/experimental/f0029/justfile)
+identify the inputs, dependency order and runner options. Shared imports
+were compiled once. The ledger uses `unknown` where production log
+truncation prevented an exact diagnostic count.
+
+**Coverage of this run.** The rebuild includes both Lost Update proofs,
+all atomic, integrated, specialization and cohort controls, trees,
+chunked certificates, symbolic proofs, path partitions, counterexamples
+and comparison modules. The storage worker processed the initialization
+page with its checks. The full external snapshot database was not
+regenerated. Snapshot safety was proved by induction. The three isolated
+3b study files `Boundary`, `Challenge` and `Coverage` require the patched
+checker copy and are outside the cohort build. The full Pipeline build
+and repository-wide axiom audit did not run.
+
+**Measurements.** All 287 direct guarded checks passed, covering 92
+production dependencies, three generated inputs, 189 experimental
+modules, two optional compiled comparisons and the census. Elapsed
+time from workspace preparation was 2,902 s. Summed process wall
+time was 7,508.41 s, CPU 7,469.17 s. The largest process was
+`QueensReplay` at 10,474.0 MiB. The longest check was `SubstringSmall`
+at 631.10 s. The 25 full verdicts and B-tree initialization were
+matched individually to their printed axiom reports. All use only
+`propext`, `Classical.choice` and `Quot.sound`. Of the 295 experimental
+axiom reports, only `TwoPhaseCompiled` and `TwoPhaseCompiledControl`
+add native decision axioms. Both are optional comparisons and neither
+is counted as a kernel verdict.
+
+**Production observations.** The 28 supported selections in each of
+the 294 current and 264 pinned inputs matched, including the two
+collateral hits. No agreement is inferred on the 266 and 236 remaining
+inputs or on any of the 200 seeded and 64 focused programs. The separate
+full-size differentials checked 655,200 Bakery initialization entries
+and 65,536 Game of Life starts, transitions and observations. Simple
+Regular matched at 390,625 configurations. Medium substring matched
+across 1,007,232 visits. The Bakery and Life checks address the earlier
+initialization comparison gap. No generated predicate, source
+preservation premise or safety obligation is discharged by a differential.
+
+**Open B-tree cost.** An exploratory comparison of `btree.mc` hit the
+900 s CPU guard (900.61 s wall, 759.5 MiB peak). To reproduce the
+expensive case, compare the result of `produce` with `reference` using
+`LostUpdate.Differential.agree` at fuel 32. That fuel counts breadth-first
+levels. The routine repeats search for the tree, verification and bad
+trace, on both implementations, and compares each visited state's
+successors and predicates. The [TLC reference](../spock/specs/tlc_answers.json)
+lists 374,727 distinct states, 2,820,091 generated and depth 38. Those
+are external reference counts, not Lean coverage. The short census and
+directed split, update and read probes above are the available production
+comparisons. The timeout is inconclusive. A larger closure check needs
+a different strategy before another attempt. Keep this limitation with
+the cohort counts for review.
 
 ### Historical findings and review
 
