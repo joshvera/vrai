@@ -27,6 +27,20 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- The guard can read a tuple returned by a flattened conditional.
+-- Neither wrapper is the conditional's own statement boundary.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem projectedJoinVacant {g model st} {rs : BodyLimits.RequestRoots st}
+    {c : Cx} {d b w test arm other rows sites last} {p q r t : Span}
+    (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (pos : Boundary rs c d b (.mk (.unary .not
+      (.mk (.component (.mk (.if_ test arm (some other)) p) 0 q) r)) t) w)
+    (chain : IfChain other rows sites last) :
+    ∀ s ∈ sites.toList, c.wantAtRec c.unit s = none := by
+  have neg := (pos.coverJoins history selected).descend fun op =>
+    op.unary (by intro bad; contradiction)
+  exact (neg.descend fun op => op.component).vacant chain
+
 -- Both range forms are collection elements. The exclusive upper
 -- endpoint is an arithmetic expression and the other range starts below zero.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1517,6 +1531,12 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``JoinOperand.single,
     ``JoinOperand.component,
     ``JoinOperand.unary,
+    ``JoinOperand.returned,
+    ``Boundary.coverJoins,
+    ``JoinCoverage.scope,
+    ``JoinCoverage.descend,
+    ``JoinCoverage.vacant,
+    ``projectedJoinVacant,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

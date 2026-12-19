@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 597
+# F0019 expression induction, #440 checkpoint 598
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 598, branchJoin, callable contexts through a negative probe
+
+Pilot 9 of 30. `Boundary.coverJoins` supplies the induction property
+`JoinCoverage` at every statement boundary. `JoinOperand.returned`
+accounts for an action probe before replaying the expression with
+the actual return type. The generic proof replaces the case split in
+`Boundary.joinVacant`. The new `projectedJoinVacant` audit checks a
+conditional below both tuple projection and Boolean negation without a
+slot premise. No new obligations. Ten remain.
 
 ### Checkpoint 597, branchJoin, intrinsic and full enclosing checks
 

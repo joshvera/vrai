@@ -2695,23 +2695,67 @@ theorem JoinOperand.guard {sp xs tail e} (operand : JoinOperand s e)
           exact (step (node.split growsVisit (operand.cost i)).2 run).trans
             (Walks.guardPattern (wantPassive _) (wantValues _) rules.bound _ (by decide) _ _ _ pat)
 
+/-- A conditional may be below an ordinary return, even though it
+cannot itself be an ordinary action return. Keep the probe effects. -/
+theorem JoinOperand.returned {a e} (operand : JoinOperand s e)
+    (ordinary : Ordinary e) (miss : (Check.actionCallAt d e).run b = .ok (none,a)) :
+    JoinSuffix s true (d+1) b [] e := by
+  constructor
+  · rw [suffixNil]; exact operand.cost _
+  intro mode z out ret depth trace room
+  rw [suffixNil] at room
+  have frame := operand.frame (mode := mode) room
+  have lt : d+1 < checkDepth := by rw [depth]; decide
+  cases trace with
+  | action finish =>
+    obtain ⟨_,rhs⟩ := returnedValue ordinary miss finish
+    exact (frame.miss lt miss).trans (frame.value (by omega) rhs)
+
+/-- A destination in any proper subexpression is protected all
+the way back to the chosen declaration. It need not be the span
+of a standalone checker visit. -/
+def JoinCoverage (c : Cx) (e : SExpr) : Prop :=
+  ∀ p, JoinOperand p e → c.wantAtRec c.unit p = none
+
+theorem Boundary.coverJoins {g model e}
+    (history : History g model st) (selected : roots st = .ok rs)
+    (pos : Boundary rs c d b e w) : JoinCoverage c e := by
+  intro p operand
+  cases pos with
+  | binding path => exact JoinSuffix.vacant history selected path operand.initializer
+  | predicate path => exact JoinSuffix.vacant history selected path operand.finalValue
+  | matching path => exact JoinSuffix.vacant history selected path (operand.guard (some _))
+  | action site =>
+    cases site with
+    | guard path => exact JoinSuffix.vacant history selected path (operand.guard none)
+    | returned path ordinary miss =>
+      exact JoinSuffix.vacant history selected path (operand.returned ordinary miss)
+
+theorem JoinCoverage.scope {cx e} (cover : JoinCoverage c e)
+    (same : BodyStmt.caller cx = BodyStmt.caller c) : JoinCoverage cx e := by
+  intro p operand
+  change (BodyStmt.caller cx).wantAtRec (BodyStmt.caller cx).unit p = none
+  rw [same]
+  exact cover p operand
+
+theorem JoinCoverage.descend {x e} (cover : JoinCoverage c x)
+    (lift : ∀ {s}, JoinOperand s e → JoinOperand s x) : JoinCoverage c e :=
+  fun p operand => cover p (lift operand)
+
+theorem JoinCoverage.vacant {test arm other rows sites last}
+    (cover : JoinCoverage c (.mk (.if_ test arm (some other)) s))
+    (chain : IfChain other rows sites last) :
+    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none :=
+  fun p mem => cover p (chain.operand mem)
+
 /-- Every direct conditional boundary supplies vacancy. An action
 return dispatches a conditional as control flow, never as Ordinary. -/
 theorem Boundary.joinVacant {g model test arm other rows sites last}
     (history : History g model st) (selected : roots st = .ok rs)
     (pos : Boundary rs c d b (.mk (.if_ test arm (some other)) s) w)
     (chain : IfChain other rows sites last) :
-    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none := by
-  cases pos with
-  | binding path => exact chain.letVacant history selected path
-  | predicate path => exact chain.tailVacant history selected path
-  | matching path =>
-    exact fun _ mem => JoinSuffix.vacant history selected path ((chain.operand mem).guard (some _))
-  | action site =>
-    cases site with
-    | guard path =>
-      exact fun _ mem => JoinSuffix.vacant history selected path ((chain.operand mem).guard none)
-    | returned _ ordinary _ => exact False.elim ordinary
+    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none :=
+  (pos.coverJoins history selected).vacant chain
 
 /-- Replay a flattened conditional directly at its statement boundary.
 The closing writes supply layout reads at the same sites for which
