@@ -2887,6 +2887,14 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
           obtain rfl := List.mem_singleton.mp mem
           exact .scalar .integer
       let projection : SExpr := .mk (.component pair 0 ⟨1929,1930⟩) ⟨1871,1930⟩
+      have _projection : BodyStmt.Paths.ScopedDefinition projection := by
+        apply BodyStmt.Paths.ScopedDefinition.component
+        apply BodyStmt.Paths.ScopedDefinition.tuple
+        intro x mem
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+        rcases mem with eq | eq <;> subst x
+        · exact _scopedBranch
+        · exact .closed (.scalar .literal)
       let seed := { setup with consts := table.consts.insert "N" ⟨default,0,some projection,0,false⟩ }
       let .ok (_,recorded) := (Check.exprAt 48 projection (some (.set .int))).run seed
         | throw <| IO.userError "local read in a later inference seed failed to check"
@@ -6372,6 +6380,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.ScopedDefinition.term,
   ``BodyStmt.Paths.scopedArm,
   ``BodyStmt.Paths.ScopedDefinition.ready,
+  ``BodyStmt.Paths.projectReady,
+  ``BodyStmt.Paths.tupleReady,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

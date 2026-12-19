@@ -1699,8 +1699,9 @@ The added projection uses an empty first set, a later arm with
 `{7}`. The projection removes the expected set hint. The gate checks
 the inferred layouts, inner path resolution, missing wrapper slots,
 result `{3}` and the 19/18 fuel boundary. It classifies the arm's
-operands with `ScopedInputs`. This control exercises execution.
-The translation theorem for the enclosing projection remains open.
+operands with `ScopedInputs` and the whole projection with
+`ScopedDefinition`. The latter checks that the translation proof
+covers the same syntax as the execution control.
 
 `Recording.Interval` retains checker progress from the existing visits.
 `Seen.frame` combines the right interval with `closePass`.
@@ -1712,7 +1713,13 @@ the enclosing assignment's recording evidence to the arm.
 loop exit. `ScopedDefinition.ready` uses the same `conditionalValue`
 and `IfRows.translate` as the closed case. The local path case adds
 one arm callback and no checker or fuel induction. The regression
-now classifies the whole conditional, including its nested arm.
+also exercises the tuple and projection cases of that theorem.
+`projectReady` and `tupleReady` factor the original
+`ProductDefinition.ready` cases. To reach a scoped component they
+carry its unit and the interval back to the assignment exit.
+`DefinitionSites.tuple` obtains these facts from `itemsProgress`
+on the two lists already exposed by `splitItems`. No extra traversal
+of the conditional or its arms is needed.
 
 `intervalValue` translates range constants with recursive
 endpoints. `DefinitionSites.pair` uses the two actual checker intervals

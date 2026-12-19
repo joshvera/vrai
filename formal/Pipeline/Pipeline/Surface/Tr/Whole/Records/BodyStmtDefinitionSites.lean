@@ -927,12 +927,14 @@ theorem DefinitionSites.tuple {xs w z v a t i arg u}
     (run : (Check.exprAt (d+3) (.mk (.tuple xs) s) w).run b = .ok (v,z))
     (pos : Element d b xs (tupleWants xs w) n a e t i)
     (checked : (Check.exprAt d e t).run a = .ok (arg,u)) :
-    a.record = b.record ∧ DefinitionSites c a u e := by
+    a.record = b.record ∧ DefinitionSites c a u e ∧ a.cur = b.cur ∧ Pass.During u z := by
   have parent : ValueRun (d+1) b (.mk (.tuple xs) s) w z := ⟨_,.inl run⟩
-  obtain ⟨_,_,body,_⟩ := parent.body
+  obtain ⟨_,_,body,exit⟩ := parent.body
   obtain ⟨_,rows,_⟩ := BodyExpr.tupleRun body
   obtain ⟨ls,rs,_,_,_,_,order,pre,post⟩ := splitItems rows pos checked
-  exact checkedItem sites parent body .tuple (order ▸ .refl _) pre post
+  have perm : xs.Perm (ls ++ e :: rs) := by rw [order]
+  obtain ⟨flag,sub⟩ := checkedItem sites parent body .tuple perm pre post
+  exact ⟨flag,sub,(itemsProgress pre).cur,(itemsProgress post).during.trans exit⟩
 
 /-- A seed has already been checked before the loop. The remaining
 runs are the ones with a fresh index, in the original list order. -/

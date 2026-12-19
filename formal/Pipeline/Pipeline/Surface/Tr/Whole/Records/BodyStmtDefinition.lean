@@ -2152,6 +2152,113 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
           (fun r h => blocks r h post) alt
         exact fun peeled => (peeledAbsent check sites (.full ⟨_,.inl run⟩ check) peeled).2
 
+theorem projectReady {z v w outer x j js pos}
+    (run : (Check.exprAt d (.mk (.component x j js) pos) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.component x j js) pos))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.component x j js) pos)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (operand : ∀ {i mid base a l ρ}, (Check.exprAt i x none).run b = .ok (base,mid) →
+      Pass.During mid z → DefinitionSites q b mid x → q.toCx = scanCx { a with met := outer } →
+      expected (depth-1) q (l+1) x = .ok () → lay a.st layDepth base.ty = some ρ →
+      ∃ t, trAt (l+1) .empty Γ a ρ x = .ok t) :
+    BodyExpr.Ready n .empty Γ c (.mk (.component x j js) pos) σ := by
+  apply BodyExpr.readyOfValue (by simp [Expr.k])
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,paid⟩ := BodyLimits.Failure.valueSite pass
+    have seen : expected depth q (BodyLayout.valueBudget q n pos) x = .ok () :=
+      BodyLayout.ValueOperands.Edge.passes (d := depth) .projection (.one (atType := true)) pass
+    have baseSite := expectedSite seen
+    obtain ⟨_,read,_,_,target⟩ :=
+      DefinitionSites.root (c := c) sites run active same site layout
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨base,cs,child,ty,item⟩ := BodyExpr.componentRun body
+      have sub : DefinitionSites q b mid x := DefinitionSites.single .component sites run body
+      have slot := (sub.checked (.here child)).1
+      rw [same] at slot baseSite paid
+      change BodyLimits.Failure.charge c pos < n at paid
+      let caller := { c with met := outer }
+      refine visitedValue (c := caller) (m := c.met) same pass read target ?_
+      intro k m room _ skip
+      change n - BodyLimits.Failure.charge c pos ≤ k at room
+      rw [show k = (k-1)+1 by omega]
+      refine checkedComponent (c := caller) (mark := m) skip child ty item active slot baseSite
+        (trace.intrinsicLayout.trans layout) ?_
+      intro ρ ly
+      have cost : BodyLayout.valueBudget q n pos ≤ k-1 := by
+        unfold BodyLayout.valueBudget
+        rw [same]
+        exact Nat.sub_le_sub_right room 1
+      cases h : BodyLayout.valueBudget q n pos with
+      | zero =>
+        rw [h] at seen
+        obtain ⟨_,err⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := q) (e := x)
+        rw [err] at seen
+        contradiction
+      | succ l =>
+        rw [h] at seen cost
+        obtain ⟨_,_,actual,post⟩ := BodyLayout.expressionInterval run
+        rw [body] at actual
+        cases actual
+        obtain ⟨_,term⟩ := operand (a := { c with met := m }) child post sub same seen ly
+        exact ⟨_,Fuel.atType cost term⟩
+
+theorem tupleReady {z v w outer xs pos}
+    (run : (Check.exprAt d (.mk (.tuple xs) pos) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.tuple xs) pos))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : BodyLimits.Failure.visit depth q n (.value (.mk (.tuple xs) pos)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (operand : ∀ x ∈ xs, ∀ {i a u hint arg cx j k τ},
+      (Check.exprAt i x hint).run a = .ok (arg,u) → a.record = true → DefinitionSites q a u x →
+      a.cur = b.cur → Pass.During u z → q.toCx = scanCx { cx with met := outer } →
+      BodyLimits.Failure.visit j q k (.value x) = .ok () → lay cx.st layDepth arg.ty = some τ →
+      ∃ t, tr k .empty Γ cx x = .ok ⟨τ,t⟩) :
+    BodyExpr.Ready n .empty Γ c (.mk (.tuple xs) pos) σ := by
+  apply BodyExpr.readyOfValue (by simp [Expr.k])
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have site := (BodyLimits.Failure.valueSite pass).1
+    obtain ⟨enough,seen⟩ := tupleVisit (depth := depth) pass
+    have budget : BodyLayout.valueBudget q n pos = n - BodyLimits.Failure.charge c pos - 1 := by
+      unfold BodyLayout.valueBudget
+      rw [same]
+      rfl
+    rw [budget] at enough seen
+    obtain ⟨_,read,_,_,target⟩ :=
+      DefinitionSites.root (c := c) sites run active same site layout
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    cases i with
+    | zero => have body := trace.body; rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+      intro j m room _ skip
+      change n - BodyLimits.Failure.charge c pos ≤ j at room
+      let a := { c with met := m }
+      have terms : ItemTerms c Γ m i b xs (BodyExpr.tupleWants xs w)
+          (n - BodyLimits.Failure.charge c pos - 1) := by
+        intro u x hint k arg after τ atItem hit ty
+        obtain ⟨flag,sub,cur,post⟩ := DefinitionSites.tuple sites run atItem hit
+        have mem := elementMember atItem
+        exact operand x mem (cx := a) hit (flag.trans active) sub cur post same (seen atItem) ty
+      have bare := tupleValue (c := c) (mark := m) skip run enough layout terms
+      have atTy := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+      obtain ⟨_,term⟩ := atTy
+      exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
+        (Fuel.atType (Nat.succ_le_succ room) term)
+where
+  elementMember {d b xs ws n a x t j} (pos : BodyExpr.Element d b xs ws n a x t j) : x ∈ xs := by
+    induction pos with
+    | here => exact List.mem_cons_self
+    | later _ _ ih => exact .tail _ ih
+
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
@@ -2405,51 +2512,10 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
         exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
           (Fuel.atType (Nat.succ_le_succ le) term)
   | @component x j js pos baseForm ih =>
-    apply BodyExpr.readyOfValue (by simp [Expr.k])
-    cases depth with
-    | zero => contradiction
-    | succ depth =>
-      obtain ⟨site,paid⟩ := BodyLimits.Failure.valueSite pass
-      have seen : expected depth q (BodyLayout.valueBudget q n pos) x = .ok () :=
-        BodyLayout.ValueOperands.Edge.passes (d := depth) .projection (.one (atType := true)) pass
-      have baseSite := expectedSite seen
-      obtain ⟨_,read,_,_,target⟩ :=
-        DefinitionSites.root (c := c) sites run active same site layout
-      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-      have body := trace.body
-      cases i with
-      | zero => rw [Check.exprBodyAt] at body; contradiction
-      | succ i =>
-        obtain ⟨base,cs,child,ty,item⟩ := BodyExpr.componentRun body
-        have sub : DefinitionSites q b mid x := DefinitionSites.single .component sites run body
-        have slot := (sub.checked (.here child)).1
-        rw [same] at slot baseSite paid
-        change BodyLimits.Failure.charge c pos < n at paid
-        let caller := { c with met := outer }
-        refine visitedValue (c := caller) (m := c.met) same pass read target ?_
-        intro k m room _ skip
-        change n - BodyLimits.Failure.charge c pos ≤ k at room
-        rw [show k = (k-1)+1 by omega]
-        refine checkedComponent (c := caller) (mark := m) skip child ty item active slot baseSite
-          (trace.intrinsicLayout.trans layout) ?_
-        intro ρ ly
-        have cost : BodyLayout.valueBudget q n pos ≤ k-1 := by
-          unfold BodyLayout.valueBudget
-          rw [same]
-          exact Nat.sub_le_sub_right room 1
-        cases h : BodyLayout.valueBudget q n pos with
-        | zero =>
-          rw [h] at seen
-          obtain ⟨_,err⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := q) (e := x)
-          rw [err] at seen
-          contradiction
-        | succ l =>
-          rw [h] at seen cost
-          have applied := ProductDefinition.atExpected (c := { c with met := m }) (Γ := Γ)
-            baseForm child active sub same seen ly
-            (fun ok => ih child active sub same ok ly)
-          obtain ⟨_,term⟩ := applied
-          exact ⟨_,Fuel.atType cost term⟩
+    refine projectReady run active sites same pass layout ?_
+    intro i mid base a l ρ child _ sub eq seen ly
+    exact baseForm.atExpected child active sub eq seen ly
+      (fun ok => ih child active sub eq ok ly)
   | @map xs pos children ih =>
     cases depth with
     | zero => contradiction
@@ -2498,43 +2564,9 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
           exact collectionReady (seq := true) (c := c) ⟨_,.inl run⟩ checked schedule
             active sites same pass numeric target shape elem child
   | @tuple xs pos children ih =>
-    apply BodyExpr.readyOfValue (by simp [Expr.k])
-    cases depth with
-    | zero => contradiction
-    | succ depth =>
-      have site := (BodyLimits.Failure.valueSite pass).1
-      obtain ⟨enough,seen⟩ := tupleVisit (depth := depth) pass
-      have budget : BodyLayout.valueBudget q n pos = n - BodyLimits.Failure.charge c pos - 1 := by
-        unfold BodyLayout.valueBudget
-        rw [same]
-        rfl
-      rw [budget] at enough seen
-      obtain ⟨_,read,_,_,target⟩ :=
-        DefinitionSites.root (c := c) sites run active same site layout
-      obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-      cases i with
-      | zero => have body := trace.body; rw [Check.exprBodyAt] at body; contradiction
-      | succ i =>
-        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
-        intro j m room _ skip
-        change n - BodyLimits.Failure.charge c pos ≤ j at room
-        let a := { c with met := m }
-        have terms : ItemTerms c Γ m i b xs (BodyExpr.tupleWants xs w)
-            (n - BodyLimits.Failure.charge c pos - 1) := by
-          intro u x hint k arg after τ atItem hit ty
-          obtain ⟨flag,sub⟩ := DefinitionSites.tuple sites run atItem hit
-          have mem := elementMember atItem
-          exact (ih x mem (c := a) hit (flag.trans active) sub same (seen atItem) ty).1
-        have bare := tupleValue (c := c) (mark := m) skip run enough layout terms
-        have atTy := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
-        obtain ⟨_,term⟩ := atTy
-        exact valueFromTerm (by intro h; cases h) (by simp [Expr.k])
-          (Fuel.atType (Nat.succ_le_succ room) term)
-where
-  elementMember {d b xs ws n a x t j} (pos : BodyExpr.Element d b xs ws n a x t j) : x ∈ xs := by
-    induction pos with
-    | here => exact List.mem_cons_self
-    | later _ _ ih => exact .tail _ ih
+    refine tupleReady run active sites same pass layout ?_
+    intro x mem i a u hint arg cx j k τ hit flag sub _ _ eq seen ty
+    exact (ih x mem hit flag sub eq seen ty).1
 
 theorem ProductDefinition.term {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -2749,6 +2781,31 @@ inductive ScopedDefinition : SExpr → Prop where
       (∀ r ∈ rows.toList, ScopedInputs (rowStatements r.2) (Conditions.tail r.2)) →
       ProductDefinition (BodyExpr.ifElse last) →
       ScopedDefinition (.mk (.if_ test (.mk ss yes pos) (some no)) s)
+  | closed {x} : ProductDefinition x → ScopedDefinition x
+  | tuple {xs pos} : (∀ x ∈ xs, ScopedDefinition x) → ScopedDefinition (.mk (.tuple xs) pos)
+  | component {x j js pos} : ScopedDefinition x → ScopedDefinition (.mk (.component x j js) pos)
+
+private theorem ScopedDefinition.atExpected {z v w outer} (form : ScopedDefinition e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z e)
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : expected depth q (n+1) e = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (ready : BodyLimits.Failure.visit depth q n (.value e) = .ok () →
+      BodyExpr.Ready n .empty Γ c e σ) :
+    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
+  by_cases closed : ProductDefinition e
+  · exact closed.atExpected run active sites same pass layout ready
+  have regular : BodyLimits.Failure.immediate q e = false := by
+    cases form with
+    | closed => contradiction
+    | block => exact Conditional.indirect .block
+    | conditional => exact Conditional.indirect .branch
+    | tuple | component =>
+      simp only [BodyLimits.Failure.immediate,Expr.k]
+      split <;> first | rfl | (rename_i bad; exact nomatch bad)
+  rw [BodyLimits.Failure.expectedSucc,regular] at pass
+  exact (ready pass).2
 
 theorem ScopedDefinition.ready {z v w outer} (form : ScopedDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
@@ -2758,7 +2815,17 @@ theorem ScopedDefinition.ready {z v w outer} (form : ScopedDefinition e)
     (pass : BodyLimits.Failure.visit depth q n (.value e) = .ok ())
     (layout : lay c.st layDepth v.ty = some σ) :
     BodyExpr.Ready n .empty Γ c e σ := by
-  cases form with
+  induction form generalizing d n depth b z v w c Γ σ with
+  | closed closed => exact closed.ready run active sites same pass layout
+  | component base ih =>
+    refine projectReady run active sites same pass layout ?_
+    intro i mid arg a l ρ child post sub eq seen ly
+    exact base.atExpected child active sub eq seen ly
+      (fun ok => ih child active sub unit (endAt.before post) eq ok ly)
+  | tuple children ih =>
+    refine tupleReady run active sites same pass layout ?_
+    intro x mem i a u hint arg cx j k τ hit flag sub cur post eq seen ty
+    exact (ih x mem hit flag sub (cur.trans unit) (endAt.before post) eq seen ty).1
   | block names forms =>
     apply BodyExpr.readyOfValue (by simp [Expr.k])
     refine inferredBlockValue names run active sites same pass layout ?_
@@ -2784,12 +2851,8 @@ theorem ScopedDefinition.term {z v w outer} (form : ScopedDefinition e)
     (pass : expected depth q (n+1) e = .ok ())
     (layout : lay c.st layDepth v.ty = some σ) :
     ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
-  have regular : BodyLimits.Failure.immediate q e = false := by
-    cases form with
-    | block => exact Conditional.indirect .block
-    | conditional => exact Conditional.indirect .branch
-  rw [BodyLimits.Failure.expectedSucc,regular] at pass
-  exact (form.ready run active sites unit endAt same pass layout).2
+  exact form.atExpected run active sites same pass layout
+    (fun seen => form.ready run active sites unit endAt same seen layout)
 
 /-- The name slot determines the index. Keep the type's offset even
 when another atom declaration uses the same label. -/
