@@ -2536,4 +2536,25 @@ theorem IfChain.letVacant {g model tail pat sp xs Γ test arm other rows sites l
     ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none :=
   fun _ mem => JoinSuffix.vacant history selected path (chain.operand mem).initializer
 
+/-- The last expression runs with the block's result hint. There
+is no binding or trailing statement to replay at this cursor. -/
+theorem JoinOperand.finalValue {e} (operand : JoinOperand s e) :
+    JoinSuffix s false d b [] e := by
+  constructor
+  · rw [suffixNil]; exact operand.cost _
+  intro mode z out ret depth trace room
+  subst d
+  rw [suffixNil] at room
+  cases trace with
+  | value run => exact operand.walk (j := checkDepth-5) (by decide) room run
+
+/-- A final value after any prefix, including one which introduced
+a local read by a later guard or arm. -/
+theorem IfChain.tailVacant {g model Γ test arm other rows sites last}
+    (history : History g model st) (selected : roots st = .ok rs)
+    (path : StmtPath rs (.mk (.if_ test arm (some other)) s) false d b [] n Γ c)
+    (chain : IfChain other rows sites last) :
+    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none :=
+  fun _ mem => JoinSuffix.vacant history selected path (chain.operand mem).finalValue
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

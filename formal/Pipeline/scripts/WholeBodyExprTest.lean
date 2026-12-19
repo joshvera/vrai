@@ -1504,6 +1504,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IfChain.operand,
     ``JoinOperand.initializer,
     ``IfChain.letVacant,
+    ``JoinOperand.finalValue,
+    ``IfChain.tailVacant,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
@@ -2329,6 +2331,38 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
         .ok (.seq [.int 1]) do
       throw <| IO.userError "wrong branch after checking a later sibling first"
   IO.println "Checked conditional inference from a later block and from the final else"
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let path (x : String) (sp : Span) : Path := ⟨[⟨x,sp⟩],sp⟩
+  let bind (x : String) (p : Span) ann e sp := Stmt.let_ (.mk (.path (path x p)) p) ann e sp
+  let flag := bind "x" ⟨7,8⟩ none (.mk (.bool true) ⟨9,13⟩) ⟨6,14⟩
+  let arm := Block.mk [] (.mk (.bool true) ⟨53,57⟩) ⟨52,58⟩
+  let join : Span := ⟨47,69⟩
+  let row := Expr.mk (.if_ (.mk (.path (path "x" ⟨50,51⟩)) ⟨50,51⟩) arm
+    (some (.mk (.bool false) ⟨64,69⟩))) join
+  let chain := Expr.mk (.if_ (.mk (.bool false) ⟨31,36⟩)
+    (.mk [] (.mk (.bool false) ⟨38,43⟩) ⟨37,44⟩) (some row)) ⟨28,69⟩
+  let init := bind "y" ⟨24,25⟩ none chain ⟨20,70⟩
+  let result := Expr.mk (.path (path "y" ⟨71,72⟩)) ⟨71,72⟩
+  let check := fun (ss : List Stmt) (tail : Expr) (marked : Bool) => do
+    let block := Block.mk ss tail ⟨0,73⟩
+    let (_,st) ← IO.ofExcept (((Check.block block (some .bool)).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "joined" }
+    let q : BodyLimits.ScanCx := ⟨cx,Thunk.mk fun _ => some st⟩
+    unless cx.tyAtRec 0 join == some .bool &&
+        cx.wantAtRec 0 join == (if marked then some .nat else none) &&
+        BodyLayout.valueBudget q 8 join == (if marked then 6 else 7) do
+      throw <| IO.userError s!"wrong nested join recording or budget, marked={marked}, budget={BodyLayout.valueBudget q 8 join}"
+  check [flag,init] result false
+  check [flag] chain false
+  -- Deliberately violate span injectivity. The earlier Nat conversion
+  -- survives the Boolean type stamp and costs an extra translation step.
+  let nat := TypeExpr.mk (.path (path "Nat" ⟨18,21⟩) []) ⟨18,21⟩
+  let one := bind "a" ⟨2,3⟩ none (.mk (.int 1) ⟨4,5⟩) ⟨1,6⟩
+  let clash := bind "z" ⟨16,17⟩ (some nat) (.mk (.path (path "a" ⟨23,24⟩)) join) ⟨15,27⟩
+  check [one,flag,clash] chain true
+  IO.println "Checked nested join vacancy in a let and tail and the extra charge at a reused span"
 
 #eval show IO Unit from do
   let name := Pattern.mk (.path ⟨[⟨"x",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩
