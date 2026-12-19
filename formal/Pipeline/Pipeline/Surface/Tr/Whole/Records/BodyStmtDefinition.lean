@@ -2047,7 +2047,7 @@ open BodyLayout BodyLimits.Failure Conditional.Recording in
 /-- The original schedule supplies each checked call and joined layout.
 IfRows.translate owns the recursion, budget and conversion marker.
 This client restricts the assignment evidence to the next row. -/
-theorem remainingRows {outer rows sites last parent finish}
+theorem assignmentArms {outer rows sites last parent finish}
     (chain : BodyExpr.IfChain e rows sites last)
     (names : ∀ r ∈ rows.toList, InferredNames (rowStatements r.2))
     (same : q.toCx = scanCx { c with met := outer })
@@ -2148,7 +2148,7 @@ theorem conditionalValue {z v w outer test yes ss pos no rows spans last}
         rw [show j = j-1+1 by omega]
         refine checkedRow (c := cx) here same pass typed skip bound l t (cond same)
           (body post) ?_
-        refine remainingRows (c := cx) rest laterNames same later ?_ (fun r h => tests r h)
+        refine assignmentArms (c := cx) rest laterNames same later ?_ (fun r h => tests r h)
           (fun r h => blocks r h post) alt
         exact fun peeled => (peeledAbsent check sites (.full ⟨_,.inl run⟩ check) peeled).2
 

@@ -1647,21 +1647,21 @@ peeled wrapper.
 
 `ProductDefinition.branch` composes the three source operands. When
 the alternative is another conditional, it prepends a row to the
-existing `BodyExpr.IfChain`. `Paths.remainingRows` follows that chain
-with the recorded type at each nested span. The checker depth stays
+existing `BodyExpr.IfChain`. The shared row proof uses the recorded
+type at each nested span. The checker depth stays
 fixed while translation spends fuel on each expected-type wrapper,
 conversion and block. `Paths.conditionalValue` handles any number of
 rows and a supported final alternative. `ProductDefinition.branchNames`
 accepts simple unannotated bindings in any then-block. The initializer
 and tail proofs use `checkedNames` just as in a standalone block.
 `checkedThen` also accounts for the expected-type wrapper. This
-covers children in the product grammar. Local path reads and annotated
-bindings still require separate proofs.
+covers children in the product grammar. The scoped case below also
+admits local path reads. Annotated bindings remain separate.
 
 The shared provider is now `BodyExpr.IfRows.translate` from
-`BodyExprIfRows` at expression `97073a854`. Its source and the
-`BodyRecordPatternScope` role-write fix are unchanged from that head.
-`Paths.remainingRows` supplies the assignment scan, `Joined` evidence,
+`BodyExprIfRows`, byte-identical at expression `97073a854` and
+`aba407d7e`. The `BodyRecordPatternScope` role-write fix is unchanged.
+`Paths.assignmentArms` supplies the assignment scan, `Joined` evidence,
 peeled absence and child translations. It restricts these facts to the
 next row and delegates the terminal to `lastAlternative`. The provider
 alone recurses over the remaining rows, charges each conversion and
@@ -2459,8 +2459,20 @@ the actual sibling join for the separate layout proof.
 `Schedule.layouts` proves that each completed branch and the final
 alternative have the joined layout, including after coercion and
 integer widening. The gate evaluates both sides of a Nat and Int join.
-`Conditional.rhsIf` consumes the checked schedule in source order.
-Each nested else-if costs two translation steps and one scan depth.
+At statement `1de3fabd3`, `Conditional.rhsIf` still used a separate
+induction on `BodyLayout.Conditions.Chain`. It now takes the original
+`IfChain` from `BodyExpr.valueChainRun` and uses `IfChain.shared` and
+`Chain.unique` (from `BodyReplayIf`) to identify its rows, stamps and
+peeled terminal with the checked schedule. `Conditional.callableArms`
+uses the same `BodyExpr.IfRows.translate` as constant assignments.
+`Retained.read` gives the numeric layout before conversion to a term
+read. `translateRow` and the nested callback use `RowChildren.terms`
+to translate a test and block at their scheduled index. The independent
+row assembly and alternative wrapper proofs are gone. No extra premise
+enters `rhsIf` or the assignment theorem. The callable proof must show
+that a vacant destination preserves the marker and advances the index
+at the paid budget. Each nested else-if here costs two translation
+steps and one scan depth.
 On the three-row fixture, the literal `42` needs 8 fuel bare and 9
 inside a final empty block. For `40 + 2` the minima are 10 and 12.
 The ordinary expression receives `n - 1` fuel bare and `n - 3` wrapped.
