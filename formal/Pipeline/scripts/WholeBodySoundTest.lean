@@ -2631,6 +2631,31 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       | _ => 16
     checkTyped (matched nameN) none answer minimum (start := back)
   IO.println "Checked skipped prefixes and right-side width dispatch in typed constant chains"
+  let probe : SExpr := .mk (.int 7) ⟨1870,1871⟩
+  let low : SExpr := .mk (.int 2) ⟨1880,1881⟩
+  let high : SExpr := .mk (.binary .add (.mk (.int 3) ⟨1890,1891⟩)
+    (.mk (.int 4) ⟨1894,1895⟩)) ⟨1890,1895⟩
+  for inc in [false,true] do
+    let domain : SExpr := .mk (.range low high inc) ⟨1880,1895⟩
+    let value : SExpr := .mk (.binary .in_ probe domain) ⟨1870,1895⟩
+    have _covered : BodyStmt.Paths.ProductDefinition value :=
+      .memberRange (.scalar .integer) (.scalar .integer)
+        (.paired (.inr ⟨.add,by intro bad; cases bad⟩) (.scalar .integer) (.scalar .integer))
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" .bool
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+      | throw <| IO.userError "range membership constant failed to check"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.tyAtRec 0 domain.sp == some (.set .int) do
+      throw <| IO.userError "range membership lost its domain recording"
+    for x in [probe,low,high] do
+      unless cx.tyAtRec 0 x.sp == some .int do
+        throw <| IO.userError "range membership lost an integer recording"
+    checkTyped (matched nameN) none (.bool inc) (start := back)
+  IO.println "Checked range membership at a computed upper bound in constant assignments"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
   for bits in [false,true] do
@@ -5888,6 +5913,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.typedInterval,
   ``BodyStmt.Paths.DefinitionSites.typedStep,
   ``BodyStmt.Paths.typedSpine,
+  ``BodyStmt.Paths.LeafReady.term,
+  ``BodyStmt.Paths.rangeTerms,
+  ``BodyStmt.Paths.membershipValue,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

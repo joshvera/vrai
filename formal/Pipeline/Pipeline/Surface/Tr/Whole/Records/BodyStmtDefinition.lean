@@ -729,6 +729,8 @@ inductive ProductDefinition : SExpr → Prop where
   | chain {op l r pos} : ((op = .and ∨ op = .or) ∨ BodyExpr.Arithmetic op) →
       BodyExpr.sameLeft op l = true → (∀ x, Want.ChainLeaf op l x → ProductDefinition x) →
       ProductDefinition r → ProductDefinition (.mk (.binary op l r) pos)
+  | memberRange {l lo hi inc pos span} : ProductDefinition l → ProductDefinition lo →
+      ProductDefinition hi → ProductDefinition (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) span)
   | typed {op l r pos} : BodyLayout.Operand.Chain.Typed op →
       (∀ x, Want.ChainLeaf op l x → ProductDefinition x) → ProductDefinition r →
       ProductDefinition (.mk (.binary op l r) pos)
@@ -764,7 +766,7 @@ private theorem ProductDefinition.atExpected {z v w outer} (form : ProductDefini
     | @values seq x xs pos items =>
       cases seq <;> simp only [listShape,↓reduceIte,Bool.false_eq_true,BodyLimits.Failure.immediate,Expr.k] <;>
         split <;> first | rfl | (rename_i bad; exact nomatch bad)
-    | tuple | interval | map | component | index | paired | chain | logical | comparison | typed =>
+    | tuple | interval | map | component | index | paired | chain | logical | comparison | typed | memberRange =>
       simp only [BodyLimits.Failure.immediate,Expr.k]
       split <;> first | rfl | (rename_i bad; exact nomatch bad)
   rw [BodyLimits.Failure.expectedSucc,regular] at pass
@@ -805,6 +807,63 @@ def LeafReady (q : ScanCx) (c : Cx) (Γ : TyEnv) (d : Nat) (x : SExpr) : Prop :=
     DefinitionSites q b z x → BodyLimits.Failure.visit i q k (.value x) = .ok () →
     lay c.st layDepth v.ty = some σ → BodyExpr.Ready k .empty Γ c x σ
 
+/-- Apply the recursive value proof at an expected-type visit. -/
+theorem LeafReady.term {outer z v w} (ready : LeafReady q c Γ d e)
+    (run : (Check.exprAt d e w).run b = .ok (v,z)) (active : b.record = true)
+    (sites : DefinitionSites q b z e) (same : q.toCx = scanCx { c with met := outer })
+    (pass : expected depth q n e = .ok ()) (layout : lay c.st layDepth v.ty = some σ) :
+    ∃ a, trAt n .empty Γ c σ e = .ok a := by
+  cases n with
+  | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom pass)).elim
+  | succ n =>
+    exact ready.1.atExpected run active sites same pass layout
+      (fun seen => ready.2 run active sites seen layout)
+
+open BodyLayout BodyLayout.ValueOperands MemberVisit in
+/-- Membership in a range checks the domain before the probe.
+The domain has a recording, but only its endpoints have scanner visits. -/
+theorem rangeTerms {outer mid z l lo hi inc pos}
+    (sites : DefinitionSites q b z (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) s))
+    (exit : Finish (.mk (.binary .in_ l (.mk (.range lo hi inc) pos)) s) mid z)
+    (active : b.record = true)
+    (run : BodyQuant.ProbeRun d b l (.mk (.range lo hi inc) pos) mid)
+    (same : q.toCx = scanCx { c with met := outer })
+    (left : expected depth q n l = .ok ())
+    (ok : (MemberVisit.right q l (.mk (.range lo hi inc) pos)).run depth q n = .ok ())
+    (probe : LeafReady q c Γ d l)
+    (low : ∀ {i}, LeafReady q c Γ i lo) (high : ∀ {i}, LeafReady q c Γ i hi) :
+    ∃ a, trBinary (n+1) .empty Γ c .in_ l (.mk (.range lo hi inc) pos) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨range⟩ := BodyQuant.rangeVisit run
+  obtain ⟨ls,flag,rs⟩ := DefinitionSites.reversed sites exit .binary range.right range.left
+  have domain := (rs.checked (.here range.right)).1
+  have item := (ls.checked (.here range.left)).1
+  rw [same] at domain item
+  have bits : (bvAt c l.sp <|> bvAt c (.mk (.range lo hi inc) pos : SExpr).sp) = none :=
+    range.noBits active domain item
+  change (Right.range lo hi).run depth q n = .ok () at ok
+  rw [Right.run] at ok
+  obtain ⟨_,lowerPass,upperPass⟩ := BodyLimits.splitRun ok
+  obtain ⟨_,_,_,_,lt⟩ := BodyExpr.traceExpr range.left
+  obtain ⟨_,x⟩ := probe.term range.left (flag.trans active) ls same left lt.intLayout
+  have right := range.right
+  obtain ⟨i,raw,u,rfl,trace⟩ := BodyExpr.traceExpr right
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨_,_,_,_,lower,upper⟩ := BodyExpr.intervalRun body
+    have first := Operand.interval lower (Index.Good.some (Index.Nominal.scalar trivial))
+    obtain ⟨bs,record,ts⟩ := DefinitionSites.pair rs right body .range first upper
+    obtain ⟨_,_,_,_,loTr⟩ := BodyExpr.traceExpr lower
+    obtain ⟨_,_,_,_,hiTr⟩ := BodyExpr.traceExpr upper
+    obtain ⟨_,y⟩ := low.term lower active bs same lowerPass loTr.intLayout
+    obtain ⟨_,z⟩ := high.term upper (record.trans active) ts same upperPass hiTr.intLayout
+    rw [trBinary]
+    simp only [bits,x,y,z,Bind.bind,Except.bind]
+    unfold rangeMem
+    simp only [Bind.bind,Except.bind,pure,Except.pure]
+    exact ⟨_,rfl⟩
+
 open BodyLayout.ValueOperands BodyLimits.Failure in
 /-- The scanner infers the left operand of an ordinary equality, but
 checks both fixed-width operands at their recorded layout. -/
@@ -830,13 +889,7 @@ theorem SiblingSite.term {outer right atType}
   refine ⟨σ,layout,read,?_⟩
   cases atType with
   | false => exact (ready.2 check active sites (i := depth) (k := n) pass actual).1
-  | true =>
-    change expected depth q n e = .ok () at pass
-    cases n with
-    | zero => exact (Nat.lt_irrefl _ (Binary.expectedRoom pass)).elim
-    | succ n =>
-      exact ready.1.atExpected check active sites same pass actual
-        (fun seen => ready.2 check active sites seen actual)
+  | true => exact ready.term check active sites same (depth := depth) (n := n) pass actual
 
 open BodyLayout.ValueOperands in
 theorem SiblingSite.inferred {outer l r}
@@ -1134,6 +1187,53 @@ theorem comparisonValue {outer z v w op l r}
       exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
         (Fuel.atType (Nat.succ_le_succ le) term)
 
+open BodyLayout BodyLayout.ValueOperands BodyLimits.Failure in
+theorem membershipValue {outer z v w l r}
+    (run : (Check.exprAt d (.mk (.binary .in_ l r) s) w).run b = .ok (v,z))
+    (active : b.record = true) (sites : DefinitionSites q b z (.mk (.binary .in_ l r) s))
+    (same : q.toCx = scanCx { c with met := outer })
+    (pass : visit depth q n (.value (.mk (.binary .in_ l r) s)) = .ok ())
+    (layout : lay c.st layDepth v.ty = some σ)
+    (children : ∀ {a i mid j k}, Finish (.mk (.binary .in_ l r) s) mid z →
+      BodyQuant.ProbeRun i b l r mid → q.toCx = scanCx { a with met := outer } →
+      expected j q k l = .ok () → (MemberVisit.right q l r).run j q k = .ok () →
+      ∃ term, trBinary (k+1) .empty Γ a .in_ l r = .ok ⟨.bool,term⟩) :
+    ∃ x, tr n .empty Γ c (.mk (.binary .in_ l r) s) = .ok ⟨σ,x⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨site,room⟩ := valueSite pass
+    obtain ⟨_,read,_,_,target⟩ := DefinitionSites.root (c := c) sites run active same site layout
+    obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+    have body := trace.body
+    have intrinsic := trace.intrinsicLayout.trans layout
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [Expr.k] at body
+      cases i with
+      | zero => rw [Check.binaryAt] at body; contradiction
+      | succ i =>
+        obtain ⟨bool,probes⟩ :=
+          BodyQuant.probeRun (d := i) (l := l) (r := r) (sp := s) (want := w) body
+        rw [bool] at intrinsic
+        cases intrinsic
+        have scans := pass
+        simp only [Expr.sp] at site room
+        rw [MemberVisit.valueRun (d := depth) site room,MemberVisit.run] at scans
+        obtain ⟨_,left,right⟩ := BodyLimits.splitRun scans
+        refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
+        intro j m enough _ skip
+        let a := { c with met := m }
+        have le : n - charge q s ≤ j := by rw [same]; exact enough
+        have bare : ∃ x, tr (n - charge q s) .empty Γ a (.mk (.binary .in_ l r) s) = .ok ⟨.bool,x⟩ :=
+          Binary.wrap (c := a) skip (Binary.expectedRoom left)
+            (children (.full ⟨_,.inl run⟩ trace.body) probes same left right)
+        obtain ⟨_,term⟩ := (BodyExpr.readyOfValue (by simp [Expr.k]) bare).2
+        exact valueFromTerm (by intro lit; cases lit) (by simp [Expr.k])
+          (Fuel.atType (Nat.succ_le_succ le) term)
+
 theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
     (run : (Check.exprAt d e w).run b = .ok (v,z))
     (active : b.record = true) (sites : DefinitionSites q b z e)
@@ -1230,6 +1330,14 @@ theorem ProductDefinition.ready {z v w outer} (form : ProductDefinition e)
           ⟨rf,fun check flag sub seen ty => ir check flag sub same seen ty⟩
         exact Binary.wrap (c := a) skip (Nat.lt_of_lt_of_le room cost)
           (combineChain mode ly ⟨rl,_,Fuel.atType cost lt⟩ ⟨rr,_,Fuel.atType cost rt⟩)
+  | memberRange probe low high ip il ih =>
+    apply BodyExpr.readyOfValue (by simp [Expr.k])
+    refine membershipValue run active sites same pass layout ?_
+    intro a i mid j k exit probes eq left right
+    exact rangeTerms sites exit active probes eq left right
+      ⟨probe,fun check flag sub seen ty => ip check flag sub eq seen ty⟩
+      ⟨low,fun check flag sub seen ty => il check flag sub eq seen ty⟩
+      ⟨high,fun check flag sub seen ty => ih check flag sub eq seen ty⟩
   | typed kind lf rf il ir =>
     exact BodyExpr.readyOfValue (by simp [Expr.k])
       (typedValue kind run active sites same pass layout

@@ -1702,6 +1702,13 @@ and the final result. For these fixtures the scanner and translator
 both require 13 fuel for integer subtraction, 15 for bit vectors
 and 16 for set difference or sequence concatenation.
 
+For range membership the checker visits the range first. The scanner
+visits its two endpoints directly. `rangeTerms` uses the range and
+probe recordings to exclude bit-vector dispatch, then translates the
+probe and each endpoint at the expected integer layout. The controls
+put 7 at the computed upper bound `3 + 4` of both an exclusive and an
+inclusive range.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple
