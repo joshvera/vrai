@@ -130,15 +130,6 @@ def statements (receiver : Bool) (tail : Continue) :
 def chooseBranch (test : Term) (a b : Step) :=
   Step.either (.require test a) (.require (.negate test) b)
 
-def optionArms : List Arm → Option (Expr × String × Expr)
-  | [.mk (.mk (.path ⟨[n],_⟩) _) b _,
-     .mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _]
-  | [.mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _,
-     .mk (.mk (.path ⟨[n],_⟩) _) b _] => do
-    guard (s.text == "Some" && n.text == "None")
-    return (b,x.text,a)
-  | _ => none
-
 /-- Evaluate the scrutinee once. The payload projection is behind the
 Some guard. Projecting from None would fault, even for an inhabited type. -/
 def optionAction (t : Shape) (e : Term) (absent : Step) (x : String) (present : Step) :=

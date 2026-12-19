@@ -65,11 +65,14 @@ def compareSelection (g : _root_.Surface.Graph) (n : String) (a b : Model) : Boo
       !r.2 && !r.1.isEmpty && (observations a v).all isTrue &&
         stepAt a b v && r.1.all (stepAt a b)) && reducedAgree g n
   if ["specs/bosco.spock","specs/nbacc_ray97.spock","specs/simple_regular.spock",
-      "specs/queens.spock","specs/btree.spock"].contains g.entry then
+      "specs/queens.spock","specs/btree.spock","specs/die_hardest.spock","specs/paxos_commit.spock",
+      "specs/pcon_proof.spock","specs/slush.spock","specs/voucher_transaction.spock",
+      "specs/stale_shrink.spock"].contains g.entry then
     let r := a.evA (fun _ => none) a.init
-    let xs := (SearchK.search a 1).toList
+    let depth := if g.entry == "specs/stale_shrink.spock" then 5 else 1
+    let xs := (SearchK.search a depth).toList
     return !r.2 && !r.1.isEmpty && decide (r = b.evA (fun _ => none) b.init) &&
-      decide (xs = (SearchK.search b 1).toList) && xs.all (stepAt a b)
+      decide (xs = (SearchK.search b depth).toList) && xs.all (stepAt a b)
   let fuel := if ["specs/kvstore.spock","specs/key_value_store.spock"].contains g.entry then 4 else 32
   return agree a b fuel
 

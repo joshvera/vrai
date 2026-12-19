@@ -189,6 +189,7 @@ def hint (l : Layout) : Expr → Option Shape
   | .mk (.binary .union a _) _ | .mk (.binary .intersect a _) _
   | .mk (.binary .sub a _) _ => hint l a
   | .mk (.index e _) _ => element (hint l e)
+  | .mk (.quant .choose [.mk _ (.in_ d) _] _) _ => element (hint l d)
   | .mk (.call (.mk (.path ⟨[f],_⟩) _) _) _ => (l.functions.find? (·.key == f.text)).map Function.result
   | .mk (.binary .concat e _) _ => hint l e
   | .mk (.method e m _) _ =>
@@ -390,6 +391,15 @@ def actuals (expression : Reader) (l : Layout) (receiver : Bool) (xs : List Stri
     return a :: (← actuals expression l receiver xs rest ps)
   | _, _ => none
 
+def optionArms : List Arm → Option (Expr × String × Expr)
+  | [.mk (.mk (.path ⟨[n],_⟩) _) b _,
+     .mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _]
+  | [.mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _,
+     .mk (.mk (.path ⟨[n],_⟩) _) b _] => do
+    guard (s.text == "Some" && n.text == "None")
+    return (b,x.text,a)
+  | _ => none
+
 def caseLabels (l : Layout) (arms : List Arm) : Option (List (Term × Expr)) := do
   let rows ← arms.mapM fun
     | .mk pat body _ => do
@@ -501,6 +511,8 @@ def visit : Nat → Reader
     | .mk (.field (.mk .selfValue _) f) _ => do
       guard (receiver && l.outer.isNone)
       project f.text (.name "self") l.fields
+    | .mk (.field e f) _ => do
+      recordField l (← hint l e) (← expression l receiver locals none e) f.text
     | .mk (.binary .lt x y) _ => do
       return .lt (← expression l receiver locals (some .int) x)
         (← expression l receiver locals (some .int) y)
@@ -654,12 +666,14 @@ def visit : Nat → Reader
         return ← injectArgs expression l receiver locals c args
       let f ← l.functions.find? (·.key == id.text)
       applyFn expression l receiver locals f args
-    | .mk (.match_ e [.mk (.mk (.positional ⟨[s],_⟩ [.mk (.path ⟨[x],_⟩) _]) _) a _,
-        .mk (.mk (.path ⟨[n],_⟩) _) b _]) _ => do
-      guard (s.text == "Some" && n.text == "None" && variableName l x.text)
-      return .casesOnSum (← expression l receiver locals none e) "#none"
-        (← expression l receiver locals want b) x.text (← expression (l.shadow [x.text]) receiver (x.text :: locals) want a)
     | .mk (.match_ e arms) _ => do
+      if let some (absent,x,present) := optionArms arms then
+        guard (variableName l x)
+        let ctx := l.shadow [x]
+        let hs := (element (hint l e)).toList.map (x,·)
+        return .casesOnSum (← expression l receiver locals none e) "#none"
+          (← expression l receiver locals want absent) x
+          (← expression {ctx with hints := hs ++ ctx.hints} receiver (x :: locals) want present)
       let cases ← caseLabels l arms
       let rows ← cases.mapM fun (test,b) => do return (test,← expression l receiver locals want b)
       let (_,v) :: rest := rows.reverse | none

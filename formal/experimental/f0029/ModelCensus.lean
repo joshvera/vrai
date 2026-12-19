@@ -43,7 +43,7 @@ def census (file : String) (expected : List (String × String))
 
 def scan (study suffix : String) : IO Unit := do
   let refusals : List (String × String) := []
-  -- die_harder and boulanger are collateral hits. Neither counts toward the 26.
+  -- G2 includes die_harder. Boulanger is a collateral hit outside the 42.
   let expected := [("specs/btree.spock","mc"),
     ("specs/fifo.spock","three_messages"),
     ("specs/hanoi.spock","three_disks"),
@@ -63,6 +63,21 @@ def scan (study suffix : String) : IO Unit := do
     ("specs/least_circular_substring.spock","small"),
     ("specs/least_circular_substring.spock","medium"),
     ("specs/boulanger.spock","three_procs"),
+    ("specs/cigarette_smokers.spock","three_ingredients"),
+    ("specs/die_hardest.spock","five_three_three"),
+    ("specs/echo.spock","three_nodes"),
+    ("specs/paxos_commit.spock","two_rms"),
+    ("specs/pcon_proof.spock","mc"),
+    ("specs/slush.spock","medium"),
+    ("specs/slush.spock","small"),
+    ("specs/spanning.spock","mc"),
+    ("specs/stale_shrink.spock","patient"),
+    ("specs/stale_shrink.spock","patient_too_short"),
+    ("specs/stale_shrink.spock","patient_waits_twice"),
+    ("specs/stale_shrink.spock","tie_break_cascade"),
+    ("specs/voucher_transaction.spock","cancel"),
+    ("specs/voucher_transaction.spock","redeem"),
+    ("specs/voucher_transaction.spock","transfer"),
     ("specs/die_harder.spock","three_and_five")] ++
     [("specs/kvstore.spock","three_keys"), ("specs/key_value_store.spock","small"),
      ("specs/two_phase.spock","three_rms"), ("specs/asynch_interface.spock","three_data"),

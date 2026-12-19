@@ -61,7 +61,10 @@ def compare (g : _root_.Surface.Graph) (n : String) : IO Unit := do
   unless !initial.2 && !initial.1.isEmpty && decide (initial = b.evA (fun _ => none) b.init) do
     throw (IO.userError s!"{key}: initialization")
   -- Announcement followed by up to four ticks enables rechecking.
-  let depth := if g.entry == "stale_shrink.spock" then 5 else 1
+  let depth := match g.entry with
+    | "stale_shrink.spock" => 5
+    | "spanning.spock" | "echo.spock" => 32
+    | _ => 1
   let states := (SearchK.search a depth).toList
   unless !states.isEmpty && decide (states = (SearchK.search b depth).toList) do
     throw (IO.userError s!"{key}: frontier")
