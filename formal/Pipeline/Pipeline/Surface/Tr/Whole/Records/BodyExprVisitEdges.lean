@@ -2482,4 +2482,58 @@ theorem JoinSuffix.vacant {g model tail act xs Γ}
     rw [Cx.wantAtRec,state,key,unit,plain,mono]
     rfl
 
+/-- One selected span in an expression, independent of whether
+the statement checker supplies a result hint. -/
+structure JoinOperand (s : Span) (e : SExpr) : Prop where
+  cost : ∀ i, Cost s (BodyLimits.Occurrence.visit i (.expr e)) 1
+  walk : ∀ {i j : Nat} {mode : Slots.Mode} {hint}, j+2 ≤ checkDepth →
+    Room s (BodyLimits.Occurrence.visit i (.expr e)) 1 →
+    Walks (wantPolicy (focus mode s).key) (focus mode s) (Check.exprAt (j+4) e hint)
+
+theorem IfChain.operand {test arm other rows sites last sp}
+    (chain : IfChain other rows sites last) (mem : s ∈ sites.toList) :
+    JoinOperand s (.mk (.if_ test arm (some other)) sp) := by
+  constructor
+  · rintro (_|i)
+    · intro _ _ run; contradiction
+    rw [BodyLimits.Occurrence.visit]
+    exact Cost.seq growsAdd (Cost.seq growsVisit (Cost.seq growsVisit (chain.stampCost mem)))
+  intro i j mode hint depth room
+  exact chain.walkJoin mem room depth
+
+theorem JoinOperand.initializer {pat sp xs tail e}
+    (operand : JoinOperand s e) :
+    JoinSuffix s false d b (.let_ pat none e sp :: xs) tail := by
+  let i := checkDepth-1
+  have empty := growsOpt (sp := s) (o := (none : BodyStmt.Ann))
+    (f := fun x => BodyLimits.Occurrence.visit i (.ty x)) fun _ => growsVisit
+  have cost := Cost.seq empty (operand.cost i)
+  constructor
+  · rw [suffixCons,statements]
+    exact Cost.seq (Cost.seq growsVisit cost) growsSuffix
+  intro mode z out ret depth trace room
+  rw [suffixCons,statements] at room
+  obtain ⟨head,rest⟩ := room.split (Cost.seq growsVisit cost) growsSuffix
+  have expr := ((head.split growsVisit cost).2.split empty (operand.cost i)).2
+  cases trace with
+  | cons _ hd more =>
+    cases hd with
+    | value ann run pat _ _ =>
+      cases ann
+      subst d
+      let k := focus mode s
+      have rhs := operand.walk (mode := mode) (j := checkDepth-5) (by decide) expr run
+      exact rhs.trans ((Walks.letPatternAt (k := k) (wantPassive _) _ _ _ _ pat).trans
+        (Want.remaining (Want.localRules k) rfl more (rest.none growsSuffix)))
+
+/-- Direct ordinary let initializer, at any committed statement
+boundary. Neither the pattern nor the suffix is restricted. -/
+theorem IfChain.letVacant {g model tail pat sp xs Γ test arm other rows sites last}
+    (history : History g model st) (selected : roots st = .ok rs)
+    (path : StmtPath rs tail false d b
+      (.let_ pat none (.mk (.if_ test arm (some other)) s) sp :: xs) n Γ c)
+    (chain : IfChain other rows sites last) :
+    ∀ p ∈ sites.toList, c.wantAtRec c.unit p = none :=
+  fun _ mem => JoinSuffix.vacant history selected path (chain.operand mem).initializer
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

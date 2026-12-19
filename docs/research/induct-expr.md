@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 592
+# F0019 expression induction, #440 checkpoint 593
 
 ## Shared conditional translation for induct-stmt
 
@@ -521,6 +521,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 593, branchJoin, ordinary let initializer
+
+Pilot 4 of 30. Freeze the first application here. `IfChain.letVacant`
+takes the checked history, selection, ordinary statement path and
+flattening derivation. It gives vacancy at **every** nested span.
+`JoinOperand` separates the expression walk from `JoinSuffix`.
+The initializer uses the actual binding trace, pattern installation
+and remaining statements. No caller premise about a slot or the
+surrounding interval, no new admissions. Ten obligations remain.
 
 ### Checkpoint 592, branchJoin, committed suffix preservation
 
